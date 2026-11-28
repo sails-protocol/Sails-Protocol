@@ -192,7 +192,7 @@ k6 run --quiet load-tests/scenarios/smoke-test.js
 echo "k6 exited with status $?"
 ```
 
-The command above is a recommended gate, not a statement that a k6 job is configured as a required check: which checks are required on the main branch is set in branch protection, not by this file. A real CI environment needs the same three prerequisites listed above
+The command above is a recommended gate, not a statement that a k6 job is configured as a required check: which checks are required on the main branch is set in branch protection, not by this file. **Current status (2026-11-28):** branch protection on `main` requires `Analyze (javascript-typescript)`, `build` and `test`; no workflow in `.github/workflows` runs the k6 suite, so the k6 smoke test is a recommendation and not a configured or required check. A real CI environment needs the same three prerequisites listed above
 (Postgres+Redis up, server running with rate limits raised) — this
 suite doesn't spin those up itself, matching `load-tests/artillery/`'s own existing
 convention of treating that as the runner's job, not the test's.
