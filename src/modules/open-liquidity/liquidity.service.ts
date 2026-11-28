@@ -323,9 +323,10 @@ class InternalOrderBook implements LiquidityProvider {
   }
 }
 
-// ─── Offer creation/lifecycle — local to the Internal Order Book, since only
-// internal offers can be created/paused/cancelled through this reference
-// implementation (HodlHodl offers are theirs to manage, read-only here) ──────
+// ─── Offer creation/lifecycle — local to the Internal Order Book, the only
+// LiquidityProvider registered in this reference implementation (see
+// LiquidityRouter below): offers are created/paused/cancelled only here. An
+// external order book, if one is added later, would be read-only. ────────────
 export interface CreateOfferInput {
   userId: string
   asset: AssetType

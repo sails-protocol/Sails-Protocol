@@ -2,12 +2,12 @@
  * Fase 6 — real helpers for building `TradeIntentPayload` objects for
  * `SailsClient.createIntent('TradeIntent', payload)` — the real,
  * working entry point of the six-verb intent facade
- * (`packages/sails-sdk/src/intent-facade.ts`). Deliberately no helpers
- * for `negotiate()`/`submitProof()`/`releaseAsset()` — those three
- * throw `SailsNotImplementedError` unconditionally today (verified by
- * reading `intent-facade.ts` directly before writing this file); a
- * "builder" for calls that always fail would be dishonest scaffolding,
- * not a real integration helper.
+ * (`packages/sails-sdk/src/intent-facade.ts`). Deliberately no helper
+ * for `negotiate()`: it still throws `SailsNotImplementedError` today (the
+ * real negotiation channel is the persistent `openp2p.chat()` WebSocket), and
+ * a "builder" for a call that always fails would be dishonest scaffolding.
+ * `submitProof()` and `releaseAsset()` are real: each takes its own arguments,
+ * not a `TradeIntentPayload`, so this builder does not apply to them.
  *
  * `TradeIntentPayload`'s real shape (`packages/sails-sdk/src/types.ts`)
  * has only `asset`/`side` as required — everything else is optional.
