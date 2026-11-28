@@ -38,7 +38,7 @@
 
 ## 1. Prerequisites
 
-- Node.js 20+ (`package.json`'s `engines` field)
+- Node.js 20+ (`package.json`'s `engines` field). Node 24 is the recommended development environment: CI and the production image use Node 24, and `npm run dev` relies on Node's built-in watch mode (`node --watch`).
 - Docker + Docker Compose (for local Postgres/Redis — see section 3)
 - Git
 
