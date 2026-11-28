@@ -54,7 +54,7 @@ a descendant of the **SAILS M10 SDK ADAPTER BASELINE** at `02e7fb2f`).
 | `economic-transition.lifecycle.json` | lifecycle | Condition evaluation → transition → durable record → execution → recovery |
 | `dispute-authority.sequence.json` | sequence | Raise dispute → signed attributed ruling → Core evaluation → durable record → settlement → independent SDK read |
 | `settlement-destination.architecture.json` | architecture | Authorized Outcome → Destination Authority → Settlement Provider → execution → external observation |
-| `recovery.workflow.json` | workflow (schema v2) | RECOVERY = f(durable facts, external facts) — MULTISIG-only today |
+| `recovery.workflow.json` | workflow (schema v2) | MULTISIG external-evidence recovery flow; additional rail-specific reconciliation documented in cards (2026-11-28) |
 | `sdk-adapter.architecture.json` | architecture | Core evaluation → durable semantic record → read-only projection → HTTP → SDK → integrator |
 
 ## Live, always-current rendered site
@@ -151,7 +151,20 @@ pins for this reason, not because their content is less grounded.
   #41), not resolved by drawing the lifecycle diagram.
 - **Recovery's authoritative-truth primitive is MULTISIG-only** — no
   equivalent exists yet for LIGHTNING_HODL, SAFE_GUARD_EVM, or
-  MOCK/WDK_USDT_EVM.
+  MOCK/WDK_USDT_EVM. **Corrected 2026-11-28 (historical scope):** the
+  preceding limitation describes Pass 1, not the current reconciler.
+  MULTISIG retains its external-evidence reconstruction flow. WDK_USDT_EVM
+  now has read-only receipt reconciliation for RELEASE/REFUND (#251)
+  and SPLIT (#250, both legs independently confirmed), without resubmission.
+  LIGHTNING_HODL and SAFE_GUARD_EVM support limited RELEASE/REFUND
+  convergence from matching durable CONFIRMED attempts with persisted
+  transaction hashes (#240); no verified external query or automatic
+  convergence of SUBMITTED/SUBMISSION_UNKNOWN attempts. Insufficient
+  evidence or destination mismatch requires manual review. MOCK has no
+  equivalent automated terminal recovery in this scope. See
+  [the reconciler](../../src/modules/open-settlement/escrow-settlement-reconciliation.service.ts)
+  and the updated recovery diagram. These are implementation observations,
+  not production eligibility or homologation.
 - **Mission13's K2 guarantee is Target 1 (verifiable attribution), not
   Target 2** (cryptographic impossibility of divergence) — a colluding
   server could still, in principle, produce an inconsistent
