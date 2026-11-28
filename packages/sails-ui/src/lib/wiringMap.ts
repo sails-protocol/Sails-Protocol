@@ -41,7 +41,7 @@ export const WIRE_META: Readonly<Record<LooseWireId, WireMeta>> = {
   marketParticipationPrivacy: sim('Mercados', 'Configurações → Mercados'),
   marketPage: sim('Mercados', '/markets/:id; ofertas publicadas no mercado só aparecem nele · falta liquidity.discover({ marketId }) e publish({ marketId })'),
   marketEntryPolicy: sim('Mercados', 'Criar mercado (Regras de entrada); página do mercado → Entrar (etapa de KYC do operador e login social, simuladas; nenhum documento coletado)'),
-  marketJoinRules: sim('Mercados', 'Página do mercado → Entrar → Regras da comunidade'),
+  marketJoinRules: sim('Mercados', 'Página do mercado → Entrar → Regras do mercado'),
   marketJoinRequests: sim('Mercados', 'Página do mercado → Solicitar entrada; Sobre → Pedidos de entrada (administrador)'),
   marketActivity: sim('Mercados', 'Explorar → Comunidades (Mais ativas, entrada, ativos)'),
   marketSpaceTransfer: sim('Serviços Satsails', 'Meus mercados → Seu espaço → Transferir (identidade de destino, período de segurança de 7 dias)', 'Satsails (serviço comercial)'),
