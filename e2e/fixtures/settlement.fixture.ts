@@ -25,7 +25,7 @@ import { PrismaPg } from '@prisma/adapter-pg'
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgresql://postgres:password@localhost:5432/sails_protocol'
 
 export interface SettlementFixtures {
-  /** Direct Prisma client against the real local Postgres — same connection string src/common/database/index.ts uses, a separate instance (this is a Playwright test file, not the app's ts-node-dev runtime). */
+  /** Direct Prisma client against the real local Postgres — same connection string src/common/database/index.ts uses, a separate instance (this is a Playwright test file, not the app's dev-server runtime). */
   db: PrismaClient
 }
 
