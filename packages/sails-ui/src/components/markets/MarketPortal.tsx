@@ -77,7 +77,7 @@ export function MarketPortal({ current, actions, renderLink, copy, className }: 
     >
       <MarketIcon market={current} size="sm" className="bg-transparent" />
       <span className="sr-only">{copy.triggerPrefix} </span>
-      <span className="min-w-0 truncate">{current.name}</span>
+      <span className="min-w-0 text-left break-words">{current.name}</span>
       <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-brand-text-secondary" />
     </button>
   )

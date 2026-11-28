@@ -39,9 +39,10 @@ export function MarketList({ markets, copy, action, compact = false, className }
       {markets.map((m) => {
         const trailing = action?.(m)
         return (
-          <li key={m.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+          <li key={m.id} className="flex flex-wrap items-start gap-3 py-3 first:pt-0 last:pb-0">
             <MarketIcon market={m} />
-            <div className="min-w-0 flex-1">
+            {/* min-w-20 (5rem): the text never shrinks to a sliver; at large text the trailing action wraps below. */}
+            <div className="min-w-20 flex-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="text-sm font-medium text-brand-text">{m.name}</span>
                 {m.ownedByYou && copy.ownedByYou ? <Badge variant="outline" className={TAG}>{copy.ownedByYou}</Badge> : m.illustrative && <Badge variant="outline" className={TAG}>{copy.illustrative}</Badge>}

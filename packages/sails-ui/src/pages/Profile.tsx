@@ -104,11 +104,11 @@ export function Profile() {
               </span>
               {/* Start and end of the key always visible (how wallets show addresses); the full key expands in
                   place on any pointer, touch included. Collapsed, screen readers still get the whole key. */}
-              <span id="profile-public-key" translate="no" className={cn('mono-id text-body-sm text-brand-text-secondary', keyOpen ? 'basis-full break-all order-last' : 'whitespace-nowrap')}>
+              <span id="profile-public-key" translate="no" className={cn('mono-id text-body-sm text-brand-text-secondary', keyOpen ? 'basis-full break-all order-last' : 'break-all')}>
                 {keyOpen || user.publicKey.length <= 20 ? user.publicKey : <><span aria-hidden="true">{user.publicKey.slice(0, 10)}…{user.publicKey.slice(-8)}</span><span className="sr-only">{user.publicKey}</span></>}
               </span>
               {user.publicKey.length > 20 && (
-                <Button variant="ghost" size="sm" aria-expanded={keyOpen} aria-controls="profile-public-key" onClick={() => setKeyOpen((v) => !v)} className="min-h-9 touch:min-h-11 px-2">
+                <Button variant="ghost" size="sm" aria-expanded={keyOpen} aria-controls="profile-public-key" onClick={() => setKeyOpen((v) => !v)} className="min-h-9 touch:min-h-11 px-2 whitespace-normal text-left">
                   {t(keyOpen ? 'profile.key.collapse' : 'profile.key.showFull')}
                 </Button>
               )}
