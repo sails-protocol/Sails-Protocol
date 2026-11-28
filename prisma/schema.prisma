@@ -341,6 +341,8 @@ model OfferEnvelope {
   // four-column constraint exceeds Postgres's 63-byte identifier limit
   // (NAMEDATALEN) and would be silently truncated, risking a name
   // Prisma's own migration tooling doesn't recognize.
+  acceptedByTrades Trade[] // E21 R1: trades that accepted exactly this revision
+
   @@unique([ownerPublicKey, logicalOfferId, revision, contentDigest], map: "offer_envelopes_identity_revision_digest_key")
   @@index([logicalOfferId])
   @@index([ownerPublicKey])
@@ -370,7 +372,14 @@ model Trade {
   // creation (createTrade()). Nullable, same rationale as Offer.intentId
   // above.
   intentId        String?
-  intent          Intent?     @relation(fields: [intentId], references: [id])
+  intent          Intent?     @relation("TradeOfferIntent", fields: [intentId], references: [id])
+  // E21 slice 1 (migration 20261115120000) - the trade's own Intent, created with the trade in one transaction.
+  // NULL for every trade admitted before it (legacy: those keep following the shared Offer Intent in `intentId`).
+  tradeIntentId   String?     @unique
+  tradeIntent     Intent?     @relation("TradeOwnIntent", fields: [tradeIntentId], references: [id], onDelete: Restrict)
+  // E21 R1 (migration 20261121120000) - the exact offer-envelope revision this trade accepted; write-once, NULL for legacy.
+  acceptedEnvelopeId String?
+  acceptedEnvelope   OfferEnvelope? @relation(fields: [acceptedEnvelopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   completedAt     DateTime?
   cancelledAt     DateTime?
   createdAt       DateTime    @default(now())
@@ -379,10 +388,12 @@ model Trade {
   messages         Message[]
   reputationEvents ReputationEvent[]
   disputes         Dispute[]
+  commitmentPairs  CommitmentPair[] // E25/E26 F3: pairs anchored on this trade's own Intent (tradeIntentId)
 
   @@index([buyerId])
   @@index([sellerId])
   @@index([status])
+  @@index([intentId])
   @@map("trades")
 }
 
@@ -390,7 +401,7 @@ model Escrow {
   id                                    String            @id @default(uuid())
   tradeId                               String            @unique
   trade                                 Trade             @relation(fields: [tradeId], references: [id])
-  type                                  EscrowType        @default(MOCK)
+  type                                  EscrowType
   status                                EscrowStatus      @default(CREATED)
   lockedAmount                          Decimal           @db.Decimal(24, 8)
   asset                                 AssetType
@@ -499,6 +510,14 @@ model Escrow {
   createdAt                             DateTime          @default(now())
   updatedAt                             DateTime          @updatedAt
 
+  // F4 / invariant 3b (migration 20261122122000_f4_escrow_commitment_binding). A NEW escrow of an executable type is bound to a
+  // COMMITTED commitment pair, in the database (trigger), and the binding never changes. The two marks exist ONLY on rows that
+  // existed at the economic cut: written once by that migration, never by the runtime (no grant, trigger-immutable).
+  commitmentPairId                      String?
+  commitmentPair                        CommitmentPair?   @relation(fields: [commitmentPairId], references: [id], onDelete: Restrict)
+  legacyPreCommitmentAt                 DateTime?         @db.Timestamptz(3)
+  addressPresentAtCutAt                 DateTime?         @db.Timestamptz(3)
+
   events             EscrowEvent[]
   disputes           Dispute[]
   feeDistribution    FeeDistribution?
@@ -578,10 +597,9 @@ model FeeDistribution {
 // and does NOT choose any real economic parameter (rate, bucket split,
 // confirmation depth) — every FeePolicyVersion this pass's own tests create
 // is an explicitly-labeled fixture, never a production value.
-// config.settlement.protocolFeeRate and chargeProtocolFee() (RFC-021 Phase 0,
-// escrow-lifecycle.ts) are UNCHANGED and remain the ONLY live fee mechanism
-// until a future, separately-authorized phase wires this foundation into a
-// real settlement flow. See Missão 11 Fase 1/1.1/1.2/2/2.1 for the full
+// (Corrected 2026-11-17: RFC-021 Phase 0's chargeProtocolFee() was retired in
+// Fase 6.5.2 and config.settlement.protocolFeeRate removed; neither is a live
+// fee mechanism any more.) See Missão 11 Fase 1/1.1/1.2/2/2.1 for the full
 // design rationale this implements.
 enum FeePolicyStatus {
   DRAFT
@@ -846,8 +864,8 @@ model FeePolicyVersion {
 
   // Structural validation only (Fase 2.1 §4 / Fase 2.2 §4): rate >= 0 —
   // enforced in fee-policy.service.ts, using Decimal arithmetic (never
-  // float, correcting the imprecision already flagged in
-  // config.settlement.protocolFeeRate's own live parseFloat typing). The
+  // float, correcting the parseFloat imprecision of the since-removed
+  // config.settlement.protocolFeeRate). The
   // ACTUAL rate is a governance decision explicitly NOT made in this
   // phase — every value used by this pass's own tests is a clearly-labeled
   // fixture.
@@ -900,6 +918,7 @@ model FeePolicyVersion {
 
   obligations FeeObligation[]
   escrows     Escrow[]
+  commitmentPairs CommitmentPair[] // E25/E26 F3: the version a pair's fee digest was reproduced from
 
   @@index([railScope, status])
   @@map("fee_policy_versions")
@@ -1996,8 +2015,9 @@ model Intent {
   //   a composite-business-key uniqueness constraint on Trade creation
   //   for exactly this reason — see `src/common/idempotency.ts`'s own
   //   header).
-  offers Offer[]
-  trades Trade[]
+  offers     Offer[]
+  trades     Trade[] @relation("TradeOfferIntent")
+  ownerTrade Trade?  @relation("TradeOwnIntent")
 
   @@index([participantId])
   @@index([status])
@@ -2664,4 +2684,101 @@ model EventProjectionClaim {
   @@unique([eventId, projectionKey, subjectId], map: "event_projection_claim_identity_key")
   @@index([projectionKey, subjectId])
   @@map("event_projection_claims")
+}
+
+/// E25/E26 F3 (CTO 28 Despacho 021) - the bilateral TradeCommitmentV1 + ArbitrationCommitmentV1 pair, one row per pair.
+/// Migration 20261120120000: every invariant (K1-K4, write-once signatures, the server-stamp window, transitions,
+/// append-only) is enforced by CHECKs and triggers in the database; see that migration. `executable` is not stored:
+/// it is state = 'COMMITTED'. anchorRef is the trade's OWN Intent (CTO 28 Despacho 025): FK to trades.tradeIntentId.
+model CommitmentPair {
+  id                          String           @id @default(uuid())
+  anchorRef                   String
+  anchorTrade                 Trade            @relation(fields: [anchorRef], references: [tradeIntentId], onDelete: Restrict, onUpdate: Restrict)
+  /// = anchorRef while COMMITTED, NULL otherwise (CHECK): one COMMITTED pair per anchor (INV-5, C2).
+  committedAnchorRef          String?          @unique
+  commitmentDigest            String           @unique
+  arbitrationCommitmentDigest String           @unique
+  trade                       Json
+  arbitration                 Json
+  policy                      Json
+  feePolicyVersionId          String
+  feePolicyVersion            FeePolicyVersion @relation(fields: [feePolicyVersionId], references: [id], onDelete: Restrict)
+  rail                        String
+  capability                  String
+  state                       String
+  reason                      String?
+  makerTradeSig               String?
+  makerArbitrationSig         String?
+  makerReceivedAt             DateTime?        @db.Timestamptz(3)
+  takerTradeSig               String?
+  takerArbitrationSig         String?
+  takerReceivedAt             DateTime?        @db.Timestamptz(3)
+  withdrawnBy                 String?
+  withdrawProof               String?
+  createdAt                   DateTime         @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+
+  /// F4: the escrows bound to this pair (inverse side of Escrow.commitmentPairId; no column here).
+  escrows                     Escrow[]
+
+  @@index([anchorRef])
+  @@map("commitment_pairs")
+}
+
+/// F4 / invariant 3b (CTO Despacho 030, gate 3): the environment marker that makes the MOCK exemption of the escrow commitment-pair
+/// trigger bound to the DATABASE. At most one row (singleton), mode 'development' | 'test' only: there is no 'production' value, the
+/// absence of the row IS production. The migration inserts nothing; only the database admin writes it (runtime: SELECT only);
+/// the production boot check refuses to start when the row exists.
+model DeploymentMode {
+  singleton Boolean  @id @default(true)
+  mode      String
+  createdBy String   @default(dbgenerated("current_user")) @map("created_by")
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+
+  @@map("deployment_mode")
+}
+
+/// M-1b (migration 20261122130000): aggregate capacity of ONE logical Offer, shared by every revision (PK = identity).
+/// NULL capacityTotal = not configured = nothing executable (fail-closed). Raised/lowered only by an owner-signed declaration
+/// (service); the database keeps it for offline re-verification and enforces shape, monotonic capacityRevision and block rules.
+model OfferCapacity {
+  ownerPublicKey       String
+  logicalOfferId       String
+  capacityTotal        Decimal?                    @db.Decimal(24, 8)
+  capacityRevision     Int
+  declaredAt           DateTime?                   @db.Timestamptz(3)
+  declaration          Json?
+  declarationSignature String?
+  blockedAt            DateTime?                   @db.Timestamptz(3)
+  blockReason          String?
+  blockEvidence        String?
+  unblockProof         String?
+  createdAt            DateTime                    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  updatedAt            DateTime                    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  reservations         OfferCapacityReservation[]
+
+  @@id([ownerPublicKey, logicalOfferId])
+  @@map("offer_capacity")
+}
+
+/// M-1b: one reservation per trade (tradeIntentId UNIQUE) and per pair, written by the COMMITTED transition under the
+/// capacity row lock; RESERVED -> RELEASED only by the release path.
+model OfferCapacityReservation {
+  id                         String         @id @default(uuid())
+  ownerPublicKey             String
+  logicalOfferId             String
+  capacity                   OfferCapacity  @relation(fields: [ownerPublicKey, logicalOfferId], references: [ownerPublicKey, logicalOfferId], onDelete: Restrict, onUpdate: Restrict)
+  tradeIntentId              String         @unique
+  commitmentPairId           String         @unique
+  amount                     Decimal        @db.Decimal(24, 8)
+  capacityRevisionObserved   Int
+  capacityTotalAtReservation Decimal        @db.Decimal(24, 8)
+  offerRevision              Int
+  offerEnvelopeDigest        String
+  state                      String         @default("RESERVED")
+  reservedAt                 DateTime       @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  releasedAt                 DateTime?      @db.Timestamptz(3)
+  releaseKind                String?
+  releaseProof               String?
+
+  @@map("offer_capacity_reservations")
 }

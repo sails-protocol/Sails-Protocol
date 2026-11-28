@@ -122,8 +122,8 @@ uses, since local dev wants `pino-pretty`'s readable logs, a
 devDependency the production stage prunes). `app` waits for `migrate` to
 finish successfully before starting, so a schema always exists before
 the first request. `MOCK_ESCROW`/`MOCK_SETTLEMENT` stay `true` here —
-this is the safe, no-secrets onboarding path; see section 8 for the real
-AWS/`MULTISIG`-mainnet production path, which is deliberately separate.
+this is the safe, no-secrets onboarding path; see section 8 for the historical
+AWS/`MULTISIG`-mainnet plan (not an approved production path), which is deliberately separate.
 **Verified against a real, cold run before this was written**, not just
 reviewed — `docker compose down -v` first for a genuinely clean retry.
 
@@ -495,6 +495,89 @@ can stay in place: they do not change any row.
   logging off for its own session where the administrator may (a non-superuser
   RDS master may not), so check the server log settings before running it there.
 
+## 6.4 Trade Admission: Unresolved Idempotency Claims and Manual Event Redelivery (E21 slice 1)
+
+Since E21 slice 1, `POST /v1/openp2p/trades` writes its idempotency claim
+(`idempotency_keys`, scope `openp2p.trade.create`) already `COMPLETED`,
+with `resultRef` = the new trade id, in the same PostgreSQL transaction as
+the trade (`TradeService.createTrade()`). The new path never leaves an
+`IN_PROGRESS` or `FAILED` claim for this scope. Such claims exist only from
+the earlier two-step `withIdempotency()` path.
+
+### 409 `IDEMPOTENCY_OUTCOME_UNKNOWN`
+
+**Which requests get it:** a request whose key matches an existing claim
+of scope `openp2p.trade.create` for the same caller, with the same payload
+(`offerId` + `amount`), when that claim has no `resultRef`. In practice
+that is a legacy `IN_PROGRESS` or `FAILED` claim. A claim with
+`resultRef` (`COMPLETED` or `UNKNOWN`) replays its trade. A key reused with
+a different payload is refused with 400 first.
+
+**Why fail-closed:** a `FAILED` claim used to be reclaimed and re-run. That
+is no longer done. A failed or interrupted old call does not prove that
+nothing was written, so re-running it could create a second trade for the
+same attempt. The claim is never attributed to a trade by correlation.
+
+**What the caller sees:** `details.authoritative = false` and
+`details.unverifiedCandidateTradeIds`. The candidates are hints only, not
+an answer: trades on that `offerId` where the caller is buyer or seller
+but not the offer's maker, created at or after the claim's `createdAt`,
+with no own Intent (`tradeIntentId` NULL), not named by any other claim's
+`resultRef`, at most 20. They are never another participant's trades.
+
+**Reconciling safely (read-only, no automatic reconciliation exists):**
+
+1. Read the claim:
+   `SELECT id, "participantId", key, "requestHash", status, "resultRef", "createdAt", "completedAt" FROM idempotency_keys WHERE scope = 'openp2p.trade.create' AND "participantId" = $1 AND key = $2;`
+2. Read the caller's trades on that offer since the claim:
+   `SELECT id, status, amount, "tradeIntentId", "createdAt" FROM trades WHERE "offerId" = $1 AND ("buyerId" = $2 OR "sellerId" = $2) AND "createdAt" >= $3 ORDER BY "createdAt";`
+3. For each candidate, read its durable history:
+   `SELECT "eventName", "publishedAt" FROM durable_events WHERE "correlationId" = $tradeId ORDER BY "publishedAt";`
+   and check whether any other claim already names it:
+   `SELECT scope, key FROM idempotency_keys WHERE "resultRef" = $tradeId;`
+4. Decide with the participant whether a trade exists for that attempt:
+   - **No trade for that attempt:** tell the participant to retry with a
+     **new** idempotency key.
+   - **A trade exists:** point the participant to it
+     (`GET /v1/openp2p/trades`, `GET /v1/openp2p/trades/:id`). It needs no
+     new request.
+
+Never rewrite the claim row (no `UPDATE ... SET status = 'COMPLETED'` or
+`resultRef` from a guess), and never delete it. The row is the only record
+that the attempt happened, and the key stays unusable by design.
+
+### Manual redelivery of `openp2p.trade.created` (R-a)
+
+The admission writes `openp2p.trade.created`, `negotiation.opened` and
+`openp2p.trade.status_changed` to `durable_events` (`correlationId` = trade
+id) inside its transaction and dispatches them only after the commit. A
+dispatch that fails is logged and never fails the request. A lost dispatch
+is **not** redelivered automatically: nothing records whether an event was
+dispatched. (The trade Intent's owed `intent.created` is different: the
+settlement reconciler tick recovers it automatically through
+`recoverUnpublishedIntentEvents()`.)
+
+**Finding one:** the error log line `Post-commit dispatch failed; the
+durable event stays redeliverable via eventBus.redeliver()` carries
+`eventName`, `eventId` and `tradeId`. After a crash between commit and
+dispatch there is no log line. Look the event up by trade:
+`SELECT id FROM durable_events WHERE "eventName" = 'openp2p.trade.created' AND "correlationId" = $tradeId;`
+
+**Redelivering:** `await eventBus.redeliver(eventId)` (`src/common/events/event-bus.ts`).
+It reloads the row and emits it, with the same `eventId`, to the handlers
+registered **in the calling process only** (no cross-instance fanout). It
+returns `false` if the row does not exist. No route or CLI wraps it. A
+one-off process must call `registerEventHandlers()` first, or nothing
+consumes the event.
+
+**Idempotency expectations:** redelivery can deliver an event more than
+once. Its only consumer today is the `autoSettleOnMatch` handler
+(`src/common/events/handlers.ts`), which returns immediately while
+`AUTO_SETTLE_ON_MATCH` is not `true`, the default. With the flag off,
+redelivering is harmless and has no effect. The handler was not proven
+idempotent under redelivery. `autoSettleOnMatch` stays off, and do not
+redeliver `openp2p.trade.created` on an instance where it is on.
+
 ## 6.5 Fee collection evidence: historical order review (CTO 245/246/249)
 
 Since migration `20261116120000_fee_collection_evidence_seq`, "the latest
@@ -646,7 +729,7 @@ Operator handling:
 > - Where later sections of this file refer to "the AWS RDS instance of
 >   section 8", they describe that historical plan.
 
-**Scope, stated explicitly rather than assumed**: a real, live deployment
+**Scope of the historical plan, stated explicitly rather than assumed**: a real, live deployment
 — real domain, real Postgres, real `MULTISIG` custody on Bitcoin mainnet
 — funded by the project owner's own balance to validate the full flow in
 practice, not opened to the public. The plan is to have this working
@@ -717,6 +800,10 @@ NODE_ENV=production
 DATABASE_URL=                      # from Secrets Manager — the real RDS endpoint
 PORT=3000
 HOST=0.0.0.0
+# GET /metrics is OFF by default in production. Set METRICS_ENABLED=true only for an
+# authorized private scrape path: the route is unauthenticated, so it still needs network
+# isolation (security group / reverse-proxy allowlist). /health hides `features` in production.
+# METRICS_ENABLED=false
 
 MOCK_ESCROW=false
 MOCK_SETTLEMENT=false
@@ -732,7 +819,7 @@ MULTISIG_EXPLORER_API_URL=https://mempool.space/api
 TRUSTED_ARBITRATORS=<one-participant-id>
 ARBITRATION_MODE=trusted-list
 
-# Everything else (RATE_LIMIT_*, AUTH_*, PROTOCOL_FEE_RATE, the sweeper
+# Everything else (RATE_LIMIT_*, AUTH_*, the sweeper
 # flags) can stay at .env.example's own documented defaults unless this
 # deployment specifically needs otherwise — see each variable's own
 # comment there before changing it.
@@ -885,3 +972,19 @@ sweep body; every other instance's tick is a fast no-op. Redis is already
 a hard dependency for this codebase (sessions, rate limiting, cross-
 instance pub/sub), so this adds no new infrastructure, only a small,
 well-understood locking primitive — not implemented in this phase.
+
+## 6.4 Database environment marker `deployment_mode` (F4, CTO Despacho 030 gate 3)
+
+The escrow commitment-pair trigger requires a COMMITTED pair for **every** escrow type. `MOCK` is exempt **only while the table `deployment_mode` has its single row** (`development` or `test`). The migration inserts **nothing**: a database with no row **is production**, and `MOCK` needs a COMMITTED pair there like any other type. There is no `production` value.
+
+- **Production:** never insert the row. The runtime role has `SELECT` only (`scripts/db/runtime-grants.sql`); only the database admin can write it. The server **refuses to start** in production if the row exists (`src/common/database/deployment-mode.ts`, called from `startServer`).
+- **Local development:** after `npm run db:local:start` and the migrations, set the row as the admin: `ADMIN_DATABASE_URL=postgresql://postgres:password@localhost:5432/sails_protocol npm run db:mode:dev`.
+- **Tests / CI:** the integration harness inserts `test` itself (guarded by `SAILS_INTEGRATION_TEST_DB_CONFIRMED` and the local host/name allowlist). The restricted-runtime CI lane runs `node scripts/db/set-deployment-mode.js test` as the admin before switching to `sails_runtime`.
+- **Residual risks (declared):** an admin inserting `test` into a production database is a trusted, audited action (`created_by = current_user`), and the boot check then stops the server; MOCK fixtures fail until the row is set, including the restricted-runtime lane.
+
+### 6.4.1 What the `deployment_mode` row does and does not protect (Despacho 031)
+
+- **Detection, three layers:** the boot check (start-up), a periodic check on the reconcile interval (logs an ERROR naming the row), and `/health/ready` (503 `not_ready`, check `deployment_mode`, plus an ERROR log). A row written later by the admin in a running production process is therefore noticed within one interval and makes readiness fail, not only at the next restart.
+- **Limit of `isProduction` / `NODE_ENV`:** every one of these checks runs only when the process believes it is production (`config.isProduction`, from `NODE_ENV`). A test database promoted to production **without** removing the row, run by a process that is *not* configured as production, is not detected by the application; the escrow trigger then treats `MOCK` as exempt. The database cannot know the environment by itself (a GUC was rejected: it is not a trusted input).
+- **What the admin can do:** the role that writes the row is the same role that can `DROP`/`DISABLE` any F3/F4 trigger and `UPDATE` any table. The row only makes one of those powers **auditable** (`created_by = current_user`); it does not shrink the admin's power. Production safety against the runtime role and against configuration mistakes holds; against a malicious admin it does not, and is not claimed to.
+- **Operational mitigation (required):** segregate the admin role from the application and from developers; audit DDL/DML on `deployment_mode` and on trigger changes (e.g. `pgaudit`, cloud audit logs); alarm on any row in `deployment_mode` in production databases (the ERROR log above is the application-side signal); never restore a test dump into a production database without clearing the row.

@@ -26,6 +26,7 @@
 
 import { PrismaClient, Prisma } from '@prisma/client'
 import { createPostgresIntegrationHarness } from './postgresTestHarness'
+import { createBoundTrade } from './helpers/committedPairFixture'
 
 const COLLECTIBLE_ADDRESS = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx'
 
@@ -41,7 +42,6 @@ describe('Fee collection recognition — real lifecycle + reconciliation (Missã
   let checkRailActivationReadiness: typeof import('../../src/modules/open-settlement/fee-activation-readiness').checkRailActivationReadiness
   let config: typeof import('../../src/config').config
   let originalCollectionAddress: string | undefined
-  let originalProtocolFeeRate: number
 
   beforeAll(async () => {
     await pg.probe()
@@ -54,13 +54,11 @@ describe('Fee collection recognition — real lifecycle + reconciliation (Missã
     reconciliation = require('../../src/modules/open-settlement/fee-obligation-reconciliation')
     ;({ checkRailActivationReadiness } = require('../../src/modules/open-settlement/fee-activation-readiness'))
     originalCollectionAddress = config.settlement.protocolFeeCollectionAddress
-    originalProtocolFeeRate = config.settlement.protocolFeeRate
   })
 
   afterEach(() => {
     if (dbAvailable) {
       config.settlement.protocolFeeCollectionAddress = originalCollectionAddress
-      config.settlement.protocolFeeRate = originalProtocolFeeRate
     }
   })
 
@@ -75,10 +73,10 @@ describe('Fee collection recognition — real lifecycle + reconciliation (Missã
   }
 
   async function createFixtureEscrowWithObligation(suffix: string, opts: { withPolicy?: boolean } = { withPolicy: true }) {
-    const buyer = await prisma.user.create({ data: { publicKey: `pk-buyer-fase5-${suffix}` } })
-    const seller = await prisma.user.create({ data: { publicKey: `pk-seller-fase5-${suffix}` } })
-    const offer = await prisma.offer.create({ data: { userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '65000', minAmount: '0.001', maxAmount: '1', paymentMethod: 'PIX' } })
-    const trade = await prisma.trade.create({ data: { offerId: offer.id, buyerId: buyer.id, sellerId: seller.id, asset: 'BTC', amount: '0.001', priceUsd: '65000', totalUsd: '65' } })
+    const bound = await createBoundTrade(prisma) // F4: real keys + an E21-admitted trade; bound.commit() = its COMMITTED pair
+    const { buyer, seller, trade } = bound
+    const offer = await prisma.offer.findUniqueOrThrow({ where: { id: trade.offerId } })
+    const boundPairId = await bound.commit()
 
     let policy: any = null
     let escrow: any
@@ -101,13 +99,13 @@ describe('Fee collection recognition — real lifecycle + reconciliation (Missã
       })
       escrow = await prisma.escrow.create({
         data: {
-          tradeId: trade.id, type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001', status: 'PAYMENT_PENDING',
+          tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001', status: 'PAYMENT_PENDING',
           feePolicyVersionId: policy.id, snapshotProtocolFeeRate: '0.004', snapshotPayerModel: 'SELLER_PAYS', snapshotEconomicBasis: 'SELLER_DELIVERED_VALUE',
           snapshotFeeCollectionAddress: COLLECTIBLE_ADDRESS, snapshotFeeCollectionWaivedPreFunding: false,
         },
       })
     } else {
-      escrow = await prisma.escrow.create({ data: { tradeId: trade.id, type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001', status: 'PAYMENT_PENDING' } })
+      escrow = await prisma.escrow.create({ data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001', status: 'PAYMENT_PENDING' } })
     }
 
     const obligation = policy
