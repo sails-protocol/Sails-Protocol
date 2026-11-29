@@ -278,6 +278,8 @@ cmd_update() {  need_init
   else
     say "empty database: nothing to back up"
   fi
+  # What is applied BEFORE this update changes anything: rollback judges only the migrations this update adds (see effective_contract_check).
+  write_applied_snapshot "$APPLIED_BEFORE_FILE.next" "$tag" || die "could not record the applied migrations before the update: the server was NOT updated${previous:+ (still $previous)}."
 
   say "creating the database roles"
   run_bootstrap_job || die "the role bootstrap FAILED: the server was NOT updated${previous:+ (still $previous)}."
@@ -285,6 +287,7 @@ cmd_update() {  need_init
   if ! run_migration_job; then
     die "MIGRATION FAILED or unknown: the server was NOT updated${previous:+ (still $previous)}. Fix the cause (docs/DEPLOYMENT.md 6.1), then run update again."
   fi
+  mv -f "$APPLIED_BEFORE_FILE.next" "$APPLIED_BEFORE_FILE" || die "could not record the applied-before snapshot of $tag: the server was NOT started"
   if [ "$cred_state" = legacy ]; then
     legacy_roles_commit "$creds" || die "the roles exist and the migrations are confirmed, but db.env could not be replaced: the server was NOT started (the staged credential is $creds/db.env.next)"
     say "db.env now names sails_runtime (the previous file is kept as db.env.pre-roles)"
@@ -318,11 +321,33 @@ cmd_update() {  need_init
 
 # Applied migrations that are on deploy/self-host/contract-migrations.list: the previous server can no longer write correctly.
 # Returns 0 none applied, 1 at least one applied (names printed), 2 the applied state could not be read (fail-closed).
+#
+# The check is a DELTA: a migration counts only if it is applied NOW and was NOT applied before the update that installed the current version
+# (applied-before, recorded by `update`): a previous version already knew everything that was applied before it. A missing list, a list with no
+# name, a missing snapshot or an unreadable database is a refusal, never "nothing to worry about".
+APPLIED_BEFORE_FILE="$SAILS_NODE_HOME/applied-before"
+applied_now() {
+  compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -Atc "select migration_name from _prisma_migrations where finished_at is not null and rolled_back_at is null order by 1" 2>/dev/null
+}
+# write_applied_snapshot DEST LABEL — the migrations applied right now (a database without _prisma_migrations: none).
+write_applied_snapshot() {
+  local dest="$1" has names=""
+  has="$(compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -Atc "select to_regclass('public._prisma_migrations')" 2>/dev/null)" || return 1
+  if [ -n "$has" ]; then names="$(applied_now)" || return 1; fi
+  { echo "# migrations applied before the update to $2"; if [ -n "$names" ]; then printf '%s\n' "$names"; fi; } >"$dest.tmp" || return 1
+  mv -f "$dest.tmp" "$dest"
+}
 effective_contract_check() {
-  local applied hit
-  applied="$(compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -Atc "select migration_name from _prisma_migrations where finished_at is not null and rolled_back_at is null" 2>/dev/null)" || return 2
-  [ -n "$applied" ] || return 2
-  hit="$(printf '%s\n' "$applied" | grep -Fx -f <(grep -v '^[[:space:]]*#' "$HERE/contract-migrations.list" | grep -v '^[[:space:]]*$') || true)"
+  local list="$HERE/contract-migrations.list" listed now before delta hit
+  [ -r "$list" ] || return 2
+  listed="$(grep -v '^[[:space:]]*#' "$list" | grep -v '^[[:space:]]*$' || true)"
+  [ -n "$listed" ] || return 2
+  [ -r "$APPLIED_BEFORE_FILE" ] || return 2
+  now="$(applied_now)" || return 2
+  [ -n "$now" ] || return 2
+  before="$(grep -v '^[[:space:]]*#' "$APPLIED_BEFORE_FILE" || true)"
+  delta="$(comm -23 <(printf '%s\n' "$now" | sort) <(printf '%s\n' "$before" | sort))"
+  hit="$(printf '%s\n' "$delta" | grep -Fx -f <(printf '%s\n' "$listed") || true)"
   if [ -z "$hit" ]; then return 0; fi
   printf '%s\n' "$hit"; return 1
 }
@@ -348,7 +373,7 @@ rollback_legacy_by_restore() { # previous
   local creds="$SAILS_NODE_HOME/secrets" backup="$LAST_BACKUP"
   [ -n "$backup" ] && [ -s "$backup" ] || { say "this update took no backup (the database was empty), so there is nothing to restore: the legacy version $1 is NOT restarted"; return 1; }
   [ -f "$creds/db.env.pre-roles" ] || { say "$creds/db.env.pre-roles is missing: the legacy credential is not available, the legacy version $1 is NOT restarted"; return 1; }
-  say "restoring the pre-update backup $(basename "$backup") (nothing was written after it) and the legacy credential"
+  say "restoring the pre-update backup $(basename "$backup") and the legacy credential: anything the new version wrote while it was starting is DISCARDED (the server was quiesced during the update, so nothing else was written after the backup)"
   compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -qc "drop schema if exists sails_meta cascade; drop schema public cascade; create schema public" >/dev/null || { say "could not empty the database for the restore"; return 1; }
   compose exec -T postgres pg_restore -h 127.0.0.1 -U sails -d sails --no-owner --single-transaction --exit-on-error <"$backup" >/dev/null || { say "pg_restore FAILED: the database is empty, restore $backup by hand (sails-node restore)"; return 1; }
   mv -f "$creds/db.env" "$creds/db.env.upgraded" || return 1
@@ -367,6 +392,8 @@ cmd_rollback() {
   fi
   say "starting the previous server $previous after checking the applied migrations against deploy/self-host/contract-migrations.list."
   rollback_new_creds "$previous" || die "the previous server was not restarted"
+  # After a rollback every migration applied now is known to the version that runs: a later `rollback` (forward again) is not judged against the old snapshot.
+  write_applied_snapshot "$APPLIED_BEFORE_FILE" "$previous" || say "warning: could not refresh the applied-before snapshot; the next rollback will judge against the older one (stricter, never looser)"
   state_set previous "$(state_get current)"; state_set previous_creds "$(state_get current_creds)"
   state_set current "$previous"; state_set current_creds new
 }

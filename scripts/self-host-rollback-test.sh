@@ -23,7 +23,11 @@ case "$*" in
   *rolsuper*) echo t ;;
   *to_regclass*) [ "${HAS_DB:-1}" = 1 ] && echo public._prisma_migrations ;;
   *pg_dump*) echo PGDMP-complete ;;
-  *"from _prisma_migrations"*) [ "${APPLIED:-}" = unreadable ] && exit 1; printf '%s' "${APPLIED:-20260921121000_event_projection_claims}" | tr ',' '\n' ;;
+  *"from _prisma_migrations"*)
+    # APPLIED_BEFORE (when set) answers the FIRST read of a run (the snapshot `update` takes before it changes anything); APPLIED every later one.
+    if [ -n "${APPLIED_BEFORE:-}" ] && [ ! -e "$CALL_LOG.cnt" ]; then touch "$CALL_LOG.cnt"; printf '%s' "$APPLIED_BEFORE" | tr ',' '\n'; exit 0; fi
+    [ "${APPLIED:-}" = unreadable ] && exit 1
+    printf '%s' "${APPLIED:-20260921121000_event_projection_claims}" | tr ',' '\n' ;;
   *"exec -T server"*) [ "${READY_FAIL_IMAGE:-}" != "$SAILS_SERVER_IMAGE" ] || exit 1 ;;
 esac
 exit 0
@@ -41,8 +45,12 @@ setup() { # creds(new|legacy) state-lines...
     echo "$RUNTIME" >"$S/db.env"; echo "A=1" >"$S/admin.env"
     echo "MIGRATION_DATABASE_URL=postgresql://sails_migrator:m@postgres:5432/sails" >"$S/migrate.env"
   fi
-  shift; printf '%s\n' "$@" >"$H/state"; : >"$LOG"
+  shift; printf '%s\n' "$@" >"$H/state"; : >"$LOG"; rm -f "$LOG.cnt"
 }
+# The snapshot an earlier update left (what was applied before the update that installed the current version).
+snapshot() { { echo "# test snapshot"; printf '%s' "$1" | tr ',' '\n'; echo; } >"$H/applied-before"; }
+BASE="20260921121000_event_projection_claims"
+CONTRACT="20261122120000_escrow_type_drop_default"
 sh_env() { PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" SAILS_NODE_HOME="$H" SAILS_READY_TIMEOUT=2 SAILS_MIGRATE_TIMEOUT=30 "$@"; }
 update() { ( sh_env bash deploy/self-host/sails-node update new2 ) >"$WORK/out" 2>&1; }
 manual_rollback() { ( sh_env bash deploy/self-host/sails-node rollback ) >"$WORK/out" 2>&1; }
@@ -51,23 +59,30 @@ last_line_of() { grep -n -e "$1" "$LOG" | tail -1 | cut -d: -f1 || true; }
 state_val() { sed -n "s/^$1=//p" "$H/state" | tail -n1; }
 old_started() { grep -q '^sails-server:old1 | .*up -d --no-deps server' "$LOG"; }
 
-# --- new -> new, no contract applied: the previous server comes back on db.env
+# --- new -> new, nothing contracted by this update: the previous server comes back on db.env
 setup new current=old1 current_creds=new
-READY_FAIL_IMAGE=sails-server:new2 update && fail "update succeeded although the new server never became ready"
-old_started || fail "the previous server (new creds, no contract migration) was not restarted"
+APPLIED_BEFORE="$BASE" APPLIED="$BASE" READY_FAIL_IMAGE=sails-server:new2 update && fail "update succeeded although the new server never became ready"
+old_started || fail "the previous server (new creds, nothing contracted by this update) was not restarted"
 [ "$(state_val current)" = old1 ] || fail "state current is not old1: $(cat "$H/state")"
-pass "failed start, previous ran as sails_runtime, no contract migration applied: previous restarted"
+[ -s "$H/applied-before" ] || fail "update did not record the applied-before snapshot"
+pass "failed start, previous ran as sails_runtime, nothing contracted by this update: previous restarted"
 
-# --- new -> new, a contract migration applied: refused
+# --- H1 (GK-1): a contract migration applied BEFORE this update was already known to the previous version: it must not block the rollback forever
 setup new current=old1 current_creds=new
-APPLIED="20260921121000_event_projection_claims,20261122120000_escrow_type_drop_default" READY_FAIL_IMAGE=sails-server:new2 update && fail "update succeeded"
-old_started && fail "the previous server was restarted although a contract migration is applied"
+APPLIED_BEFORE="$BASE,$CONTRACT" APPLIED="$BASE,$CONTRACT" READY_FAIL_IMAGE=sails-server:new2 update && fail "update succeeded"
+old_started || fail "a contract migration applied BEFORE the update blocked the rollback (the check is not a delta)"
+pass "contract migration applied before the update: the rollback is NOT blocked (delta, not absolute)"
+
+# --- new -> new, THIS update applied a contract migration: refused
+setup new current=old1 current_creds=new
+APPLIED_BEFORE="$BASE" APPLIED="$BASE,$CONTRACT" READY_FAIL_IMAGE=sails-server:new2 update && fail "update succeeded"
+old_started && fail "the previous server was restarted although this update applied a contract migration"
 grep -q "escrow_type_drop_default" "$WORK/out" || fail "the refusal does not name the contract migration: $(tail -5 "$WORK/out")"
-pass "failed start, contract migration applied: the previous server is NOT restarted and the migration is named"
+pass "failed start, this update applied a contract migration: the previous server is NOT restarted and the migration is named"
 
-# --- new -> new, applied state unreadable: fail-closed
+# --- new -> new, applied state unreadable at rollback time: fail-closed
 setup new current=old1 current_creds=new
-APPLIED=unreadable READY_FAIL_IMAGE=sails-server:new2 update && fail "update succeeded"
+APPLIED_BEFORE="$BASE" APPLIED=unreadable READY_FAIL_IMAGE=sails-server:new2 update && fail "update succeeded"
 old_started && fail "the previous server was restarted although the applied migrations could not be read"
 pass "failed start, applied migrations unreadable: fail-closed, previous not restarted"
 
@@ -96,16 +111,35 @@ grep -q "without losing data" "$WORK/out" || fail "the STOP message is missing: 
 grep -q 'up -d' "$LOG" && fail "something was started by a refused manual rollback"
 pass "manual rollback, previous ran as the administrator: STOP, nothing started"
 
-setup new current=new2 current_creds=new previous=old1 previous_creds=new
+setup new current=new2 current_creds=new previous=old1 previous_creds=new; snapshot "$BASE"
 manual_rollback || fail "manual rollback of a sails_runtime previous version failed: $(tail -4 "$WORK/out")"
 old_started || fail "the previous server was not restarted"
 [ "$(state_val current)" = old1 ] && [ "$(state_val previous)" = new2 ] && [ "$(state_val previous_creds)" = new ] || fail "state after the manual rollback: $(cat "$H/state")"
-pass "manual rollback, sails_runtime previous, no contract migration: restarted, versions swapped"
+pass "manual rollback, sails_runtime previous, nothing contracted since the snapshot: restarted, versions swapped"
+
+setup new current=new2 current_creds=new previous=old1 previous_creds=new; snapshot "$BASE,$CONTRACT"
+APPLIED="$BASE,$CONTRACT" manual_rollback || fail "a contract migration already in the snapshot blocked the manual rollback: $(tail -4 "$WORK/out")"
+pass "manual rollback, contract migration present in the snapshot: allowed (delta)"
+
+setup new current=new2 current_creds=new previous=old1 previous_creds=new; snapshot "$BASE"
+APPLIED="$BASE,20261122122000_f4_escrow_commitment_binding" manual_rollback && fail "manual rollback succeeded with a contract migration added since the snapshot"
+old_started && fail "the previous server was restarted"
+pass "manual rollback, contract migration added since the snapshot: refused"
 
 setup new current=new2 current_creds=new previous=old1 previous_creds=new
-APPLIED=20261122122000_f4_escrow_commitment_binding manual_rollback && fail "manual rollback succeeded with a contract migration applied"
-old_started && fail "the previous server was restarted"
-pass "manual rollback with a contract migration applied: refused"
+manual_rollback && fail "manual rollback succeeded without an applied-before snapshot"
+old_started && fail "the previous server was restarted without a snapshot"
+pass "manual rollback without an applied-before snapshot: fail-closed"
+
+# --- H2 (GK-1): a missing or empty contract list is a refusal, never "nothing to worry about"
+KIT="$WORK/kit"; rm -rf "$KIT"; mkdir -p "$KIT/deploy"; cp -r deploy/self-host "$KIT/deploy/self-host"
+for variant in missing empty; do
+  setup new current=new2 current_creds=new previous=old1 previous_creds=new; snapshot "$BASE"
+  if [ "$variant" = missing ]; then rm -f "$KIT/deploy/self-host/contract-migrations.list"; else echo "# no names" >"$KIT/deploy/self-host/contract-migrations.list"; fi
+  ( sh_env bash "$KIT/deploy/self-host/sails-node" rollback ) >"$WORK/out" 2>&1 && fail "manual rollback succeeded with a $variant contract list"
+  old_started && fail "the previous server was restarted with a $variant contract list"
+  pass "contract list $variant: the rollback is refused (fail-closed)"
+done
 
 # --- update records the credential era
 setup legacy current=old1
