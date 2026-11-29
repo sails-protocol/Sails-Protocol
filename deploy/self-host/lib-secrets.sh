@@ -63,9 +63,71 @@ _ensure_role_credentials_locked() {
   mpw="$(env_value "$dir/admin.env" SAILS_MIGRATOR_PASSWORD)" || exit 1
   rpw="$(env_value "$dir/admin.env" SAILS_RUNTIME_PASSWORD)" || exit 1
   if ! printf 'MIGRATION_DATABASE_URL=postgresql://sails_migrator:%s@postgres:5432/sails\n' "$mpw" | secret_publish "$dir/migrate.env"; then
-    env_value "$dir/migrate.env" MIGRATION_DATABASE_URL >/dev/null || exit 1
+    # An existing file is kept only if it really is the credential of its role: a legacy db.env naming the administrator `sails`,
+    # next to a new admin.env, must not pass as "valid and kept" (the server would then run as the superuser).
+    [ "$(env_url_user "$dir/migrate.env" MIGRATION_DATABASE_URL)" = sails_migrator ] || _sec_die "$dir/migrate.env does not name sails_migrator: it is NOT touched; fix or restore it"
   fi
   if ! printf 'DATABASE_URL=postgresql://sails_runtime:%s@postgres:5432/sails\n' "$rpw" | secret_publish "$dir/db.env"; then
-    env_value "$dir/db.env" DATABASE_URL >/dev/null || exit 1
+    [ "$(env_url_user "$dir/db.env" DATABASE_URL)" = sails_runtime ] || _sec_die "$dir/db.env does not name sails_runtime (a legacy installation is upgraded by 'sails-node update'): it is NOT touched"
   fi
+}
+
+# ---- K4: upgrade of an installation created before the separate database roles ----------------------------------------------
+# Such an installation has db.env = DATABASE_URL as the administrator `sails` (the PostgreSQL superuser), used by migrate and server.
+# The upgrade STAGES the new credentials (admin.env, migrate.env, db.env.next) without touching db.env, so a failed update still
+# restarts the previous server with the credential it knows; only after the roles exist and the migrations are confirmed does
+# legacy_roles_commit swap db.env.next into place (atomic rename), keeping the old file as db.env.pre-roles.
+
+# env_url_user FILE KEY — the user of a postgresql://USER:PASSWORD@host/db value.
+env_url_user() {
+  local v; v="$(env_value "$1" "$2")" || exit 1
+  case "$v" in postgresql://?*:*@*) ;; *) _sec_die "$1: $2 is not a postgresql://USER:PASSWORD@HOST/DB URL" ;; esac
+  v="${v#postgresql://}"; printf '%s' "${v%%:*}"
+}
+
+# credential_state DIR — prints one of: new (db.env names sails_runtime), legacy (names the administrator `sails`), none (no db.env).
+# Any other user is a STOP: it is neither of ours and is never rewritten.
+credential_state() {
+  [ -e "$1/db.env" ] || { printf none; return 0; }
+  local u; u="$(env_url_user "$1/db.env" DATABASE_URL)" || exit 1
+  case "$u" in sails_runtime) printf new ;; sails) printf legacy ;; *) _sec_die "$1/db.env names the database user '$u', which is neither sails_runtime nor the legacy administrator sails: it is NOT touched; fix or restore it" ;; esac
+}
+
+# legacy_roles_stage DIR — the caller has ALREADY proved, against the running database, that the user of db.env is a superuser.
+legacy_roles_stage() {
+  local dir="$1" lock="$1/.roles.lock" rc=0
+  mkdir "$lock" 2>/dev/null || _sec_die "another sails-node run holds $lock (remove it only if no run is active)"
+  ( _legacy_roles_stage_locked "$dir" ) || rc=$?
+  rmdir "$lock" 2>/dev/null || true
+  return "$rc"
+}
+
+_legacy_roles_stage_locked() {
+  local dir="$1" legacy mpw rpw
+  [ "$(credential_state "$dir")" = legacy ] || _sec_die "$dir/db.env is not a legacy administrator credential"
+  legacy="$(env_value "$dir/db.env" DATABASE_URL)" || exit 1
+  if [ ! -e "$dir/admin.env" ]; then
+    mpw="$(secret_generate)"; rpw="$(secret_generate)"
+    printf 'ADMIN_DATABASE_URL=%s\nSAILS_MIGRATOR_PASSWORD=%s\nSAILS_RUNTIME_PASSWORD=%s\n' "$legacy" "$mpw" "$rpw" | secret_publish "$dir/admin.env" || true
+  fi
+  env_value "$dir/admin.env" ADMIN_DATABASE_URL >/dev/null || exit 1
+  mpw="$(env_value "$dir/admin.env" SAILS_MIGRATOR_PASSWORD)" || exit 1
+  rpw="$(env_value "$dir/admin.env" SAILS_RUNTIME_PASSWORD)" || exit 1
+  if ! printf 'MIGRATION_DATABASE_URL=postgresql://sails_migrator:%s@postgres:5432/sails\n' "$mpw" | secret_publish "$dir/migrate.env"; then
+    [ "$(env_url_user "$dir/migrate.env" MIGRATION_DATABASE_URL)" = sails_migrator ] || _sec_die "$dir/migrate.env does not name sails_migrator: it is NOT touched; fix or restore it"
+  fi
+  if ! printf 'DATABASE_URL=postgresql://sails_runtime:%s@postgres:5432/sails\n' "$rpw" | secret_publish "$dir/db.env.next"; then
+    [ "$(env_url_user "$dir/db.env.next" DATABASE_URL)" = sails_runtime ] || _sec_die "$dir/db.env.next does not name sails_runtime: it is NOT touched; fix or remove it"
+  fi
+}
+
+# legacy_roles_commit DIR — after the roles exist and the migrations are confirmed: db.env.next becomes db.env (atomic rename); the
+# legacy file is kept once as db.env.pre-roles. A no-op when db.env already names sails_runtime.
+legacy_roles_commit() {
+  local dir="$1"
+  [ "$(credential_state "$dir")" = legacy ] || return 0
+  [ -e "$dir/db.env.next" ] || _sec_die "$dir/db.env.next is missing: the upgrade was not staged"
+  [ "$(env_url_user "$dir/db.env.next" DATABASE_URL)" = sails_runtime ] || _sec_die "$dir/db.env.next does not name sails_runtime"
+  ln "$dir/db.env" "$dir/db.env.pre-roles" 2>/dev/null || [ -e "$dir/db.env.pre-roles" ] || _sec_die "cannot keep the legacy db.env as db.env.pre-roles"
+  mv -f "$dir/db.env.next" "$dir/db.env"
 }

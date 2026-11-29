@@ -13,7 +13,9 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 
 mkdir -p "$WORK/bin" "$WORK/home/secrets"
-echo "A=1" >"$WORK/home/secrets/server.env"; echo "A=1" >"$WORK/home/secrets/admin.env"; echo "A=1" >"$WORK/home/secrets/migrate.env"
+echo "A=1" >"$WORK/home/secrets/server.env"; echo "A=1" >"$WORK/home/secrets/admin.env"
+echo "MIGRATION_DATABASE_URL=postgresql://sails_migrator:m@postgres:5432/sails" >"$WORK/home/secrets/migrate.env"
+echo "DATABASE_URL=postgresql://sails_runtime:r@postgres:5432/sails" >"$WORK/home/secrets/db.env"
 echo "current=old1" >"$WORK/home/state"
 LOG="$WORK/calls.log"
 cat >"$WORK/bin/docker" <<'SH'
@@ -22,6 +24,7 @@ cat >"$WORK/bin/docker" <<'SH'
 echo "${SAILS_SERVER_IMAGE:-} | $*" >>"$CALL_LOG"
 case "$*" in
   *"ps -q --status running server"*) [ "${SERVER_RUNNING:-1}" = 1 ] && echo abc123 ;;
+  *rolsuper*) [ "${SUPER:-t}" = none ] || echo "${SUPER:-t}" ;;
   *to_regclass*) [ "${HAS_DB:-0}" = 1 ] && echo public._prisma_migrations ;;
   *pg_dump*) case "${DUMP:-ok}" in ok) echo PGDMP-complete ;; fail) echo PGDMP-partial; exit 1 ;; empty) ;; unreadable) echo garbage ;; esac ;;
   *"pg_restore --list"*) [ "${DUMP:-ok}" != unreadable ] || exit 1 ;;
@@ -33,7 +36,7 @@ chmod +x "$WORK/bin/docker"
 
 run_update() { # fail_on server_running [has_db] [dump]
   : >"$LOG"; echo "current=old1" >"$WORK/home/state"; rm -rf "$WORK/home/backups"; mkdir -p "$WORK/home/backups"
-  ( PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" FAIL_ON="$1" SERVER_RUNNING="$2" HAS_DB="${3:-0}" DUMP="${4:-ok}" SAILS_NODE_HOME="$WORK/home" SAILS_READY_TIMEOUT=4 SAILS_MIGRATE_TIMEOUT=30 \
+  ( PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" FAIL_ON="$1" SERVER_RUNNING="$2" HAS_DB="${3:-0}" DUMP="${4:-ok}" SUPER="${SUPER:-t}" SAILS_NODE_HOME="$WORK/home" SAILS_READY_TIMEOUT=4 SAILS_MIGRATE_TIMEOUT=30 \
       bash deploy/self-host/sails-node update new2 ) >"$WORK/out" 2>&1
 }
 line_of() { grep -n -m1 -e "$1" "$LOG" | cut -d: -f1 || true; }
@@ -80,4 +83,35 @@ done
 run_update "" 1 1 ok || fail "a clean update with a database and a good dump failed: $(tail -5 "$WORK/out")"
 ls "$WORK/home/backups" | grep -q '\.dump$' || fail "no backup was written by a clean update on an existing database"
 pass "existing database, good dump: backup written, then bootstrap and migrate"
-echo "PASS: self-host update quiescence (K2)"
+# ---- K4: a legacy installation (db.env = the administrator `sails`) is upgraded by update ---------------------------------------------
+LEGACY="DATABASE_URL=postgresql://sails:legacypw@postgres:5432/sails"
+mk_legacy_home() { rm -f "$WORK/home/secrets/admin.env" "$WORK/home/secrets/migrate.env" "$WORK/home/secrets/db.env"*; echo "$LEGACY" >"$WORK/home/secrets/db.env"; }
+S="$WORK/home/secrets"
+
+mk_legacy_home
+run_update "" 1 1 ok || fail "a legacy upgrade failed: $(tail -8 "$WORK/out")"
+su="$(line_of 'rolsuper')"; stop="$(line_of 'compose.*stop server')"; boot="$(line_of 'run --rm .*bootstrap')"; mig="$(line_of 'run --rm .*migrate')"; up="$(line_of 'up -d server')"
+[ -n "$su" ] && [ "$su" -lt "$stop" ] && [ "$stop" -lt "$boot" ] && [ "$boot" -lt "$mig" ] && [ "$mig" -lt "$up" ] || fail "legacy upgrade order is wrong: rolsuper=$su stop=$stop bootstrap=$boot migrate=$mig up=$up"
+grep -q '^DATABASE_URL=postgresql://sails_runtime:' "$S/db.env" || fail "db.env is not the runtime credential after the upgrade"
+[ "$(cat "$S/db.env.pre-roles")" = "$LEGACY" ] || fail "the legacy db.env was not kept as db.env.pre-roles"
+[ -s "$S/admin.env" ] && [ -s "$S/migrate.env" ] && [ ! -e "$S/db.env.next" ] || fail "the upgrade left the secrets directory in the wrong shape"
+pass "legacy upgrade: superuser asked first, then stop, bootstrap, migrate, db.env swapped, new server started"
+
+for failing in bootstrap migrate; do
+  mk_legacy_home
+  if run_update "$failing" 1 1 ok; then fail "a legacy upgrade succeeded although $failing failed"; fi
+  [ "$(cat "$S/db.env")" = "$LEGACY" ] || fail "db.env changed although $failing failed: the previous server could not authenticate"
+  [ ! -e "$S/db.env.pre-roles" ] || fail "the legacy file was moved although $failing failed"
+  grep -q 'up -d server' "$LOG" && fail "the NEW server was started after a failed $failing"
+  pass "legacy upgrade, failed $failing: db.env still the legacy credential, previous server restarted, new one never"
+done
+
+for notsuper in f none; do
+  mk_legacy_home
+  if SUPER="$notsuper" run_update "" 1 1 ok; then fail "a legacy upgrade ran although the database did not confirm a superuser (got '$notsuper')"; fi
+  grep -q "does not confirm it is a superuser" "$WORK/out" || fail "wrong refusal: $(tail -3 "$WORK/out")"
+  [ ! -e "$S/admin.env" ] && [ ! -e "$S/migrate.env" ] && [ ! -e "$S/db.env.next" ] || fail "credentials were staged for a non-superuser"
+  grep -q 'stop server\|run --rm' "$LOG" && fail "something was stopped or run for a non-superuser"
+  pass "legacy db.env user not confirmed as superuser (got '$notsuper'): refused, nothing staged, nothing stopped"
+done
+echo "PASS: self-host update quiescence (K2) and legacy upgrade (K4)"

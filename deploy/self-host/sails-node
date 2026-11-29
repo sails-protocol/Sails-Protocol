@@ -232,9 +232,15 @@ resume_quiesced_server() {
 }
 
 cmd_update() {  need_init
-  # First thing, before any build, container or backup: an installation without the role files is refused untouched (the upgrade is K4).
-  [ -f "$SAILS_NODE_HOME/secrets/admin.env" ] && [ -f "$SAILS_NODE_HOME/secrets/migrate.env" ] \
-    || die "this installation predates the separate database roles (no secrets/admin.env): the upgrade step is not available yet; nothing was changed"
+  # First thing, before any build, container or backup: the state of the database credentials. `new` = the separate roles exist (admin.env,
+  # migrate.env, db.env=sails_runtime); `legacy` = db.env names the administrator `sails` (upgraded below, once the database can be asked);
+  # anything else is a STOP that touches nothing.
+  local creds="$SAILS_NODE_HOME/secrets" cred_state
+  cred_state="$(credential_state "$creds")" || exit 1
+  case "$cred_state" in
+    none) die "no secrets/db.env: run 'sails-node init' first; nothing was changed" ;;
+    new) [ -f "$creds/admin.env" ] && [ -f "$creds/migrate.env" ] || die "db.env names sails_runtime but admin.env or migrate.env is missing: restore them from your off-host copy; nothing was changed" ;;
+  esac
   local tag="${1:-$(default_tag)}"
   docker image inspect "sails-server:$tag" >/dev/null 2>&1 && docker image inspect "sails-migrate:$tag" >/dev/null 2>&1 || cmd_build "$tag"
   with_images "$tag"
@@ -243,6 +249,16 @@ cmd_update() {  need_init
   say "starting the database services"
   compose up -d --wait postgres redis
   case ",${COMPOSE_PROFILES:-}," in *,evidence-store,*) start_evidence_store "$tag" ;; esac
+
+  # K4 upgrade of a legacy installation: the administrator named in db.env must really be a superuser (asked of the database, never guessed);
+  # then the new credentials are STAGED (db.env is untouched until the roles and migrations are confirmed).
+  if [ "$cred_state" = legacy ]; then
+    local is_super
+    is_super="$(compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -Atc "select rolsuper from pg_roles where rolname = 'sails'" 2>/dev/null || true)"
+    [ "$is_super" = t ] || die "db.env names the user 'sails' but the database does not confirm it is a superuser (got '${is_super:-nothing}'): the upgrade needs an administrator; nothing was changed"
+    say "legacy installation: staging separate database roles (db.env is replaced only after the migrations are confirmed)"
+    legacy_roles_stage "$creds" || die "could not stage the new credentials: nothing was changed"
+  fi
 
   # K2 quiescence, ALWAYS: the running server is stopped before the backup, the role bootstrap and the migrations, so no writer
   # touches the database while it is dumped and while its roles and schema change. From the stop until "migration confirmed" an EXIT
@@ -267,6 +283,10 @@ cmd_update() {  need_init
   say "running the migration job for $tag"
   if ! run_migration_job; then
     die "MIGRATION FAILED or unknown: the server was NOT updated${previous:+ (still $previous)}. Fix the cause (docs/DEPLOYMENT.md 6.1), then run update again."
+  fi
+  if [ "$cred_state" = legacy ]; then
+    legacy_roles_commit "$creds" || die "the roles exist and the migrations are confirmed, but db.env could not be replaced: the server was NOT started (the staged credential is $creds/db.env.next)"
+    say "db.env now names sails_runtime (the previous file is kept as db.env.pre-roles)"
   fi
   QUIESCED_PREVIOUS="" # migration confirmed: from here the new server is started, and its own rollback logic below applies
 
