@@ -75,6 +75,18 @@ describe('verifySignerPartialSignature() - T11, real PSBTs', () => {
     expect(finalize(unsigned, [stored, sellerStored]).getId()).toBe(roundUnsignedTxid(unsigned, NETWORK))
   })
 
+  // DEP-065: the signer's registered key is not a curve point. No signature can belong to it, so any attempt is refused
+  // with the ordinary rejection (never an exception out of the curve library).
+  it('refuses cleanly a partial signature attributed to a registered key that is not a curve point', () => {
+    const invalid = Buffer.from(offCurvePubkeyHex(), 'hex')
+    const borrowedSignature = sign(unsigned, buyer).data.inputs[0].partialSig![0].signature
+    const forged = bitcoin.Psbt.fromBase64(unsigned, { network: NETWORK })
+    forged.updateInput(0, { partialSig: [{ pubkey: invalid, signature: borrowedSignature }] })
+    const attempt = () => verifySignerPartialSignature(unsigned, forged.toBase64(), hex(invalid), NETWORK)
+    expect(attempt).toThrow(RoundSignatureRejected)
+    expect(attempt).toThrow(/does not verify against this round/)
+  })
+
   it('accepts a signature next to an already-embedded arbiter signature (disputed round shape)', () => {
     const withArbiter = sign(unsigned, arbiter).toBase64()
     expect(() => verifySignerPartialSignature(withArbiter, sign(withArbiter, buyer).toBase64(), hex(buyer.publicKey), NETWORK)).not.toThrow()
