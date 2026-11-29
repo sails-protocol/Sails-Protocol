@@ -50,8 +50,8 @@ export function RadioCard({ checked, disabled, children, className, ...input }: 
     <label
       className={cn(
         // Transparent border so focus can draw on the card's own edge (one boundary); only the fill animates, so the
-        // keyboard focus border shows at once.
-        'flex min-h-11 items-center gap-3 rounded-lg border border-transparent px-3 py-2.5 text-sm transition-[background-color] duration-short field-focus-within',
+        // keyboard focus border shows at once. At large text a long word wraps inside the card instead of widening it.
+        'flex min-h-11 min-w-0 items-center gap-3 rounded-lg border border-transparent px-3 py-2.5 text-sm [overflow-wrap:anywhere] [&>*]:min-w-0 transition-[background-color] duration-short field-focus-within',
         disabled
           ? 'cursor-not-allowed bg-brand-disabled-container text-brand-text-secondary'
           : cn('cursor-pointer state-layer', checked ? 'bg-brand-selected text-brand-text font-medium' : 'bg-brand-tonal text-brand-text'),

@@ -1,4 +1,6 @@
 # BACKLOG.md
+
+> **SNEA BACKLOG DELTA (2026-11-28, CTO 31):** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records strategic missions SNEA-001–006 and their initial state. SNEA-001 A inventory complete; B authorized after DEP-024; C/D pending; DEP-047 / #414 HOLD. No implementation or gate closure implied. EPM to reconcile existing operational controls and Project #3; no duplicate issue created.
 ### Sails Protocol — Institutional Technical Backlog & Unresolved Truth Ledger
 
 > **Authority / status:** current institutional technical backlog and unresolved-truth ledger. It preserves dated implementation history and correction notes, but current operational execution is additionally represented by live GitHub Issues/Project. When a historical row conflicts with a later correction in this file, current code/evidence, accepted ADR/RFCs, or a live bounded owner, the newer current truth governs.
@@ -6,6 +8,10 @@
 > This is not a product backlog. It is ordered primarily by architectural dependency, semantic risk and evidence needs rather than feature value. Historical references to `TODO.md`, handoff phases or old mission numbering are provenance, not competing current authority.
 
 ---
+
+## Economic documentation reconciliation — 2026-11-28 (#794)
+
+G3+G4 (refined O3) signed V2 groundwork is integrated, not economically activated. See [#794 merge record](https://github.com/sails-protocol/Sails-Protocol/pull/794#issuecomment-7247765522) and the existing Project #3 G3+G4 control for operational tracking. The existing nine pre-activation obligations are: D-E1 real 2-of-3 ceremony; W5 independently pinned SDK authority with node/SDK parity; W6 signed document/economic-field consistency; valid signed document required for publication and new operations; unsigned legacy policies refused for new commitments and escrows; publishing CLI and signed fixtures; Reference UI integration of `verifyFeeAwarePsbt()`; authority rotation governance; preservation of existing snapshots. Empty authority keys fail closed; never source them from node, environment or configuration. No persistent migration, SDK release/deployment, key ceremony, enforcement activation, collection, distribution, Merchant feature or homologation was authorized by the merge. No new execution mission is created by this dated note.
 
 ## Phase Verification — where the project actually stands
 

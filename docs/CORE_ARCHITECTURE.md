@@ -1,4 +1,6 @@
 # CORE_ARCHITECTURE.md
+
+> **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
 ### Sails Protocol — Engineering Handoff · Core Architecture Baseline
 
 > Read `SEMANTIC_KERNEL.md` first. This document assumes K1/K2/K3 and the

@@ -467,6 +467,8 @@ four legacy bucket-percentage columns (`nodeOperatorPct`/`treasuryPct`/
 inputs for a new publication; existing historical rows keep their
 original values unchanged.
 
+**Signed fee policy groundwork (2026-11-28, #794).** Migration `20261128160000_fee_policy_signed_document` adds nullable JSONB `fee_policy_versions.signedDocument`, without rewriting existing rows. Once non-null it is write-once in every status; historical non-DRAFT rows without a document cannot receive one later. PUBLISHED may only transition to RETIRED; RETIRED cannot change status; only DRAFT rows may be deleted. The existing economic-field immutability applies after DRAFT. Freezing DRAFT economic fields once signed and requiring a valid document at publication and for new operations remain pre-activation obligations. This migration was integrated as repository code; applying it to a persistent environment is not authorized by #794.
+
 **Escrow state machine — valid transitions (enforced in application code,
 not the database):**
 

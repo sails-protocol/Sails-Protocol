@@ -249,15 +249,16 @@ function MarketPageView({ id }: { id: string }) {
           label={m.name}
           value={shownTab}
           onChange={setTab}
-          // Four tabs for the owner: at 320 px the row scrolls sideways instead of pushing the page wider.
-          className={owner ? 'overflow-x-auto [scrollbar-width:none] [&>button]:shrink-0 [&>button]:whitespace-nowrap' : undefined}
+          // When the tabs do not fit (four for the owner at 320 px, or three at large text) the row scrolls sideways
+          // instead of pushing the page wider.
+          className="overflow-x-auto [scrollbar-width:none] [&>button]:shrink-0 [&>button]:whitespace-nowrap"
           items={[{ value: 'offers', label: t('spaces.page.tabOffers') }, { value: 'chat', label: t('spaces.page.tabChats') }, { value: 'about', label: t('spaces.page.tabAbout') }, ...(owner ? [{ value: 'dashboard' as const, label: t('stats.space.tab') }] : [])]}
         />
 
         <div {...tabPanelProps(idBase, 'offers')} hidden={shownTab !== 'offers'} className={cn(SECTION, 'space-y-3')}>
           {member && all.length > 0 && (
             <div className="flex justify-end">
-              <Link to={publishHere} className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'touch:min-h-11')}>{t('spaces.offers.publishHere')}</Link>
+              <Link to={publishHere} className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'touch:min-h-11 whitespace-normal text-center')}>{t('spaces.offers.publishHere')}</Link>
             </div>
           )}
           {demoOffers === null && !offersError ? <ListSkeleton label={t('spaces.offers.loading')} rows={3} /> : offersError ? (
@@ -265,7 +266,7 @@ function MarketPageView({ id }: { id: string }) {
           ) : all.length === 0 ? (
             <div className="space-y-3 py-4 text-center">
               <p className="text-body-sm text-brand-text">{t('spaces.offers.empty')}</p>
-              {member ? <Link to={publishHere} className={cn(buttonVariants({ variant: 'secondary' }), 'touch:min-h-11')}>{t('spaces.offers.publishHere')}</Link>
+              {member ? <Link to={publishHere} className={cn(buttonVariants({ variant: 'secondary' }), 'touch:min-h-11 whitespace-normal text-center')}>{t('spaces.offers.publishHere')}</Link>
                 : <p className="text-caption text-brand-text-secondary">{t('spaces.chat.joinToPost')}</p>}
             </div>
           ) : (

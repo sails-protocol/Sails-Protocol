@@ -77,6 +77,8 @@ silently as a side effect of tagging a release candidate.
 ## [Unreleased]
 
 ### Added
+- TradeCommitmentV2 (`docs/TRADE_COMMITMENT_V2.md`): `checkCommitmentVersionPolicy`, `verifyPaymentDestination`,
+  `validatePaymentInstruction`, `paymentDestinationDigestV1` and `newPaymentDestinationSalt`. V1 commitments are unchanged.
 - `settlement.cancelPendingTransaction(escrowId, pendingTransactionId)` (Issue #239): the seller withdraws a
   cooperative MULTISIG signing round that is not fully signed. Retired, not revoked: signatures already handed out
   stay valid for that exact transaction until the funding outpoint is spent by another one.
