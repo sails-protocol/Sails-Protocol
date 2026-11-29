@@ -73,4 +73,14 @@ echo two | secret_publish "$D/x" && fail "secret_publish overwrote an existing f
 [ "$(cat "$D/x")" = one ] || fail "secret_publish changed an existing file"
 pass "secret_publish never overwrites"
 
+# update on an installation without the role files is refused FIRST: no build, no container, no backup, nothing written.
+L="$WORK/legacy"; mkdir -p "$L/secrets"; echo "DATABASE_URL=postgresql://sails:x@postgres:5432/sails" >"$L/secrets/db.env"; echo "A=1" >"$L/secrets/server.env"
+legacy_before="$(find "$L" | sort | tr '
+' ' ')"
+if SAILS_NODE_HOME="$L" bash deploy/self-host/sails-node update >"$WORK/legacy.out" 2>&1; then fail "update accepted an installation without admin.env"; fi
+grep -q "predates the separate database roles" "$WORK/legacy.out" || fail "the refusal message is missing: $(cat "$WORK/legacy.out")"
+[ "$legacy_before" = "$(find "$L" | sort | tr '
+' ' ')" ] || fail "the refused update changed the installation directory"
+pass "update refuses a legacy installation before touching anything"
+
 echo "PASS: self-host credential creation (K3)"

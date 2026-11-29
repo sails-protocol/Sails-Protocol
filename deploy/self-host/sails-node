@@ -220,6 +220,9 @@ start_evidence_store() {
 }
 
 cmd_update() {  need_init
+  # First thing, before any build, container or backup: an installation without the role files is refused untouched (the upgrade is K4).
+  [ -f "$SAILS_NODE_HOME/secrets/admin.env" ] && [ -f "$SAILS_NODE_HOME/secrets/migrate.env" ] \
+    || die "this installation predates the separate database roles (no secrets/admin.env): the upgrade step is not available yet; nothing was changed"
   local tag="${1:-$(default_tag)}"
   docker image inspect "sails-server:$tag" >/dev/null 2>&1 && docker image inspect "sails-migrate:$tag" >/dev/null 2>&1 || cmd_build "$tag"
   with_images "$tag"
@@ -235,8 +238,6 @@ cmd_update() {  need_init
     say "empty database: nothing to back up"
   fi
 
-  [ -f "$SAILS_NODE_HOME/secrets/admin.env" ] && [ -f "$SAILS_NODE_HOME/secrets/migrate.env" ] \
-    || die "this installation predates the separate database roles (no secrets/admin.env): the upgrade step is not available yet; nothing was changed"
   say "creating the database roles"
   run_bootstrap_job || die "the role bootstrap FAILED: the server was NOT updated${previous:+ (still $previous)}."
   say "running the migration job for $tag"
