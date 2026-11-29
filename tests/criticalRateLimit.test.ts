@@ -130,4 +130,33 @@ describe('Critical-route rate limiting (RATE_LIMIT_CRITICAL_MAX=2 for this suite
     const res = await app.inject({ method: 'GET', url: '/v1/capabilities/user-1' })
     expect(res.statusCode).toBe(200)
   })
+
+  // CTO 31 CP081 D1 — an oversized opening request (21 evidence descriptors) is rejected by validation, but
+  // only after it has spent the route's critical budget: the rate limiter runs first, so repeating oversized
+  // requests is still throttled. The dispute route has its own budget (the route pattern is part of the key).
+  describe("POST /v1/settlement/escrow/:id/dispute with 21 evidence descriptors", () => {
+    const oversizedDispute = () =>
+      app.inject({
+        method: 'POST',
+        url: '/v1/settlement/escrow/escrow-1/dispute',
+        headers: { authorization: `Bearer ${SESSION_TOKEN}` },
+        payload: { reason: 'r', evidence: Array.from({ length: 21 }, (_, i) => ({ type: 'note', note: `e${i}` })) },
+      })
+
+    it("is rejected with 400 too_big while under the critical limit", async () => {
+      for (let i = 0; i < 2; i++) {
+        const res = await oversizedDispute()
+        expect(res.statusCode).toBe(400)
+        const body = JSON.parse(res.body)
+        expect(body.error).toBe('VALIDATION_ERROR')
+        expect(body.details).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'too_big', path: ['evidence'], maximum: 20 })]))
+      }
+    })
+
+    it("is throttled with 429 once the critical limit is exceeded, before any validation", async () => {
+      const res = await oversizedDispute()
+      expect(res.statusCode).toBe(429)
+      expect(JSON.parse(res.body).error).toBe('RATE_LIMIT_EXCEEDED')
+    })
+  })
 })
