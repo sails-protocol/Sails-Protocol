@@ -503,7 +503,7 @@ describe('E25/E26 F3 - commitment pair persistence (real PostgreSQL)', () => {
     await expect(s.proposePair(ok.proposeInput())).resolves.toMatchObject({ state: 'PARTIALLY_SIGNED' })
   })
 
-  // D-1 envelope window (GK_spec_teste_barreira_atomicidade). signPair reads the offer's latest signed envelope OUTSIDE
+  // D-1 envelope window. signPair reads the offer's latest signed envelope OUTSIDE
   // its transaction, then admits and writes COMMITTED inside it. A newer envelope (a tombstone or a revision) of the
   // same offer, ingested and committed between the two, is not seen. W1/W2 CHARACTERIZE that documented residual under
   // the current design (they assert COMMITTED); they are not a security property. Production code is unchanged.
@@ -576,7 +576,7 @@ describe('E25/E26 F3 - commitment pair persistence (real PostgreSQL)', () => {
     expect(reservations).toBe(0)
   })
 
-  // Only if the CTO chooses B or C, in the same PR as the production change (GK spec §3/§4):
+  // Only if design B or C is chosen, in the same PR as the production change:
   it.todo("D-1 W3 (design B only): HOLD at after-tx-envelope-read, ingest the tombstone, release: COMMITTED under READ COMMITTED (B narrows the window, does not close it)")
   it.todo("D-1 W1/W2 under design B (re-read getLatest inside the transaction): refused (E25_OFFER_ENVELOPE_INVALID or equivalent), 0 reservations; the mutant 'revert to A' leaves W1 red")
   it.todo("D-1 W1/W2 under design C (serialize ingest and COMMITTED per offer): one order only, never both; never 'tombstone committed before the pair commit' together with 'pair COMMITTED' (by real commit order)")
