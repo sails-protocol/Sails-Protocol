@@ -19,6 +19,12 @@ All notable changes to this project will be documented in this file.
 
 
 ### Security
+- **Distroless candidate gates, DEP-022 / CTO 31 (2026-11-29, draft chain, nothing promoted).** The distroless candidate chain now carries
+  `.github/workflows/distroless-native-validation.yml`, with `scripts/qvac-model-completion-check.mjs` and `scripts/image-fs-scan.js` (first proven
+  in the validation PR #554): a **native** amd64 and arm64 build (no QEMU), a real QVAC model load + chat completion + unload with the model
+  size and SHA-256 verified before use, sandbox assertions that print the values they read (uid, capabilities, `NoNewPrivs`, read-only root
+  filesystem, no network), and a scan for setuid/setgid files, shells and package managers that exits non-zero on any finding. A skipped, cancelled or
+  never-started job (for example no arm64 runner) is **not** a pass. This does not make distroless the default image and does not authorize production use.
 - **Image hardening, P3-R2 (2026-10-24).** `npm` and `corepack` (shipped by the Node base image, with HIGH
   advisories in their vendored `brace-expansion`, `undici` and `http-cache-semantics`) are removed from the final
   `runtime` and `migrate` stages; `scripts/runtime-image-checks.js` no longer needs `npm ls` (it walks the
