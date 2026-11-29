@@ -354,7 +354,7 @@ export function OfferDetail() {
             <UserAvatar user={offer.seller} size="md" />
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium flex items-center gap-1.5 text-brand-text">
-                <span className="truncate">{sellerName}</span>
+                <span className="min-w-0 break-words">{sellerName}</span>
                 {offer.seller.verified && <Check aria-label={t('market.offer.verified')} className="h-4 w-4 shrink-0 text-brand-orange-accent" />}
               </div>
               {/* reputationScore is an unbounded +2/-5 sum (lib/reputation.ts), never a 0-100 scale */}
