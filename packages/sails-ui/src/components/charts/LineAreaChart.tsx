@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table'
@@ -77,7 +77,9 @@ export function LineAreaChart({ labels, series, formatValue, formatTick, summary
   const n = labels.length
   const plotW = Math.max(MIN_PLOT_W, width - M.left - padRight)
 
-  useEffect(() => {
+  // Layout effect: measured and corrected before paint, so the overflowing first frame is never shown (on a phone it
+  // widened the page for good).
+  useLayoutEffect(() => {
     const box = endsRef.current?.getBBox?.()
     if (!box) return
     const next = nextPadRight(padRight, box.x + box.width - width, width, M.left)
