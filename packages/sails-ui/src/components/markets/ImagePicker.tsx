@@ -45,7 +45,7 @@ export function ImagePicker({ kind, url, copy, onPick }: {
   return (
     <div>
       <p id={`${id}-label`} className="text-sm font-medium text-brand-text">{copy.label}</p>
-      <div className={cn('flex gap-3', kind === 'banner' ? 'mt-1 flex-col' : 'mt-1 items-end')}>
+      <div className={cn('flex gap-3', kind === 'banner' ? 'mt-1 flex-col' : 'mt-1 flex-wrap items-end')}>
         <div aria-hidden="true" className={cn('relative shrink-0 overflow-hidden rounded-lg bg-brand-tonal', FRAME[kind])}>
           {url
             ? (
@@ -59,7 +59,7 @@ export function ImagePicker({ kind, url, copy, onPick }: {
             )
             : <span className="absolute inset-0 flex items-center justify-center text-caption text-brand-text-muted">{IMAGE_SPECS[kind].ratioLabel}</span>}
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex min-w-0 flex-wrap gap-2">
           <input
             ref={input} id={`${id}-file`} type="file" accept={IMAGE_SPECS[kind].types.join(',')} className="sr-only" tabIndex={-1} aria-hidden="true"
             aria-labelledby={`${id}-label`} aria-describedby={`${id}-help`}
@@ -72,11 +72,11 @@ export function ImagePicker({ kind, url, copy, onPick }: {
               if (!err) { vector.current = f.type === 'image/svg+xml'; onPick(f) }
             }}
           />
-          <Button type="button" size="sm" variant="secondary" onClick={() => input.current?.click()} aria-label={url ? copy.names.replace : copy.names.choose} aria-describedby={`${id}-help ${messageId}`} className="touch:min-h-11">
+          <Button type="button" size="sm" variant="secondary" onClick={() => input.current?.click()} aria-label={url ? copy.names.replace : copy.names.choose} aria-describedby={`${id}-help ${messageId}`} className="max-w-full whitespace-normal text-left touch:min-h-11">
             <ImagePlus aria-hidden="true" />{url ? copy.replace : copy.choose}
           </Button>
           {url && (
-            <Button type="button" size="sm" variant="ghost" onClick={() => { setError(null); onPick(null) }} aria-label={copy.names.remove} className="touch:min-h-11">
+            <Button type="button" size="sm" variant="ghost" onClick={() => { setError(null); onPick(null) }} aria-label={copy.names.remove} className="max-w-full whitespace-normal text-left touch:min-h-11">
               <Trash2 aria-hidden="true" />{copy.remove}
             </Button>
           )}
