@@ -19,8 +19,11 @@ admission), out of scope here.
 - **Version.** A V2 object carries `commitmentVersion: 2`. An object without `commitmentVersion` is V1 and must have
   exactly the V1 keys; `commitmentVersion: 2` must have exactly the V2 keys; any other value is refused. A V2 field is
   never read, accepted or signed as part of a V1 commitment, and a V1 commitment is never verified as V2.
-- **Keys.** The 17 V1 keys, plus `commitmentVersion` and `paymentDestinationDigest` (64 lowercase hex characters). Every
-  V1 field keeps exactly its V1 validation.
+- **Keys.** The 17 V1 keys, plus `commitmentVersion` and `paymentDestinationDigest`. Every V1 field keeps exactly its V1
+  validation.
+- **Strict encodings.** `commitmentVersion` is the JSON number `2` (an integer); the string `"2"`, any other number, and
+  any other type are refused. `paymentDestinationDigest` is exactly 64 lowercase hex characters; uppercase or any other
+  length is refused, never normalized.
 - **Canonical bytes.** UTF-8 of the following elements joined by `\x1f`, in this order: the domain tag
   `sails-trade-commitment-v2`, the 17 V1 fields in their V1 order (`offerRevision` as a decimal integer), then
   `paymentDestinationDigest`. As in V1 this is unambiguous because every field is validated and none can contain a
@@ -51,7 +54,7 @@ admission), out of scope here.
 |---|---|---|
 | `PIX` | `keyType`, `key` | `keyType` one of `CPF`, `CNPJ`, `EMAIL`, `PHONE`, `EVP`; `key` in that type's canonical form (digits only for CPF/CNPJ, lowercase for EMAIL, E.164 for PHONE, lowercase UUID for EVP) |
 | `TED`, `BANK_TRANSFER` | `bankCode`, `branch`, `account`, `accountType`, `holderTaxId` | digits only, no separators; `accountType` one of `CHECKING`, `SAVINGS`, `PAYMENT` |
-| `CRYPTO_DIRECT` | `network`, `address` | `network` in the protocol's network form; `address` valid for that network |
+| `CRYPTO_DIRECT` | `network`, `address` | `network` in the protocol's network form; `address` valid for that network, in its single canonical form: bech32/bech32m all lowercase; base58 exactly as encoded (case is significant); EVM `0x` followed by 40 lowercase hex characters (never the mixed-case checksum form). Networks with no canonical form listed here are refused until one is defined (open decision) |
 | `LIGHTNING_DIRECT` | `lightningAddress` | lowercase `user@domain` |
 
 `CASH` and `OTHER` have no remote destination to commit to. A V2 commitment with either method is **refused** until a
@@ -61,10 +64,15 @@ The holder's name is deliberately not a field: it is personal data, not needed t
 
 ## 5. The salt
 
-- 32 bytes from a cryptographically secure generator (`crypto.randomBytes(32)` / `getRandomValues`), hex-encoded on the
-  wire; never derived from an id, a timestamp, a key, or `Math.random`.
-- The seller generates it at proposal time and sends `(salt, instruction)` to the buyer over the trade's encrypted
-  party-to-party channel. Both parties keep the pair in client state and in the SDK backup.
+- 32 bytes from a cryptographically secure generator (`crypto.randomBytes(32)` / `getRandomValues`); never derived from
+  an id, a timestamp, a key, or `Math.random`. On the wire it is exactly 64 lowercase hex characters; any other form is
+  refused.
+- **Seller** means the party who receives the fiat payment, derived from the commitment's `side`: `SELL` → the maker,
+  `BUY` → the taker.
+- The seller generates the salt at proposal time and sends `(salt, instruction)` to the buyer over the trade's
+  encrypted party-to-party channel. Both parties keep the pair in client state and in the SDK backup.
+- The instruction is personal data (a PIX key may be a tax id; `holderTaxId` is one), so the SDK backup that holds
+  `(salt, instruction)` is encrypted, never stored in the clear.
 - The node stores only `paymentDestinationDigest`, never the salt or the instruction.
 - **Loss.** If at least one party still has `(salt, instruction)`, the destination remains verifiable. If both lose it,
   the destination is "not verifiable": a documented fail-closed outcome, with no server copy and no fallback
@@ -79,6 +87,10 @@ The holder's name is deliberately not a field: it is personal data, not needed t
    `paymentDestinationDigest`; a mismatch is refused with a stable code.
 3. **Dispute.** The same check on `(salt, instruction)` submitted as evidence; a mismatch is refused, and a destination
    both parties lost is recorded as not verifiable.
+
+At confirmation and in a dispute the node receives `(salt, instruction)` only to check it: it recomputes the digest in
+memory, compares it with the pair's, and answers only `ok` or `refused`. It never persists, logs, echoes or forwards the
+salt or the instruction.
 
 An account record held by the node (`PaymentAccount`) is a trust signal only; it is never the source of the committed
 terms.
@@ -97,7 +109,12 @@ add a column after all, the migration is written additively and is not applied w
 - Domain separation both ways (the V2 field set under the V1 tag is not the V2 digest; a V1 commitment never verifies as
   V2).
 - Injectivity: a changed salt, a changed field, and bytes moved across an element boundary all give different digests.
-- Version selection: no version is V1, 2 is V2, anything else refused; a V2 field present in a V1 object refused.
+- Version selection: no version is V1, 2 is V2, anything else refused (including the string `"2"`); a V2 field present
+  in a V1 object refused; a non-canonical salt or digest encoding refused.
+- Arbitration binding: an arbitration commitment whose `commitmentDomainTag` does not match the referenced trade's tag
+  is refused both ways (a V1 tag on a V2 trade, a V2 tag on a V1 trade).
+- Node handling: at confirmation and dispute the submitted salt and instruction are never persisted nor logged (checked
+  with the same structural search).
 - Salt exposure: a structural test that searches the vector's salt and instruction in log output, serialized errors,
   events and responses, with a mutant that logs the salt.
 - Verification: wrong salt, altered instruction, another pair's digest, loss at one end (verifiable), loss at both
@@ -106,5 +123,6 @@ add a column after all, the migration is written additively and is not applied w
 ## 9. Open decisions
 
 - Schemas for `CASH` and `OTHER` (refused in V2 until decided).
+- The canonical address form for `CRYPTO_DIRECT` networks not covered in section 4 (refused until defined).
 - The encrypted party-to-party channel used to hand over `(salt, instruction)`: this specification depends on it and
   does not define it.
