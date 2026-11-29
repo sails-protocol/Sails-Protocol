@@ -42,7 +42,8 @@ attested="${entry##* }"
 # 3. The tested image is built on exactly that base: pull BY DIGEST (a failed pull fails), same digest reported, base layers are an exact prefix.
 docker pull --quiet "$pull_ref" >/dev/null || fail "could not pull the attested base by digest: $pull_ref"
 repo_digests="$(docker image inspect "$pull_ref" --format '{{range .RepoDigests}}{{println .}}{{end}}')"
-printf '%s\n' "$repo_digests" | grep -qxF "$pull_ref" || fail "the pulled base does not report the attested digest: $pull_ref"
+# Docker reports the official image under its short name (node@sha256:...), not docker.io/library/node@sha256:...: accept either name, but the digest must be EXACTLY the attested one.
+printf '%s\n' "$repo_digests" | grep -qxE "(docker\.io/library/)?node@sha256:${digest}" || fail "the pulled base does not report the attested digest: $pull_ref (RepoDigests: $(printf '%s' "$repo_digests" | tr '\n' ' '))"
 base_layers="$(mktemp)"; image_layers="$(mktemp)"
 trap 'rm -f "$base_layers" "$image_layers"' EXIT
 # "docker image inspect --format" ends with one extra newline: drop empty lines, and require every remaining line to be a layer digest.
