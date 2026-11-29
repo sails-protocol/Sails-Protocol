@@ -150,9 +150,10 @@ export function EscrowBackupPrompt() {
             <KeyRound aria-hidden="true" className="size-icon-sm shrink-0 text-brand-text-secondary" />{t('identity.escrowBackup.title')}<SimulatedBadge label={t('spaces.simulated')} />
           </h2>
           <p className="text-body-sm text-brand-text-secondary">{t('identity.escrowBackup.text')}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" variant="secondary" onClick={() => { dismiss(); setOpen(true) }} className="touch:min-h-11">{t('identity.escrowBackup.action')}</Button>
-            <Button type="button" size="sm" variant="ghost" onClick={dismiss} className="touch:min-h-11">{t('identity.escrowBackup.later')}</Button>
+          <div className="flex min-w-0 flex-wrap gap-2">
+            {/* Labels wrap (fr at 200% text) instead of pushing the page wider; the height grows with them. */}
+            <Button type="button" size="sm" variant="secondary" onClick={() => { dismiss(); setOpen(true) }} className="h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left touch:min-h-11">{t('identity.escrowBackup.action')}</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={dismiss} className="h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left touch:min-h-11">{t('identity.escrowBackup.later')}</Button>
           </div>
         </section>
       )}
