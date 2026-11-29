@@ -126,7 +126,7 @@
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "find-my-way": "^9.7.0",
-    "brace-expansion": "^5.0.8",
+    "brace-expansion": "^5.0.12",
     "tar": "^7.5.22",
     "valibot": "^1.4.2",
     "uuid": "^11.1.1",
