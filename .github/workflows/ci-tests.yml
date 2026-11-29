@@ -282,16 +282,51 @@ jobs:
           name: jest-output-restricted
           path: jest-output.txt
 
+  # DEP-063: RFC-020 reference contracts. Compiles them and runs the Solidity test baseline on the in-process EDR
+  # network only (no RPC, no fork, no deployment). Only the install and the first compile (which downloads the pinned
+  # solc) use the network; the test run points outbound HTTP at a dead proxy, so any network attempt fails the job.
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - name: Install dependencies
+        # Despacho 061: same install as the other lanes.
+        run: npm install --no-audit --no-fund
+      - name: Compile contracts
+        run: npm run compile -w contracts
+      - name: Solidity tests (EDR in-process, network blocked)
+        env:
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          http_proxy: http://127.0.0.1:9
+          https_proxy: http://127.0.0.1:9
+          NODE_USE_ENV_PROXY: '1'
+        run: |
+          set -o pipefail
+          grep -nE 'seed|runs|depth' contracts/hardhat.config.ts
+          npm test -w contracts 2>&1 | tee contracts-test-output.txt
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: contracts-test-output
+          path: contracts-test-output.txt
+
   # The required check. if: always() so that it reports even when a needed job failed, was cancelled or was skipped;
   # it then fails explicitly. Without this, a skipped required job would be reported as a passing check.
   test:
     if: always()
-    needs: [unit, pg, restricted]
+    needs: [unit, pg, restricted, contracts]
     runs-on: ubuntu-latest
     steps:
       - name: Require every test job to succeed
         run: |
-          echo "unit=${{ needs.unit.result }} pg=${{ needs.pg.result }} restricted=${{ needs.restricted.result }}"
+          echo "unit=${{ needs.unit.result }} pg=${{ needs.pg.result }} restricted=${{ needs.restricted.result }} contracts=${{ needs.contracts.result }}"
           test "${{ needs.unit.result }}" = success
           test "${{ needs.pg.result }}" = success
           test "${{ needs.restricted.result }}" = success
+          test "${{ needs.contracts.result }}" = success
