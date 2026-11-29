@@ -120,6 +120,10 @@ All notable changes to this project will be documented in this file.
   transitions are CAS-guarded); downstream event effects are idempotent per
   `(eventId, projectionKey, subjectId)` (`event_projection_claims`), with recovery of claimed-but-
   unprojected transitions (PASS 3). Two migrations. See `PROTOCOL_INVARIANTS.md` INV-OP-12.
+- **Migration lint reconciled with main and hardened, DEP-022 work A (CTO 31 amendments 04/05, 2026-11-29).** The chain's baseline predates 25 migrations of `main`; they are reconciled by a
+  reviewed extension (`scripts/migration-lint.extension-20261129.json`: exact SHA-256 from `main` b323fb2a, mechanical class and an individual review each) instead of annotating applied
+  SQL, which would change its checksum. The one historical duplicate timestamp is tolerated only as the identified pair bound to names and hashes; any other collision is blocked. The lint no
+  longer lets an apostrophe in a `--` comment hide SQL, looks inside `DO` blocks and CTEs, and the compatibility probe still tests every reconciled migration. See `docs/MIGRATIONS.md`.
 - **Distroless candidate gates, DEP-022 / CTO 31 (2026-11-29, draft chain, nothing promoted).** The distroless candidate chain now carries
   `.github/workflows/distroless-native-validation.yml`, with `scripts/qvac-model-completion-check.mjs` and `scripts/image-fs-scan.js` (first proven
   in the validation PR #554): a **native** amd64 and arm64 build (no QEMU), a real QVAC model load + chat completion + unload with the model
