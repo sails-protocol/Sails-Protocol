@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router'
+import { StatusFooter } from './StatusFooter'
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { BottomNav } from './BottomNav'
@@ -73,7 +74,8 @@ export function Layout() {
           root renders it before its banner (demo/install.tsx), so it stays first. */}
       {!isDemoMode() && <SkipLink />}
       <Sidebar hideFromLg={topNav} />
-      <div className="flex-1 min-w-0">
+      {/* From 600 px a column as tall as the screen, so the status bar sits at the bottom even on a short page. */}
+      <div className="flex-1 min-w-0 medium:flex medium:flex-col medium:min-h-screen">
         <Topbar withNav={topNav} />
         {/* Phone-only bar (below 600 px): logo + session, nothing else. Theme and "Rever tour" live in Configurações at
             every width (reachable from BottomNav). */}
@@ -97,9 +99,10 @@ export function Layout() {
             spanning edge-to-edge. A modest widen, not full-bleed —
             dense market/table content still benefits from a line-length
             cap, just a less conservative one now that a sidebar exists. */}
-        <main id="main-content" tabIndex={-1} className="max-w-7xl mx-auto px-4 md:px-6 xl:px-8 py-6 pb-[calc(6rem+env(safe-area-inset-bottom))] medium:pb-8">
+        <main id="main-content" tabIndex={-1} className="w-full medium:flex-1 max-w-7xl mx-auto px-4 md:px-6 xl:px-8 py-6 pb-[calc(6rem+env(safe-area-inset-bottom))] medium:pb-8">
           <Outlet key={reloadKey} context={{ replayTour: () => setTourOpen(true) } satisfies LayoutOutletContext} />
         </main>
+        <StatusFooter />
       </div>
       <BottomNav />
       <OnboardingTour open={tourOpen} onOpenChange={closeTour} />
