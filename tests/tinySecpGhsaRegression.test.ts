@@ -84,11 +84,14 @@ describe("tiny-secp256k1 behaviour under malformed input", () => {
     expect(productionEcc.verify(h, productionEcc.pointFromScalar(d, true)!, sig)).toBe(true)
   })
 
-  it("reports a tweak that sums to infinity as false even after a valid result", () => {
+  it("reports a tweak that sums to infinity as false, with or without a parity, even after a valid result", () => {
     const x = productionEcc.xOnlyPointFromScalar(scalar(1n))
     const ok = productionEcc.xOnlyPointAddTweak(x, scalar(1n))!
     expect(productionEcc.xOnlyPointAddTweakCheck(x, scalar(1n), ok.xOnlyPubkey, ok.parity)).toBe(true) // leaves a result behind
-    expect(productionEcc.xOnlyPointAddTweakCheck(x, scalar(N - 1n), ok.xOnlyPubkey, ok.parity)).toBe(false)
+    for (const parity of [undefined, 0, 1] as const) {
+      expect(productionEcc.xOnlyPointAddTweakCheck(x, scalar(N - 1n), x, parity)).toBe(false)
+      expect(productionEcc.xOnlyPointAddTweakCheck(x, scalar(N - 1n), ok.xOnlyPubkey, parity)).toBe(false)
+    }
   })
 })
 
