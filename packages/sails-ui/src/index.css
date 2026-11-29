@@ -612,6 +612,11 @@ body {
   @media (max-width: 37.49rem) {
     html { scroll-padding-bottom: calc(4.75rem + 1px + env(safe-area-inset-bottom)); }
   }
+  /* WCAG 2.4.11: from 1024 px (`lg`) the status bar is pinned to the bottom (StatusFooter.tsx, 2rem + 1px border,
+     plus 0.75rem of margin) and must not cover a focused element. */
+  @media (min-width: 64rem) {
+    html { scroll-padding-bottom: calc(2.75rem + 1px); }
+  }
   /* No double-tap zoom delay on controls. */
   a, button, [role="button"], label, input, select, textarea { touch-action: manipulation; }
   :focus-visible {
