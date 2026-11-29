@@ -99,7 +99,11 @@
       "from": "kit",
       "to": "adapter",
       "label": "integration target",
-      "variant": "dashed"
+      "variant": "dashed",
+      "labelAt": [
+        255,
+        5
+      ]
     },
     {
       "id": "edge1",

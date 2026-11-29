@@ -113,7 +113,8 @@
       "from": "source",
       "to": "native",
       "label": "staged",
-      "variant": "dashed"
+      "variant": "dashed",
+      "labelDy": 14
     },
     {
       "id": "edge3",
@@ -127,7 +128,27 @@
       "from": "source",
       "to": "wasm",
       "label": "evaluate",
-      "variant": "dashed"
+      "variant": "dashed",
+      "fromSide": "right",
+      "toSide": "left",
+      "via": [
+        [
+          295,
+          206
+        ],
+        [
+          295,
+          251
+        ],
+        [
+          560,
+          251
+        ],
+        [
+          560,
+          316
+        ]
+      ]
     }
   ],
   "cards": [
