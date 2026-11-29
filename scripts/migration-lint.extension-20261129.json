@@ -1,0 +1,222 @@
+{
+  "schema": 1,
+  "source": {
+    "repo": "sails-protocol/Sails-Protocol",
+    "main": "b323fb2afea89082cb329ed3082ad8e4573126b2",
+    "note": "The 25 migrations that reached main after scripts/migration-lint.baseline.json was written. SQL and checksums are NOT changed; classification and review are recorded here, one entry each."
+  },
+  "expectedCount": 25,
+  "sunset": "Temporary reconciliation, not a permanent exception: at the next release freeze these entries are folded into scripts/migration-lint.baseline.json (node scripts/migration-lint.js --write-baseline, a reviewed change) and this file is removed. It cannot grow: expectedCount is closed and --verify-extension refuses any entry that is not already recorded.",
+  "allowedDuplicateTimestamps": [
+    {
+      "timestamp": "20261031120000",
+      "note": "Independent migrations of two PRs (#253 and #308) composed on main on 2026-11-01. Prisma applies them in the lexicographic order of the full name; renaming is impossible (_prisma_migrations stores the name).",
+      "migrations": {
+        "20261031120000_dispute_auto_proposal_generation_outbox": "f6b0a5db7b34e070ade9bd71251d77c55e2c4ad94090b93153644b26521bd08b",
+        "20261031120000_intent_event_outbox": "7f30e6f2cfa55916a7c9b6229e5135cf87ffe6871c0f24d0cd9f50ea1f986998"
+      }
+    }
+  ],
+  "migrations": {
+    "20260921120000_settlement_result_write_once": {
+      "class": "additive",
+      "sha256": "e3f0ab36c5680d13e61da2d3b2b5fc69ad815cf6ccdb01bb4563b7c46aaa74b6",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "Adds a BEFORE UPDATE guard trigger on the EXISTING escrows table that refuses rewriting txReleaseId/releasedAt once set (database-level write-once backstop, #291). No row is touched; a previous server version that rewrote settlement evidence would now be refused, which is the intent."
+      }
+    },
+    "20260921121000_event_projection_claims": {
+      "class": "additive",
+      "sha256": "de9f67cd5c69da07d9aadd67203362a3310850339c520d2c6e2b4a89af83ee18",
+      "reviewed": {
+        "class": "additive",
+        "reason": "Creates the NEW table event_projection_claims with a unique index and a plain index. Nothing existing is touched."
+      }
+    },
+    "20260921122000_settlement_status_frozen_after_result": {
+      "class": "additive",
+      "sha256": "de5ff457a61bf22583ade161a192f08d3966b145e1ac52c1cd656f4c673c71af",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "CREATE OR REPLACE of the escrows guard function: the economic disposition (status) is frozen once the settlement result exists (#291 hardening). No row is touched; a writer that changed status after the result is now refused, which is the intent."
+      }
+    },
+    "20260922135634_signature_collection_finalization_attempts": {
+      "class": "additive",
+      "sha256": "2c96239f4cd7dca4e381666358d6845f887018d4285a56f9cd83de62204954a6",
+      "reviewed": {
+        "class": "additive",
+        "reason": "Creates a NEW enum and a NEW table with its unique index and a foreign key defined on that new table. Nothing existing is touched."
+      }
+    },
+    "20261031110000_projection_claims_source_transition": {
+      "class": "destructive",
+      "sha256": "b9293bcb0259d1a34994e54d8c71088423b67203f06a94e9383ea3ed0bf82262",
+      "reviewed": {
+        "class": "destructive",
+        "reason": "DATA REWRITE on the existing event_projection_claims: a CTE re-keys the claims to the source transition, DELETEs duplicate claims (one per transition survives) and UPDATEs eventId; the header says it is safe to run more than once and that durable events themselves stay (#253). The previous lint called it additive because the DELETE sits inside the CTE parentheses and the UPDATE carries an alias; it is a deliberate data rewrite."
+      }
+    },
+    "20261031120000_dispute_auto_proposal_generation_outbox": {
+      "class": "additive",
+      "sha256": "f6b0a5db7b34e070ade9bd71251d77c55e2c4ad94090b93153644b26521bd08b",
+      "reviewed": {
+        "class": "additive",
+        "reason": "ADD COLUMN autoProposalGeneration INTEGER NOT NULL DEFAULT 0 on disputes (the default fills existing rows, so a previous writer keeps working) and a NEW outbox table with its indexes and a foreign key on the new table. Header: additive only, no data rewritten (#308). One half of the identified historical duplicate timestamp."
+      }
+    },
+    "20261031120000_intent_event_outbox": {
+      "class": "additive",
+      "sha256": "7f30e6f2cfa55916a7c9b6229e5135cf87ffe6871c0f24d0cd9f50ea1f986998",
+      "reviewed": {
+        "class": "additive",
+        "reason": "Three NULLABLE columns on intent_events plus one index; existing rows keep NULL (#253). The other half of the identified historical duplicate timestamp; independent of the dispute migration."
+      }
+    },
+    "20261101120000_dispute_outbox_fk_restrict": {
+      "class": "potentially-destructive",
+      "sha256": "e7c7ca71b597471d78ed5239757b678373ad6dc4667fd59fedced8552612e36a",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "Replaces the foreign key of dispute_transition_outbox (a table born one migration earlier, 20261031120000) from CASCADE to RESTRICT: deleting a dispute that still has a pending outbox row is now refused. No data is rewritten (#308). Confirmed potentially-destructive: a change of DELETE semantics."
+      }
+    },
+    "20261102120000_dispute_ruling_finalization_baseline": {
+      "class": "potentially-destructive",
+      "sha256": "4f085719b1075e048babf9b3897c507f380fbdf9fb9829711d2cde77b205d9b9",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "DATA BACKFILL: INSERTs claim rows (ON CONFLICT DO NOTHING) into the existing event_projection_claims for rulings proven finalized; ambiguous rulings are deliberately NOT marked. Insert-only: no existing row is changed or deleted."
+      }
+    },
+    "20261103120000_dispute_ruling_finalization_held_appealed": {
+      "class": "potentially-destructive",
+      "sha256": "fa5f86011d9e1622f432bb55254cb5f8d50eed4b5ba29d99dfcf2c73762c49da",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "DATA BACKFILL: one more INSERT of claim rows into event_projection_claims for disputes appealed before the claim existed; extends the 20261102120000 baseline. Insert-only: no existing row is changed or deleted."
+      }
+    },
+    "20261110120000_escrow_pending_round_retirements": {
+      "class": "additive",
+      "sha256": "db899f7f6c1c750ed988c22c69b45d2630a5dd93c16a3fa147daca42360251e8",
+      "reviewed": {
+        "class": "additive",
+        "reason": "Creates the NEW append-only table escrow_pending_round_retirements with indexes and guard triggers, including BEFORE TRUNCATE, which REFUSES truncation. Header: additive, no existing table or row is touched (#239). The previous lint called it destructive only because the word TRUNCATE appears in CREATE TRIGGER."
+      }
+    },
+    "20261111120000_offer_envelopes_write_once": {
+      "class": "additive",
+      "sha256": "178a367a7cca45abeeb4c380ddf80a93d83c8b2addaf17e7e8b3e03bae03b1f7",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "Adds BEFORE UPDATE OR DELETE and BEFORE TRUNCATE guard triggers on the EXISTING offer_envelopes table: stored OfferEnvelope facts become append-only (C9). INSERT is unchanged and no row is touched; a previous server version that updated or deleted envelopes would now be refused. Not destructive: the TRUNCATE in it is the refusing guard."
+      }
+    },
+    "20261115120000_trade_admission_trade_intent": {
+      "class": "potentially-destructive",
+      "sha256": "68afbe3edf48b4948c1cd80f58403c92b24878b4ce377708098a6b382e20c0e1",
+      "reviewed": {
+        "class": "additive",
+        "reason": "Adds the NULLABLE column trades.tradeIntentId and, on that column only, a UNIQUE index, a foreign key, a CHECK and a guard trigger (E21 slice 1). Every existing row is NULL, so no existing row can violate any of them; previous INSERTs that omit the column keep working. Additive in effect."
+      }
+    },
+    "20261116120000_fee_collection_evidence_seq": {
+      "class": "potentially-destructive",
+      "sha256": "6e7ed855d1e3218598a7ffcd1fe19b1bdcd91f701ee2dd5575059511f7c3ea93",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "ADD COLUMN seq SERIAL NOT NULL on the existing fee_collection_evidence: PostgreSQL rewrites the table to fill the sequence (exclusive lock for the duration), the column has an implicit default so previous writers that omit seq keep working (the lint rule \"NOT NULL without DEFAULT\" is a false positive for SERIAL), plus seq immutability and assignment triggers. Operational risk: lock and rewrite, no semantic break."
+      }
+    },
+    "20261120120000_commitment_pairs": {
+      "class": "additive",
+      "sha256": "bbc379e9d9f38d04c3c4af32eaccb21f259e785360a9f147188fa47b71bc4d7a",
+      "reviewed": {
+        "class": "additive",
+        "reason": "CREATE TABLE commitment_pairs is in this very migration, so its three UNIQUE indexes and two foreign keys are defined on an empty table, plus guard triggers including BEFORE TRUNCATE, which REFUSES truncation (E25/E26 F3). The previous lint called it destructive because an apostrophe in the header comment (trade's) made it swallow the CREATE TABLE, and for the TRUNCATE guard."
+      }
+    },
+    "20261121120000_trade_accepted_envelope": {
+      "class": "potentially-destructive",
+      "sha256": "acc45bc8d9928adf8c7b110ca6f81751c2606bba9c92546bf23e527c90b61825",
+      "reviewed": {
+        "class": "additive",
+        "reason": "Adds the NULLABLE column trades.acceptedEnvelopeId with a foreign key to offer_envelopes and a guard trigger; header: additive, no backfill, every existing trade keeps NULL (E21 R1). No existing row can violate the foreign key. Additive in effect."
+      }
+    },
+    "20261122120000_escrow_type_drop_default": {
+      "class": "potentially-destructive",
+      "sha256": "7e40ce44413522946ed48f2774f92017b7a3ef6b2e20f2e0f712dd375ca592ef",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "CONTRACT, deliberate (CTO 28 Despacho 030, D030): ALTER COLUMN type DROP DEFAULT on escrows. An INSERT that omits the rail no longer becomes a MOCK escrow; it fails with 23502. A previous server version that omits escrows.type breaks by design. Needs the controlled N-1 transition, never a waiver. The lint rule ALTER COLUMN TYPE was a false positive (the column is called type)."
+      }
+    },
+    "20261122121000_deployment_mode": {
+      "class": "additive",
+      "sha256": "707f15f585cb047f63d15603b042442c5d65ac28582cf7087a2ce8fee83841d5",
+      "reviewed": {
+        "class": "additive",
+        "reason": "Creates the NEW singleton table deployment_mode (the environment marker, split from the F4 cut). Nothing existing is touched."
+      }
+    },
+    "20261122122000_f4_escrow_commitment_binding": {
+      "class": "potentially-destructive",
+      "sha256": "55a53130ce327cd9fe3d4801e38f16738ab92594a7582d6ab03981024e62af62",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "CONTRACT, deliberate (P54b, CTO Despacho 021): adds three columns and a foreign key on escrows, runs a DO block that UPDATEs every existing escrow (legacyPreCommitmentAt, addressPresentAtCutAt) in one transaction, and installs triggers that refuse a NEW escrow without a COMMITTED commitment pair. Previous writers that create escrows without a pair break by design; existing rows are marked, not removed. Needs the controlled N-1 transition, never a waiver."
+      }
+    },
+    "20261122130000_offer_capacity": {
+      "class": "additive",
+      "sha256": "18fbe568240e81e2c649c4a7d5fa849494d531a430898387f23b217d302fc7a9",
+      "reviewed": {
+        "class": "additive",
+        "reason": "Creates the NEW tables offer_capacity and offer_capacity_reservations with their functions and guard triggers (M-1b slice 1, isolated and not wired to COMMITTED). Nothing existing is touched."
+      }
+    },
+    "20261122131000_offer_capacity_wire": {
+      "class": "additive",
+      "sha256": "1a5447506591f4b9148c857bd57f249b60ac309f20bc21f38015e68ee45ac160",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "Creates a trigger on the EXISTING commitment_pairs that takes the atomic capacity reservation in the same transaction as the transition INTO COMMITTED; a refused reservation (E2501-E2505) aborts the COMMITTED write (M-1b step 2). No row is touched; the COMMITTED transition can now be refused where it was not, which is the intent."
+      }
+    },
+    "20261122132000_offer_capacity_release": {
+      "class": "additive",
+      "sha256": "72d4fe78f870539b08b482c36ce463d3aa19cd6af69967e8b0d1ac646beaf0a5",
+      "reviewed": {
+        "class": "additive",
+        "reason": "CREATE OR REPLACE of functions that belong to the M-1b tables created in 20261122130000 (reservation guard, settlement proof, try_release). No existing table, row or trigger on an older table is touched (M-1b slice 3)."
+      }
+    },
+    "20261122133000_offer_capacity_block_unblock": {
+      "class": "potentially-destructive",
+      "sha256": "ea8d717b618abeefea5becd320a9a3fe5ca2b531553ea9170d94ddb976731612",
+      "reviewed": {
+        "class": "additive",
+        "reason": "Creates two NEW append-only tables, their guards (BEFORE TRUNCATE refuses truncation) and functions, and an AFTER INSERT trigger on escrow_release_evidence that records a block. A DO block REQUIRES the role sails_capacity_reviewer to exist and fails closed otherwise: an environment precondition (scripts/db/bootstrap-roles.js), not a data change. The previous lint called it destructive because of the word TRUNCATE in CREATE TRIGGER."
+      }
+    },
+    "20261122134000_offer_capacity_closure": {
+      "class": "additive",
+      "sha256": "d3bf1ff1162b35f81ee1b063ee9172a46b4c323e6d67adfb47f1804b88b3f4db",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "CREATE OR REPLACE of escrows_f4_guard_insert and commitment_pairs_reserve_capacity (stricter checks: the trade is read FOR SHARE; an open block refuses the reservation) and REVOKE of EXECUTE FROM PUBLIC on the M-1b functions (B8): a privilege change for non-owner roles. No row is touched."
+      }
+    },
+    "20261128160000_fee_policy_signed_document": {
+      "class": "additive",
+      "sha256": "747e22338f3b7a03983fc059846d9dd2091887ebe00c3b480b4ce11de8204df0",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "ADD COLUMN signedDocument JSONB (nullable; existing rows untouched) plus CREATE OR REPLACE of the fee_policy_versions immutability function (the signed document is frozen once the row leaves DRAFT) and a new trigger that refuses deleting a non-DRAFT policy. Schema additive, behavior restrictive."
+      }
+    }
+  }
+}
