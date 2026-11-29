@@ -65,7 +65,8 @@ export function SettingsRow({ icon: Icon, label, description, value, control, on
       <span className={cn('w-9 h-9 rounded-lg flex items-center justify-center shrink-0', planned ? 'bg-brand-elevated/50' : 'bg-brand-elevated')}>
         <Icon className={cn('h-4 w-4', planned ? 'text-brand-text-muted' : 'text-brand-text-secondary')} aria-hidden="true" />
       </span>
-      <span className="flex-1 min-w-0">
+      {/* min-w-20 (5rem): the label never shrinks to nothing; at large text the trailing badge/control wraps to its own line. */}
+      <span className="flex-1 min-w-20">
         <span className={cn('block text-sm font-medium', planned ? 'text-brand-text-secondary' : 'text-brand-text')}>{label}{href && newTabLabel && <span className="sr-only"> {newTabLabel}</span>}</span>
         {description && <span className="block text-xs text-brand-text-muted mt-0.5">{description}</span>}
       </span>
@@ -81,7 +82,7 @@ export function SettingsRow({ icon: Icon, label, description, value, control, on
       )}
     </>
   )
-  const rowClass = 'w-full min-h-14 flex items-center gap-3 px-4 py-3 text-left'
+  const rowClass = 'w-full min-h-14 flex flex-wrap items-center gap-3 px-4 py-3 text-left'
   const interactive = 'transition-colors state-layer focus-visible:-outline-offset-2'
 
   if (planned) {
