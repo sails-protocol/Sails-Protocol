@@ -123,8 +123,11 @@ export function AgentIntentionPanel({ onIntentGenerated, matchCount, onResetFilt
   // (handleApprove below), preserving the CTO's own boundary: QVAC
   // negotiates, the human approves, only then does escrow ever enter
   // the picture.
+  // A currency the backend doesn't price yet (CP093 D1) never becomes a real intent or proposal.
+  const tradable = result ? isTradableCurrency(result.currency) : false
+
   const handleDelegate = async () => {
-    if (!result) return
+    if (!result || !isTradableCurrency(result.currency)) return
     const qty = Number(quantity)
     if (!qty || qty <= 0) {
       toast.error(t('agent.toast.enterQuantity'))
@@ -378,7 +381,7 @@ export function AgentIntentionPanel({ onIntentGenerated, matchCount, onResetFilt
               </div>
 
               <div className="flex gap-2">
-                <Button variant="secondary" onClick={handleDelegate} loading={proposing} className="px-3 py-1.5 text-xs">
+                <Button variant="secondary" onClick={handleDelegate} loading={proposing} disabled={!tradable} className="px-3 py-1.5 text-xs">
                   <Bot className="size-icon-xs" />
                   {t(proposing ? 'agent.searching' : 'agent.delegate')}
                 </Button>

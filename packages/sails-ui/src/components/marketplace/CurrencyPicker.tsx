@@ -15,12 +15,14 @@ import { Combobox, type ComboboxOption } from '../ui/combobox'
 interface Props {
   value: FiatCurrency | 'Todas'
   onChange: (currency: FiatCurrency | 'Todas') => void
+  /** Publishing needs one currency: no "Todas as moedas" option. */
+  hideAllOption?: boolean
 }
 
 // Combobox primitive (2026-11-20): same options and single choice; search by code or name is new.
-export function CurrencyPicker({ value, onChange }: Props) {
+export function CurrencyPicker({ value, onChange, hideAllOption }: Props) {
   const options = useMemo<ComboboxOption<FiatCurrency | 'Todas'>[]>(() => [
-    { value: 'Todas', label: t('market.currency.allOption') },
+    ...(hideAllOption ? [] : [{ value: 'Todas' as const, label: t('market.currency.allOption') }]),
     // Search matches the pt-BR name too, so a name typed in either language finds the currency.
     // Only currencies the backend prices can be picked (CP093 D1, today USD); the rest stay visible as "Em breve".
     // Tradable first, then the rest in their usual order.
@@ -30,7 +32,7 @@ export function CurrencyPicker({ value, onChange }: Props) {
         value: c.code, label: c.code, keywords: [currencyLabel(c.code), c.label], disabled: true,
         detail: <span className="flex items-center gap-1.5">{currencyLabel(c.code)}<Badge variant="outline" className="border-transparent bg-brand-tonal font-medium text-brand-text-secondary">{t('common.soon')}</Badge></span>,
       }),
-  ], [])
+  ], [hideAllOption])
   const valueText = value === 'Todas' ? t('market.currency.allShort') : value
 
   return (
