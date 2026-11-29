@@ -31,6 +31,8 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
+# shellcheck source=lib-secrets.sh
+source "$HERE/lib-secrets.sh"
 export SAILS_NODE_HOME="${SAILS_NODE_HOME:-$HOME/.sails-node}"
 export SAILS_PORT="${SAILS_PORT:-3000}"
 MIGRATE_TIMEOUT="${SAILS_MIGRATE_TIMEOUT:-600}"
@@ -42,6 +44,8 @@ TOOLS_IMAGE="postgres:16-alpine@sha256:f4610795587492cd4fb887c2dc3de301b813278bb
 # no shell, uid 65532, absolute node path). Only the way images are built and where `node` lives differ; the kit is the same.
 IMAGE_FLAVOR="${SAILS_IMAGE_FLAVOR:-debian}"
 case "$IMAGE_FLAVOR" in debian) NODE_BIN="${SAILS_NODE_BIN:-node}" ;; distroless) NODE_BIN="${SAILS_NODE_BIN:-/nodejs/bin/node}" ;; *) echo "sails-node: SAILS_IMAGE_FLAVOR must be debian or distroless" >&2; exit 2 ;; esac
+# The bootstrap job runs `node scripts/db/bootstrap-roles.js` with the image entrypoint replaced; compose reads the node path from here.
+export SAILS_IMAGE_NODE="$NODE_BIN"
 # A Windows docker client (Docker Desktop reached from WSL) needs Windows-style paths; on a Linux
 # host this is the identity.
 host_path() {
@@ -50,7 +54,7 @@ host_path() {
 export SAILS_HOME_HOST="$(host_path "$SAILS_NODE_HOME")"
 # ...and a Windows client only sees WSL environment variables that WSLENV names.
 if command -v wslpath >/dev/null 2>&1 && [ "$(docker version -f '{{.Client.Os}}' 2>/dev/null)" = windows ]; then
-  export WSLENV="${WSLENV:+$WSLENV:}SAILS_HOME_HOST:SAILS_SERVER_IMAGE:SAILS_MIGRATE_IMAGE:SAILS_PORT:SAILS_DOMAIN:COMPOSE_PROFILES:COMPOSE_PROJECT_NAME"
+  export WSLENV="${WSLENV:+$WSLENV:}SAILS_HOME_HOST:SAILS_IMAGE_NODE:SAILS_SERVER_IMAGE:SAILS_MIGRATE_IMAGE:SAILS_PORT:SAILS_DOMAIN:COMPOSE_PROFILES:COMPOSE_PROJECT_NAME"
 fi
 COMPOSE_FILE_HOST="$(host_path "$HERE/compose.yml")"
 REPO_HOST="$(host_path "$REPO")"
@@ -101,9 +105,10 @@ cmd_init() {
   mkdir -p "$SAILS_NODE_HOME/secrets" "$SAILS_NODE_HOME/backups"
   local pw; pw="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   printf '%s' "$pw" >"$SAILS_NODE_HOME/secrets/postgres_password"
-  # db.env holds the connection string for the migration job and the server; the password never
-  # appears in an image, in a compose file or on a command line.
-  printf 'DATABASE_URL=postgresql://sails:%s@postgres:5432/sails\n' "$pw" >"$SAILS_NODE_HOME/secrets/db.env"
+  # Three database credentials, one per duty (DEP-022 work B): admin.env (the administrator, read only by the one-shot bootstrap
+  # job that creates the roles), migrate.env (sails_migrator, the migration job) and db.env (sails_runtime, the server, which
+  # refuses a privileged connection in production). Passwords appear in no image, compose file or command line.
+  ensure_role_credentials "$SAILS_NODE_HOME/secrets" "postgresql://sails:${pw}@postgres:5432/sails"
   # Credentials and encryption key for the bundled S3-compatible evidence store (COMPOSE_PROFILES=evidence-store).
   # They reach the store through an env_file (read by the Docker daemon), NOT through a mounted secret file:
   # a 0600 file owned by the operator is unreadable by the unprivileged user the store runs as, which killed
@@ -141,6 +146,16 @@ cmd_build() {
     docker build --target runtime -t "sails-server:$tag" "$REPO_HOST"
     docker build --target migrate -t "sails-migrate:$tag" "$REPO_HOST"
   fi
+}
+
+# Creates or updates the database roles (sails_migrator, sails_runtime, sails_capacity_reviewer); idempotent. The only container that
+# reads admin.env, and only when this command starts it: it is in the compose profile "jobs", never part of `docker compose up`.
+run_bootstrap_job() {
+  local rc=0 name="$PROJECT-bootstrap-job"
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  timeout "$MIGRATE_TIMEOUT" docker compose "${COMPOSE_ARGS[@]}" run --rm --name "$name" bootstrap || rc=$?
+  if [ "$rc" -ne 0 ]; then docker rm -f "$name" >/dev/null 2>&1 || true; fi
+  return "$rc"
 }
 
 # The gate. Returns 0 only when the migration job of this version exited 0.
@@ -220,6 +235,10 @@ cmd_update() {  need_init
     say "empty database: nothing to back up"
   fi
 
+  [ -f "$SAILS_NODE_HOME/secrets/admin.env" ] && [ -f "$SAILS_NODE_HOME/secrets/migrate.env" ] \
+    || die "this installation predates the separate database roles (no secrets/admin.env): the upgrade step is not available yet; nothing was changed"
+  say "creating the database roles"
+  run_bootstrap_job || die "the role bootstrap FAILED: the server was NOT updated${previous:+ (still $previous)}."
   say "running the migration job for $tag"
   if ! run_migration_job; then
     die "MIGRATION FAILED or unknown: the server was NOT updated${previous:+ (still $previous)}. Fix the cause (docs/DEPLOYMENT.md 6.1), then run update again."

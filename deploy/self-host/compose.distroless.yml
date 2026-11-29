@@ -9,3 +9,6 @@ services:
   migrate:
     read_only: true
     tmpfs: ["/tmp"]
+  bootstrap:
+    read_only: true
+    tmpfs: ["/tmp"]
