@@ -121,11 +121,13 @@ Event Bus             → namespaced {module}.{entity}.{action} events.
                         Event itself never being a primitive
                         (PROTOCOL_SPECIFICATION.md section 1.11).
                         RFC-008 (rfcs/RFC-008-verifiable-timestamps-and-
-                        chained-timeline.md) hash-chains each
-                        TimelineEntry (entryHash/prevHash, persisted on
-                        EscrowEvent/ReputationEvent) so tampering is
-                        detectable — this is the one place D5's original
-                        "no new write path" claim was later corrected.
+                        chained-timeline.md) specifies hash-chain integrity.
+                        Timeline projects DurableEvent hash links and
+                        implements verifyChain() per correlationId.
+                        Postgres is the default durable backend (RFC-008
+                        D2 amendment, 2026-08-15); Redis Streams and
+                        in-memory adapters also exist. IntentEvent and
+                        EscrowEvent have separate integrity boundaries.
                         RFC-010 (rfcs/RFC-010-durable-event-store.md)
                         makes durability pluggable via a new EventStore
                         Adapter (protocol says "must be durable and
@@ -244,8 +246,8 @@ full technical detail and is unchanged.
 
 | Module | Marketplace role | Responsibility |
 |---|---|---|
-| **Sails OpenIdentity** | Provides portable identity for buyers, sellers, and liquidity providers. | Ed25519 keypair as sovereign identity. Every participant, regardless of which application module they're using, has exactly one OpenIdentity. Growth path: Keys → DID → Credentials → Trust Graph, plus Operational Profiles (RFC-007) — a module-level, Policy-Engine-facing role attribute (`regular_trader`, `liquidity_provider`, `merchant`, `arbitrator`, `agent`), not KYC and not part of the `Identity` primitive's core contract. |
-| **Sails OpenReputation** | Manages accumulated reputation. | Portable score tied to the keypair, not to any platform. Any module can read or write reputation. Outcome-based (RFC-007): `recordOutcome()` is the sole `ReputationScore` input via an internal Outcome Engine; star ratings (`rate()`) are informational feedback only and never move the score. A cancelled-by-agreement trade always classifies Neutral, never Negative. |
+| **Sails OpenIdentity** | Provides participant identity for buyers, sellers, and liquidity providers. The Pears `peerId` is a separate, ephemeral transport identity and is not this identity. | Ed25519 keypair as sovereign identity. Every participant, regardless of which application module they're using, has exactly one OpenIdentity. Growth path: Keys → DID → Credentials → Trust Graph, plus Operational Profiles (RFC-007) — a module-level, Policy-Engine-facing role attribute (`regular_trader`, `liquidity_provider`, `merchant`, `arbitrator`, `agent`), not KYC and not part of the `Identity` primitive's core contract. |
+| **Sails OpenReputation** | Manages accumulated reputation. | Score tied to the participant identity, not to any platform; computed and held per node, so cross-operator portability is an objective, not a demonstrated property. Any module can read the score through this module, but only this module's own paths change it: outcome updates (`recordOutcome()` / `recordOutcomeOnce()`, driven by settlement and dispute events) and the burned-vouch penalty (RFC-021 D7); no other module writes it. Outcome-based (RFC-007): `recordOutcome()` is the sole outcome input via an internal Outcome Engine; star ratings (`rate()`) are informational feedback only and never move the score. A cancelled-by-agreement trade always classifies Neutral, never Negative. |
 | **Sails OpenSettlement** | Coordinates settlement and escrow release. | Abstract escrow via the `SettlementProvider` interface. Pluggable: Mock → Multisig 2-of-3 → Lightning HODL → Liquid Covenant. **Correction (2026-09-10, Product Truth Sweep, F6/F7):** "Lightning HODL" is implemented via the Ark/Arkade protocol (VTXO/Taproot, testnet-evidenced on Mutinynet), not plain Lightning HTLCs — real Lightning-native settlement is not yet implemented (see `docs/BACKLOG.md` item 20); `LIQUID_COVENANT` remains genuinely unbuilt. Settlement status gains `PendingBankSettlement` (RFC-007) for payment held/processing at a financial institution before it clears. Also implements Dispute, with an explicit escalation order — Policy Engine → OpenAgents → Trusted Arbitrator (via the new `ArbitrationProvider` interface) → Settlement — before falling back to human arbitration (RFC-007). |
 | **Sails OpenLiquidity** | Organizes liquidity providers. | Discovery and routing of liquidity. The order book (the `Offer` entity) belongs here, not to OpenP2P — this is what lets OpenFinance reuse the same discovery mechanism in the future without duplicating it. |
 | **Sails OpenProof** | Records cryptographically verifiable evidence. | Standardizes `Claim` → `Proof` → `Verification` (RFC-003) for every other module — Dispute evidence, Negotiation payment proof, future OpenFinance underwriting all consume this instead of each building their own evidence format. Added as the 8th module by RFC-006. RFC-007 adds a Proof Registry (fingerprints evidence, flags reuse across Intents), an `EvidenceProvider` adapter interface (Nostr.build/S3/R2/IPFS/Arweave — the protocol never hosts media itself), and `getEvidenceBundle(intentId)`, a read aggregate over Claims/Proofs/Verifications/Timeline/external references for one Intent. RFC-008 adds an optional `TimestampAnchor` adapter (OpenTimestamps/RFC 3161) so evidence timestamps can be proven, not just self-declared — policy-gated, not mandatory. |
@@ -254,8 +256,8 @@ full technical detail and is unchanged.
 
 | Module | Marketplace role | Responsibility | Status |
 |---|---|---|---|
-| **Sails OpenP2P** | Coordinates negotiation between participants. | Orchestrates the Trade Lifecycle (9 states, see `PROTOCOL_SPECIFICATION.md`) using the five cross-module services above. Owns the Secretstream chat / negotiation channel. Reconciles against Postgres on peer reconnect (RFC-011) — a dropped HyperDHT/Pears message never actually lost data (every send already persists to `Message` first), it only lost real-time notification, which `ReconciliationService` catches back up on `peer.connected`. | ✅ Proven |
-| **Sails OpenAgents** | Runs automation, fraud prevention, risk analysis, and mediation assistance. | QVAC integration as a cross-cutting SDK — a **Crypto-Native Agent** (RFC-016): only ever acts on digital assets via WDK (negotiate, create/accept offers, lock/release escrow), never on fiat or banking rails. Any module can request matching, fraud detection, or risk analysis locally, without cloud dependency. **Social Engineering Agent real as of RFC-017** (`social-engineering-agent.ts`) — watches real chat messages (via the real `Timeline` read-model, RFC-007 D5/RFC-017) for two of RFC-007 D7's three named fraud-precursor patterns (off-channel migration, payment-instruction changes) using QVAC, and raises a real `RISK_WARNING` in the trade's chat — detection only, never unilateral action; the third pattern (unexpected flow deviation) and full Policy Engine integration remain future work (RFC-017's own scope note). Off by default (`config.features.socialEngineeringDetection`). | 🟡 First real capabilities |
+| **Sails OpenP2P** | Coordinates negotiation between participants. | Orchestrates the Trade Lifecycle (9 states, see `PROTOCOL_SPECIFICATION.md`) using the five cross-module services above. Owns the Secretstream chat / negotiation channel. Reconciles persisted messages against Postgres on peer reconnect (RFC-011): `Message` persistence before send and `ReconciliationService` on `peer.connected` mitigate missed real-time delivery within the reference node's available database. This is not proof of cross-operator replication, recovery after loss of that database, or shared-market availability; those require separate Day-0 evidence (ADR-001 / #105). | ✅ Proven |
+| **Sails OpenAgents** | Runs automation, fraud prevention, risk analysis, and mediation assistance. | QVAC integration as a cross-cutting SDK — a **Crypto-Native Agent** (RFC-016): only ever acts on digital assets via WDK (negotiate, create/accept offers, lock/release escrow), never on fiat or banking rails. Any module can request matching, fraud detection, or risk analysis locally, without cloud dependency. **Social Engineering Agent real as of RFC-017** (`social-engineering-agent.ts`) — watches real chat messages (via the real `Timeline` read-model, RFC-007 D5/RFC-017) for RFC-007 D7's three named fraud-precursor patterns (off-channel migration, payment-instruction changes, unexpected flow deviation using trade/escrow context) using QVAC, and raises a real `RISK_WARNING` in the trade's chat — detection only, never unilateral action; full Policy Engine integration remains future work; the presence of classifiers does not establish detection effectiveness. **Corrected 2026-11-28:** supersedes the earlier description that only two patterns were detected and unexpected flow deviation was future work. Off by default (`config.features.socialEngineeringDetection`). | 🟡 First real capabilities |
 | **Sails OpenFinance** | Stays ready for future expansion, out of scope for the MVP. | Future financial modules: `LoanIntent`, `SwapIntent`, `EarnIntent`. Reuses OpenSettlement, OpenLiquidity, OpenReputation without duplicating logic. | 📋 Aspirational |
 | **Sails SDK** (MVP release: **Sails P2P Trading SDK**) | The single interface a wallet integrates to get the whole Marketplace. | `@satsails/p2p-trading-sdk` — a TypeScript wrapper (`SailsClient`) around every module's API, for integrators. Adds no new logic — pure interface encapsulation. | **Corrected (2026-09-10, Product Truth Sweep, F12):** this row previously read "📋 Aspirational (spec only, see `SDK_GUIDE.md`)" — stale. The SDK is real, versioned (`v1.0.0-rc1` per the whitepapers' own Proven-vs-Designed table), and tested; it is not spec-only. See `SDK_GUIDE.md` for real usage. |
 
@@ -373,7 +375,25 @@ src/
 │       │                                 RFC-010 — delegates to EventStore)
 │       ├── event-store.ts              (EventStore/DurableEvent, RFC-010 —
 │       │                                 InMemoryEventStore real,
-│       │                                 RedisStreamsEventStore a stub)
+│       │                                 RedisStreamsEventStore implemented
+│       │                                 and integration-tested per RFC-010
+│       │                                 (2026-08-04); PostgresEventStore
+│       │                                 is the wired default; in-memory
+│       │                                 store non-durable. Redis delivery
+│       │                                 at least once, not exactly once;
+│       │                                 startup subscription race disclosed.
+│       │                                 No production or cross-operator
+│       │                                 recovery guarantee follows.
+│       │                                 Economic replay protection is
+│       │                                 separate: INV-OP-5 in
+│       │                                 PROTOCOL_INVARIANTS.md defines
+│       │                                 source-transition projection
+│       │                                 claims, write-once settlement
+│       │                                 results and reconciliation;
+│       │                                 duplicate durable events may
+│       │                                 exist without duplicate effects.
+│       │                                 This is not a universal exactly-
+│       │                                 once execution guarantee)
 │       └── handlers.ts                 (Coordination Protocol — cross-module
 │                                         reactions to events)
 ├── core/                                (6 formal Core components, §1B —
@@ -450,8 +470,14 @@ src/
 │       │                                 each PearNode's real identity
 │       │                                 keypair, `sodium-native`)
 │       └── websocket-relay.service.ts  (WebSocketRelayTransportProvider —
-│                                         blind relay, CISO Privacy Rule;
-│                                         real, not yet wired to a route)
+│                                         relay implementation exposed via
+│                                         /ws/relay; "blind" is a design
+│                                         privacy boundary, not proof of
+│                                         end-to-end confidentiality or
+│                                         operator independence. Token auth,
+│                                         payload encryption, replay defenses,
+│                                         relay availability and failure
+│                                         behavior require separate evidence)
 └── modules/
     ├── open-settlement/
     │   ├── escrow.service.ts           (Escrow state machine, SettlementProvider)
@@ -485,12 +511,14 @@ packages/                                (npm workspaces — root package.json's
         ├── errors.ts                      reputation/liquidity/openp2p/
         ├── intent-facade.ts                settlement/peers, each verified
         ├── encoding.ts                     against its real route) + the
-        ├── types.ts                        Intent facade (createIntent/
-        └── modules/                        cancelIntent real;
-            (identity, reputation,          negotiate/submitProof/
-             liquidity, openp2p,            releaseAsset/dispute throw
-             settlement, peers)             SailsNotImplementedError —
-                                            see intent-facade.ts's header)
+        ├── types.ts                        Intent facade (create/cancel,
+        └── modules/                        submitProof, releaseAsset,
+            (identity, reputation,          dispute implemented;
+             liquidity, openp2p,            negotiate throws; use chat.
+             settlement, peers)             See intent-facade.ts.)
+                                            Corrected 2026-11-28: earlier
+                                            note said negotiate/submitProof/
+                                            releaseAsset/dispute throw.
 
 tests/
 ├── intentFlow.test.ts                  (Intent Engine happy path + CISO
