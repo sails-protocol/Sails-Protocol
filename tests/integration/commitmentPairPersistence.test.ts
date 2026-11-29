@@ -554,7 +554,7 @@ describe('E25/E26 F3 - commitment pair persistence (real PostgreSQL)', () => {
       expect(pairState).toBe('COMMITTED')
       expect(reservations).toBe(1)
       } finally { W.stop() }
-    })
+    }, 120_000) // below the file's 300 s and far below the job timeout: a stuck barrier fails fast, it never hangs the lane
   }
 
   it("D-1 window control W0: the tombstone committed BEFORE signPair starts is seen; the maker signature is refused and nothing is reserved", async () => {
