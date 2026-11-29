@@ -388,6 +388,8 @@ describe('E25/E26 F3 - commitment pair persistence (real PostgreSQL)', () => {
     return {
       arrived: () => waitFile('arrived'),
       release: () => writeFileSync(path.join(dir, 'go'), 'go'),
+      /** Ends a held worker that a failed assertion left behind (it would otherwise keep its transaction open). */
+      stop: () => { if (child.exitCode === null) child.kill('SIGKILL') },
       result: async () => { await exited; const r = JSON.parse(await waitFile('result')); rmSync(dir, { recursive: true, force: true }); return r },
     }
   }
@@ -530,6 +532,8 @@ describe('E25/E26 F3 - commitment pair persistence (real PostgreSQL)', () => {
       const p = await s.proposePair(f.proposeInput())
       const label = `d1${id}`
       const W = startWorker(label, 'before-tx', f.makerSign(p.pairId), true)
+      // A failed assertion below must not leave the held worker alive with an open transaction (it would hang the lane).
+      try {
       const arrived = JSON.parse(await W.arrived())
       // The barrier is in the window: the envelope was read once (r1, ACTIVE), and no transaction of the worker is open.
       expect(arrived).toMatchObject({ point: 'before-tx', getLatestCalls: 1, revisionsRead: [1], statusesRead: ['ACTIVE'] })
@@ -549,6 +553,7 @@ describe('E25/E26 F3 - commitment pair persistence (real PostgreSQL)', () => {
       expect(result).toMatchObject({ ok: true, view: { state: 'COMMITTED' }, afterTxEnvelopeRead: false })
       expect(pairState).toBe('COMMITTED')
       expect(reservations).toBe(1)
+      } finally { W.stop() }
     })
   }
 

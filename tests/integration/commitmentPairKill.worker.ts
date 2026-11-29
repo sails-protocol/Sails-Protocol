@@ -15,7 +15,8 @@
 //   after-commit            the transaction committed, before the call returns to its caller
 //   none                    no stop; the call runs to its end
 // HOLD=1: at KILL_AT the worker waits for a `go` file instead of forever (a barrier, not a kill), then continues.
-// The call's outcome is written to `result` (JSON: { ok: true, view } or { ok: false, code }, plus `afterTxEnvelopeRead`).
+// The call's outcome is written to `result` (JSON: { ok: true, view } or { ok: false, code }; the D-1 points before-tx and
+// after-tx-envelope-read add `afterTxEnvelopeRead`, the other points keep the exact shape older tests compare with toEqual).
 // `arrived` also carries the envelope reads seen so far: { getLatestCalls, revisionsRead, statusesRead }.
 import { existsSync, writeFileSync } from 'fs'
 import path from 'path'
@@ -27,6 +28,8 @@ const hold = process.env.HOLD === '1'
 const reads: Array<{ revision: number | null; status: string | null; inTx: boolean }> = []
 let inTx = false
 let afterTxEnvelopeRead = false
+const d1Point = killAt === 'before-tx' || killAt === 'after-tx-envelope-read'
+const withD1 = (r: Record<string, unknown>) => (d1Point ? { ...r, afterTxEnvelopeRead } : r)
 const freeze = async (point: string): Promise<void> => {
   writeFileSync(path.join(syncDir, 'arrived'), JSON.stringify({
     point, pid: process.pid, getLatestCalls: reads.length, revisionsRead: reads.map((r) => r.revision), statusesRead: reads.map((r) => r.status),
@@ -82,9 +85,9 @@ async function main() {
   const svc = new CommitmentPairService({ enabledRails: () => new Set(JSON.parse(process.env.ENABLED_RAILS ?? '["MULTISIG"]')) })
   try {
     const view = await svc.signPair(input)
-    writeFileSync(path.join(syncDir, 'result'), JSON.stringify({ ok: true, view, afterTxEnvelopeRead }))
+    writeFileSync(path.join(syncDir, 'result'), JSON.stringify(withD1({ ok: true, view })))
   } catch (err) {
-    writeFileSync(path.join(syncDir, 'result'), JSON.stringify({ ok: false, code: (err as { code?: string }).code ?? String(err), afterTxEnvelopeRead }))
+    writeFileSync(path.join(syncDir, 'result'), JSON.stringify(withD1({ ok: false, code: (err as { code?: string }).code ?? String(err) })))
   }
   process.exit(0)
 }
