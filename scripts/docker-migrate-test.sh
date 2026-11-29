@@ -137,6 +137,9 @@ done
 # DEP-022 work B: the cluster administrator (here the disposable postgres superuser) creates the roles BEFORE the migrations, with main's own, unmodified
 # scripts/db/bootstrap-roles.js carried by this very image (the M-1b migration REQUIRES sails_capacity_reviewer and refuses to create it).
 step "Bootstrap the database roles with the migration image (scripts/db/bootstrap-roles.js, as the cluster administrator)"
+# The Dockerfile builds a migration image even on a tree without scripts/db (mkdir -p), so a missing bootstrap must fail HERE, loudly and by name.
+docker run --rm --entrypoint sh "$IMAGE" -c 'test -f scripts/db/bootstrap-roles.js && test -f scripts/db/runtime-grants.sql && test -d node_modules/pg' \
+  || fail "bootstrap-roles.js, runtime-grants.sql or the pg driver is missing from the migration image: this tree has no scripts/db (main's role bootstrap); validate it in a composition with main"
 docker run --rm --network "$NETWORK" --entrypoint node \
   -e "ADMIN_DATABASE_URL=$URL" -e "SAILS_MIGRATOR_PASSWORD=$MIGRATOR_PASSWORD" -e "SAILS_RUNTIME_PASSWORD=$RUNTIME_PASSWORD" \
   "$IMAGE" scripts/db/bootstrap-roles.js >"$LOGS/bootstrap.log" 2>&1 || { cat "$LOGS/bootstrap.log"; fail "the role bootstrap failed"; }
