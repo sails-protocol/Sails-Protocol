@@ -31,13 +31,23 @@ dockerfile_base="$(sed -n 's/^ARG DISTROLESS=//p' "$dockerfile" | tr -d '\r')"
 docker pull --quiet "$base" >/dev/null || fail "could not pull the pinned base by digest: $base"
 repo_digests="$(docker image inspect "$base" --format '{{range .RepoDigests}}{{println .}}{{end}}')"
 printf '%s\n' "$repo_digests" | grep -qxF "$base" || fail "the pulled base does not report the pinned digest: $base"
-docker image inspect "$base" --format '{{range .RootFS.Layers}}{{println .}}{{end}}' > "${TMPDIR:-/tmp}/distroless-base-layers.$$"
-docker image inspect "$image" --format '{{range .RootFS.Layers}}{{println .}}{{end}}' > "${TMPDIR:-/tmp}/distroless-image-layers.$$"
-n="$(wc -l < "${TMPDIR:-/tmp}/distroless-base-layers.$$")"
+# "docker image inspect --format" ends its output with one extra newline, so a naive line count is off by one and the prefix test can never pass:
+# drop empty lines, and require every remaining line to be a layer digest (DiffID).
+base_layers="$(mktemp)"; image_layers="$(mktemp)"
+trap 'rm -f "$base_layers" "$image_layers"' EXIT
+layers() { docker image inspect "$1" --format '{{range .RootFS.Layers}}{{println .}}{{end}}' | sed '/^[[:space:]]*$/d'; }
+layers "$base" > "$base_layers"
+layers "$image" > "$image_layers"
+for f in "$base_layers" "$image_layers"; do
+  ! grep -vqE '^sha256:[0-9a-f]{64}$' "$f" || fail "a layer list contains a line that is not a sha256 digest (the layer comparison would be unreliable)"
+done
+n="$(wc -l < "$base_layers")"
 [ "$n" -ge 1 ] || fail "the pinned base reports no layers"
-head -n "$n" "${TMPDIR:-/tmp}/distroless-image-layers.$$" | diff -q - "${TMPDIR:-/tmp}/distroless-base-layers.$$" >/dev/null \
-  || fail "the tested image '$image' is not built on the pinned base $base (its first $n layers differ)"
-rm -f "${TMPDIR:-/tmp}/distroless-base-layers.$$" "${TMPDIR:-/tmp}/distroless-image-layers.$$"
+if ! head -n "$n" "$image_layers" | diff -q - "$base_layers" >/dev/null; then
+  { echo "--- layers of the pinned base ($n)"; cat "$base_layers"; echo "--- layers of the tested image ($(wc -l < "$image_layers"))"; cat "$image_layers"; } >&2
+  fail "the tested image '$image' is not built on the pinned base $base (its first $n layers differ)"
+fi
+echo "tested image '$image' is built on the pinned base: its first $n layers are the base's $n layers" >&2
 
 # 4. If the base DECLARES its Node version in its own metadata, the attested node= must equal it. Metadata only; nothing is executed.
 declared="$(docker image inspect "$base" --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^NODE_VERSION=//p' | head -n1 | tr -d '\r')"
