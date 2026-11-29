@@ -1,5 +1,7 @@
 # Sails Protocol — System Design
 
+> **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
+
 > **Status:** Draft / CTO-owned consolidation.  
 > **Purpose:** This document is the technical entry point to the current Sails system. It summarizes the architecture and routes readers to the canonical normative and specialized documents. It does **not** replace ADRs, RFCs, the Semantic Kernel, the protocol specification, or implementation evidence.
 
