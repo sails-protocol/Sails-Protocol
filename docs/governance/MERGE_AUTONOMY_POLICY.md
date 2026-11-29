@@ -112,3 +112,39 @@ Dated amendment, appended without rewriting any earlier section. This amendment 
 **No self-approval.** Self-approval is forbidden: the Auditor never classifies, confirms or authorizes a PR the Auditor authored.
 
 **Preserved authorities.** Tier 1: the EPM, plus the Auditor within the limit above. Tier 2: the EPM, as in Section 1. Tier 3 and 4: the CTO. The independent GK review stays mandatory. The EPM keeps coordination, traceability and verification.
+
+## 13. Amendment (dated 2026-11-29): GK-1 and GK-2
+
+Dated amendment (CTO 31), appended without rewriting any earlier section; this change is merged only with express CTO authorization by SHA.
+
+**Names and authority.** The current Gatekeeper is now called **GK-1**, with every attribution and all authority preserved. In this policy and in every document that exists today, "GK" without a suffix means **GK-1**. **GK-2** is a second reviewer with the scope below and nothing more.
+
+**Scope of GK-2: Tier 1 only.**
+- documentation PRs that are effectively Tier 1;
+- textual corrections;
+- links and references;
+- documentation diagrams with no semantic change;
+- dev-only updates proven to have no effect on runtime, security, public artifacts or protocol properties.
+
+**Method of GK-2.**
+- independence from the executor of the change;
+- the HEAD is checked before the opinion is given;
+- the review is bound to the exact SHA and covers the whole diff;
+- the evidence and the CI are checked;
+- a reasoned verdict is published on the PR itself;
+- a material change of the HEAD invalidates the opinion;
+- STOP when the evidence is insufficient;
+- any doubt about the classification goes up to GK-1.
+
+**GK-2 cannot:**
+- review Tier 2, 3 or 4 as the final authority;
+- approve security, protocol semantics, the P3 chain, the compiler or the runtime;
+- approve mechanical transfers;
+- change the code or the content of a PR;
+- authorize a merge, a deploy or a publication;
+- run heavy local tests;
+- review what GK-2 produced.
+
+**Coordination.** The EPM distributes reviews between GK-1 and GK-2 without duplicate review, except for calibration or at the CTO's request. GK-1 samples the first five reviews of GK-2. The merge policy in force, including Section 12, is preserved. Scope never widens automatically.
+
+**Operational note of GK-1 (2026-11-29).** A PR that touches `.github/`, test scripts or CI, `package.json` or the lockfile, `src/`, `security/` or migrations is not Tier 1 automatically. A PR on `docs/architecture/archify/*.json` receives a GO only with the Archify validation.
