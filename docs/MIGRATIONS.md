@@ -88,3 +88,18 @@ by this lint (`20260809090000_remove_offer_requires_kyc` drops `offers.requiresK
 against a baseline that predates it, which is the check working on real history). That is a measurement of history, not a
 defect list: most potentially-destructive entries are unique indexes or foreign keys added to tables that existed at the time. They are frozen without annotations because they already
 shipped; the controls apply to everything after them.
+
+## Reconciled history: the extension (DEP-022, 2026-11-29)
+
+Twenty-five more migrations reached `main` after that baseline (up to `20261128160000_fee_policy_signed_document`). Annotating them would change the bytes, and therefore the
+checksum, of migrations that are already applied, so they are NOT edited. `scripts/migration-lint.extension-20261129.json` records, for each one, the exact SHA-256 taken from
+`main` b323fb2a, the class this script computes, and an individual review (real class and reason). Rules:
+
+- An extension entry is enforced only when its directory exists in the tree (the corrective branch does not contain `main`'s migrations yet); a present file with another hash is an EDITED migration.
+- `node scripts/migration-lint.js --verify-extension` checks, on a tree that contains them, that every hash, class and review matches. The extension can only add; it never rewrites a baseline entry.
+- The baseline and the extension lift only the **annotation** requirement of the lint. The compatibility probe still treats every migration of the extension as new and tests all of them.
+- Timestamps are unique. The single historical duplicate, `20261031120000_dispute_auto_proposal_generation_outbox` and `20261031120000_intent_event_outbox` (independent migrations of #308 and #253, composed
+  on `main` on 2026-11-01), is tolerated only as that pair, bound to both names and both hashes. Any other collision, including with a historical timestamp, is a violation. Never rename an applied migration: `_prisma_migrations` stores the name.
+- The lint reads comments, strings and quoted identifiers independently (an apostrophe in a `--` comment cannot hide SQL), looks inside `DO` blocks (a `DO` block is at least potentially-destructive), and sees data statements inside parentheses (CTEs).
+- Deliberate contract changes in the extension (`20261122120000_escrow_type_drop_default`, `20261122122000_f4_escrow_commitment_binding`; also the write-once and guard migrations) are not waived: they need the controlled N-1 transition (quiescence of
+  old writers, backup, checkpoint, migration, integrity check, validation of the new version).
