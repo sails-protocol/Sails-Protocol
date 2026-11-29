@@ -59,6 +59,11 @@ export function navItemTone(isActive: boolean): string {
 
 const STORAGE_KEY = 'sails_ui_sidebar_collapsed'
 const XL_QUERY = '(min-width: 1280px)'
+// Hover peek only with a mouse: touch has no hover, so the toggle stays the way in there.
+const HOVER_QUERY = '(hover: hover) and (pointer: fine)'
+// Short delays so crossing the left edge (on the way to the browser's back button) doesn't flash the panel.
+const PEEK_OPEN_MS = 200
+const PEEK_CLOSE_MS = 300
 
 function readCollapsed(): boolean {
   try {
@@ -68,15 +73,15 @@ function readCollapsed(): boolean {
   }
 }
 
-function useIsXl(): boolean {
-  const [isXl, setIsXl] = useState(() => window.matchMedia(XL_QUERY).matches)
+function useMedia(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches)
   useEffect(() => {
-    const mq = window.matchMedia(XL_QUERY)
-    const onChange = () => setIsXl(mq.matches)
+    const mq = window.matchMedia(query)
+    const onChange = () => setMatches(mq.matches)
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
-  }, [])
-  return isXl
+  }, [query])
+  return matches
 }
 
 /**
@@ -84,33 +89,56 @@ function useIsXl(): boolean {
  * choice is remembered in localStorage (best effort). 600–1279 px: a 64px icon rail; expanding opens the full
  * panel OVER the content (scrim; Esc or a click outside closes and returns focus to the toggle), so the
  * Market table is never squeezed. Collapsed items keep their label as tooltip and accessible name.
+ * Peek (PO 2026-11-29): when the menu is not pinned, resting the mouse on the rail opens the full panel over
+ * the content and leaving closes it; keyboard focus inside the rail does the same; Esc closes it (WCAG 1.4.13).
+ * The toggle then pins it ("Fixar menu"). Touch keeps the toggle only.
  */
 export function Sidebar({ hideFromLg = false }: { hideFromLg?: boolean }) {
   const { user } = useAuth()
   const { pathname } = useLocation()
   const items = NAV_ITEMS.filter((item) => !item.requiresAuth || user)
-  const isXl = useIsXl()
+  const isXl = useMedia(XL_QUERY)
+  const canHover = useMedia(HOVER_QUERY)
   const [collapsedXl, setCollapsedXl] = useState(readCollapsed)
   const [overlayOpen, setOverlayOpen] = useState(false)
+  const [peek, setPeek] = useState(false)
+  const peekTimer = useRef<number | undefined>(undefined)
+  // Focus handed back to the toggle after Esc must not reopen the panel it just closed.
+  const skipFocusPeek = useRef(false)
   const toggleRef = useRef<HTMLButtonElement>(null)
-  const expanded = isXl ? !collapsedXl : overlayOpen
+  const pinned = isXl ? !collapsedXl : overlayOpen
+  const peeking = peek && !pinned
+  const expanded = pinned || peeking
   const overlay = !isXl && overlayOpen
 
-  // The overlay never survives a navigation or a resize into the pushing layout.
-  useEffect(() => setOverlayOpen(false), [pathname, isXl])
+  const schedulePeek = (open: boolean) => {
+    window.clearTimeout(peekTimer.current)
+    peekTimer.current = window.setTimeout(() => setPeek(open), open ? PEEK_OPEN_MS : PEEK_CLOSE_MS)
+  }
+  const stopPeek = () => { window.clearTimeout(peekTimer.current); setPeek(false) }
+  useEffect(() => () => window.clearTimeout(peekTimer.current), [])
+
+  // The overlay and the peek never survive a navigation or a resize into the pushing layout.
+  useEffect(() => { setOverlayOpen(false); stopPeek() }, [pathname, isXl])
 
   useEffect(() => {
-    if (!overlay) return
+    if (!overlay && !peeking) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      setOverlayOpen(false)
-      toggleRef.current?.focus()
+      stopPeek()
+      if (overlay) {
+        setOverlayOpen(false)
+        skipFocusPeek.current = true
+        toggleRef.current?.focus()
+        skipFocusPeek.current = false
+      }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [overlay])
+  }, [overlay, peeking])
 
   const toggle = () => {
+    stopPeek()
     if (!isXl) {
       setOverlayOpen((o) => !o)
       return
@@ -124,24 +152,24 @@ export function Sidebar({ hideFromLg = false }: { hideFromLg?: boolean }) {
     }
   }
 
-  const toggleLabel = expanded ? t('shell.nav.collapse') : t('shell.nav.expand')
+  const toggleLabel = peeking ? t('shell.nav.pin') : expanded ? t('shell.nav.collapse') : t('shell.nav.expand')
   const motion = 'transition-[width] duration-medium ease-standard motion-reduce:transition-none'
   const rowClass = 'flex h-9 touch:h-11 w-full items-center gap-3 rounded-md px-[11px] text-sm whitespace-nowrap transition-colors'
 
-  // Collapsed: the label shows as a tooltip and stays the accessible name.
-  const withTooltip = (label: string, node: ReactElement) =>
-    expanded ? node : (
-      <Tooltip>
-        <TooltipTrigger asChild>{node}</TooltipTrigger>
-        <TooltipContent side="right">{label}</TooltipContent>
-      </Tooltip>
-    )
+  // Collapsed: the label shows as a tooltip and stays the accessible name. The wrapper stays mounted when
+  // expanded (only the content goes), so the focused row is never remounted and keeps keyboard focus.
+  const withTooltip = (label: string, node: ReactElement) => (
+    <Tooltip>
+      <TooltipTrigger asChild>{node}</TooltipTrigger>
+      {!expanded && <TooltipContent side="right">{label}</TooltipContent>}
+    </Tooltip>
+  )
 
   return (
     // The outer box reserves the layout width (64px, or 224px when expanded at xl); below xl the panel
     // inside is wider than it when open, so it covers the content instead of pushing it.
     // hideFromLg: the viewer chose the top bar, which takes over from 1024 px (Layout.tsx).
-    <div className={cn('hidden medium:block shrink-0', hideFromLg && 'lg:hidden', 'sticky top-0 h-screen z-50', motion, isXl && expanded ? 'w-56' : 'w-16')}>
+    <div className={cn('hidden medium:block shrink-0', hideFromLg && 'lg:hidden', 'sticky top-0 h-screen z-50', motion, isXl && pinned ? 'w-56' : 'w-16')}>
       {overlay && (
         <div
           aria-hidden="true"
@@ -151,11 +179,20 @@ export function Sidebar({ hideFromLg = false }: { hideFromLg?: boolean }) {
       )}
       <aside
         aria-label={t('shell.nav.main')}
+        onMouseEnter={canHover ? () => schedulePeek(true) : undefined}
+        onMouseLeave={canHover ? () => schedulePeek(false) : undefined}
+        onFocus={(e) => {
+          // Keyboard focus only (:focus-visible): a click or a tap on a row navigates, it doesn't peek.
+          if (skipFocusPeek.current || !(e.target as HTMLElement).matches(':focus-visible')) return
+          window.clearTimeout(peekTimer.current)
+          setPeek(true)
+        }}
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) stopPeek() }}
         className={cn(
           'absolute inset-y-0 left-0 flex flex-col overflow-hidden border-r border-brand-border-subtle bg-brand-surface',
           motion,
           expanded ? 'w-56' : 'w-16',
-          overlay && 'shadow-elevation-3'
+          (overlay || peeking) && 'shadow-elevation-3'
         )}
       >
         <div className={cn('h-14 flex items-center border-b border-brand-border-subtle shrink-0', expanded ? 'px-5' : 'justify-center')}>
