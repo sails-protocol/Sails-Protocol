@@ -338,10 +338,10 @@ flowchart TD
     I --> J[Trade lifecycle]
     J --> K{Valid release evidence}
     K -->|Insufficient| L[Capacity remains reserved]
-    K -->|Valid| M[Capacity released]
+    K -->|L1 / L2 / L3 proven| M[Capacity released]
 ```
 
-Release conditions: cancelled trade without escrow, proven never-funded refund, or finalized settlement under the implemented release-proof checks. Independent-operator inventory behavior remains subject to [ADR-001](adr/ADR-001-day0-multi-operator-network.md) and [Issue #105](https://github.com/sails-protocol/Sails-Protocol/issues/105). Implementation references: `src/modules/open-liquidity/offer-capacity.service.ts`, `src/modules/open-p2p/commitment-pair.service.ts`, and the M-1b capacity migrations (2026-11-22).
+Release conditions: L1, cancelled trade without escrow; L2, proven never-funded MULTISIG refund; or L3, finalized MULTISIG settlement under the implemented release-proof checks. L2 and L3 are MULTISIG-only in the current release function. A nominal terminal state or insufficient evidence does not release capacity; other rails do not gain automatic L3 release. See `prisma/migrations/20261122132000_offer_capacity_release/migration.sql`. Independent-operator inventory behavior remains subject to [ADR-001](adr/ADR-001-day0-multi-operator-network.md) and [Issue #105](https://github.com/sails-protocol/Sails-Protocol/issues/105). Implementation references: `src/modules/open-liquidity/offer-capacity.service.ts`, `src/modules/open-p2p/commitment-pair.service.ts`, and the M-1b capacity migrations (2026-11-22).
 
 **Liquidity availability.** The current router registers only InternalOrderBook. Provider errors can be logged and represented as empty results or no match; aggregation also exposes source names, so responses need not be identical. The required availability distinction below is not an implemented API contract.
 
@@ -674,6 +674,7 @@ cryptographic detail to [CRYPTOGRAPHIC_MODEL.md](CRYPTOGRAPHIC_MODEL.md). It is 
 | Label | Meaning |
 | --- | --- |
 | *Implemented* | Exists in code on `main`. |
+| *External integration boundary* | Responsibility of a host wallet in the non-custodial integration model; not evidence of every provider or deployment. |
 | *Approved (direction)* | Approved product direction; **not implemented**. Intent, not capability. |
 | *Unvalidated dependency* | Depends on implementation, upstream support or cryptographic validation that has not been signed off. |
 
@@ -685,25 +686,27 @@ delegated authorization was revoked is an upstream dependency (pubky-homeserver 
 
 ```mermaid
 flowchart LR
-  W["User wallet seed and financial keys, held by the host wallet outside this repository, moves the funds<br/>Implemented"]
+  W["User wallet seed and financial keys, held by the host wallet in a non-custodial integration, moves the funds<br/>External integration boundary"]
   P["Sails participant key P, economic identity<br/>Implemented"]
-  ES["Optional client escrow seed<br/>Implemented"]
+  ES["Optional client escrow seed and local derivation metadata<br/>Implemented"]
   EK["Buyer and seller escrow keys, random or derived from the escrow seed<br/>Implemented"]
-  AK["Arbiter key, node side<br/>Implemented"]
+  AK["Arbiter Ed25519 decision attribution key<br/>Implemented"]
+  SK["Node-side MULTISIG settlement execution key<br/>Implemented"]
   PKN["Pear transport key, in the node, new on each start<br/>Implemented"]
   PKI["Pear transport key per installation, on the client<br/>Approved (direction)"]
   PR["Pubky identity, held by the user's signer<br/>Approved (direction)"]
   N["Sails node and SDK: record and verify<br/>Implemented"]
-  ES -->|"optional derivation: Implemented"| EK
+  ES -->|"seed and metadata: Implemented"| EK
   P -->|"economic participation: Implemented"| N
   EK -->|"escrow signatures: Implemented"| N
-  AK -->|"arbiter signatures: Implemented"| N
+  AK -->|"attributed decision signature: Implemented"| N
+  SK -->|"settlement signature: Implemented"| N
   PKN -->|"transport only: Implemented"| N
   PR -.->|"recovery authority for markets: Approved (direction)"| N
   PKI -.->|"transport only: Approved (direction)"| N
 ```
 
-The wallet seed has no outgoing edge. Pubky does not derive or hold any of the other keys.
+The wallet seed has no outgoing edge. Pubky does not derive or hold any of the other keys. The SDK supports random escrow keys and deterministic recovery with seed plus local metadata; seed-only discovery is deferred. Key recovery is not a guarantee of settlement recovery. The attributed Ed25519 decision and node-side MULTISIG execution key are distinct: see `src/modules/open-settlement/arbitration-authority.ts` and `packages/sails-sdk/src/modules/escrow-key-derivation.ts`. MULTISIG attribution is Target 1 (detectable divergence), not Target 2 (cryptographic impossibility of divergence).
 
 #### Diagram 2 - Activation (two user actions)
 
@@ -713,7 +716,7 @@ flowchart TD
   P["SDK creates the participant key P on the device<br/>Implemented"]
   B["2. User scans the code with the Pubky signer and approves<br/>Approved (direction)"]
   G["Pubky identity linked to P by a grant signed by the signer<br/>Approved (direction)"]
-  M["Creating a market names the owner's Pubky identity as recovery authority<br/>Approved (direction)"]
+  M["At market creation: default owner Pubky 1-of-1; optional k-of-n recovery authority<br/>Approved (direction)"]
   X["Not required at activation: a Sails seed or a backup file, or derivation from the wallet<br/>Approved (direction)"]
   E["Escrow backup requested only while an escrow is open<br/>Approved (direction)"]
   A -->|"first use: Implemented"| P
@@ -732,9 +735,15 @@ flowchart TD
   W["2. User opens the wallet and scans the code; 3. approves<br/>Approved (direction)"]
   NP["SDK creates a new participant key P2; the old key is never reused<br/>Approved (direction)"]
   R["Signed recovery revision, sent to the market's host<br/>Approved (direction)"]
-  H["Host logs it, append-only, and counts at least 7 days<br/>Approved (direction)"]
-  V["Old device can veto in that period; a veto cancels it for good<br/>Approved (direction)"]
-  OK["No veto after the period: P2 administers the market<br/>Approved (direction)"]
+  H["Host validates authority and binding, logs receipt append-only using database clock<br/>Approved (direction)"]
+  D["Minimum delay: host receipt plus d (at least 7 days)<br/>Approved (direction)"]
+  BL["Host refuses or unavailable: recovery blocked<br/>Approved (direction)"]
+  FR["Concurrent pending recoveries cancel and freeze market; notify owner<br/>Approved (direction)"]
+  V["Current key signs veto received by host before deadline; recovery cancelled permanently<br/>Approved (direction)"]
+  OK["Host recognizes P2 after delay without timely veto<br/>Approved (direction)"]
+  SDK["SDK verifies signatures and binding; checks its own observed timing and vetoes<br/>Approved (direction)"]
+  REJ["Refuse privileged recognition and flag if premature or observed veto<br/>Approved (direction)"]
+  ACCEPT["SDK recognizes ownership; recent-change notice when applicable<br/>Approved (direction)"]
   MIR["Owner's homeserver mirrors the pending recovery so the owner notices<br/>Approved (direction)"]
   C["Contacts, groups and favorites are not restored in the first release (they stayed on the lost device)<br/>Approved (direction)"]
   CS["Encrypted social record restored from Pubky<br/>Unvalidated dependency"]
@@ -744,8 +753,14 @@ flowchart TD
   W -.->|"Approved (direction)"| NP
   NP -.->|"signed by P2 with the signer's grant: Approved (direction)"| R
   R -.->|"Approved (direction)"| H
-  H -.->|"Approved (direction)"| V
-  H -.->|"Approved (direction)"| OK
+  R -.->|"host refuses or unavailable: Approved (direction)"| BL
+  H -.->|"valid authority and binding: Approved (direction)"| D
+  D -.->|"timely veto: Approved (direction)"| V
+  D -.->|"concurrent recovery: Approved (direction)"| FR
+  D -.->|"elapsed without veto: Approved (direction)"| OK
+  OK -.->|"host verdict: Approved (direction)"| SDK
+  SDK -.->|"early effect or observed veto: Approved (direction)"| REJ
+  SDK -.->|"checks pass: Approved (direction)"| ACCEPT
   R -.->|"transparency only, not a clock: Approved (direction)"| MIR
   W -.->|"Approved (direction)"| C
   C -.->|"needs a signer that delivers scoped keys: Unvalidated dependency"| CS
@@ -755,7 +770,9 @@ flowchart TD
 
 Copy that goes with this diagram:
 - the 7 days are a minimum security period, not a promised date;
-- the market keeps working for its members during the period;
+- the market keeps working for its members during the period, subject to the ADR-008 freeze rule for concurrent recoveries;
+- a new recovery after concurrent cancellation restarts the delay;
+- SDK refusal of privileged recognition is not a host-wide shutdown; the host verdict is accepted for timing and absence of veto only within the SDK checks defined by ADR-008. A client that never saw a pending recovery cannot detect early effect; a homeserver mirror cannot prove absence of veto;
 - a host that refuses to record the recovery blocks it, as a denial of service and never as a transfer of ownership.
 
 #### Diagram 4 - Where data lives
