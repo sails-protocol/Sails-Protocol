@@ -28,6 +28,7 @@ process.env.RATE_LIMIT_MAX = '10000'
 
 import type { FastifyInstance } from 'fastify'
 import nacl from 'tweetnacl'
+import { createHash } from 'crypto'
 import { redis } from '../src/common/redis'
 
 // Valid 64-character hex-encoded Ed25519 public key for testing
@@ -409,7 +410,7 @@ const { buildApp } = require('../src/app')
 // what verifyRegistrationProof() reconstructs and compares against —
 // never a hand-duplicated copy that could silently drift.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { registrationProofMessage } = require('../src/common/middleware/auth')
+const { registrationProofMessage, issueWsTicket } = require('../src/common/middleware/auth')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { config } = require('../src/config')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -423,7 +424,8 @@ const { resetWsMessageRateLimiter } = require('../src/modules/open-p2p/ws-messag
 const policyEngine = require('../src/core/policy-engine')
 
 async function authedSession(participantId: string): Promise<string> {
-  const token = `session-${participantId}`
+  // The real session shape (auth.ts mints randomBytes(32) as hex): a WS ticket is minted only for this format.
+  const token = createHash('sha256').update(`session-${participantId}`).digest('hex')
   redisStore.set(`auth:session:${token}`, participantId)
   return token
 }
@@ -730,6 +732,30 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
       expect(body.data.ticket).toEqual(expect.any(String))
       expect(body.data.ticket).not.toBe(token) // never the session token itself
       expect(body.data.expiresIn).toEqual(expect.any(Number))
+      // Issue #312: stored only under the v2 prefix, bound to the issuing session; nothing under the v1 prefix.
+      expect(JSON.parse(redisStore.get(`auth:ws-ticket:v2:${body.data.ticket}`) as string)).toEqual({ participantId: 'user-1', sessionToken: token })
+      expect(redisStore.has(`auth:ws-ticket:${body.data.ticket}`)).toBe(false)
+    })
+
+    it("issueWsTicket refuses a session token that is not the real session shape and writes no key", async () => {
+      const redisSet = redis.set as jest.Mock
+      for (const bad of [undefined, '', 'session-user-1', 'AB'.repeat(32), 'ab'.repeat(31)]) {
+        redisSet.mockClear()
+        await expect(issueWsTicket('user-1', bad)).rejects.toThrow()
+        expect(redisSet).not.toHaveBeenCalled()
+      }
+    })
+
+    it("a ticket is refused on the chat WebSocket once the session that issued it has ended", async () => {
+      const token = await authedSession('buyer-1')
+      const ticket = await wsTicketFor(app, token)
+      redisStore.delete(`auth:session:${token}`) // stand-in for revocation or expiry of the issuing session
+      const ws = await app.injectWS(`/v1/openp2p/chat?ticket=${ticket}`)
+      const frames: Array<{ type: string }> = []
+      ws.on('message', (data: Buffer) => frames.push(JSON.parse(data.toString())))
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()))
+      expect(frames.map((f) => f.type)).toEqual(['ERROR'])
+      expect(redisStore.has(`auth:ws-ticket:v2:${ticket}`)).toBe(false) // consumed before the session check
     })
   })
 

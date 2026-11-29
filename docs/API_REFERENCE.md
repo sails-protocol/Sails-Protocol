@@ -281,6 +281,9 @@ session, then connect to `/v1/openp2p/chat?ticket=...` or
 `/ws/relay?ticket=...`. Do not put the HTTP session token in the URL.
 Both routes resolve the ticket through `atomicConsume()` in Redis
 (Issue #301), binding the connection to the stored participant ID.
+Corrected 2026-11-29 (Issue #312): a ticket is accepted only while the
+session that issued it is live; an open connection is not closed when
+the session ends.
 Each connection attempt requires a fresh ticket. A leaked unused ticket
 can still be consumed by another party before its expiry; single-use
 consumption is not proof of possession of the original identity key.
