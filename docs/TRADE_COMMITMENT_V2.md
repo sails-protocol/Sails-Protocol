@@ -33,6 +33,19 @@ admission), out of scope here.
   the trade commitment it references: `sails-trade-commitment-v1` for a V1 trade, `sails-trade-commitment-v2` for a V2
   trade (today it must equal the V1 tag; the implementation selects the tag by the trade's version).
 
+### Version policy (no downgrade)
+
+V1 stays valid for the pairs it already covers, so a new trade must not be able to fall back to V1 to escape the
+destination binding:
+
+- A commitment whose `paymentMethod` has a remote destination (`PIX`, `TED`, `BANK_TRANSFER`, `CRYPTO_DIRECT`,
+  `LIGHTNING_DIRECT`) must be V2. The node refuses a new V1 proposal with such a method, and the buyer's SDK refuses to
+  sign one.
+- An SDK that knows only V1 refuses a V2 proposal as an unknown version; it never signs while ignoring fields it does
+  not understand.
+- A per-offer minimum (an offer declaring the lowest commitment version it accepts) would need a change to the signed
+  offer envelope; it is an open decision, not part of this specification.
+
 ## 3. PaymentDestinationDigestV1
 
 - **Instruction.** `{ method, fields }`. `method` is the commitment's `paymentMethod`; `fields` is an object of strings,
@@ -82,10 +95,14 @@ The holder's name is deliberately not a field: it is personal data, not needed t
 
 ## 6. Verification points
 
-1. **Proposal and signing.** The pair accepts V2; it stores the version and the digest. V1 remains accepted.
-2. **Payment confirmation.** A party that presents `(salt, instruction)` has it checked against the pair's
+1. **Proposal and signing.** The pair accepts V2; it stores the version and the digest. V1 remains accepted only under
+   the version policy above.
+2. **Buyer, before paying.** The buyer's SDK checks the received `(salt, instruction)` against the signed
+   `paymentDestinationDigest` before it shows the instruction to the buyer; an instruction that does not match is never
+   shown as the destination to pay.
+3. **Payment confirmation.** A party that presents `(salt, instruction)` has it checked against the pair's
    `paymentDestinationDigest`; a mismatch is refused with a stable code.
-3. **Dispute.** The same check on `(salt, instruction)` submitted as evidence; a mismatch is refused, and a destination
+4. **Dispute.** The same check on `(salt, instruction)` submitted as evidence; a mismatch is refused, and a destination
    both parties lost is recorded as not verifiable.
 
 At confirmation and in a dispute the node receives `(salt, instruction)` only to check it: it recomputes the digest in
@@ -113,6 +130,9 @@ add a column after all, the migration is written additively and is not applied w
   in a V1 object refused; a non-canonical salt or digest encoding refused.
 - Arbitration binding: an arbitration commitment whose `commitmentDomainTag` does not match the referenced trade's tag
   is refused both ways (a V1 tag on a V2 trade, a V2 tag on a V1 trade).
+- Version policy: a V1 proposal with a remote-destination method refused by the node and by the buyer's SDK (mutant:
+  V1 accepted where V2 is required); a V1-only SDK refuses a V2 proposal as an unknown version.
+- Buyer check: the instruction is shown only after it matches the signed digest (mutant: shown unchecked).
 - Node handling: at confirmation and dispute the submitted salt and instruction are never persisted nor logged (checked
   with the same structural search).
 - Salt exposure: a structural test that searches the vector's salt and instruction in log output, serialized errors,
@@ -125,4 +145,6 @@ add a column after all, the migration is written additively and is not applied w
 - Schemas for `CASH` and `OTHER` (refused in V2 until decided).
 - The canonical address form for `CRYPTO_DIRECT` networks not covered in section 4 (refused until defined).
 - The encrypted party-to-party channel used to hand over `(salt, instruction)`: this specification depends on it and
-  does not define it.
+  does not define it. Until it is decided, the implementation is tested with a stub channel and the destination binding
+  is not considered complete or activatable.
+- A per-offer minimum commitment version (needs a change to the signed offer envelope).
