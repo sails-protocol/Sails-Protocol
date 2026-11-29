@@ -64,7 +64,10 @@ EXPECTED_NODE="$PINNED_VERSIONS"
 echo "pinned Node: ${EXPECTED_NODE}"
 
 step "Build the production image: docker build --target runtime"
-docker build --target runtime -t "$IMAGE" .
+# The lockfile of THIS checkout is bound to the image as a label, so scripts/image-tree-verify.js can refuse an
+# image that was not built from the lockfile it is being compared with (DEP-024, drift = FAIL).
+LOCK_SHA256="$(node -e "process.stdout.write(require('crypto').createHash('sha256').update(require('fs').readFileSync('package-lock.json')).digest('hex'))")"
+docker build --target runtime --label "sails.lock.sha256=${LOCK_SHA256}" -t "$IMAGE" .
 
 step "Checks inside the image (Node version, non-root, requires, native modules)"
 docker run --rm -i -e "EXPECTED_NODE=${EXPECTED_NODE}" --entrypoint node "$IMAGE" - < scripts/runtime-image-checks.js

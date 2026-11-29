@@ -172,6 +172,22 @@ jobs:
           npm audit --omit=dev --json > npm-audit.json || true
           node scripts/production-image-audit.js npm-audit.json image-inventory.tsv scripts/production-image-audit.exceptions.json
 
+      # DEP-024: strict verification of the package tree the production image really contains
+      # (scripts/image-tree-verify.js). First a static check of the Dockerfile (no `--omit=optional`, which would
+      # drop the native QVAC runtime; the workspace list is the verified one). Then the verifier INSIDE the image,
+      # as the image's own user, with the build's lockfile mounted read-only and bound to the image by the
+      # `sails.lock.sha256` label the build step set: forbidden Prisma CLI chain at any depth, symlink escapes and
+      # cycles, unreadable or malformed manifests, and completeness/drift against the lock are FAILURES. The global
+      # roots (the npm of the base image) are REPORT-ONLY until #530 removes it; the output says so on every run and
+      # tests/imageTreeVerify.test.ts fails when the image drops that npm while this step is still report-only.
+      - name: Strict verification of the production image tree
+        run: |
+          node scripts/image-tree-verify.js --static-dockerfile Dockerfile
+          LOCK_SHA="$(node -e "process.stdout.write(require('crypto').createHash('sha256').update(require('fs').readFileSync('package-lock.json')).digest('hex'))")"
+          LABEL_SHA="$(docker image inspect sails-runtime-ci:local --format '{{ index .Config.Labels "sails.lock.sha256" }}')"
+          test "$LOCK_SHA" = "$LABEL_SHA" || { echo "the image was not built from this lockfile (label '${LABEL_SHA}', lock '${LOCK_SHA}')"; exit 1; }
+          docker run --rm -i -v "$PWD/package-lock.json:/verify/package-lock.json:ro" --entrypoint node sails-runtime-ci:local - --lock /verify/package-lock.json --lock-sha256 "$LOCK_SHA" --global report-only < scripts/image-tree-verify.js
+
       # The migration image is shipped too and carries the Prisma CLI chain the server image does not
       # (mysql2, deepmerge-ts, ...). Same audit, same exceptions file, against the image's own inventory.
       - name: Audit the packages shipped in the migration image
