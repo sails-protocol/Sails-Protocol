@@ -93,7 +93,9 @@ pass "images built from the checkout"
 
 step "Derive t2 (additive migration), t3 (invalid SQL), t4 (migration job never finishes)"
 mkdir -p "$WORK/m2/99990101000001_selfhost_marker" "$WORK/m3/99990101000002_selfhost_broken"
-echo 'CREATE TABLE selfhost_v2_marker (id integer PRIMARY KEY);' >"$WORK/m2/99990101000001_selfhost_marker/migration.sql"
+# A VIEW, not a table: with the role-segregated grants (scripts/db/runtime-grants.sql, on main) every new public TABLE must be classified before the grant step succeeds, and this
+# fixture only needs an additive, observable schema object to prove that update applies a newer version's migration.
+echo 'CREATE VIEW selfhost_v2_marker AS SELECT 1 AS id;' >"$WORK/m2/99990101000001_selfhost_marker/migration.sql"
 echo 'SELECT * FROM a_table_that_does_not_exist;' >"$WORK/m3/99990101000002_selfhost_broken/migration.sql"
 derived_images t2 t1 "$WORK/m2" ""
 derived_images t3 t2 "$WORK/m3" ""
