@@ -81,6 +81,8 @@ describe("TradeCommitmentV2 (SDK) - versions and the buyer's checks", () => {
     }
     expect(verifyPaymentDestination(c2, pd.saltHex.toUpperCase(), pd.instruction)).toEqual({ ok: false, code: 'E25_NONCANONICAL_FIELD', field: 'salt' })
     expect(verifyPaymentDestination(v1Fields, pd.saltHex, pd.instruction)).toEqual({ ok: false, code: 'E25_COMMITMENT_VERSION_REQUIRED', field: 'commitmentVersion' })
+    const other = { method: 'LIGHTNING_DIRECT', fields: { lightningAddress: 'seller@example.com' } }
+    expect(verifyPaymentDestination({ ...c2, paymentDestinationDigest: paymentDestinationDigestV1(pd.saltHex, other) }, pd.saltHex, other)).toEqual({ ok: false, code: 'E25_PAYMENT_DESTINATION_MISMATCH' })
   })
 
   it("one destination, one form: CASH is refused in V2, a bech32 address only lowercase, an EVM address only lowercase hex", () => {
