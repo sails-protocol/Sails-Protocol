@@ -1,0 +1,24 @@
+name: Scratch Archify validation (never merged)
+# Scratch-only: same render/validation as architecture-pages.yml, with no upload and no deploy.
+on:
+  push:
+    branches: ['scratch/archify-validate-**']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v3
+        with:
+          node-version: '20'
+      - name: Clone Archify (pinned commit, same as architecture-pages.yml)
+        run: |
+          git clone --quiet https://github.com/tt-a1i/archify.git /tmp/archify-src
+          git -C /tmp/archify-src checkout --quiet 06dd052602dd9a369e4d034e24faef0917b5a60c
+      - name: Render diagrams + index (validation)
+        run: node scripts/build-architecture-pages.mjs /tmp/archify-src/archify/bin/archify.mjs _site
