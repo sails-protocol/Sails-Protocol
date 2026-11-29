@@ -31,6 +31,7 @@ const ORIGINAL_ENV = process.env
 // Real, valid 33-byte compressed secp256k1 pubkeys — generated once via
 // @noble/curves (deterministic sha256-derived private keys), not random,
 // so test failures are reproducible.
+import { offCurvePubkeyHex, NOT_BELOW_PRIME_PUBKEY_HEX } from './helpers/offCurvePubkey'
 const BUYER_PUBKEY = '021744d7bd3cd8e7f62e7aa8f7db8292680b745d09f8f40377c4bbbc0136d4e299'
 const SELLER_PUBKEY = '038e41e2cb09677fd4bde9f232871533925c4b628c25efdb9d572546293850ddd4'
 const BUYER2_PUBKEY = '03a8f0fdc9911d8e33f58b1fced67b769189f2188431515e5171462522cb1be87b'
@@ -89,6 +90,15 @@ describe('MultisigProvider config gating — inert without MULTISIG_SEED/TRUSTED
     const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
     await expect(multisigProvider.getDepositAddress('trade-1', '02aabb', SELLER_PUBKEY)).rejects.toThrow('33-byte compressed')
   })
+
+  it.each([['x below the field prime, no curve point', offCurvePubkeyHex()], ['x not below the field prime', NOT_BELOW_PRIME_PUBKEY_HEX]])(
+    'refuses to derive a deposit address from a key that is not a curve point (%s)',
+    async (_label, invalidKeyHex) => {
+      const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+      await expect(multisigProvider.getDepositAddress('trade-1', invalidKeyHex, SELLER_PUBKEY)).rejects.toThrow('buyer pubkey must be a valid compressed secp256k1 public key')
+      await expect(multisigProvider.getDepositAddress('trade-1', BUYER_PUBKEY, invalidKeyHex)).rejects.toThrow('seller pubkey must be a valid compressed secp256k1 public key')
+    }
+  )
 })
 
 describe('MultisigProvider.getDepositAddress (real P2WSH address derivation from submitted pubkeys)', () => {

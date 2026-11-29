@@ -11,6 +11,7 @@ import * as ecc from '@bitcoinerlab/secp256k1'
 import * as productionEcc from 'tiny-secp256k1' // the library the server verifies with
 import { ECPairFactory } from 'ecpair'
 import { createHash } from 'crypto'
+import { offCurvePubkeyHex, NOT_BELOW_PRIME_PUBKEY_HEX } from './helpers/offCurvePubkey'
 import { verifySignerPartialSignature, proveExternalCompletion, roundUnsignedTxid, RoundSignatureRejected, findHighSPartialSignatures } from '../src/modules/open-settlement/multisig-round-proofs'
 
 bitcoin.initEccLib(ecc)
@@ -189,6 +190,17 @@ describe('proveExternalCompletion() - C-1, real transactions', () => {
     const tx = finalize(unsigned, [sign(unsigned, seller).toBase64(), sign(unsigned, buyer).toBase64()])
     expect(prove(tx)).toEqual({ ok: true })
   })
+
+  // DEP-065: a script key that is not a curve point can never match a signature; it must not stop the check for the others.
+  it.each([['x below the field prime, no curve point', offCurvePubkeyHex()], ['x not below the field prime', NOT_BELOW_PRIME_PUBKEY_HEX]])(
+    'still proves a completion by the two valid keys when the third script key is invalid (%s)',
+    (_label, invalidKeyHex) => {
+      const keysHex = [invalidKeyHex, hex(buyer.publicKey), hex(seller.publicKey)] // the invalid key is tried FIRST for every signature
+      const witnessScript = bitcoin.payments.p2ms({ m: 2, pubkeys: keysHex.map((h) => Buffer.from(h, 'hex')).sort(Buffer.compare), network: NETWORK }).output!
+      const tx = spend([{ k: buyer }, { k: seller }], witnessScript)
+      expect(prove(tx, { scriptPubkeysHex: keysHex })).toEqual({ ok: true })
+    }
+  )
 
   const negatives: Array<[string, RegExp, () => ReturnType<typeof prove>]> = [
     ['a signature with one bit flipped', /does not verify against any script key|not a valid DER/, () => {
