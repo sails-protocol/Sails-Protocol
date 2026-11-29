@@ -177,7 +177,41 @@ describe('R7 - public.sails_migration_state() is the only door to the migration 
       expect((await findings()).join('\n')).toMatch(/executable by PUBLIC/)
     })
     await mutated([`ALTER FUNCTION ${FN} OWNER TO ${new URL(pg.getUrl()).username}`], [`ALTER FUNCTION ${FN} OWNER TO sails_migrator`, ...restoreAcl], async () => {
-      expect((await findings()).join('\n')).toMatch(/owned by a role with an elevated attribute/)
+      const refusal = (await findings()).join('\n')
+      expect(refusal).toMatch(/owned by a role with an elevated attribute/)
+      // A superuser owner is what a deploy outside the documented path produces: the refusal must name the fix, not leave a mystery.
+      expect(refusal).toContain('ALTER FUNCTION public.sails_migration_state() OWNER TO sails_migrator')
+      expect(refusal).toContain('scripts/db/bootstrap-roles.js')
+    })
+    // An owner with NO elevated attribute that is not the owner of schema public (a managed-database master that inherits superuser rights by membership looks exactly like this):
+    // the attribute check cannot see it, the schema-owner check does.
+    await mutated([`ALTER FUNCTION ${FN} OWNER TO sails_r7_other`], [`ALTER FUNCTION ${FN} OWNER TO sails_migrator`, ...restoreAcl], async () => {
+      const refusal = (await findings()).join('\n')
+      expect(refusal).toMatch(/owned by a role that does not own schema public/)
+      expect(refusal).toContain('OWNER TO sails_migrator')
+    })
+    // H1 (GK-1): the body runs with the owner's rights. Same signature, same result type, another SELECT, and every attribute check above still passes.
+    const swapped = (body: string) => [
+      `DROP FUNCTION ${FN}`,
+      `CREATE FUNCTION ${FN.replace('()', '')}() RETURNS TABLE (migration_name varchar, checksum varchar, finished_at timestamptz, rolled_back_at timestamptz) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ ${body} $$`,
+      `ALTER FUNCTION ${FN} OWNER TO sails_migrator`, ...restoreAcl,
+    ]
+    const originalBody = [
+      `DROP FUNCTION ${FN}`,
+      `CREATE FUNCTION ${FN.replace('()', '')}() RETURNS TABLE (migration_name varchar, checksum varchar, finished_at timestamptz, rolled_back_at timestamptz) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT m.migration_name, m.checksum, m.finished_at, m.rolled_back_at FROM public._prisma_migrations m $$`,
+      `ALTER FUNCTION ${FN} OWNER TO sails_migrator`, ...restoreAcl,
+    ]
+    await mutated(swapped('SELECT m.checksum, m.migration_name, m.finished_at, m.rolled_back_at FROM public._prisma_migrations m'), originalBody, async () => {
+      expect((await findings()).join('\n')).toMatch(/body is not exactly the reviewed SELECT/)
+    })
+    await mutated([
+      'CREATE TABLE public.r7_fake_state (migration_name varchar, checksum varchar, finished_at timestamptz, rolled_back_at timestamptz)',
+      ...swapped('SELECT m.migration_name, m.checksum, m.finished_at, m.rolled_back_at FROM public.r7_fake_state m'),
+    ], [...originalBody, 'DROP TABLE public.r7_fake_state'], async () => {
+      expect((await findings()).join('\n')).toMatch(/body is not exactly the reviewed SELECT/)
+    })
+    await mutated(swapped('SELECT m.migration_name, m.checksum, m.finished_at, m.rolled_back_at FROM public._prisma_migrations m WHERE true'), originalBody, async () => {
+      expect((await findings()).join('\n')).toMatch(/body is not exactly the reviewed SELECT/)
     })
     await mutated([`ALTER FUNCTION ${FN} RESET search_path`], [`ALTER FUNCTION ${FN} SET search_path = pg_catalog, pg_temp`], async () => {
       expect((await findings()).join('\n')).toMatch(/without the fixed search_path/)
@@ -226,6 +260,12 @@ describe('R7 - public.sails_migration_state() is the only door to the migration 
     const sql = readFileSync(join(ROOT, 'prisma', 'migrations', '20261129120000_migration_state_reader', 'migration.sql'), 'utf8')
     expect(sql).toMatch(/^REVOKE ALL ON FUNCTION public\.sails_migration_state\(\) FROM PUBLIC;$/m)
     expect(sql).not.toMatch(/^GRANT /m) // the runtime role may not exist yet: its EXECUTE lives in scripts/db/runtime-grants.sql
+  })
+
+  it('10. the boot check compares the live body with the migration: the constant in runtime-privileges.ts IS the body in the migration file', () => {
+    const sql = readFileSync(join(ROOT, 'prisma', 'migrations', '20261129120000_migration_state_reader', 'migration.sql'), 'utf8')
+    const body = /AS \$\$([\s\S]*?)\$\$;/.exec(sql)?.[1] ?? ''
+    expect(body.replace(/\s+/g, ' ').trim()).toBe(privileges.MIGRATION_STATE_BODY)
   })
 
   it('8. the grant script is idempotent for the reader: running it again changes neither the ACL nor the owner', async () => {

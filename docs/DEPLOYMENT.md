@@ -578,6 +578,14 @@ PUBLIC, or not executable by the runtime. A function created by the administrato
 superuser) would execute as a superuser: after such a restore, run `scripts/db/bootstrap-roles.js`, which hands the
 ownership of the functions in schema `public` back to the migration role, and then the migration job.
 
+**Behaviour change and deploy order.** A server of this version in production refuses to start when the function is missing
+(the code is new, the database is not migrated yet): run the migration job of the same version first. The kit's `update`
+does this; anyone who does not use the kit must do it in this order. `scripts/migrate-deploy-safe.sh` applies the migrations
+and then `scripts/db/runtime-grants.sql` in one run, so the runtime never holds the function without its `EXECUTE`, and between the
+two steps the boot is refused (fail-closed). If the migrations were run outside the documented path (by the master or a
+superuser), the function is owned by that role: the boot check refuses to start and names the fix, which the administrator
+applies: `ALTER FUNCTION public.sails_migration_state() OWNER TO sails_migrator;`.
+
 ### Order (new or existing database)
 
 1. Administrator, once: `ADMIN_DATABASE_URL=... SAILS_MIGRATOR_PASSWORD=... SAILS_RUNTIME_PASSWORD=... node scripts/db/bootstrap-roles.js`.
