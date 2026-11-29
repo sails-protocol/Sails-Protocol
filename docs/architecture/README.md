@@ -166,3 +166,16 @@ pins for this reason, not because their content is less grounded.
 ## Governing principle
 
 > Archify helps represent architecture. It does not define architecture.
+
+## SNEA — strategic execution diagrams (separate from Archify Pass 1)
+
+These six diagrams represent the approved progressive engineering direction described in the [SNEA documentary proposal #820](https://github.com/sails-protocol/Sails-Protocol/pull/820), not new implemented capabilities. Their integration depends on the canonical SNEA document being integrated first, independent review, and successful validation with the pinned Archify renderer. Solid edges represent existing reference paths or normative responsibilities, dashed edges indicate directions, candidates or pending gates. No homologation is implied.
+
+| Source | Topic |
+|---|---|
+| [snea-source-targets.architecture.json](archify/snea-source-targets.architecture.json) | Source and compilation targets |
+| [snea-compiler-runtime.architecture.json](archify/snea-compiler-runtime.architecture.json) | Compiler and runtime separation |
+| [snea-hybrid-execution.architecture.json](archify/snea-hybrid-execution.architecture.json) | Hybrid execution direction |
+| [snea-wallet-independence.architecture.json](archify/snea-wallet-independence.architecture.json) | Multi-Wallet-Kit independence |
+| [snea-conformance.architecture.json](archify/snea-conformance.architecture.json) | Cross-target conformance harness |
+| [snea-adoption-roadmap.architecture.json](archify/snea-adoption-roadmap.architecture.json) | Adoption roadmap |
