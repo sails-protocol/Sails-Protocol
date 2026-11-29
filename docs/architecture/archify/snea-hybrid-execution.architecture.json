@@ -106,7 +106,11 @@
       "from": "core",
       "to": "runtime",
       "label": "semantic result",
-      "variant": "emphasis"
+      "variant": "emphasis",
+      "labelAt": [
+        515,
+        5
+      ]
     },
     {
       "id": "edge2",
@@ -120,7 +124,23 @@
       "from": "runtime",
       "to": "specialized",
       "label": "bounded adoption",
-      "variant": "dashed"
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "via": [
+        [
+          645,
+          145
+        ],
+        [
+          1175,
+          145
+        ]
+      ],
+      "labelAt": [
+        910,
+        130
+      ]
     },
     {
       "id": "edge4",
