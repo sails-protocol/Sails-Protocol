@@ -791,8 +791,7 @@ body {
   /* Row/table price (provisório — ratificação pendente): 18, tabular. */
   .money-lg {
     @apply font-semibold tabular-nums;
-    /* Never wider than a phone at 200% text: the row price shrinks before it overflows (8.5vw = 32px at 375). */
-    font-size: min(var(--t-money-lg), 8.5vw);
+    font-size: var(--t-money-lg);
     line-height: 1.2;
     letter-spacing: -0.01em;
   }
