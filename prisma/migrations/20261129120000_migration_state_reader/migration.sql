@@ -22,6 +22,9 @@
 -- by design, until a version that does not need it is deployed.)
 
 SET lock_timeout = '5s';
+-- A SQL function's body is validated when it is created, which needs public._prisma_migrations to exist. Prisma always has that table, but this file is also replayed as raw SQL
+-- (the compatibility probe and several tests apply each migration.sql to a scratch database without Prisma's bookkeeping): the body is then checked at call time instead.
+SET check_function_bodies = off;
 
 CREATE OR REPLACE FUNCTION public.sails_migration_state()
 RETURNS TABLE (migration_name varchar, checksum varchar, finished_at timestamptz, rolled_back_at timestamptz)
@@ -36,4 +39,5 @@ $$;
 
 REVOKE ALL ON FUNCTION public.sails_migration_state() FROM PUBLIC;
 
+RESET check_function_bodies;
 RESET lock_timeout;

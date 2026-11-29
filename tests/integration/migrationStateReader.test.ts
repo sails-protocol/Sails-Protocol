@@ -262,6 +262,24 @@ describe('R7 - public.sails_migration_state() is the only door to the migration 
     expect(sql).not.toMatch(/^GRANT /m) // the runtime role may not exist yet: its EXECUTE lives in scripts/db/runtime-grants.sql
   })
 
+  it('11. the migration replays as raw SQL on a database WITHOUT Prisma bookkeeping (the compatibility probe and several tests do exactly that)', async () => {
+    const rawDb = `${dbName}_raw`
+    await adminBase.query(`CREATE DATABASE ${rawDb}`)
+    const raw = new Client({ connectionString: withUser(pg.getUrl(), null, null, rawDb) })
+    await raw.connect()
+    try {
+      const sql = readFileSync(join(ROOT, 'prisma', 'migrations', '20261129120000_migration_state_reader', 'migration.sql'), 'utf8')
+      await raw.query(sql) // no public._prisma_migrations here: the body is checked at call time, not at creation
+      const { rows } = await raw.query(`SELECT prosecdef, provolatile FROM pg_proc WHERE proname = 'sails_migration_state'`)
+      expect(rows).toEqual([{ prosecdef: true, provolatile: 's' }])
+      await expect(raw.query(`SELECT * FROM ${FN}`)).rejects.toMatchObject({ code: '42P01' }) // the table is absent: it fails when CALLED, never silently
+      expect((await raw.query('SHOW check_function_bodies')).rows[0].check_function_bodies).toBe('on') // and the setting does not leak out of the migration
+    } finally {
+      await raw.end()
+      await adminBase.query(`DROP DATABASE IF EXISTS ${rawDb} WITH (FORCE)`)
+    }
+  })
+
   it('10. the boot check compares the live body with the migration: the constant in runtime-privileges.ts IS the body in the migration file', () => {
     const sql = readFileSync(join(ROOT, 'prisma', 'migrations', '20261129120000_migration_state_reader', 'migration.sql'), 'utf8')
     const body = /AS \$\$([\s\S]*?)\$\$;/.exec(sql)?.[1] ?? ''
