@@ -162,9 +162,10 @@ Dated amendment (CTO 31, Despacho 066), appended without rewriting any earlier s
 - Aux 03 follows the same operating rules as the other engineering executors: Draft PR, pre-push review, exact SHA, CI, and the GO that matches the Tier.
 
 **Aux 03 cannot:**
-- merge, deploy or publish;
+- merge, deploy, publish or act on production;
 - change its scope or the governance on its own;
 - take over a mission in progress without coordination;
+- duplicate the SNEA-001 mission;
 - anticipate authorization of the SNEA-002 to SNEA-006 missions;
 - download or install anything locally without the owner's direct authorization in the session.
 
