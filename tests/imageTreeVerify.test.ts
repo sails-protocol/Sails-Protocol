@@ -252,6 +252,99 @@ describe("image tree verifier (DEP-024)", () => {
     expect(codes(r)).toContain('UNREADABLE_DIR')
   })
 
+  // No silent exits in the search for node_modules roots (Gatekeeper F1, F2, N1).
+  it("MH1: a node_modules under a dot-directory outside node_modules is discovered, not skipped", () => {
+    const f = image()
+    writePackage(path.join(f.app, '.hidden', 'node_modules', 'mysql2'), 'mysql2', '3.15.3')
+    const r = f.run()
+    expect(codes(r)).toContain('FORBIDDEN_PACKAGE')
+    expect(codes(r)).toContain('DRIFT_NOT_IN_LOCK')
+  })
+
+  it("the only directory the discovery does not enter is the registered .git", () => {
+    const f = image()
+    writePackage(path.join(f.app, '.git', 'node_modules', 'mysql2'), 'mysql2', '3.15.3')
+    expect(f.run().ok).toBe(true)
+    expect(f.run({ discoverIgnored: [] }).ok).toBe(false)
+  })
+
+  it("MD7: a node_modules deeper than the discovery limit fails as LIMIT_EXCEEDED, never a silent stop", () => {
+    const f = image()
+    const deep = path.join(f.app, ...Array.from({ length: 14 }, (_, i) => `d${i}`))
+    writePackage(path.join(deep, 'node_modules', 'mysql2'), 'mysql2', '3.15.3')
+    expect(codes(f.run())).toContain('LIMIT_EXCEEDED')
+  })
+
+  it("a node_modules at a depth inside the limit but deeper than the old limit of 6 is found", () => {
+    const f = image()
+    const deep = path.join(f.app, ...Array.from({ length: 8 }, (_, i) => `d${i}`))
+    writePackage(path.join(deep, 'node_modules', 'mysql2'), 'mysql2', '3.15.3')
+    expect(codes(f.run())).toContain('FORBIDDEN_PACKAGE')
+  })
+
+  it("a node_modules that is a symlink is a failure and is not followed", () => {
+    const f = image()
+    const outside = path.join(f.root, 'elsewhere', 'node_modules')
+    writePackage(path.join(outside, 'mysql2'), 'mysql2', '3.15.3')
+    fs.mkdirSync(path.join(f.app, 'extra'), { recursive: true })
+    fs.symlinkSync(outside, path.join(f.app, 'extra', 'node_modules'), 'junction')
+    expect(codes(f.run())).toContain('EXTERNAL_SYMLINK')
+  })
+
+  it("MW1 (injected EACCES): an unreadable /app/packages is a failure, not an image without workspaces", () => {
+    const f = image()
+    const blocked = path.join(f.app, 'packages')
+    const original = fs.readdirSync
+    const spy = jest.spyOn(fs, 'readdirSync').mockImplementation(((p: unknown, ...rest: unknown[]) => {
+      if (String(p) === blocked) { const error: NodeJS.ErrnoException = new Error('EACCES: permission denied'); error.code = 'EACCES'; throw error }
+      return original.call(fs, p, ...rest)
+    }) as never)
+    let r: { findings: Finding[] }
+    try { r = f.run() } finally { spy.mockRestore() }
+    expect(r.findings.some((x: Finding) => x.sev === 'FAIL' && x.code === 'UNREADABLE_DIR' && x.path === blocked)).toBe(true)
+  })
+
+  ;(canTestPermissions ? it : it.skip)("MW1: a real chmod 000 on /app/packages is reported", () => {
+    const f = image()
+    fs.chmodSync(path.join(f.app, 'packages'), 0o000)
+    try { expect(codes(f.run())).toContain('UNREADABLE_DIR') } finally { fs.chmodSync(path.join(f.app, 'packages'), 0o755) }
+  })
+
+  it("an unlistable directory met while looking for node_modules roots is a failure (injected EACCES)", () => {
+    const f = image()
+    fs.mkdirSync(path.join(f.app, 'dist', 'inner'), { recursive: true })
+    const blocked = path.join(f.app, 'dist')
+    const original = fs.readdirSync
+    const spy = jest.spyOn(fs, 'readdirSync').mockImplementation(((p: unknown, ...rest: unknown[]) => {
+      if (String(p) === blocked) { const error: NodeJS.ErrnoException = new Error('EACCES: permission denied'); error.code = 'EACCES'; throw error }
+      return original.call(fs, p, ...rest)
+    }) as never)
+    let r: { findings: Finding[] }
+    try { r = f.run() } finally { spy.mockRestore() }
+    expect(r.findings.some((x: Finding) => x.sev === 'FAIL' && x.code === 'UNREADABLE_DIR' && x.path === blocked)).toBe(true)
+  })
+
+  it("N1 (injected EACCES): a nested node_modules that cannot be inspected is reported, not treated as absent", () => {
+    const f = image()
+    const blocked = path.join(f.app, 'node_modules', 'a', 'node_modules')
+    const original = fs.statSync
+    const spy = jest.spyOn(fs, 'statSync').mockImplementation(((p: unknown, ...rest: unknown[]) => {
+      if (String(p) === blocked) { const error: NodeJS.ErrnoException = new Error('EACCES: permission denied'); error.code = 'EACCES'; throw error }
+      return original.call(fs, p, ...rest)
+    }) as never)
+    let r: { findings: Finding[] }
+    try { r = f.run() } finally { spy.mockRestore() }
+    expect(r.findings.some((x: Finding) => x.sev === 'FAIL' && x.code === 'UNREADABLE_DIR' && x.path === blocked)).toBe(true)
+  })
+
+  it("an image with no /app/packages at all is not an error by itself", () => {
+    const f = image()
+    fs.rmSync(path.join(f.app, 'packages'), { recursive: true, force: true })
+    fs.rmSync(path.join(f.app, 'node_modules', '@x'), { recursive: true, force: true })
+    const r = f.run({ workspaces: [] })
+    expect(codes(r)).not.toContain('UNREADABLE_DIR')
+  })
+
   it("MD1: an installed version that differs from the lock fails as drift", () => {
     const f = image()
     writePackage(path.join(f.app, 'node_modules', 'pg'), 'pg', '8.9.9')

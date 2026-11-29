@@ -52,6 +52,8 @@ const IGNORED_ENTRIES = ['.cache']
 const GENERATED_DIRS = ['.prisma'] // `prisma generate` writes the client here; scanned for forbidden names, not compared with the lock
 const MAX_DEPTH = 64
 const MAX_ENTRIES = 500000
+const DISCOVER_DEPTH = 12 // how deep under /app the search for other node_modules directories goes; deeper = LIMIT_EXCEEDED
+const DISCOVER_IGNORED = ['.git'] // the only directories the search for node_modules roots does not enter; printed on every run
 const GLOBAL_REPORT_LINE = 'GLOBAL-ROOTS: REPORT-ONLY (becomes STRICT after #530)'
 
 const sha256 = buffer => crypto.createHash('sha256').update(buffer).digest('hex')
@@ -157,6 +159,8 @@ function verify(options) {
     loaded: LOADED_PACKAGES,
     maxDepth: MAX_DEPTH,
     maxEntries: MAX_ENTRIES,
+    discoverDepth: DISCOVER_DEPTH,
+    discoverIgnored: DISCOVER_IGNORED,
     ...options
   }
   const findings = []
@@ -173,15 +177,32 @@ function verify(options) {
   // Allowed symlink targets: node_modules roots and /app/packages/* workspace directories, nothing else.
   const nodeModulesRoots = new Set()
   const allowedTargets = []
-  const workspaceDirs = () => {
-    try { return fs.readdirSync(path.join(app, 'packages'), { withFileTypes: true }).filter(e => e.isDirectory()).map(e => path.join(app, 'packages', e.name)) } catch { return [] }
-  }
-
   const readDir = (dir, report) => {
     try { return fs.readdirSync(dir, { withFileTypes: true }) } catch (error) {
       report('UNREADABLE_DIR', dir, `cannot list the directory (${error.code || error.message})`)
       return null
     }
+  }
+
+  // Only "does not exist" may mean "nothing there"; any other error is a finding, never an empty answer.
+  const isAbsentError = error => error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+  const statDirectory = dir => {
+    try { return fs.statSync(dir).isDirectory() } catch (error) {
+      if (!isAbsentError(error)) add('FAIL', 'UNREADABLE_DIR', dir, `cannot inspect the directory (${error.code || error.message})`)
+      return false
+    }
+  }
+  let workspaceList = null
+  const workspaceDirs = () => {
+    if (workspaceList) return workspaceList
+    const packagesDir = path.join(app, 'packages')
+    workspaceList = []
+    try {
+      workspaceList = fs.readdirSync(packagesDir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => path.join(packagesDir, e.name))
+    } catch (error) {
+      if (!isAbsentError(error)) add('FAIL', 'UNREADABLE_DIR', packagesDir, `cannot list the workspace directory, so no workspace node_modules root can be scanned (${error.code || error.message})`)
+    }
+    return workspaceList
   }
 
   const readManifest = (dir, report) => {
@@ -292,7 +313,9 @@ function verify(options) {
       if (viaLink) return // the target workspace's own node_modules is scanned as a root of its own
       const nested = path.join(dir, 'node_modules')
       let hasNested = false
-      try { hasNested = fs.statSync(nested).isDirectory() } catch { hasNested = false }
+      try { hasNested = fs.statSync(nested).isDirectory() } catch (error) {
+        if (!isAbsentError(error)) report('UNREADABLE_DIR', nested, `cannot inspect the nested node_modules (${error.code || error.message})`)
+      }
       if (hasNested) walk(nested, `${key}/node_modules`, depth + 1, chain.concat(dir))
     }
 
@@ -337,27 +360,37 @@ function verify(options) {
   nodeModulesRoots.add(appNodeModules)
   for (const dir of workspaceDirs()) {
     const nm = path.join(dir, 'node_modules')
-    if (fs.existsSync(nm)) { roots.push({ dir: nm, key: `${path.relative(app, dir).split(path.sep).join('/')}/node_modules`, mode: 'strict-lock' }); nodeModulesRoots.add(nm) }
+    if (statDirectory(nm)) { roots.push({ dir: nm, key: `${path.relative(app, dir).split(path.sep).join('/')}/node_modules`, mode: 'strict-lock' }); nodeModulesRoots.add(nm) }
   }
-  // any other node_modules directory under /app (bounded walk; node_modules subtrees and known roots are not re-entered)
+  // Any other node_modules directory under /app. Nothing is skipped silently: an unlistable directory, a directory
+  // deeper than the limit and a symlinked node_modules are findings; dot-directories are scanned except the explicit,
+  // registered list in opts.discoverIgnored; node_modules subtrees and the known roots are not re-entered.
   const discover = (dir, depth) => {
-    if (depth > 6) return
+    if (depth > opts.discoverDepth) { add('FAIL', 'LIMIT_EXCEEDED', dir, `directory is deeper than ${opts.discoverDepth} levels under ${app}: it was not searched for node_modules, so the result is incomplete`); return }
     let entries
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch (error) {
+      if (!isAbsentError(error)) add('FAIL', 'UNREADABLE_DIR', dir, `cannot list the directory while looking for node_modules roots (${error.code || error.message})`)
+      return
+    }
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue
+      if (++entriesSeen > opts.maxEntries) { if (!limitHit) add('FAIL', 'LIMIT_EXCEEDED', dir, `more than ${opts.maxEntries} entries scanned while looking for node_modules roots`); limitHit = true; return }
       const full = path.join(dir, entry.name)
+      if (entry.isSymbolicLink()) {
+        if (entry.name === 'node_modules') add('FAIL', 'EXTERNAL_SYMLINK', full, 'a node_modules directory that is a symlink is not followed and cannot be accepted')
+        continue
+      }
+      if (!entry.isDirectory()) continue
       if (entry.name === 'node_modules') {
         if (!nodeModulesRoots.has(full)) { nodeModulesRoots.add(full); roots.push({ dir: full, key: `${path.relative(app, full).split(path.sep).join('/')}`, mode: 'strict-lock' }) }
         continue
       }
-      if (entry.name.startsWith('.')) continue
+      if (opts.discoverIgnored.includes(entry.name)) continue
       discover(full, depth + 1)
     }
   }
   discover(app, 0)
   for (const dir of opts.globalRoots) {
-    if (fs.existsSync(dir)) { roots.push({ dir, key: `global:${dir}`, mode: opts.globalMode === 'strict' ? 'strict-global' : 'report-only' }); nodeModulesRoots.add(dir) }
+    if (statDirectory(dir)) { roots.push({ dir, key: `global:${dir}`, mode: opts.globalMode === 'strict' ? 'strict-global' : 'report-only' }); nodeModulesRoots.add(dir) }
   }
   for (const root of nodeModulesRoots) allowedTargets.push(root)
   for (const dir of workspaceDirs()) allowedTargets.push(dir)
@@ -465,6 +498,7 @@ function main(argv) {
   console.log(`image-tree-verify: platform ${s.platform.os}/${s.platform.cpu}/${s.platform.libc}, node ${process.version}, uid ${typeof process.getuid === 'function' ? process.getuid() : 'n/a'}`)
   console.log(`lockfile sha256: ${s.lockSha256 || 'NOT AVAILABLE'}; expected copies ${s.expectedCopies} + ${s.expectedLinks} workspace links; found ${s.foundCopies}; entries scanned ${s.entriesScanned}`)
   console.log(`roots: ${s.roots.join(' | ')}`)
+  console.log(`search for node_modules roots under the app does not enter: ${DISCOVER_IGNORED.join(', ')}; deeper than ${DISCOVER_DEPTH} levels is LIMIT_EXCEEDED`)
   console.log(`ignored by rule: ${IGNORED_ENTRIES.join(', ')} (everything else, including .bin and other dot-directories, is scanned; ${GENERATED_DIRS.join(', ')} is scanned for forbidden names only)`)
   if (s.globalMode === 'report-only') console.log(GLOBAL_REPORT_LINE)
   print(result)
