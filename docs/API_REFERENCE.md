@@ -369,7 +369,7 @@ in a single server process.
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/v1/capabilities/register` | Self-issued `CapabilityGrant` — the caller declares and grants themselves scope over their own capabilities |
+| POST | `/v1/capabilities/register` | Self-issued `CapabilityGrant` — the caller declares and grants themselves scope over their own capabilities. A `capabilityName` or scope entry over 100 characters, or more scopes than the largest canonical set (3), is refused with 400 before the registry runs |
 | GET | `/v1/capabilities/:participantId` | List active (non-revoked) grants |
 | POST | `/v1/capabilities/:grantId/revoke` | Revoke a grant |
 
