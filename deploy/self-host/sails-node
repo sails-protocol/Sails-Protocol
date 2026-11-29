@@ -219,6 +219,18 @@ start_evidence_store() {
   fi
 }
 
+# EXIT trap of `update` while the server is quiesced: start the previous image again (never the new one).
+QUIESCED_PREVIOUS=""
+resume_quiesced_server() {
+  local rc=$?
+  trap - EXIT
+  if [ -n "$QUIESCED_PREVIOUS" ]; then
+    with_images "$QUIESCED_PREVIOUS"
+    if compose up -d --no-deps server && wait_ready; then say "the previous server $QUIESCED_PREVIOUS is running again"; else say "the previous server $QUIESCED_PREVIOUS did NOT come back: inspect 'docker compose logs server'"; fi
+  fi
+  exit "$rc"
+}
+
 cmd_update() {  need_init
   # First thing, before any build, container or backup: an installation without the role files is refused untouched (the upgrade is K4).
   [ -f "$SAILS_NODE_HOME/secrets/admin.env" ] && [ -f "$SAILS_NODE_HOME/secrets/migrate.env" ] \
@@ -233,33 +245,29 @@ cmd_update() {  need_init
   case ",${COMPOSE_PROFILES:-}," in *,evidence-store,*) start_evidence_store "$tag" ;; esac
 
   # K2 quiescence, ALWAYS: the running server is stopped before the backup, the role bootstrap and the migrations, so no writer
-  # touches the database while it is dumped and while its roles and schema change. A failed step starts the previous server again.
-  local was_running=0
+  # touches the database while it is dumped and while its roles and schema change. From the stop until "migration confirmed" an EXIT
+  # trap starts the PREVIOUS image again on ANY exit (a failed step, a die inside cmd_backup, an unexpected error): the steps below
+  # are called plainly, never under `||`, so `set -e` keeps working inside them.
   if [ -n "$(compose ps -q --status running server 2>/dev/null)" ]; then
-    was_running=1
     say "stopping the running server for the update (it is started again if the update fails)"
     compose stop server
+    QUIESCED_PREVIOUS="$previous"
+    trap resume_quiesced_server EXIT
   fi
-  resume_previous() {
-    [ "$was_running" = 1 ] || return 0
-    with_images "$previous"
-    if compose up -d --no-deps server && wait_ready; then say "the previous server $previous is running again"; else say "the previous server $previous did NOT come back: inspect 'docker compose logs server'"; fi
-    with_images "$tag"
-  }
 
   if [ -n "$(compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -Atc "select to_regclass('public._prisma_migrations')" 2>/dev/null)" ]; then
-    cmd_backup || { resume_previous; die "the pre-update backup FAILED: the server was NOT updated${previous:+ (still $previous)}."; }
+    cmd_backup
   else
     say "empty database: nothing to back up"
   fi
 
   say "creating the database roles"
-  run_bootstrap_job || { resume_previous; die "the role bootstrap FAILED: the server was NOT updated${previous:+ (still $previous)}."; }
+  run_bootstrap_job || die "the role bootstrap FAILED: the server was NOT updated${previous:+ (still $previous)}."
   say "running the migration job for $tag"
   if ! run_migration_job; then
-    resume_previous
     die "MIGRATION FAILED or unknown: the server was NOT updated${previous:+ (still $previous)}. Fix the cause (docs/DEPLOYMENT.md 6.1), then run update again."
   fi
+  QUIESCED_PREVIOUS="" # migration confirmed: from here the new server is started, and its own rollback logic below applies
 
   # Re-running update for the version already deployed must not overwrite the rollback target.
   if [ "$previous" != "$tag" ]; then state_set previous "${previous:-none}"; fi
@@ -410,8 +418,10 @@ cmd_verify_backup() { # FILE [--deep]
 cmd_backup() {
   need_init
   local file="$SAILS_NODE_HOME/backups/sails-$(date -u +%Y%m%dT%H%M%SZ).dump"
-  (umask 077; compose exec -T postgres pg_dump -h 127.0.0.1 -U sails -d sails -Fc >"$file")
+  (umask 077; compose exec -T postgres pg_dump -h 127.0.0.1 -U sails -d sails -Fc >"$file") || { rm -f "$file"; die "pg_dump FAILED: no backup was written"; }
   [ -s "$file" ] || { rm -f "$file"; die "backup produced an empty file"; }
+  # A dump that cannot be read back is not a backup: list its table of contents before it is signed.
+  compose exec -T postgres pg_restore --list <"$file" >/dev/null || { rm -f "$file"; die "the dump is not readable by pg_restore: no backup was kept"; }
   sidecar_write "$file"
   say "backup written: $file ($(wc -c <"$file") bytes), sha256 sidecar written"
   say "NOT in this backup: $SAILS_NODE_HOME/secrets (database password, S3 credentials, the evidence encryption key). Back it up separately and offline; without the key, evidence is unreadable."

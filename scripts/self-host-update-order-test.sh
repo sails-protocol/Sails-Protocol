@@ -22,15 +22,18 @@ cat >"$WORK/bin/docker" <<'SH'
 echo "${SAILS_SERVER_IMAGE:-} | $*" >>"$CALL_LOG"
 case "$*" in
   *"ps -q --status running server"*) [ "${SERVER_RUNNING:-1}" = 1 ] && echo abc123 ;;
+  *to_regclass*) [ "${HAS_DB:-0}" = 1 ] && echo public._prisma_migrations ;;
+  *pg_dump*) case "${DUMP:-ok}" in ok) echo PGDMP-complete ;; fail) echo PGDMP-partial; exit 1 ;; empty) ;; unreadable) echo garbage ;; esac ;;
+  *"pg_restore --list"*) [ "${DUMP:-ok}" != unreadable ] || exit 1 ;;
   *"run --rm"*"$FAIL_ON"*) [ -n "$FAIL_ON" ] && exit 1 ;;
 esac
 exit 0
 SH
 chmod +x "$WORK/bin/docker"
 
-run_update() { # fail_on server_running
-  : >"$LOG"; echo "current=old1" >"$WORK/home/state"
-  ( PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" FAIL_ON="$1" SERVER_RUNNING="$2" SAILS_NODE_HOME="$WORK/home" SAILS_READY_TIMEOUT=4 SAILS_MIGRATE_TIMEOUT=30 \
+run_update() { # fail_on server_running [has_db] [dump]
+  : >"$LOG"; echo "current=old1" >"$WORK/home/state"; rm -rf "$WORK/home/backups"; mkdir -p "$WORK/home/backups"
+  ( PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" FAIL_ON="$1" SERVER_RUNNING="$2" HAS_DB="${3:-0}" DUMP="${4:-ok}" SAILS_NODE_HOME="$WORK/home" SAILS_READY_TIMEOUT=4 SAILS_MIGRATE_TIMEOUT=30 \
       bash deploy/self-host/sails-node update new2 ) >"$WORK/out" 2>&1
 }
 line_of() { grep -n -m1 -e "$1" "$LOG" | cut -d: -f1 || true; }
@@ -55,4 +58,19 @@ for step in bootstrap migrate; do
   grep -q 'up -d server' "$LOG" && fail "the NEW server was started after a failed $step"
   pass "failed $step: server stopped first, then the PREVIOUS image (old1) is started again, the new one never"
 done
+# A backup that fails (pg_dump dies after writing bytes, an empty dump, a dump pg_restore cannot read) must stop the update BEFORE any migration,
+# keep no backup file, and start the PREVIOUS server again. (cmd_backup runs plainly, so `set -e` works inside it; a die inside it is caught by the EXIT trap.)
+for dump in fail empty unreadable; do
+  if run_update "" 1 1 "$dump"; then fail "update succeeded although the backup was $dump"; fi
+  grep -q 'run --rm .*bootstrap\|run --rm .*migrate' "$LOG" && fail "the database was touched after a $dump backup"
+  [ -z "$(ls "$WORK/home/backups")" ] || fail "a $dump backup left files behind: $(ls "$WORK/home/backups")"
+  resume="$(grep -n 'up -d --no-deps server' "$LOG" | tail -1 | cut -d: -f1)"
+  [ -n "$resume" ] || fail "after a $dump backup the previous server was not started again"
+  sed -n "${resume}p" "$LOG" | grep -q '^sails-server:old1 ' || fail "restart after a $dump backup did not use the previous image"
+  grep -q 'up -d server' "$LOG" && fail "the NEW server was started after a $dump backup"
+  pass "$dump backup: no migration, no backup kept, previous server (old1) started again"
+done
+run_update "" 1 1 ok || fail "a clean update with a database and a good dump failed: $(tail -5 "$WORK/out")"
+ls "$WORK/home/backups" | grep -q '\.dump$' || fail "no backup was written by a clean update on an existing database"
+pass "existing database, good dump: backup written, then bootstrap and migrate"
 echo "PASS: self-host update quiescence (K2)"
