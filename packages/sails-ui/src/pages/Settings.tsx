@@ -4,7 +4,7 @@ import { SimulatedBadge } from '../components/ui/SimulatedBadge'
 import { Link, useOutletContext, useSearchParams } from 'react-router'
 import {
   Activity, Award, Bell, HelpCircle, KeyRound, Languages, LogOut, Monitor, Moon, Link2, Network, Server, Shield, ShieldCheck, Sun, SunMoon,
-  Globe, LayoutGrid, MessageCircleQuestion, Ticket, UsersRound, Wallet, ArrowLeft, Fingerprint, type LucideIcon,
+  Globe, LayoutGrid, MessageCircleQuestion, Ticket, UsersRound, Wallet, ArrowLeft, Fingerprint, BookOpen, LifeBuoy, FileText, Lock, type LucideIcon,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
@@ -45,6 +45,7 @@ import type { NodeConnectionStatus } from '../lib/nodeConnection'
 import { t } from '../i18n'
 import { safetyCenterHref, safetyCenterLanguageNote } from '../components/safety/SafetyCenterLink'
 import { FAQ_ROUTE } from '../lib/faq'
+import { DOCS_URL } from '../lib/docs'
 import { FaqTextLink } from '../components/faq/FaqLink'
 
 // Option lists are built at render so their labels follow the interface language.
@@ -425,6 +426,11 @@ export function Settings() {
               description={t('settings.help.reputationDescription')}
               control={<ExplanationPopover explanation={REPUTATION_EXPLANATION} label={t('settings.help.details')} variant="text" className="shrink-0" more={<FaqTextLink slug="reputacao">{t('faq.reputationLink')}</FaqTextLink>} />}
             />
+            {/* Footer links (PO 2026-11-29): the same as the bottom bar from 600 px, here at every width. */}
+            <SettingsRow icon={BookOpen} label={t('shell.footer.docs')} description={t('shell.footer.docsDescription')} href={DOCS_URL} newTabLabel={t('shell.safetyCenter.newTab')} />
+            <SettingsRow icon={LifeBuoy} label={t('shell.footer.support')} plannedLabel={t('common.soon')} />
+            <SettingsRow icon={FileText} label={t('shell.footer.terms')} plannedLabel={t('common.soon')} />
+            <SettingsRow icon={Lock} label={t('shell.footer.privacy')} plannedLabel={t('common.soon')} />
             <Planned id="helpCenter" />
           </SettingsGroup>
         </div>
