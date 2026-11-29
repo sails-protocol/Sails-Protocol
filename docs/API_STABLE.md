@@ -26,6 +26,23 @@ those are additive, not breaking. If a real design mistake is found
 before v1 that genuinely requires a breaking change, it will be called
 out explicitly as an exception here, not made silently.
 
+### Recorded freeze exceptions: Multi-Fiat plan (registered 2026-11-29, before implementation)
+
+These exceptions are recorded **before** any implementation starts, so that no change can arrive silently. The scope is ADR-007 (`docs/adr/ADR-007-market-pair-quote-currency-and-price-semantics.md`), and each change below follows the rules of this section.
+
+| Step | Surface | Kind of change |
+|---|---|---|
+| MF-01 | New SDK exports: currency registry, pair parse and format, exact arithmetic (`HALF_UP_MINOR_V1`), payment-method taxonomy, enablement evaluator | Additive: new exports only |
+| MF-02 | Offer and Trade read shapes gain optional fields (pair, quote currency, rail, `price`, payment-method descriptor, `quoteTotal`, `roundingRule`); a price-revision operation | Additive: optional fields and a new operation |
+| MF-03 | Offer envelope v2 signer and verifier (`sails-offer-envelope-v2`); v1 stays verifiable unchanged | Additive: new version next to v1 |
+| MF-04 | TradeCommitment V3 (`commitmentVersion: 3`), with its own domain and canonical form; V1 and V2 bytes unchanged | Additive: new version next to V1 and V2 |
+| MF-06 | SDK sends `Sails-Market-Version: 2` and reads the multi-quote fields; legacy behavior is selected by `1` or by an absent header | Additive: new request header, legacy view preserved |
+| E21 (PR #771) | `openp2p.trade()` gains an optional trailing `acceptedEnvelopeId` parameter; `Trade` gains optional `tradeIntentId` and `acceptedEnvelopeId` | Additive: optional parameter and fields |
+
+No existing field changes meaning in any of these steps:
+- `priceUsd` and `totalUsd` keep their USD meaning, and they are never filled with another currency.
+- Removing a legacy field is not covered by any of these exceptions. It would need its own entry here.
+
 **Tier legend (Missão 07.4)** — every method below is tagged with one of:
 - 🔒 **FROZEN** — the freeze commitment above applies in full; a
   parameter/return shape change here is a breaking change.

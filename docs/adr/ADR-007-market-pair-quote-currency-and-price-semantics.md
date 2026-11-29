@@ -2,19 +2,24 @@
 
 - **Status:** Proposed for CTO Gate (records a founder/CTO scope decision; a Draft documentation PR was authorized by CTO 30; this is not an adoption and does not homologate criterion B7)
 - **Date:** 2026-11-14 (date of registration; earlier records are not altered)
+- **Revised:** 2026-11-29. Records the decisions taken since registration: O1, O2 and O4 closed, the global currency registry (D11), the payment-method taxonomy (D19), envelope transition, the TradeCommitment V3 contents and the MF-03a/MF-03b and MF-04b planning entries. The ADR stays Proposed; the revision does not homologate B7.
 - **Owner:** criterion B7 of Issue #105 / `docs/BACKLOG.md` item 21
-- **Related:** Issue #105 (B7, C8, E21, E22, F28, item 41), Issue #623 (Price Reference Feed, MF-05, with CTO 30 and CTO 32 decisions), ADR-001 §3, ADR-002 §5A and §5B, RFC-009
-- **Baseline:** `main@b8068020aaae9cf269279ea172a04e4f27934ebc`
-- **Numbering note:** ADR-006 is reserved by open PR #529; renumber at merge if that changes.
+- **Related:** Issue #105 (B7, C8, E21, E22, F28, item 41), Issue #623 (Price Reference Feed, MF-05, with CTO 30 and CTO 32 decisions), ADR-001 §3, ADR-002 §5A and §5B, RFC-009, `docs/TRADE_COMMITMENT_V2.md`
+- **Baseline:** `main@b8068020aaae9cf269279ea172a04e4f27934ebc` (registration); revision checked against `main@527e5930`
+- **Numbering note:** ADR-006 is still reserved by open PR #529 and ADR-008 is taken on `main`; this ADR keeps the number 007. Criterion identifiers (B7, C8, E21, E22, F28, item 41) are those of Issue #105; decision identifiers (D1–D19, O1–O7, F1–F7) are local to this ADR.
 - **Identifier note:** "B7" always means the criterion of Issue #105, not item B7 of `AUTHORITY_MODEL_DISCOVERY.md` §16. MF-01 to MF-07 (with MF-05a, MF-05b and MF-05c) are names of the Multi-Fiat plan; they do not rename earlier GitHub missions (for example M5, M7 and M8.6 in code comments, or M9-R).
 
 ## Context
 
 The Beta must be commercially competitive, with no artificial restriction to one quote currency. Today:
 
-- `Offer.priceUsd` is required and is the only canonical stored quote; `Offer.priceBrl` is optional, unvalidated and not signed (`prisma/schema.prisma`, `liquidity.routes.ts:52-53`).
-- The signed `OfferEnvelope` v1 carries `priceUsd` and no rail, quote currency or `priceBrl` (domain tag `sails-offer-envelope-v1`, `offer-envelope.ts:57,342-359`).
+- `Offer.priceUsd` is required and is the only canonical stored quote; `Offer.priceBrl` is optional, unvalidated and not signed (`prisma/schema.prisma`, `liquidity.routes.ts:56`).
+- The signed `OfferEnvelope` v1 carries `priceUsd` and no rail, quote currency or `priceBrl` (domain tag `sails-offer-envelope-v1`, `offer-envelope.ts:57`).
 - `TradeIntentPayload.currency` accepts eight codes but is a declarative label: no matching, pricing or commitment reads it.
+- `FiatCurrency` lists eight codes (`src/common/types/index.ts:28`) and the `PaymentMethod` enum is organized by brand.
+- TradeCommitment V2 (`docs/TRADE_COMMITMENT_V2.md`) is quoted in `FIAT:USD` by construction (`priceUsd`), like V1.
+- Trade admission is transactional and idempotent with an individual Trade Intent (E21 slice 1, PR #651). The service already accepts an optional accepted envelope revision; the trade route and the SDK do not expose it yet (PR #771). This does not close E21 or F28.
+- `trade.service.ts` computes `totalUsd` with floating-point arithmetic (`Number(priceUsd) * Number(amount)`).
 - No operation changes the price of an existing offer (routes: create and `PATCH .../status` only).
 - No price or FX source exists; the Reference UI derives `priceUsd` from an illustrative table, and the original currency is not stored.
 - `toOfferSchema` infers BRL from the presence of `priceBrl`; the exported helper and its test lock that behavior.
@@ -34,7 +39,18 @@ The Beta must be commercially competitive, with no artificial restriction to one
 - `price` is the amount of quote currency per one base unit: a decimal string with exactly 8 fractional digits (the canonical form of `priceUsd` today).
 - `quoteTotal = price x baseAmount`, computed with exact decimals and rounded to the minor unit of the quote currency (0, 2 or 3 fractional digits per ISO 4217).
 - `quoteTotal` is the exact fiat amount owed outside the protocol and is immutable once the trade is accepted.
-- The rounding mode and the acceptance time-to-live are open decision O1.
+- **Rounding (O1, decided).** The rule is named `HALF_UP_MINOR_V1`:
+  - `price × baseAmount` is computed exactly in integer (BigInt) arithmetic;
+  - it is rounded once, at the end, to the minor unit of the quote currency, half away from zero;
+  - there is no intermediate rounding and no currency conversion.
+  - A future rule is a new name. A trade is never reinterpreted under a later rule.
+- **Form of `quoteTotal`.** A canonical integer string in minor units, `^(0|[1-9][0-9]*)$`, with no leading zero except `"0"` itself. Display formatting is separate (D19 notes).
+- **Signed with the total.** `quoteMinorUnit` (0, 2 or 3) and `roundingRule` are part of the signed trade-open object (MF-04):
+  - at creation, `quoteMinorUnit` must equal the value in the current currency registry;
+  - at verification, the signed values apply, never the current registry. A later registry change does not alter an accepted trade.
+- **Recomputed, never trusted.** The server and the SDK each recompute `quoteTotal` from `price`, `baseAmount` and the signed rule, and refuse a mismatch. A total received from the other side is never accepted as is.
+- **Explicit upper bounds.** `price`, `baseAmount` and the exact product, the product checked before rounding, each have an upper bound derived from the stored representations. A value above its bound is refused; vectors cover the bound and the bound plus one.
+- **Acceptance time-to-live (O1, decided): 300 seconds.** It does not extend the validity of the offer or of its revision. A superseded revision is ineligible at once. Revalidation happens atomically at commit, and an idempotent replay returns the result already committed. The time-to-live does not change any economic deadline.
 
 **D5 — Five distinct concepts, never collapsed.**
 
@@ -46,7 +62,7 @@ The Beta must be commercially competitive, with no artificial restriction to one
 | Display currency | How a client renders values to a user | No | client or session only |
 | Risk valuation currency | Internal unit of limits and exposure, if any | No; never a quote | operator policy |
 
-`TradeIntentPayload.currency` remains a declarative label. It is never reinterpreted as a quote; Intent price bounds are expressed in new explicit fields (quote currency, minimum and maximum price) and the USD aliases `maxPriceUsd`/`minPriceUsd` keep their meaning.
+`TradeIntentPayload.currency` is validated against the currency registry and the operator's enabled set (decided 2026-11-29). There is no free text and no silent normalization, and agent proposals follow the same rule. It is never reinterpreted as a quote; Intent price bounds are expressed in new explicit fields (quote currency, minimum and maximum price) and the USD aliases `maxPriceUsd`/`minPriceUsd` keep their meaning.
 
 **D6 — Binding price and reference price are different things.**
 - The **binding price** is the price the advertiser defines and signs (`FIXED`), in the quote currency of the pair. It is the only price that can bind a trade. It is frozen, together with `quoteTotal`, at trade-open (E21), with no external repricing.
@@ -63,7 +79,10 @@ The Beta must be commercially competitive, with no artificial restriction to one
 | Can block an operation | Not applicable | Never |
 | Failure behavior | Not applicable | Hidden with a warning |
 
-**D7 — Signed price revision is a Beta requirement.** The owner signs a new envelope revision for the same `logicalOfferId` and the same pair (new price, limits or expiry). The operation is atomic, monotonic in `revision` and rate-limited (O2). **The pair is immutable per `logicalOfferId`** (ratified by the CTO); changing it requires a new offer. An accept against a superseded revision is refused with a price-changed conflict. The accept request carries the offer revision, the pair and the expected price.
+**D7 — Signed price revision is a Beta requirement.** The owner signs a new envelope revision for the same `logicalOfferId` and the same pair (new price, limits or expiry). The operation is atomic, monotonic in `revision` and rate-limited (O2, decided):
+- **Limits:** 12 revisions per offer per minute, 120 per owner per minute, and a burst of 3 per offer. Both limits apply together and are consistent across instances, using the existing rate limiter.
+- **Not limited:** cancellations and the completion of operations already in progress.
+- **Evidence:** load, concurrency and history-growth tests. **The pair is immutable per `logicalOfferId`** (ratified by the CTO); changing it requires a new offer. An accept against a superseded revision is refused with a price-changed conflict. The accept request carries the offer revision, the pair and the expected price.
 
 **D8 — `FIXED` is the initial mode; `REFERENCE_PREMIUM` is specified and not activated.**
 - `FIXED`: the signed price is the price.
@@ -102,10 +121,21 @@ The Beta must be commercially competitive, with no artificial restriction to one
   - It supersedes any operational state beneath it. An operational suspension may be raised to an emergency one by the CTO or the designated authority. **An emergency suspension is lifted only by a CTO decision, with recorded evidence and an incident record** (cause, scope, actor, time, evidence); the operator cannot lift it.
 - Neither suspension alters the snapshot of any accepted trade.
 
-**D11 — Planned scope; planned is not proven.**
-- **T1 (planned): BRL, USD, PYG.**
-- **T2 (planned expansion): EUR, GBP, ARS, MXN, COP, PEN, CLP, UYU.**
-- **T3 (planned expansion, observation): VES, BOB, NGN, INR, EGP.**
+**D11 — Global currency registry; registered is not proven.** *(Revised 2026-11-29: the closed T1/T2/T3 list is replaced by an open registry.)*
+- **Registry.** It is open to every active ISO 4217 code, with the minor unit of each currency.
+  - Source: SIX List One, at a pinned version with recorded provenance.
+  - Withdrawn and non-ISO codes are refused.
+  - Adding a currency is a data row.
+  - A data-only update is a normal change. A change of precision or interpretation of an existing currency is a protocol change.
+- **Four distinct levels.** Each is a separate claim:
+  1. *registered*: in the registry;
+  2. *supported*: the protocol represents it end to end;
+  3. *enabled*: the operator turned it on (D10);
+  4. *homologated*: evidence was audited (MF-07).
+  
+  Being registered never means being enabled.
+- **Rollout order.** The tiers are only an order of rollout by demand, not a limit of the architecture. The initial priority is USD, BRL, PYG, ARS, EUR, MXN, COP, GBP and VND.
+- **Vectors.** They cover currencies with 0, 2 and 3 fractional digits and high nominal values (for example KWD and IRR).
 - No tier claims readiness. Today no currency has proven end-to-end multi-fiat capability: USD is the historical quote of every trade; BRL has partial support (`priceBrl`, PIX and TED in the method enum, a UI flow); the others exist only as labels. Readiness is claimed per scope, only after D10 activation evidence.
 
 **D12 — Legacy offers: classification without presumed migration.**
@@ -129,7 +159,25 @@ The Beta must be commercially competitive, with no artificial restriction to one
 **D13 — Compatibility.**
 - The verifier keeps accepting `sails-offer-envelope-v1` and interprets it as base `(asset, rail unspecified)`, quote `FIAT:USD`, mode `FIXED`. Nothing is re-signed. Envelope v2 uses its own domain tag `sails-offer-envelope-v2` and its own canonical form, so a signature never validates across versions.
 - A write-once envelope table (C9) receives only additive columns with constant defaults, never an `UPDATE`.
-- SDK and API changes are additive. No existing field changes meaning. A client that does not declare multi-quote capability keeps receiving the legacy view; it never receives a pair it cannot interpret (O4).
+- **Envelope transition.** After the transition is homologated, new offers are signed as v2 only.
+  - v1 stays verifiable with its historical meaning.
+  - No bytes change and there is no silent downgrade.
+  - The offer envelope version and the TradeCommitment version are independent numbers.
+- SDK and API changes are additive. No existing field changes meaning. A client that does not declare multi-quote capability keeps receiving the legacy view; it never receives a pair it cannot interpret.
+- **Capability declaration (O4, decided): a versioned HTTP request header.** There is no earlier HTTP capability mechanism to reuse. The settlement capability profile is a different concept.
+
+| Case | Behavior |
+|---|---|
+| Header | `Sails-Market-Version`, one value: `1` or `2`. Lists, spaces, signs and leading zeros are refused |
+| Absent | Same as `1`: the legacy view |
+| `1` | Only `FIAT:USD` offers and trades, with today's fields. Other quotes are not returned by discovery or by a read by id. Opening a trade on one is refused (`422`, `MARKET_VERSION_UNSUPPORTED`) |
+| `2` | Pair, `price`, quote currency, payment-method descriptor and `quoteTotal`. `priceUsd` and `totalUsd` appear only when the quote is `FIAT:USD` and are never filled with another currency |
+| Any other value | Refused (`400`, `MARKET_VERSION_UNKNOWN`), with no fallback |
+| Response | Echoes the applied `Sails-Market-Version` and sends `Vary: Sails-Market-Version` |
+
+  - **Scope.** It applies first to offer discovery, read, create and revise; trade create and read; Trade Intents; and the admission payload. Other routes ignore it until they need it.
+  - **Capability is not permission.** The header selects a representation only. Enablement (D10), authorization and eligibility are evaluated the same way in both versions.
+  - **Sunset of `1`** needs evidence, a per-version request counter in the existing metrics registry, and a recorded decision. There is no second discovery system.
 - Removing legacy fields is a separate decision, outside this ADR.
 
 **D14 — Extensibility to stablecoin pairs, outside B7.** The tagged quote reserves `ASSET:<asset>@<rail>`; it is rejected in the Beta. A stablecoin as base, priced in fiat, is in scope (it is already a base in ADR-002 §5B). A stablecoin as quote needs two-leg settlement and its own RFC. A stablecoin is never aliased to its fiat unit.
@@ -141,8 +189,8 @@ The Beta must be commercially competitive, with no artificial restriction to one
 | B7 | The scope decision recorded by this ADR, `docs/BACKLOG.md` item 21, the Project README and Issue #105 |
 | C8 | Envelope v2 (pair, price, mode), v1 verification, integration with C9 persistence |
 | Item 41 | Canonical quote-currency semantics and the Multi-Fiat Quote-Currency Disambiguation Test (mandatory for each enabled scope) |
-| E21 | Trade-open anchor: envelope hash and revision, pair, price, `quoteTotal`, rounding rule, payment method, snapshot |
-| E22 | Payment-destination commitment bound to quote currency and payment method |
+| E21 | Trade-open anchor: envelope hash and revision, pair, price, `quoteTotal`, `quoteMinorUnit`, rounding rule, payment method, snapshot. Carried by TradeCommitment V3, which has its own domain and canonical form; V1 and V2 are unchanged |
+| E22 | Payment-destination commitment bound to quote currency and payment method: the quote currency and the payment-method descriptor sit inside the signed V3 bytes, next to the existing `PaymentDestinationDigestV1`. No new digest version |
 | F28 | Replay or duplicate trade-open does not double-commit; replay with a different price or pair is refused |
 | Signed price revision (D7) | Beta requirement, delivered through MF-02 and MF-03, bound at trade-open by MF-04 |
 | Price reference feed (MF-05, #623) | Informational; not a Day-0 criterion; never part of acceptance or replay |
@@ -150,7 +198,7 @@ The Beta must be commercially competitive, with no artificial restriction to one
 
 **D16 — Dependencies that must not block each other.**
 - The M9-R chain (dispute dispatch recovery, execution gates, funding binding) touches escrow, dispute and settlement code only. It does not block this ADR, the legacy inventory, MF-01, MF-05 design or the price-revision design. Shared constraints are ordering of database migrations and one heavy test run at a time.
-- Lote 1b (transactional trade admission) does not depend on this ADR and this ADR does not depend on it. Lote 1b may proceed on the existing fields. MF-02 and MF-03 proceed in parallel and join Lote 1b only at the trade-open anchor (MF-04, E21 and F28), which needs both.
+- Lote 1b (transactional trade admission) does not depend on this ADR and this ADR does not depend on it. Lote 1b may proceed on the existing fields. *(Status 2026-11-29: slice 1 is merged (PR #651); the accepted envelope revision on the trade route and SDK is PR #771; the mandatory anchor and F28 are delivered by MF-04.)* MF-02 and MF-03 proceed in parallel and join Lote 1b only at the trade-open anchor (MF-04, E21 and F28), which needs both.
 - The hard technical dependency of MF-05 is the MF-01 contract. Provider design may start earlier, but its implementation must not block the M9-R chain or Lote 1b.
 - Migration order follows timestamps, never a prerequisite between lots.
 
@@ -158,15 +206,17 @@ The Beta must be commercially competitive, with no artificial restriction to one
 
 | Id | Scope | Depends on |
 |---|---|---|
-| MF-01 | Monetary base and decimals: registry of currencies and pairs, exact decimal arithmetic (coordinate with PR #557) | Decisions of this ADR |
+| MF-01 | Monetary base: currency registry (D11), pair parse and format, the BigInt arithmetic of D4 shared by server and SDK, the payment-method taxonomy (D19) and the pure enablement evaluator (D10) | Decisions of this ADR |
 | MF-02 | Offer and Trade model: nullable pair columns, legacy classification, pair-aware discovery with capability declaration, price-revision operation (API side) | MF-01; the legacy inventory |
-| MF-03 | Envelope v2: domain tag, pair, price, mode; v1 verification; C9 integration; price revision as signed revisions | MF-02 |
-| MF-04 | Trade-open anchor (E21, F28): pair, price, `quoteTotal`, rounding rule, payment method, snapshot | Lote 1b and MF-03 |
+| MF-03a | Envelope v2, canonical form and vectors: domain tag, pair, price, mode, quote currency, payment method, revision; v1 verification. Pure; runs in parallel with MF-02 | MF-01 |
+| MF-03b | Envelope v2 integration with C9 persistence; price revision as signed revisions | MF-02 and MF-03a |
+| MF-04 | Trade-open anchor (E21, F28) as TradeCommitment V3: pair, price, `quoteTotal`, `quoteMinorUnit`, rounding rule, payment method, E22 binding, snapshot. Its specification and vectors may start right after MF-01 | Lote 1b and MF-03b |
+| MF-04b | Monetary consumers of the trade: exact `quoteTotal` in place of floating-point `totalUsd`; Pear transport, event bus, Trade Intent and admission payloads (additive fields); payment-account taxonomy; economic context shown in disputes; API and SDK compatibility. `priceUsd` and `totalUsd` stay USD only | MF-04 |
 | MF-05a | Price Reference Feed, foundation: `ReferencePriceProvider` interface, operator-configured provider registry, fake provider, aggregator, cache and health records, with no network access | MF-01 contract (hard); provider design may start earlier |
 | MF-05b | Price Reference Feed, real connectors. **Gated by F5**: no connector is built for a provider before its license, coverage, rate limits, methodology and freshness are verified and the legal review is done. PYG is gated by F7. | MF-05a; F5; F7 for PYG |
 | MF-05c | Price Reference Feed, read route and SDK methods; capability-gated (O4); access model pending F6 | MF-05a; F6 decision; verified provider permissions (D9) |
 | MF-06 | SDK and Reference UI: pair and price fields; display of reference, source, time and comparative spread; never an illustrative value as real; reference and spread hidden with a warning when stale, unavailable or uncovered | MF-02 and MF-03 for fields; MF-05c for the feed |
-| MF-07 | Tests per pair and currency, Gatekeeper audit of the evidence, per-scope activation checklist | MF-01 to MF-06 |
+| MF-07 | Real end-to-end evidence per scope, Gatekeeper audit of the evidence, per-scope activation checklist. BRL and PYG are mandatory cases. It covers:<br>- publication, discovery, admission and V3;<br>- payment instructions;<br>- funding on an authorized test rail;<br>- release and refund;<br>- dispute and split;<br>- reputation;<br>- persistence and recovery;<br>- concurrency;<br>- server and SDK parity;<br>- the UI.<br><br>Each outcome is a separate operation, run on real PostgreSQL, with no real fiat and no production funds. Mocks are not evidence. A BRL and PYG proof does not homologate other scopes | MF-01 to MF-04b; MF-06 fields |
 
 - MF-05 does not rewrite Offer or Trade, does not impose a price and does not activate `REFERENCE_PREMIUM`. The binding price stays signed and is frozen at trade-open; the feed never affects acceptance or replay.
 - Acceptance for MF-05 and MF-06 (per Issue #623): tests for pair and currency, precision (PYG 0 fractional digits; BRL and USD 2 digits for the total), staleness, divergent sources, timeout, rate limit, cache and fallback; SDK and UI tests for provenance, unavailability and spread; documentation of the sources actually integrated, with CI and Gatekeeper evidence. **A test with every provider unreachable, and one with no provider configured, must show that valid `FIXED` offers still publish, revise, display, accept and replay.**
@@ -193,19 +243,57 @@ Legend: **Approved** = recorded as a decision of the approved design. **Conditio
 5. Hypothesis to validate: a BTC/PYG reference would combine a `MARKET` BTC/USD leg with the `OFFICIAL` daily USD/PYG leg, labeled with the date of the official value. No direct PYG source was identified. This is not a rule.
 6. Tests for the above under MF-05a and MF-07.
 
+**D19 — Payment-method taxonomy (added 2026-11-29).** Payment methods are described by type, not by brand.
+
+- **Seven separate dimensions.**
+
+| Dimension | Content |
+|---|---|
+| `type` | Closed vocabulary (below) |
+| `provider` | Data, for example `PIX` |
+| `currency` | From the registry (D11) |
+| `market` | ISO 3166-1 |
+| `identification` | The `PaymentInstruction` schema |
+| `risk` | A reversibility class per type, adjustable by the operator |
+| `eligibility` | The enablement scope (D10) |
+
+- **Types.**
+  - Bank transfers: `BANK_TRANSFER_DOMESTIC`, `INSTANT_RAIL_NATIONAL`, `BANK_TRANSFER_SAME_BANK`, `BANK_TRANSFER_REGIONAL`, `INTERNATIONAL_TRANSFER`.
+  - Remittance, wallets and cards: `CASH_REMITTANCE`, `EWALLET`, `MOBILE_MONEY`, `CARD`.
+  - Cash: `CASH_IN_PERSON`, `CASH_DEPOSIT`, `CASH_BY_MAIL`, `CARDLESS_ATM`, `POSTAL_MONEY_ORDER`.
+  - Other: `GIFT_CARD`, `AIRTIME_TOPUP`, `CBDC`, `CUSTOM`.
+  - `STABLECOIN` was inventoried as the nineteenth type and stays **outside** the fiat registry (D14).
+- **`CUSTOM`.** It is allowed with the highest risk class and is off by default. It has a validated schema and is never a way around another type's rules.
+- **Legacy enum.** It maps to types as data, for example `PIX` → `INSTANT_RAIL_NATIONAL` / provider `PIX` / BR / BRL. `CRYPTO_DIRECT` and `LIGHTNING_DIRECT` are not fiat methods. They stay legacy only, outside the fiat registry.
+- **Instructions.** A type with no proven `PaymentInstruction` schema stays disabled. Day 0 needs real methods for the priority markets. Methods that cannot be represented yet show as "coming soon", with no artificial mapping. There is no direct integration with any provider and no bank integration.
+- **Payment-account age witness.** When the legacy method maps to a type, the historical account hash is preserved only where the account, holder, provider and identifier are proven equivalent.
+  - Distinct accounts are never merged because they share a neutral type.
+  - Age, trust, reputation and attestation are never fabricated.
+  - Without proven equivalence, new records use a versioned identity.
+  - A broad migration of existing records is not part of this ADR.
+- **Display and input.** Locale formatting (`Intl`) is used only to display, with the fraction digits taken from the registry. A formatted number is never parsed back. User input goes through a deterministic parser, with vectors per locale.
+
 ## Ratified and approved decisions
 
 - **O3 — the pair is immutable per `logicalOfferId`** (ratified by the CTO; recorded in D7).
 - **F1 — operator-configured providers, decentralized model** (CTO 32; D9 and D18).
 - **Total source failure does not affect valid `FIXED` offers** (CTO 32; D6, D9 and D17).
+- **Decided 2026-11-29 and recorded in this revision.** These are decisions. The ADR stays Proposed.
+  - O1: `HALF_UP_MINOR_V1`, an integer minor-unit `quoteTotal` and a 300-second acceptance time-to-live (D4).
+  - O2: the revision limits (D7).
+  - O4: the `Sails-Market-Version` header (D13).
+  - The global currency registry (D11).
+  - The payment-method taxonomy (D19).
+  - The envelope transition (D13).
+  - The MF-03a/MF-03b split and MF-04b (D17).
 
 ## Decisions that remain open and require detail and evidence
 
 | # | Decision | Detail still required | Evidence required to close |
 |---|---|---|---|
-| O1 | Rounding mode of `quoteTotal` and acceptance time-to-live | The rounding mode as a formal rule; the time-to-live and its behavior after expiry | Rounding vectors for 0, 2 and 3 fractional digits; property tests; the effect on payment amounts in the rails of T1 |
-| O2 | Rate limit for price revisions | Limits per offer, per owner and per time window, with burst rules | A load test of write-once persistence and discovery under frequent revisions |
-| O4 | Capability-declaration mechanism for multi-quote clients | The mechanism (header, parameter or client version), its default, and its sunset | Contract tests against legacy SDK versions and existing consumers |
+| O1 | **Decided (D4).** The decision is no longer open | None | Rounding vectors for 0, 2 and 3 fractional digits and for high nominal values, at the bounds and the bounds plus one; property tests against a BigInt reference; mutants covering a trusted total, a wrong minor unit, divergent rounding and a non-canonical form |
+| O2 | **Decided (D7).** The decision is no longer open | None | A load test of write-once persistence and discovery under frequent revisions; concurrency and history-growth tests |
+| O4 | **Decided (D13).** The decision is no longer open | None | Contract tests against legacy SDK versions and existing consumers: an absent header is identical to `1`; an unknown value is refused; a legacy client never sees another quote |
 | O6 | Minimum number of independent sources for `REFERENCE_PREMIUM` | The definition of independence (operator, host, methodology) and the number per pair | The coverage, license and methodology evaluation of #623; divergence tests |
 | O7 | Time limit for unconfirmed legacy offers | The limit, the notification path, and the effect at expiry | The per-environment class inventory (D12) |
 
