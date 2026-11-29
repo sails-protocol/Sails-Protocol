@@ -299,14 +299,14 @@ jobs:
       - name: Compile contracts
         run: npm run compile -w contracts
       - name: Solidity tests (EDR in-process, network blocked)
+        # Actions env keys are case-insensitive, so the lowercase variants are exported in the script.
         env:
           HTTP_PROXY: http://127.0.0.1:9
           HTTPS_PROXY: http://127.0.0.1:9
-          http_proxy: http://127.0.0.1:9
-          https_proxy: http://127.0.0.1:9
           NODE_USE_ENV_PROXY: '1'
         run: |
           set -o pipefail
+          export http_proxy="$HTTP_PROXY" https_proxy="$HTTPS_PROXY"
           grep -nE 'seed|runs|depth' contracts/hardhat.config.ts
           npm test -w contracts 2>&1 | tee contracts-test-output.txt
       - name: Upload test logs
