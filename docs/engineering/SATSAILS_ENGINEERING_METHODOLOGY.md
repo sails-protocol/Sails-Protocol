@@ -1,5 +1,7 @@
 # **Satsails Engineering Methodology**
 
+> **Execution strategy:** [Sails Native Execution Architecture](SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
+
 ### **Como construímos produtos e infraestrutura com humanos + IA**
 
 Pessoal,
