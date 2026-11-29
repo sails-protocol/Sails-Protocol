@@ -1,5 +1,7 @@
 # Sails Protocol
 
+> **Execution strategy:** [Sails Native Execution Architecture](docs/engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
+
 [![npm version](https://img.shields.io/npm/v/@satsails/p2p-trading-sdk.svg)](https://www.npmjs.com/package/@satsails/p2p-trading-sdk)
 [![CI](https://github.com/alan-schramm/Sails-Protocol/actions/workflows/ci.yml/badge.svg)](https://github.com/alan-schramm/Sails-Protocol/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
@@ -85,7 +87,7 @@ Sails developer products are listed here so integrators can go directly from the
 
 | SDK | Package | Install | Start here | Status |
 |---|---|---|---|---|
-| **Sails P2P Trading SDK** | [`@satsails/p2p-trading-sdk` on npm](https://www.npmjs.com/package/@satsails/p2p-trading-sdk) | `npm install @satsails/p2p-trading-sdk` | [Getting Started](docs/GETTING_STARTED.md) · [SDK Guide](docs/SDK_GUIDE.md) · [`examples/simple-wallet`](examples/simple-wallet) | First concrete developer product |
+| **Sails P2P Trading SDK** | [`@satsails/p2p-trading-sdk` on npm](https://www.npmjs.com/package/@satsails/p2p-trading-sdk) | `npm install @satsails/p2p-trading-sdk` | [Getting Started](docs/GETTING_STARTED.md) · [SDK Guide](docs/SDK_GUIDE.md) · [`examples/simple-wallet`](examples/simple-wallet) | First concrete developer product (published SDK; runtime not production-homologated) |
 
 Minimal local example:
 
@@ -183,7 +185,7 @@ A few examples of that claim discipline:
 
 - the Bitcoin `MULTISIG` settlement path has a disclosed small-value mainnet rehearsal; see [MAINNET_MULTISIG_PROOF.md](docs/MAINNET_MULTISIG_PROOF.md);
 - `WDK_USDT_EVM` has real-path testnet evidence but its reference custody model is not the normative custody model for every Sails integration;
-- Arkade/VTXO settlement has testnet evidence;
+- Arkade/VTXO settlement has testnet evidence and is closed to new offers, intents, trades and escrows for Day 0 (decision recorded in #147);
 - plain Lightning, as its own distinct settlement capability, must not be inferred from Arkade interoperability or naming;
 - Liquid settlement remains designed rather than implemented where the provider explicitly says so.
 

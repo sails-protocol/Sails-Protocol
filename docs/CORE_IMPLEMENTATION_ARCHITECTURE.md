@@ -1,4 +1,6 @@
 # CORE_IMPLEMENTATION_ARCHITECTURE.md
+
+> **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
 ### Sails Protocol — Engineering Handoff · Core Implementation Architecture Baseline
 
 > Read `SEMANTIC_KERNEL.md` and `CORE_ARCHITECTURE.md` first. This
@@ -479,6 +481,8 @@ actual conditionality attached.
 ---
 
 ## 28. First Migration Slice
+
+> **Corrected/Implemented 2026-11-27 (historical delimitation):** this section records the slice recommended at freeze time. As later noted in `escrow.service.ts`, the shadow observer built for it was removed from the target slice once Core became the authority for that transition and was retained only on the still-unmigrated refund branch as diagnostic evidence. The statements below about the expiry sweeper describe the pre-migration state.
 
 Recommended: **`FUNDS_LOCKED → EXPIRED`** (the existing escrow-timelock
 expiry transition). Directly verified against the current implementation
