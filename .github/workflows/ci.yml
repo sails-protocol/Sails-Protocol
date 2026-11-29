@@ -186,7 +186,12 @@ jobs:
           LOCK_SHA="$(node -e "process.stdout.write(require('crypto').createHash('sha256').update(require('fs').readFileSync('package-lock.json')).digest('hex'))")"
           LABEL_SHA="$(docker image inspect sails-runtime-ci:local --format '{{ index .Config.Labels "sails.lock.sha256" }}')"
           test "$LOCK_SHA" = "$LABEL_SHA" || { echo "the image was not built from this lockfile (label '${LABEL_SHA}', lock '${LOCK_SHA}')"; exit 1; }
-          docker run --rm -i -v "$PWD/package-lock.json:/verify/package-lock.json:ro" --entrypoint node sails-runtime-ci:local - --lock /verify/package-lock.json --lock-sha256 "$LOCK_SHA" --global report-only < scripts/image-tree-verify.js
+          # The verdict line is required: a verifier that printed nothing must never count as a pass.
+          rc=0
+          docker run --rm -i -v "$PWD/package-lock.json:/verify/package-lock.json:ro" --entrypoint node sails-runtime-ci:local - --lock /verify/package-lock.json --lock-sha256 "$LOCK_SHA" --global report-only < scripts/image-tree-verify.js > image-tree-verify.out 2>&1 || rc=$?
+          cat image-tree-verify.out
+          grep -q '^IMAGE TREE VERIFICATION PASS' image-tree-verify.out || { echo "no PASS verdict line from the verifier (exit $rc): it did not run or it did not pass"; exit 1; }
+          test "$rc" = "0"
 
       # The migration image is shipped too and carries the Prisma CLI chain the server image does not
       # (mysql2, deepmerge-ts, ...). Same audit, same exceptions file, against the image's own inventory.

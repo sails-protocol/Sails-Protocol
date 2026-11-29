@@ -509,6 +509,8 @@ function main(argv) {
 
 module.exports = { verify, checkDockerfile, expectedClosure, resolveDependency, platformMatches, GLOBAL_REPORT_LINE, FORBIDDEN_PACKAGES, REQUIRED_PACKAGES }
 
-if (require.main === module) {
+// `node -` (the script piped on stdin, how the CI and the harness run it inside the image) has no require.main: the
+// entry test must also accept the stdin module, or the verifier would run NOTHING and exit 0 (found in run 46217384251).
+if (require.main === module || module.id === '[stdin]') {
   try { process.exit(main(process.argv.slice(2))) } catch (error) { console.error(`image-tree-verify COULD NOT RUN: ${error.message}`); process.exit(2) }
 }

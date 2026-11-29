@@ -127,8 +127,9 @@ else fail('devDependencies in node_modules', devOnly.join(', '))
 const cliChain = ['prisma', '@prisma/config', '@prisma/engines', '@prisma/studio-core', 'mysql2', 'deepmerge-ts', 'c12', 'effect'].filter(name => fs.existsSync(path.join(root, 'node_modules', name)))
 if (cliChain.length === 0) pass('Prisma CLI chain absent from the serving image')
 else fail('Prisma CLI chain in the serving image', cliChain.join(', '))
-// `npm prune --omit=optional` would also drop bare-runtime-linux-x64: the QVAC SDK spawns its worker with it.
-for (const name of ['@prisma/client', '@prisma/adapter-pg', 'pg', 'bare-runtime', 'bare-runtime-linux-x64']) {
+// `npm prune --omit=optional` would also drop bare-runtime-<platform>-<arch>: the QVAC SDK spawns its worker with it.
+// The native package of THIS image's platform is required (linux-x64 on amd64, linux-arm64 on arm64), not a fixed one.
+for (const name of ['@prisma/client', '@prisma/adapter-pg', 'pg', 'bare-runtime', `bare-runtime-${process.platform}-${process.arch}`]) {
   try {
     rootRequire.resolve(name)
     pass(`present: ${name}`)

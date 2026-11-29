@@ -430,6 +430,45 @@ describe("image tree verifier (DEP-024)", () => {
   })
 })
 
+describe("how the verifier is run inside the image (stdin)", () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { spawnSync } = require('child_process')
+  const script = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'image-tree-verify.js'), 'utf8')
+  const dirs: string[] = []
+  afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }) })
+  const runStdin = (app: string, lockPath: string) => spawnSync(process.execPath, ['-', '--app', app, '--lock', lockPath, '--platform', 'linux/x64/glibc', '--global', 'report-only'], { input: script, encoding: 'utf8' })
+
+  it("prints a verdict and exits 1 on a mutant when the script is piped on stdin (the way CI runs it)", () => {
+    const f = buildImage()
+    dirs.push(f.root)
+    writePackage(path.join(f.app, 'node_modules', 'pg', 'node_modules', 'mysql2'), 'mysql2', '3.15.3')
+    const r = runStdin(f.app, f.lockPath)
+    expect(r.stdout).toContain('IMAGE TREE VERIFICATION FAIL')
+    expect(r.status).toBe(1)
+  })
+
+  it("prints a PASS verdict and exits 0 on a clean tree when piped on stdin, never silently", () => {
+    const f = buildImage()
+    dirs.push(f.root)
+    const r = runStdin(f.app, f.lockPath)
+    expect(r.stdout).toContain('IMAGE TREE VERIFICATION PASS')
+    expect(r.stdout).toContain('GLOBAL-ROOTS: REPORT-ONLY (becomes STRICT after #530)')
+    expect(r.status).toBe(0)
+  })
+
+  it("the CI step requires the PASS verdict line, not only the exit code", () => {
+    const ci = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8')
+    expect(ci).toContain("grep -q '^IMAGE TREE VERIFICATION PASS' image-tree-verify.out")
+  })
+
+  it("the runtime image checks require the native QVAC runtime of the image platform, not a fixed linux-x64", () => {
+    const checks = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'runtime-image-checks.js'), 'utf8')
+    const code = checks.split(/\r?\n/).filter((line: string) => !line.trim().startsWith('//')).join(' ')
+    expect(code).not.toContain("'bare-runtime-linux-x64'")
+    expect(code).toContain('bare-runtime-${process.platform}-${process.arch}')
+  })
+})
+
 describe("Dockerfile static check (MO1)", () => {
   const good = [
     '# a comment that mentions --omit=optional must not count',
