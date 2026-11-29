@@ -129,25 +129,21 @@
       "to": "wasm",
       "label": "evaluate",
       "variant": "dashed",
-      "fromSide": "right",
-      "toSide": "left",
+      "fromSide": "bottom",
+      "toSide": "bottom",
       "via": [
         [
-          295,
-          206
+          125,
+          390
         ],
         [
-          295,
-          251
-        ],
-        [
-          560,
-          251
-        ],
-        [
-          560,
-          316
+          705,
+          390
         ]
+      ],
+      "labelAt": [
+        415,
+        375
       ]
     }
   ],
