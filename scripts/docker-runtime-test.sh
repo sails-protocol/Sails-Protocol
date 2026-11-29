@@ -19,7 +19,7 @@
 #   4. in NODE_ENV=production, with a complete NON-SECRET placeholder
 #      configuration, the image boots against real PostgreSQL and Redis, and
 #      /health, /health/live and /health/ready answer correctly
-#      (/health must report mockEscrow=false and mockSettlement=false).
+#      (/health must not disclose the mock flags at all; the boot refusals above keep a production image off the mock path).
 # Nothing here is published, pushed or deployed. Every credential below is a
 # placeholder for a throwaway local stack; none is a real secret.
 #
@@ -152,8 +152,10 @@ echo "/health       ${HEALTH}"
 echo "/health/live  ${LIVE}"
 echo "/health/ready ${READY_STATUS} ${READY}"
 echo "$HEALTH" | grep -q '"status":"ok"' || fail "/health did not report status ok"
-echo "$HEALTH" | grep -q '"mockEscrow":false' || fail "/health reports mockEscrow enabled in production"
-echo "$HEALTH" | grep -q '"mockSettlement":false' || fail "/health reports mockSettlement enabled in production"
+# /health does not disclose the feature flags (main 5b0732d7, "/health hides feature flags"): the key must be ABSENT, with any value (re-exposing the flags as false would break that policy too).
+# What keeps a production image off the mock path is the boot refusal exercised above (MOCK_ESCROW enabled -> exit 1); the two together are the guarantee.
+if echo "$HEALTH" | grep -q '"mockEscrow"'; then fail "/health discloses mockEscrow (main hides the feature flags there)"; fi
+if echo "$HEALTH" | grep -q '"mockSettlement"'; then fail "/health discloses mockSettlement (main hides the feature flags there)"; fi
 echo "$LIVE" | grep -q '"status":"ok"' || fail "/health/live did not report status ok"
 [ "$READY_STATUS" = "200" ] || fail "/health/ready answered ${READY_STATUS}, not 200"
 echo "$READY" | grep -q '"status":"ready"' || fail "/health/ready did not report ready"

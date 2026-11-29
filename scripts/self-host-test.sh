@@ -128,7 +128,9 @@ step "Clean install: update t1"
 node_cmd update-t1 0 update "$RUN-t1"
 [ "$(running_image)" = "sails-server:$RUN-t1" ] || fail "the running server is $(running_image)"
 server_ready || fail "t1 is not ready"
-sql "create table install_sentinel(id int); insert into install_sentinel values (42)" >/dev/null
+# A schema of its own, not public: with the role-segregated grants (scripts/db/runtime-grants.sql, on main) every public TABLE must be classified before the grant step succeeds; this is test data that must
+# survive update/rollback and come back from a restore (pg_dump covers every schema), and the privilege matrix only governs public.
+sql "create schema selfhost_fixture; create table selfhost_fixture.install_sentinel(id int); insert into selfhost_fixture.install_sentinel values (42)" >/dev/null
 [ "$(sql "select count(*) from _prisma_migrations where finished_at is not null")" -gt 30 ] || fail "the migrations were not applied"
 pass "t1 installed from nothing: migrated, server ready, sentinel written"
 
@@ -153,7 +155,7 @@ pass "S3EvidenceProvider (the production code, with its SSE header) works agains
 step "Update to t2 (additive migration): data persists"
 node_cmd update-t2 0 update "$RUN-t2"
 [ "$(running_image)" = "sails-server:$RUN-t2" ] || fail "the running server is $(running_image)"
-[ "$(sql "select id from install_sentinel")" = "42" ] || fail "the sentinel did not survive the update"
+[ "$(sql "select id from selfhost_fixture.install_sentinel")" = "42" ] || fail "the sentinel did not survive the update"
 [ "$(sql "select to_regclass('public.selfhost_v2_marker') is not null")" = "t" ] || fail "the t2 migration was not applied"
 ls "$SAILS_NODE_HOME"/backups/*.dump >/dev/null 2>&1 || fail "no backup was taken before the migration"
 pass "t2 running, new table present, sentinel intact, a backup was taken first"
@@ -169,7 +171,7 @@ node_cmd update-t3 nonzero update "$RUN-t3"
 grep -q 'MIGRATION FAILED' "$LOGS/$N-update-t3.log" || fail "the failure was not reported as a migration failure"
 [ "$(running_image)" = "sails-server:$RUN-t2" ] || fail "the server was replaced although the migration failed: $(running_image)"
 server_ready || fail "the previous server is not ready after the failed update"
-[ "$(sql "select id from install_sentinel")" = "42" ] || fail "data changed"
+[ "$(sql "select id from selfhost_fixture.install_sentinel")" = "42" ] || fail "data changed"
 grep -q '^current='"$RUN-t2"'$' "$SAILS_NODE_HOME/state" || fail "the recorded current version changed"
 pass "exit ${STATUS}; t2 still running and ready; state and data unchanged"
 
@@ -213,7 +215,7 @@ step "Rollback to the previous server while the schema is ahead"
 node_cmd rollback 0 rollback
 [ "$(running_image)" = "sails-server:$RUN-t1" ] || fail "rollback did not start t1: $(running_image)"
 server_ready || fail "t1 is not ready on the t2 schema"
-[ "$(sql "select id from install_sentinel")" = "42" ] || fail "data changed during rollback"
+[ "$(sql "select id from selfhost_fixture.install_sentinel")" = "42" ] || fail "data changed during rollback"
 pass "t1 serves on a t2-migrated database (migrations are backward compatible)"
 
 step "After a failed migration Prisma blocks every further update until it is resolved (P3009), then recovery works"
@@ -233,7 +235,7 @@ node_cmd restore-nonempty nonzero restore "$BACKUP"
 docker rm -f "$SERVER" >/dev/null
 sql "drop schema public cascade; create schema public" >/dev/null
 node_cmd restore 0 restore "$BACKUP"
-[ "$(sql "select id from install_sentinel")" = "42" ] || fail "the sentinel was not restored"
+[ "$(sql "select id from selfhost_fixture.install_sentinel")" = "42" ] || fail "the sentinel was not restored"
 pass "restore refuses a non-empty database, restores an empty one, and the migrations verify"
 node_cmd update-after-restore 0 update "$RUN-t2"
 server_ready || fail "the server is not ready after the restore"
