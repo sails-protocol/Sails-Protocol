@@ -452,7 +452,7 @@ function ArbiterCases() {
                     {row.escrow ? (
                       <>
                         <span className="tabular-nums font-medium">{amountText(row.escrow)}</span>
-                        <span className="block text-xs text-brand-text-muted truncate">{ASSET_LABELS[row.escrow.asset] ?? row.escrow.asset}</span>
+                        <span className="block text-xs text-brand-text-muted break-words">{ASSET_LABELS[row.escrow.asset] ?? row.escrow.asset}</span>
                       </>
                     ) : (
                       <span className="text-body-sm text-brand-text-secondary">{t('disputes.amountUnavailable')}</span>
