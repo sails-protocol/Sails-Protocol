@@ -614,9 +614,11 @@ body {
   }
   /* No double-tap zoom delay on controls. */
   a, button, [role="button"], label, input, select, textarea { touch-action: manipulation; }
-  /* Long words (de, fr, es at 200% text) wrap instead of overflowing the screen (WCAG 1.4.4, 1.4.10), hyphenated by the
-     browser from <html lang> (App.tsx). Only breaks a word that does not fit; numbers and short words are untouched. */
-  h1, h2, h3, h4, h5, h6, p, li, dt, dd, label, legend, summary, figcaption { overflow-wrap: break-word; hyphens: auto; }
+  /* A word that does not fit the line (de, fr, es at 200% text) breaks instead of overflowing the screen (WCAG 1.4.4,
+     1.4.10). overflow-wrap only acts on a word wider than its line, so body text that fits is unchanged in every language. */
+  h1, h2, h3, h4, h5, h6, p, li, dt, dd, label, legend, summary, figcaption { overflow-wrap: break-word; }
+  /* Headings also hyphenate (browser, from <html lang> set in App.tsx): a long title word breaks at a syllable. */
+  h1, h2, h3, h4, h5, h6 { hyphens: auto; }
   :focus-visible {
     outline: 2px solid rgb(var(--color-focus));
     outline-offset: 2px;

@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table'
 import { cn } from '../../lib/utils'
+import { MIN_PLOT_W, nextPadRight } from './chartPad'
 
 /** Fixed categorical slots (index.css --color-chart-N): colour follows the entity, never its rank. */
 export type SeriesSlot = 1 | 2 | 3
@@ -58,7 +59,8 @@ export function LineAreaChart({ labels, series, formatValue, formatTick, summary
   const [width, setWidth] = useState(640)
   const [active, setActive] = useState<number | null>(null)
   const [tableOpen, setTableOpen] = useState(false)
-  // Room for the series names at the line ends: grows when a name is wider than M.right (de/fr at 200% text).
+  // Room for the series names at the line ends: grows when a name is wider than M.right (de/fr at 200% text), up to a
+  // cap that keeps the plot at least MIN_PLOT_W wide (chartPad.ts), so it always settles.
   // shortcut: it only grows, so a language switch to shorter names keeps the extra room until the next mount.
   const [padRight, setPadRight] = useState(M.right)
   const endsRef = useRef<SVGGElement>(null)
@@ -73,12 +75,13 @@ export function LineAreaChart({ labels, series, formatValue, formatTick, summary
   }, [])
 
   const n = labels.length
-  const plotW = Math.max(40, width - M.left - padRight)
+  const plotW = Math.max(MIN_PLOT_W, width - M.left - padRight)
 
   useEffect(() => {
     const box = endsRef.current?.getBBox?.()
-    const overflow = box ? box.x + box.width - width : 0
-    if (overflow > 0.5) setPadRight((p) => p + Math.ceil(overflow) + 2)
+    if (!box) return
+    const next = nextPadRight(padRight, box.x + box.width - width, width, M.left)
+    if (next !== padRight) setPadRight(next)
   })
   const plotH = H - M.top - M.bottom
   const max = Math.max(0, ...series.flatMap((s) => s.values))
