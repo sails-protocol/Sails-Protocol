@@ -96,7 +96,10 @@ checksum, of migrations that are already applied, so they are NOT edited. `scrip
 `main` b323fb2a, the class this script computes, and an individual review (real class and reason). Rules:
 
 - An extension entry is enforced only when its directory exists in the tree (the corrective branch does not contain `main`'s migrations yet); a present file with another hash is an EDITED migration.
-- `node scripts/migration-lint.js --verify-extension` checks, on a tree that contains them, that every hash, class and review matches. The extension can only add; it never rewrites a baseline entry.
+- The NORMAL lint (every run, not only `--verify-extension`) enforces the record of the extension file: the 40-hex `main` SHA, the `sunset`, `expectedCount` equal to the number of entries, an individual review on each, the duplicate pair
+  bound to entries of the file, and a recorded class that still matches what the script computes for every migration present. An entry already folded into the baseline is refused ("the extension may only add"), which forces removing the file
+  at the next `--write-baseline`. `tests/migrationLintHardening.test.ts` pins the REAL file (the 25 exact names, count 25, `main` b323fb2a and the pair): editing the extension, for example adding a 26th entry together with `expectedCount: 26`, fails the suite and needs a new review.
+- `node scripts/migration-lint.js --verify-extension` checks, on a tree that contains them, that every hash, class and review matches (and that all 25 are present). The extension can only add; it never rewrites a baseline entry.
 - The baseline and the extension lift only the **annotation** requirement of the lint. The compatibility probe still treats every migration of the extension as new and tests all of them.
 - Timestamps are unique. The single historical duplicate, `20261031120000_dispute_auto_proposal_generation_outbox` and `20261031120000_intent_event_outbox` (independent migrations of #308 and #253, composed
   on `main` on 2026-11-01), is tolerated only as that pair, bound to both names and both hashes. Any other collision, including with a historical timestamp, is a violation. Never rename an applied migration: `_prisma_migrations` stores the name.

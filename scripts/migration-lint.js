@@ -155,6 +155,7 @@ const EMPTY_EXTENSION = { migrations: {}, allowedDuplicateTimestamps: [] }
 
 function lint({ dir, baseline, extension = EMPTY_EXTENSION }) {
   const violations = []
+  if (Object.keys(extension.migrations || {}).length) checkExtensionRecord({ baseline, extension }).forEach(p => violations.push(`extension: ${p}`))
   const rows = []
   const names = fs.readdirSync(dir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort()
   const hashes = {}
@@ -187,6 +188,7 @@ function lint({ dir, baseline, extension = EMPTY_EXTENSION }) {
     const row = { name, klass, reasons, sha256: hash, baseline: Boolean(frozen), extension: fromExtension, annotated: false }
     if (frozen) {
       if (frozen.sha256 !== hash) violations.push(`${name}: applied migration was EDITED (sha256 ${hash.slice(0, 12)} != baseline ${frozen.sha256.slice(0, 12)}); write a new migration instead`)
+      else if (fromExtension && frozen.class !== klass) violations.push(`${name}: the extension records class ${frozen.class} but this script computes ${klass}; a changed rule needs a new individual review`)
     } else if (klass !== ADDITIVE) {
       row.annotated = ANNOTATION.test(sql)
       if (!row.annotated) {
@@ -201,26 +203,38 @@ function lint({ dir, baseline, extension = EMPTY_EXTENSION }) {
   return { rows, violations }
 }
 
-// Checks the reviewed extension file against a tree that CONTAINS the migrations it names (main, or a composition with main): used by CI/review, not by the chain branch.
-function verifyExtension({ dir, baseline, extension }) {
+// Record checks: they need only the extension file and the baseline, so they run on EVERY lint, not only under --verify-extension. Without them an extra entry plus a larger
+// expectedCount would silently waive the annotation of a new migration, and the extension could grow or become a permanent exception. A tree that already folded an entry into
+// the baseline fails here ("may only add"), which forces removing the file at the next --write-baseline.
+function checkExtensionRecord({ baseline, extension }) {
   const problems = []
   const entries = Object.entries(extension.migrations || {})
   if (!/^[0-9a-f]{40}$/.test((extension.source && extension.source.main) || '')) problems.push('extension.source.main must be the exact 40-hex main SHA the hashes were taken from')
   if (typeof extension.sunset !== 'string' || !/release freeze/i.test(extension.sunset)) problems.push('extension.sunset is required: say when the extension is folded into the baseline (a temporary reconciliation, never a permanent exception)')
   if (entries.length !== extension.expectedCount) problems.push(`extension lists ${entries.length} migrations, expectedCount is ${extension.expectedCount}`)
   for (const [name, entry] of entries) {
-    if (baseline.migrations[name]) { problems.push(`${name}: already in the baseline (the extension may only add)`); continue }
+    if (baseline.migrations[name]) { problems.push(`${name}: already in the baseline (the extension may only add; fold it and remove the file)`); continue }
+    if (![ADDITIVE, POTENTIAL, DESTRUCTIVE].includes(entry.class) || !/^[0-9a-f]{64}$/.test(entry.sha256 || '')) problems.push(`${name}: class or sha256 is malformed`)
+    const r = entry.reviewed
+    if (!r || ![ADDITIVE, POTENTIAL, DESTRUCTIVE].includes(r.class) || typeof r.reason !== 'string' || r.reason.length < 40) problems.push(`${name}: individual review (class + reason of at least 40 characters) is missing`)
+  }
+  for (const a of extension.allowedDuplicateTimestamps || []) {
+    for (const [name, hash] of Object.entries(a.migrations)) if (!extension.migrations[name] || extension.migrations[name].sha256 !== hash) problems.push(`duplicate pair ${a.timestamp}: ${name} is not an extension entry with that hash`)
+  }
+  return problems
+}
+
+// Tree checks (--verify-extension): against a tree that CONTAINS every migration the extension names (main, or a composition with main). Not for the chain branch, which lacks them.
+function verifyExtension({ dir, baseline, extension }) {
+  const problems = checkExtensionRecord({ baseline, extension })
+  for (const [name, entry] of Object.entries(extension.migrations || {})) {
+    if (baseline.migrations[name]) continue
     const file = path.join(dir, name, 'migration.sql')
     if (!fs.existsSync(file)) { problems.push(`${name}: not present in this tree, cannot verify`); continue }
     const bytes = fs.readFileSync(file)
     if (sha256(bytes) !== entry.sha256) problems.push(`${name}: sha256 differs from the reviewed record`)
     const computed = classify(bytes.toString('utf8')).klass
     if (entry.class !== computed) problems.push(`${name}: recorded class ${entry.class} but this script computes ${computed}`)
-    const r = entry.reviewed
-    if (!r || ![ADDITIVE, POTENTIAL, DESTRUCTIVE].includes(r.class) || typeof r.reason !== 'string' || r.reason.length < 40) problems.push(`${name}: individual review (class + reason of at least 40 characters) is missing`)
-  }
-  for (const a of extension.allowedDuplicateTimestamps || []) {
-    for (const [name, hash] of Object.entries(a.migrations)) if (!extension.migrations[name] || extension.migrations[name].sha256 !== hash) problems.push(`duplicate pair ${a.timestamp}: ${name} is not an extension entry with that hash`)
   }
   return problems
 }
