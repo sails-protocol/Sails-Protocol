@@ -49,7 +49,8 @@ export function OfferCard({ offer, own = false }: { offer: Offer; own?: boolean 
         {rating && <TrustLine items={[rating]} className="block mt-0.5 text-xs text-brand-text-muted" />}
         <div className="mt-1 flex flex-wrap items-baseline gap-x-1.5">
           {/* Grows to 200% text (WCAG 1.4.4) and wraps between the symbol and the number when the row is too narrow:
-              Intl joins them with a no-break space, swapped here for a normal one. */}
+              Intl joins them with a no-break space, swapped here for a normal one. Assumes U+00A0 is never the grouping
+              separator in the supported locales (fr groups with U+202F); revisit with formatToParts if one is added (fr-CA). */}
           <span data-price className="money-lg text-brand-text">{price.replace(/\u00a0/g, ' ')}</span>
           <span className="inline-flex flex-wrap items-center gap-x-1 text-xs text-brand-text-muted">
             {t('market.offer.per')} <AssetNetworkLabel asset={offer.asset} />
