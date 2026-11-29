@@ -206,6 +206,7 @@ function verifyExtension({ dir, baseline, extension }) {
   const problems = []
   const entries = Object.entries(extension.migrations || {})
   if (!/^[0-9a-f]{40}$/.test((extension.source && extension.source.main) || '')) problems.push('extension.source.main must be the exact 40-hex main SHA the hashes were taken from')
+  if (typeof extension.sunset !== 'string' || !/release freeze/i.test(extension.sunset)) problems.push('extension.sunset is required: say when the extension is folded into the baseline (a temporary reconciliation, never a permanent exception)')
   if (entries.length !== extension.expectedCount) problems.push(`extension lists ${entries.length} migrations, expectedCount is ${extension.expectedCount}`)
   for (const [name, entry] of entries) {
     if (baseline.migrations[name]) { problems.push(`${name}: already in the baseline (the extension may only add)`); continue }

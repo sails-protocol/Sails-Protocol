@@ -6,6 +6,7 @@
     "note": "The 25 migrations that reached main after scripts/migration-lint.baseline.json was written. SQL and checksums are NOT changed; classification and review are recorded here, one entry each."
   },
   "expectedCount": 25,
+  "sunset": "Temporary reconciliation, not a permanent exception: at the next release freeze these entries are folded into scripts/migration-lint.baseline.json (node scripts/migration-lint.js --write-baseline, a reviewed change) and this file is removed. It cannot grow: expectedCount is closed and --verify-extension refuses any entry that is not already recorded.",
   "allowedDuplicateTimestamps": [
     {
       "timestamp": "20261031120000",

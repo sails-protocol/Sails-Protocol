@@ -107,6 +107,7 @@ describe('Q3: the reviewed extension and the identified duplicate timestamp', ()
     schema: 1,
     source: { main: 'b323fb2afea89082cb329ed3082ad8e4573126b2' },
     expectedCount: 2,
+    sunset: 'Folded into the baseline at the next release freeze, then removed.',
     allowedDuplicateTimestamps: [{ timestamp: '20261031120000', migrations: { [A]: sha(sqlA), [B]: sha(sqlB) } }],
     migrations: { [A]: { class: 'additive', sha256: sha(sqlA), reviewed: review }, [B]: { class: 'additive', sha256: sha(sqlB), reviewed: review } },
     ...over,
@@ -173,6 +174,12 @@ describe('Q3: the reviewed extension and the identified duplicate timestamp', ()
     expect(r.code).toBe(1)
     expect(r.error.join('\n')).toMatch(/recorded class destructive but this script computes additive/)
     expect(r.error.join('\n')).toMatch(/individual review/)
+  })
+  it('--verify-extension requires the sunset: the extension is temporary, never a permanent exception', () => {
+    writeExtension({ sunset: undefined })
+    expect(run(['--verify-extension']).error.join('\n')).toMatch(/extension\.sunset is required/)
+    writeExtension({ sunset: 'forever' })
+    expect(run(['--verify-extension']).code).toBe(1)
   })
   it('the extension may only add: a name already in the baseline is refused', () => {
     writeExtension({ migrations: { '20260101000000_init': { class: 'additive', sha256: sha('CREATE TABLE "a" ("id" TEXT NOT NULL);'), reviewed: review } }, expectedCount: 1, allowedDuplicateTimestamps: [] })
