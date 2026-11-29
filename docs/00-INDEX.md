@@ -1,5 +1,7 @@
 # Sails Protocol Documentation Router
 
+> **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
+
 This file is the navigation layer for the repository documentation.
 
 It does **not** define protocol truth, architecture truth, product truth, or implementation status. Its job is to route readers to the document that owns the question they are trying to answer.
@@ -76,6 +78,7 @@ Use this path for software boundaries, implementation structure and visual archi
 - [`CRYPTOGRAPHIC_MODEL.md`](CRYPTOGRAPHIC_MODEL.md) — identity, signatures, encryption and hash-chain mechanics.
 - [`architecture/`](architecture/) — canonical visual representations. Diagrams represent architecture; they do not define it.
 - [`whitepapers/SAILS_TECHNICAL_PAPER.md`](whitepapers/SAILS_TECHNICAL_PAPER.md) — technical explanatory companion for the architecture.
+- [`architecture/UNIVERSAL_SETTLEMENT_ARCHITECTURE_STUDY_01.md`](architecture/UNIVERSAL_SETTLEMENT_ARCHITECTURE_STUDY_01.md) — non-normative companion study (Study 01): candidate settlement constructions only; RFC-024 remains a candidate; no decision.
 
 If a visual diagram conflicts with a governing architecture document, the document governs.
 

@@ -1,4 +1,6 @@
 # CORE_ARCHITECTURE.md
+
+> **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
 ### Sails Protocol — Engineering Handoff · Core Architecture Baseline
 
 > Read `SEMANTIC_KERNEL.md` first. This document assumes K1/K2/K3 and the
@@ -756,6 +758,8 @@ its actual precondition (e.g. "if the practice in §16 is followed").
 
 ## 43. Current Implementation Conformance Mapping
 
+> **Corrected/Implemented 2026-11-27 (historical delimitation):** sections 43 and 44 are freeze-time records, dated by the correction in section 2, and predate the current package layout (`packages/sails-core` and the other workspace packages). Rows that read "missing", "absent" or "not yet applicable" describe that moment; several have since changed (for example the transition record, `docs/CORE_TRANSITION_RECORD.md`, the Condition Algebra vector set, `docs/CONDITION_ALGEBRA_CONFORMANCE_EVIDENCE.md`, and the Canonical Semantic Profile, published as `conformance/profiles/sails-semantic-profile-1.0.json`; vectors and a published profile are evidence and not certification and not a second independent implementation). They are not re-evaluated here, and the newer evidence records govern.
+
 Evidence-based, not aspirational. This does not restructure or fix
 anything — it records where the current repository already stands
 relative to this frozen architecture, for the next implementation
@@ -776,6 +780,8 @@ program to use as a starting point.
 | Current persistence layer (Prisma/Postgres schema) | MISSING | No commitment, ruleset-version, or semantic-history-position fields exist anywhere in the current schema |
 
 ## 44. Implementation Gap Register
+
+> **Corrected/Implemented 2026-11-27:** G1-G15 are the gaps identified at freeze time. Their "Current state" column is historical and some entries have since been addressed or partly addressed; this register is not a current backlog and is not re-evaluated here.
 
 Bounded evidence for the next program, not a backlog to solve here.
 

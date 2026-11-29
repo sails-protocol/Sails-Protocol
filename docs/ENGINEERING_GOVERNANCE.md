@@ -278,6 +278,11 @@ remains binding; no merge bypass is implied."
 - Every merge still needs the solo-maintainer procedure: a Gatekeeper
   verdict on the exact head, the CTO gate, and the owner's written,
   SHA-specific authorization. Green CI is not permission.
+- **Gatekeeper names (2026-11-29):** "Gatekeeper" and "GK" in this document mean
+  GK-1; the Tier 1-only GK-2 is defined in
+  `docs/governance/MERGE_AUTONOMY_POLICY.md` §13 and holds no merge authority.
+
+**Amended 2026-11-21 (Despachos 058 and 059; owner approval recorded in PR #751):** from the date the CTO declares `docs/governance/MERGE_AUTONOMY_POLICY.md` in force, the merge authorization above is delegated to the EPM for Tier 1 and Tier 2 changes only, under that policy's gates. Tier 3 and 4 keep the owner/CTO authorization. Until that declaration, the text above applies unchanged. **In force since 2026-11-21** (CTO Despacho 064); formalized on GitHub on 2026-11-28 (CTO Despacho 065, [PR #751 comment 7231746187](https://github.com/sails-protocol/Sails-Protocol/pull/751#issuecomment-7231746187)).
 
 ---
 
@@ -757,7 +762,7 @@ Vocabulary for classifying a document's authority:
   explicitly marked otherwise inside the file.
 - **SUPERSEDED** — was canonical, replaced by a later decision; the file
   usually says so inline (e.g. `docs/PROTOCOL_INVARIANTS.md`'s own
-  "Corrigido/Implementado" annotations, `docs/BACKLOG.md`'s "Superseded"
+  "Corrected/Implemented" annotations, `docs/BACKLOG.md`'s "Superseded"
   markings on the old Protocol Fee row).
 - **HISTORICAL** — a true record of a past state or decision, not a
   current instruction (e.g. mission reports, `rfcs/` entries for a

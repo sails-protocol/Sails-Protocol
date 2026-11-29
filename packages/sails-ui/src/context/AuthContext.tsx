@@ -5,7 +5,7 @@
  *
  * Demo-only shortcut, disclosed rather than hidden: this reference UI
  * generates and stores the Ed25519 secret key in the browser's own
- * localStorage so "Conectar Carteira" has something to sign with without
+ * localStorage so "Conectar wallet" has something to sign with without
  * a real external wallet extension. A real wallet integration keeps that
  * key in the wallet's own secure storage/hardware and never lets a page
  * touch it — see CRYPTOGRAPHIC_MODEL.md. This is a demonstration of the
@@ -45,6 +45,8 @@ import { sailsClient } from '../lib/sailsClient'
 import { deriveKeyFromPassphrase, encryptBytes, decryptBytes } from '../lib/keyEncryption'
 import { WrongPassphraseError } from '../lib/errors'
 import { createSessionEpochGate } from '../lib/sessionEpochGate'
+import { setAvatarChoiceOwner } from '../lib/avatarChoice'
+import { t } from '../i18n'
 
 const KEYPAIR_STORAGE_KEY = 'sails_ui_keypair_secret_hex'
 
@@ -122,7 +124,7 @@ async function storeKeypair(encryptionKey: CryptoKey, kp: Ed25519Keypair) {
   try {
     localStorage.setItem(KEYPAIR_STORAGE_KEY, packed)
   } catch {
-    throw new Error('Não foi possível salvar sua chave neste navegador (modo privado ou armazenamento cheio) — tente em uma janela normal ou libere espaço.')
+    throw new Error(t('auth.errors.saveKeyFailed'))
   }
 }
 
@@ -130,6 +132,8 @@ interface AuthContextType {
   user: User | null
   loading: boolean
   login: (passphrase: string) => Promise<void>
+  /** Demo only: sign in with the demo identity (after a demo recovery). */
+  signInDemo: () => Promise<void>
   logout: () => void
   // The same Ed25519Keypair already used for identity.authenticate() —
   // exposed here so a real caller (Trade.tsx's chat) can pass it into
@@ -213,6 +217,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => sailsClient.setOnSessionExpired(undefined)
   }, [])
 
+  // Signs in with a keypair already in hand (shared by login() and the demo-only session restore below).
+  const adopt = async (keypair: Ed25519Keypair, derivedKey: CryptoKey) => {
+    // Real challenge-response — requests a challenge, signs it, submits
+    // it, and stores the returned session token on the client's
+    // transport for every subsequent authenticated call.
+    await sailsClient.identity.authenticate(keypair)
+    const participant = await sailsClient.identity.me()
+    // Issue #303 - production servers enforce Capability Authority
+    // (ENFORCE_CAPABILITIES=true is mandatory), so a participant with no
+    // canonical grants would be refused at intent creation and at every
+    // release/refund/split. Idempotent (a no-op when live grants already
+    // exist), so it runs on every login; self-issued consent, not
+    // independent permission - see capabilities.ts.
+    await sailsClient.capabilities.ensureCanonicalGrants(participant.id)
+    // Mission 3 R2 — activate() BEFORE the React state setters below,
+    // synchronously, in this same function (never deferred to an
+    // effect): the epoch gate must already reflect "this session is
+    // active" the instant a caller could possibly observe `user`
+    // becoming non-null, since a request racing this same login could
+    // otherwise reach the onSessionExpired handler in between.
+    epochGateRef.current!.activate()
+    setUser(toUser(participant))
+    setKeypair(keypair)
+    setEncryptionKey(derivedKey)
+  }
+
   const login = async (passphrase: string) => {
     setLoading(true)
     try {
@@ -225,28 +255,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await sailsClient.identity.create(keypair)
         await storeKeypair(derivedKey, keypair)
       }
-      // Real challenge-response — requests a challenge, signs it, submits
-      // it, and stores the returned session token on the client's
-      // transport for every subsequent authenticated call.
-      await sailsClient.identity.authenticate(keypair)
-      const participant = await sailsClient.identity.me()
-      // Issue #303 - production servers enforce Capability Authority
-      // (ENFORCE_CAPABILITIES=true is mandatory), so a participant with no
-      // canonical grants would be refused at intent creation and at every
-      // release/refund/split. Idempotent (a no-op when live grants already
-      // exist), so it runs on every login; self-issued consent, not
-      // independent permission - see capabilities.ts.
-      await sailsClient.capabilities.ensureCanonicalGrants(participant.id)
-      // Mission 3 R2 — activate() BEFORE the React state setters below,
-      // synchronously, in this same function (never deferred to an
-      // effect): the epoch gate must already reflect "this session is
-      // active" the instant a caller could possibly observe `user`
-      // becoming non-null, since a request racing this same login could
-      // otherwise reach the onSessionExpired handler in between.
-      epochGateRef.current!.activate()
-      setUser(toUser(participant))
-      setKeypair(keypair)
-      setEncryptionKey(derivedKey)
+      await adopt(keypair, derivedKey)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // Demo only (fictional identity, demo/demoBackend.ts): "Já usei o Sails" signs in with a fresh demo identity that
+  // lasts until reload. Nothing is persisted: a secret key in clear text in storage is never allowed (CodeQL #70).
+  // After a reload the passphrase login unlocks the encrypted stored key, as in the real app.
+  const demoKey = () => crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+  const signInDemo = async () => {
+    setLoading(true)
+    try {
+      const keypair = generateKeypair()
+      await sailsClient.identity.create(keypair)
+      await adopt(keypair, await demoKey())
     } finally {
       setLoading(false)
     }
@@ -266,6 +290,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     sailsClient.setSessionToken(null)
   }
 
+  // Own avatar pick (Perfil deck) follows the signed-in key; local to this browser.
+  useEffect(() => setAvatarChoiceOwner(user?.publicKey || null), [user?.publicKey])
+
   // No more silent re-authenticate-on-mount: a page refresh now requires
   // re-entering the passphrase, same as any real wallet/password manager
   // locking on reload — there is no way to re-derive the encryption key
@@ -274,7 +301,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // exposure this change closes, so it can't stay.)
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, keypair, encryptionKey, wallet, sessionExpiry }}>
+    <AuthContext.Provider value={{ user, loading, login, signInDemo, logout, keypair, encryptionKey, wallet, sessionExpiry }}>
       {children}
     </AuthContext.Provider>
   )
