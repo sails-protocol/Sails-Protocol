@@ -1,0 +1,11 @@
+# Migrations after which an OLDER server version can no longer write correctly to the database (the schema "contracted":
+# a default was dropped, a constraint or guard now refuses what the old writer does, or data was rewritten).
+# `sails-node rollback` and the automatic rollback of a failed update read this list against the migrations ACTUALLY APPLIED
+# (_prisma_migrations) and refuse to restart the previous server if any of them is applied: restore the pre-update backup instead.
+# One exact migration directory name per line; blank lines and lines starting with # are ignored.
+# Pinned by tests/selfHostContractMigrations.test.ts: every name must exist under prisma/migrations, so a rename cannot silently empty the guard.
+# Selection (Emenda 05, B-C1): the migrations classified destructive or deliberately contract in scripts/migration-lint.extension-20261129.json.
+20261031110000_projection_claims_source_transition
+20261101120000_dispute_outbox_fk_restrict
+20261122120000_escrow_type_drop_default
+20261122122000_f4_escrow_commitment_binding

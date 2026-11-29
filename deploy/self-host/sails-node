@@ -38,6 +38,7 @@ export SAILS_PORT="${SAILS_PORT:-3000}"
 MIGRATE_TIMEOUT="${SAILS_MIGRATE_TIMEOUT:-600}"
 READY_TIMEOUT="${SAILS_READY_TIMEOUT:-120}"
 STATE="$SAILS_NODE_HOME/state"
+LAST_BACKUP=""
 # One-shot helper containers (tar, find, pg_restore --list) use the same PostgreSQL image the stack runs, pinned by digest.
 TOOLS_IMAGE="postgres:16-alpine@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36"
 # Image flavor: "debian" (default, the production Dockerfile targets) or "distroless" (CANDIDATE, deploy/self-host/distroless:
@@ -290,32 +291,84 @@ cmd_update() {  need_init
   fi
   QUIESCED_PREVIOUS="" # migration confirmed: from here the new server is started, and its own rollback logic below applies
 
+  # Which credential era each version ran under: `legacy` = as the administrator (an installation upgraded by this update, whose previous version
+  # never ran as sails_runtime), `new` = as sails_runtime. Rollback depends on it (below).
+  local prev_creds
+  if [ "$cred_state" = legacy ]; then prev_creds=legacy; else prev_creds="$(state_get current_creds)"; prev_creds="${prev_creds:-new}"; fi
   # Re-running update for the version already deployed must not overwrite the rollback target.
-  if [ "$previous" != "$tag" ]; then state_set previous "${previous:-none}"; fi
+  if [ "$previous" != "$tag" ]; then state_set previous "${previous:-none}"; state_set previous_creds "$prev_creds"; fi
   say "migration confirmed; starting the server $tag"
   if compose up -d server && wait_ready; then
-    state_set current "$tag"
+    state_set current "$tag"; state_set current_creds new
     say "server $tag is ready"
   else
     say "server $tag did not become ready within ${READY_TIMEOUT}s"
     if [ -n "$previous" ] && [ "$previous" != "none" ]; then
       say "rolling back to $previous"
-      with_images "$previous"; compose up -d server && wait_ready || say "ROLLBACK ALSO FAILED: inspect 'docker compose logs server'"
-      state_set current "$previous"
+      compose stop server || true
+      if [ "$prev_creds" = legacy ]; then
+        if rollback_legacy_by_restore "$previous"; then state_set current "$previous"; state_set current_creds legacy; else say "ROLLBACK FAILED: the server is stopped; see above and docs/SELF_HOSTING.md (Roll back)"; fi
+      else
+        if rollback_new_creds "$previous"; then state_set current "$previous"; state_set current_creds new; else say "ROLLBACK REFUSED or FAILED: the server is stopped; see above"; fi
+      fi
     fi
     return 1
   fi
+}
+
+# Applied migrations that are on deploy/self-host/contract-migrations.list: the previous server can no longer write correctly.
+# Returns 0 none applied, 1 at least one applied (names printed), 2 the applied state could not be read (fail-closed).
+effective_contract_check() {
+  local applied hit
+  applied="$(compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -Atc "select migration_name from _prisma_migrations where finished_at is not null and rolled_back_at is null" 2>/dev/null)" || return 2
+  [ -n "$applied" ] || return 2
+  hit="$(printf '%s\n' "$applied" | grep -Fx -f <(grep -v '^[[:space:]]*#' "$HERE/contract-migrations.list" | grep -v '^[[:space:]]*$') || true)"
+  if [ -z "$hit" ]; then return 0; fi
+  printf '%s\n' "$hit"; return 1
+}
+
+# Restarts a previous version that ran as sails_runtime, on the CURRENT db.env, unless a contract migration is applied.
+rollback_new_creds() { # previous
+  local names rc=0
+  names="$(effective_contract_check)" || rc=$?
+  if [ "$rc" = 2 ]; then say "the applied migrations could not be read from the database: the previous server $1 is NOT restarted (fail-closed)"; return 1; fi
+  if [ "$rc" = 1 ]; then
+    say "these migrations that CONTRACT the schema are applied: $(printf '%s' "$names" | tr '\n' ' ')"
+    say "the previous server $1 cannot write correctly to this database and is NOT restarted: restore the pre-update backup (docs/SELF_HOSTING.md, Roll back) or roll forward"
+    return 1
+  fi
+  with_images "$1"
+  compose up -d --no-deps server && wait_ready || { say "the previous server $1 did not become ready"; return 1; }
+}
+
+# A previous version that ran as the administrator is never started on the upgraded database: the database goes back to the exact state
+# it had before this update (the backup taken by THIS update; the server was quiesced, so no write came after it) and db.env goes back to
+# the legacy credential. The upgraded db.env is kept as db.env.upgraded.
+rollback_legacy_by_restore() { # previous
+  local creds="$SAILS_NODE_HOME/secrets" backup="$LAST_BACKUP"
+  [ -n "$backup" ] && [ -s "$backup" ] || { say "this update took no backup (the database was empty), so there is nothing to restore: the legacy version $1 is NOT restarted"; return 1; }
+  [ -f "$creds/db.env.pre-roles" ] || { say "$creds/db.env.pre-roles is missing: the legacy credential is not available, the legacy version $1 is NOT restarted"; return 1; }
+  say "restoring the pre-update backup $(basename "$backup") (nothing was written after it) and the legacy credential"
+  compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -qc "drop schema if exists sails_meta cascade; drop schema public cascade; create schema public" >/dev/null || { say "could not empty the database for the restore"; return 1; }
+  compose exec -T postgres pg_restore -h 127.0.0.1 -U sails -d sails --no-owner --single-transaction --exit-on-error <"$backup" >/dev/null || { say "pg_restore FAILED: the database is empty, restore $backup by hand (sails-node restore)"; return 1; }
+  mv -f "$creds/db.env" "$creds/db.env.upgraded" || return 1
+  cp -p "$creds/db.env.pre-roles" "$creds/db.env" || return 1
+  with_images "$1"
+  compose up -d --no-deps server && wait_ready || { say "the legacy server $1 did not become ready on the restored database"; return 1; }
 }
 
 cmd_rollback() {
   need_init
   local previous; previous="$(state_get previous)"
   [ -n "$previous" ] && [ "$previous" != "none" ] || die "no previous version recorded"
-  with_images "$previous"
-  say "starting the previous server $previous. The database schema is NOT rolled back, and this kit CANNOT verify that the previous version still works on it: that holds only if every migration since then was additive (docs/SELF_HOSTING.md, Roll back). If it does not, restore the pre-update backup instead."
-  compose up -d --no-deps server && wait_ready || die "the previous server did not become ready"
-  state_set previous "$(state_get current)"
-  state_set current "$previous"
+  local prev_creds; prev_creds="$(state_get previous_creds)"; prev_creds="${prev_creds:-new}"
+  if [ "$prev_creds" = legacy ]; then
+    die "a legacy version cannot be restarted on the upgraded database without losing data written since the pre-update backup; roll forward, or restore the pre-update backup and its db.env.pre-roles manually (docs/SELF_HOSTING.md, Roll back). Nothing was restarted."
+  fi
+  say "starting the previous server $previous after checking the applied migrations against deploy/self-host/contract-migrations.list."
+  rollback_new_creds "$previous" || die "the previous server was not restarted"
+  state_set previous "$(state_get current)"; state_set previous_creds "$(state_get current_creds)"
+  state_set current "$previous"; state_set current_creds new
 }
 
 # ---- Backup integrity -------------------------------------------------------------------------
@@ -444,6 +497,7 @@ cmd_backup() {
   # A dump that cannot be read back is not a backup: list its table of contents before it is signed.
   compose exec -T postgres pg_restore --list <"$file" >/dev/null || { rm -f "$file"; die "the dump is not readable by pg_restore: no backup was kept"; }
   sidecar_write "$file"
+  LAST_BACKUP="$file" # the backup of THIS run: an update that must undo itself restores exactly this one
   say "backup written: $file ($(wc -c <"$file") bytes), sha256 sidecar written"
   say "NOT in this backup: $SAILS_NODE_HOME/secrets (database password, S3 credentials, the evidence encryption key). Back it up separately and offline; without the key, evidence is unreadable."
 }
