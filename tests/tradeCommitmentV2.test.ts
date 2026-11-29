@@ -128,9 +128,17 @@ describe("PaymentDestinationDigestV1 (server) - verification of a submitted (sal
     expect(verifyPaymentDestination(c2, pd.saltHex, pd.instruction)).toEqual({ ok: true })
   })
 
-  it.each(['saltFlipped', 'keyTypeChanged'])("negative %s is refused with the stable code", (k) => {
-    const n = V2.negatives[k]
-    expect(verifyPaymentDestination(c2, n.saltHex, n.instruction)).toEqual({ ok: false, code: 'E25_PAYMENT_DESTINATION_MISMATCH' })
+  it("a wrong salt is refused with the stable code", () => {
+    expect(verifyPaymentDestination(c2, V2.negatives.saltFlipped.saltHex, pd.instruction)).toEqual({ ok: false, code: 'E25_PAYMENT_DESTINATION_MISMATCH' })
+  })
+
+  it("an altered instruction in a valid form is refused with the stable code", () => {
+    const altered = { method: 'PIX', fields: { keyType: 'EVP', key: '123e4567-e89b-42d3-a456-426614174001' } }
+    expect(verifyPaymentDestination(c2, pd.saltHex, altered)).toEqual({ ok: false, code: 'E25_PAYMENT_DESTINATION_MISMATCH' })
+  })
+
+  it("the keyTypeChanged negative (EMAIL type with a UUID key) fails the schema before any digest is computed", () => {
+    expect(verifyPaymentDestination(c2, pd.saltHex, V2.negatives.keyTypeChanged.instruction)).toEqual({ ok: false, code: 'E25_NONCANONICAL_FIELD', field: 'fields' })
   })
 
   it("another pair's digest is refused", () => {

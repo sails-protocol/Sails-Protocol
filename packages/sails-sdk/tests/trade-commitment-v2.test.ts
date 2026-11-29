@@ -73,12 +73,14 @@ describe("TradeCommitmentV2 (SDK) - versions and the buyer's checks", () => {
 
   it("the buyer's check: only the committed (salt, instruction) verifies, and a refusal never carries them", () => {
     expect(verifyPaymentDestination(c2, pd.saltHex, pd.instruction)).toEqual({ ok: true })
-    for (const k of ['saltFlipped', 'keyTypeChanged']) {
-      const n = V2.negatives[k]
-      const r = verifyPaymentDestination(c2, n.saltHex, n.instruction)
+    const altered = { method: 'PIX', fields: { keyType: 'EVP', key: '123e4567-e89b-42d3-a456-426614174001' } }
+    for (const [salt, instruction] of [[V2.negatives.saltFlipped.saltHex, pd.instruction], [pd.saltHex, altered]]) {
+      const r = verifyPaymentDestination(c2, salt, instruction)
       expect(r).toEqual({ ok: false, code: 'E25_PAYMENT_DESTINATION_MISMATCH' })
-      for (const secret of [n.saltHex, pd.saltHex, pd.instruction.fields.key]) expect(JSON.stringify(r)).not.toContain(secret)
+      for (const secret of [V2.negatives.saltFlipped.saltHex, pd.saltHex, pd.instruction.fields.key, altered.fields.key]) expect(JSON.stringify(r)).not.toContain(secret)
     }
+    // The keyTypeChanged negative (EMAIL type, UUID key) fails the schema before any digest is computed.
+    expect(verifyPaymentDestination(c2, pd.saltHex, V2.negatives.keyTypeChanged.instruction)).toEqual({ ok: false, code: 'E25_NONCANONICAL_FIELD', field: 'fields' })
     expect(verifyPaymentDestination(c2, pd.saltHex.toUpperCase(), pd.instruction)).toEqual({ ok: false, code: 'E25_NONCANONICAL_FIELD', field: 'salt' })
     expect(verifyPaymentDestination(v1Fields, pd.saltHex, pd.instruction)).toEqual({ ok: false, code: 'E25_COMMITMENT_VERSION_REQUIRED', field: 'commitmentVersion' })
     const other = { method: 'LIGHTNING_DIRECT', fields: { lightningAddress: 'seller@example.com' } }
