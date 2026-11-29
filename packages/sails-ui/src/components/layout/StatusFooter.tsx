@@ -13,7 +13,7 @@ const DOT: Record<NodeConnectionStatus, string> = {
 }
 
 /**
- * Bottom bar from 600 px (PO 2026-11-29, after Hyperliquid's): the real connection to the Sails node on the left
+ * Bottom bar from 600 px (PO 2026-11-29; the common trading-app status bar): the real connection to the Sails node on the left
  * (the same status as Configurações → Rede; the demo has no node and says so), links on the right. Support, Terms
  * and Privacy don't exist yet, so they show "Em breve" (no fake page). Below 600 px the bottom nav takes this
  * place; the same links live in Configurações → Ajuda e Sobre. Pinned to the bottom only from 1024 px: on a tablet
