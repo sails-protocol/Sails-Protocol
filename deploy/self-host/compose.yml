@@ -6,8 +6,8 @@
 #
 # Always driven through deploy/self-host/sails-node, which sets the variables below. The one
 # rule it enforces: a new server version starts ONLY after the migration job for that same
-# version exited 0 (docs/SELF_HOSTING.md). Compose repeats that rule structurally —
-# `server` depends on `migrate: service_completed_successfully` — and the server itself
+# version exited 0 (docs/SELF_HOSTING.md). The kit enforces that order itself:
+# `sails-node update` runs the bootstrap and migration jobs (profile "jobs") and waits for them — and the server itself
 # refuses to boot on a database that is not fully migrated (migration gate).
 #
 #   SAILS_HOME_HOST   the operator data directory (secrets/, backups/, state) as the Docker client\n#                     sees it — set by sails-node from SAILS_NODE_HOME; never part of an image
@@ -75,11 +75,27 @@ services:
     env_file: ${SAILS_HOME_HOST:?}/secrets/seaweedfs.next.env
     volumes: [seaweedfs-next-data:/data]
     restart: "no"
+  # Both jobs are in the profile "jobs": a plain `docker compose up` never starts them (the bootstrap job reads the administrator
+  # credential). Only `sails-node init/update` run them, explicitly.
+  bootstrap:
+    profiles: [jobs]
+    image: ${SAILS_MIGRATE_IMAGE:?}
+    # Creates the database roles (scripts/db/bootstrap-roles.js, idempotent). The ONLY service that reads admin.env.
+    entrypoint: ["${SAILS_IMAGE_NODE:-node}", "scripts/db/bootstrap-roles.js"]
+    env_file: ${SAILS_HOME_HOST:?}/secrets/admin.env
+    depends_on:
+      postgres: { condition: service_healthy }
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: "no"
+
   # One-shot: applies the committed migrations of THIS version and proves the result.
   # restart "no": a failed migration is a failure to read, never something to retry silently.
   migrate:
+    profiles: [jobs]
     image: ${SAILS_MIGRATE_IMAGE:?}
-    env_file: ${SAILS_HOME_HOST:?}/secrets/db.env
+    # sails_migrator only (MIGRATION_DATABASE_URL): applies the migrations and the runtime grants.
+    env_file: ${SAILS_HOME_HOST:?}/secrets/migrate.env
     depends_on:
       postgres: { condition: service_healthy }
     # Same container hardening as the server: the image carries setuid binaries (mount, su, ...) that
@@ -99,7 +115,8 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
-      migrate: { condition: service_completed_successfully }
+      # No dependency on the migration job: it is a one-shot in the profile "jobs" that `sails-node update` runs and waits for before
+      # it starts the server, and the server itself refuses to boot on a database that is not fully migrated (migration gate).
     ports:
       - "127.0.0.1:${SAILS_PORT:-3000}:3000"
     security_opt: ["no-new-privileges:true"]

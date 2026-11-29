@@ -104,10 +104,15 @@ pass "t2, t3, t4 derived from t1"
 step "init: data directory and secrets"
 node_cmd init 0 init
 node_cmd init-again nonzero init
+# DEP-022 work B: one credential per duty. The server file names the runtime role, the migration file the migrator, and only admin.env names the administrator.
+grep -q '^DATABASE_URL=postgresql://sails_runtime:' "$SAILS_NODE_HOME/secrets/db.env" || fail "db.env is not the sails_runtime credential"
+grep -q '^MIGRATION_DATABASE_URL=postgresql://sails_migrator:' "$SAILS_NODE_HOME/secrets/migrate.env" || fail "migrate.env is not the sails_migrator credential"
+grep -q '^ADMIN_DATABASE_URL=postgresql://sails:' "$SAILS_NODE_HOME/secrets/admin.env" || fail "admin.env is missing"
+! grep -q 'postgresql://sails:' "$SAILS_NODE_HOME/secrets/db.env" "$SAILS_NODE_HOME/secrets/migrate.env" || fail "the administrator credential leaked into db.env or migrate.env"
 # File modes can only be asserted on a filesystem that stores them (not NTFS reached through WSL).
 touch "$WORK/mode-probe"; chmod 640 "$WORK/mode-probe"
 if [ "$(stat -c %a "$WORK/mode-probe")" = "640" ]; then
-  [ "$(stat -c %a "$SAILS_NODE_HOME/secrets/db.env")" = "600" ] || fail "db.env is not mode 600"
+  for f in db.env migrate.env admin.env; do [ "$(stat -c %a "$SAILS_NODE_HOME/secrets/$f")" = "600" ] || fail "$f is not mode 600"; done
   [ "$(stat -c %a "$SAILS_NODE_HOME/secrets")" = "700" ] || fail "secrets/ is not mode 700"
   pass "secrets created 0600/0700; a second init refuses to overwrite them"
 else
