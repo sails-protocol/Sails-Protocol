@@ -177,7 +177,10 @@ describe('R7 - public.sails_migration_state() is the only door to the migration 
       expect((await findings()).join('\n')).toMatch(/executable by PUBLIC/)
     })
     await mutated([`ALTER FUNCTION ${FN} OWNER TO ${new URL(pg.getUrl()).username}`], [`ALTER FUNCTION ${FN} OWNER TO sails_migrator`, ...restoreAcl], async () => {
-      expect((await findings()).join('\n')).toMatch(/owned by a role with an elevated attribute/)
+      const refusal = (await findings()).join('\n')
+      expect(refusal).toMatch(/owned by a role with an elevated attribute/)
+      // A superuser owner is what a deploy outside the documented path produces: the refusal must name the fix, not leave a mystery.
+      expect(refusal).toContain('ALTER FUNCTION public.sails_migration_state() OWNER TO sails_migrator')
     })
     await mutated([`ALTER FUNCTION ${FN} RESET search_path`], [`ALTER FUNCTION ${FN} SET search_path = pg_catalog, pg_temp`], async () => {
       expect((await findings()).join('\n')).toMatch(/without the fixed search_path/)

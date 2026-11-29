@@ -142,8 +142,11 @@ export async function inspectRuntimePrivileges(query: Query = prisma.$queryRaw.b
     }
     if (reader.result !== MIGRATION_STATE_RESULT) findings.push(`sees public.sails_migration_state() returning ${reader.result}, not exactly the four gate fields`)
     if (/\bexecute\b/i.test(reader.body)) findings.push('sees public.sails_migration_state() with dynamic SQL')
-    if (reader.owner_elevated) findings.push('sees public.sails_migration_state() owned by a role with an elevated attribute')
-    if (reader.owned_by_this_role) findings.push('owns public.sails_migration_state()')
+    // The usual cause is a deploy outside the documented path (migrations run by the master or a superuser): the SECURITY DEFINER function then runs as that role.
+    if (reader.owner_elevated || reader.owned_by_this_role) {
+      findings.push(`sees public.sails_migration_state() owned by ${reader.owned_by_this_role ? 'this application role' : 'a role with an elevated attribute'}, so it would run with that role's privileges: ` +
+        'as the administrator run ALTER FUNCTION public.sails_migration_state() OWNER TO sails_migrator (docs/DEPLOYMENT.md, "The one door to the migration bookkeeping")')
+    }
     if (reader.public_execute) findings.push('sees public.sails_migration_state() executable by PUBLIC')
     if (!reader.can_execute) findings.push('cannot EXECUTE public.sails_migration_state() (scripts/db/runtime-grants.sql grants it)')
   }
