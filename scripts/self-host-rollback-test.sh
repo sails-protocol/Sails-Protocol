@@ -52,7 +52,7 @@ snapshot() { { echo "# test snapshot"; printf '%s' "$1" | tr ',' '\n'; echo; } >
 BASE="20260921121000_event_projection_claims"
 CONTRACT="20261122120000_escrow_type_drop_default"
 sh_env() { PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" SAILS_NODE_HOME="$H" SAILS_READY_TIMEOUT=2 SAILS_MIGRATE_TIMEOUT=30 "$@"; }
-update() { ( sh_env bash deploy/self-host/sails-node update new2 ) >"$WORK/out" 2>&1; }
+update() { rm -f "$LOG.cnt"; ( sh_env bash deploy/self-host/sails-node update new2 ) >"$WORK/out" 2>&1; }
 manual_rollback() { ( sh_env bash deploy/self-host/sails-node rollback ) >"$WORK/out" 2>&1; }
 line_of() { grep -n -m1 -e "$1" "$LOG" | cut -d: -f1 || true; }
 last_line_of() { grep -n -e "$1" "$LOG" | tail -1 | cut -d: -f1 || true; }
@@ -140,6 +140,18 @@ for variant in missing empty; do
   old_started && fail "the previous server was restarted with a $variant contract list"
   pass "contract list $variant: the rollback is refused (fail-closed)"
 done
+
+# --- H3 (GK-1): re-running update for the version already deployed must not replace the snapshot of the update that installed it
+setup new current=old1 current_creds=new
+APPLIED_BEFORE="$BASE" APPLIED="$BASE,$CONTRACT" update || fail "the update that applies a contract migration failed: $(tail -5 "$WORK/out")"
+[ "$(state_val previous)" = old1 ] || fail "previous is not old1 after the first update: $(cat "$H/state")"
+APPLIED_BEFORE="$BASE,$CONTRACT" APPLIED="$BASE,$CONTRACT" update || fail "the re-run of the same version failed: $(tail -5 "$WORK/out")"
+[ ! -e "$H/applied-before.next" ] || fail "the re-run left applied-before.next behind"
+grep -qx "$CONTRACT" "$H/applied-before" && fail "the re-run replaced the snapshot of the update that installed the version (the contract migration is now 'known')"
+: >"$LOG"; APPLIED="$BASE,$CONTRACT" manual_rollback && fail "rollback succeeded onto a schema the previous version never knew (re-run overwrote the snapshot)"
+old_started && fail "the previous server was restarted after a re-run of the same version"
+grep -q "escrow_type_drop_default" "$WORK/out" || fail "the refusal does not name the contract migration: $(tail -4 "$WORK/out")"
+pass "update N applies a contract, update N again, rollback: still refused and named (the snapshot of the installing update is kept)"
 
 # --- update records the credential era
 setup legacy current=old1

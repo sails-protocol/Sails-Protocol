@@ -287,7 +287,13 @@ cmd_update() {  need_init
   if ! run_migration_job; then
     die "MIGRATION FAILED or unknown: the server was NOT updated${previous:+ (still $previous)}. Fix the cause (docs/DEPLOYMENT.md 6.1), then run update again."
   fi
-  mv -f "$APPLIED_BEFORE_FILE.next" "$APPLIED_BEFORE_FILE" || die "could not record the applied-before snapshot of $tag: the server was NOT started"
+  # Same rule as the rollback target below: re-running update for the version already deployed must NOT replace the snapshot of the update that
+  # actually installed it (its delta is what a rollback to the previous version is judged by); the new one is discarded.
+  if [ "$previous" != "$tag" ]; then
+    mv -f "$APPLIED_BEFORE_FILE.next" "$APPLIED_BEFORE_FILE" || die "could not record the applied-before snapshot of $tag: the server was NOT started"
+  else
+    rm -f "$APPLIED_BEFORE_FILE.next"
+  fi
   if [ "$cred_state" = legacy ]; then
     legacy_roles_commit "$creds" || die "the roles exist and the migrations are confirmed, but db.env could not be replaced: the server was NOT started (the staged credential is $creds/db.env.next)"
     say "db.env now names sails_runtime (the previous file is kept as db.env.pre-roles)"
