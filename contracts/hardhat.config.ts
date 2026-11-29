@@ -14,6 +14,15 @@ const config: HardhatUserConfig = {
       viaIR: true,
     },
   },
+  // DEP-063: Solidity tests run only on the in-process EDR network. Fuzzing is made reproducible
+  // with a fixed seed (Hardhat's own default, stated explicitly) and declared run counts. Test-only:
+  // nothing here reaches the compiler settings above.
+  test: {
+    solidity: {
+      fuzz: { runs: 256, seed: '0x7727ea51af0441c20da14dcd68a15dac8c9ebd589c5be8fa8c87c1d3720450bc' },
+      invariant: { runs: 64, depth: 32 },
+    },
+  },
 }
 
 export default config
