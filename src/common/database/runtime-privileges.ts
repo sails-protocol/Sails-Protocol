@@ -109,8 +109,50 @@ export async function inspectRuntimePrivileges(query: Query = prisma.$queryRaw.b
       findings.push(`has ${e.privilege} on ${e.name}${e.col ? '.' + e.col : ''} beyond its privilege class (${e.class ?? 'unclassified'})`)
     }
   }
+
+  // R7 (CTO 31 CP079 D3): the ONLY door to Prisma's migration bookkeeping is public.sails_migration_state() (migration 20261129120000).
+  // Direct privileges on _prisma_migrations are already caught above (it has no class, so nothing is allowed). Here the function itself is
+  // verified from the catalog, because a SECURITY DEFINER function is exactly as safe as its owner, its search_path and its ACL:
+  // present, SQL, STABLE, SECURITY DEFINER with the fixed search_path, the exact four-field result, owned by a role with no elevated
+  // attribute and not by the runtime, executable by this role and NOT by PUBLIC, and with static SQL.
+  const readers = (await query`
+    SELECT p.prosecdef AS secdef, p.provolatile::text AS volatility, p.proconfig::text[] AS config, l.lanname::text AS lang,
+           pg_get_function_result(p.oid) AS result, p.prosrc AS body,
+           (SELECT r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls FROM pg_roles r WHERE r.oid = p.proowner) AS owner_elevated,
+           (p.proowner = (SELECT r.oid FROM pg_roles r WHERE r.rolname = current_user)) AS owned_by_this_role,
+           has_function_privilege(current_user, p.oid, 'EXECUTE') AS can_execute,
+           EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                    WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_execute
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      JOIN pg_language l ON l.oid = p.prolang
+     WHERE n.nspname = 'public' AND p.proname = 'sails_migration_state' AND p.pronargs = 0`) as Array<{
+    secdef: boolean; volatility: string; config: string[] | null; lang: string; result: string; body: string
+    owner_elevated: boolean; owned_by_this_role: boolean; can_execute: boolean; public_execute: boolean
+  }>
+  const reader = readers[0]
+  if (!reader) {
+    findings.push('has no migration-state reader public.sails_migration_state() (apply the migrations of this version, then scripts/db/runtime-grants.sql)')
+  } else {
+    if (!reader.secdef) findings.push('sees public.sails_migration_state() without SECURITY DEFINER')
+    if (reader.volatility !== 's') findings.push('sees public.sails_migration_state() that is not STABLE')
+    if (reader.lang !== 'sql') findings.push(`sees public.sails_migration_state() written in ${reader.lang}, not static SQL`)
+    if (JSON.stringify(reader.config ?? []) !== JSON.stringify(['search_path=pg_catalog, pg_temp'])) {
+      findings.push('sees public.sails_migration_state() without the fixed search_path (pg_catalog, pg_temp)')
+    }
+    if (reader.result !== MIGRATION_STATE_RESULT) findings.push(`sees public.sails_migration_state() returning ${reader.result}, not exactly the four gate fields`)
+    if (/\bexecute\b/i.test(reader.body)) findings.push('sees public.sails_migration_state() with dynamic SQL')
+    if (reader.owner_elevated) findings.push('sees public.sails_migration_state() owned by a role with an elevated attribute')
+    if (reader.owned_by_this_role) findings.push('owns public.sails_migration_state()')
+    if (reader.public_execute) findings.push('sees public.sails_migration_state() executable by PUBLIC')
+    if (!reader.can_execute) findings.push('cannot EXECUTE public.sails_migration_state() (scripts/db/runtime-grants.sql grants it)')
+  }
   return findings.map((f) => `database role ${String(role.name)} ${f}`)
 }
+
+/** The exact result of public.sails_migration_state() as pg_get_function_result prints it: the four fields the migration gate reads, nothing more. */
+const MIGRATION_STATE_RESULT =
+  'TABLE(migration_name character varying, checksum character varying, finished_at timestamp with time zone, rolled_back_at timestamp with time zone)'
 
 /** Production always enforces; elsewhere DB_PRIVILEGE_CHECK=enforce|warn opts in (default off). */
 export function privilegeCheckMode(): PrivilegeCheckMode {
