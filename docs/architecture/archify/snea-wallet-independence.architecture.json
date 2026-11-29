@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Sails SNEA — Multi-Wallet-Kit independence",
+    "locale": "en",
+    "output": "snea-wallet-independence.architecture.html",
+    "quality_profile": "showcase"
+  },
+  "components": [
+    {
+      "id": "kit",
+      "type": "external",
+      "label": "Wallet stack",
+      "sublabel": "Integration targets",
+      "pos": [
+        30,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "adapter",
+      "type": "backend",
+      "label": "WalletAdapter",
+      "sublabel": "Wallet capabilities",
+      "pos": [
+        290,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "sdk",
+      "type": "backend",
+      "label": "SDK",
+      "sublabel": "Integration boundary",
+      "pos": [
+        550,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "runtime",
+      "type": "backend",
+      "label": "Runtime",
+      "sublabel": "Orchestration",
+      "pos": [
+        810,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "settlement",
+      "type": "cloud",
+      "label": "SettlementProvider",
+      "sublabel": "Authorized execution",
+      "pos": [
+        1080,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "custody",
+      "type": "security",
+      "label": "CustodyProvider",
+      "sublabel": "Distinct key-control role",
+      "pos": [
+        550,
+        180
+      ],
+      "size": [
+        190,
+        72
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "edge0",
+      "from": "kit",
+      "to": "adapter",
+      "label": "integration target",
+      "variant": "dashed"
+    },
+    {
+      "id": "edge1",
+      "from": "adapter",
+      "to": "sdk",
+      "label": "capabilities",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge2",
+      "from": "sdk",
+      "to": "runtime",
+      "label": "requests",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge3",
+      "from": "runtime",
+      "to": "settlement",
+      "label": "dispatch",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge4",
+      "from": "kit",
+      "to": "custody",
+      "label": "assess separately",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "Status and boundaries",
+      "items": [
+        "Targets: WDK, BDK, LDK, Breez, Spark, EVM, TRON, Solana, TON.",
+        "A wallet kit is not a settlement rail or custody guarantee.",
+        "Historical server-seed WDK_USDT_EVM is not self-custody evidence."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Reading convention",
+      "items": [
+        "Solid: existing reference path or normative responsibility. Dashed: direction, candidate or pending gate. No homologation implied."
+      ]
+    }
+  ]
+}
