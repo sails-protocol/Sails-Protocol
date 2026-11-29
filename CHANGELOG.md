@@ -120,6 +120,45 @@ All notable changes to this project will be documented in this file.
   transitions are CAS-guarded); downstream event effects are idempotent per
   `(eventId, projectionKey, subjectId)` (`event_projection_claims`), with recovery of claimed-but-
   unprojected transitions (PASS 3). Two migrations. See `PROTOCOL_INVARIANTS.md` INV-OP-12.
+- **Distroless candidate gates, DEP-022 / CTO 31 (2026-11-29, draft chain, nothing promoted).** The distroless candidate chain now carries
+  `.github/workflows/distroless-native-validation.yml`, with `scripts/qvac-model-completion-check.mjs` and `scripts/image-fs-scan.js` (first proven
+  in the validation PR #554): a **native** amd64 and arm64 build (no QEMU), a real QVAC model load + chat completion + unload with the model
+  size and SHA-256 verified before use, sandbox assertions that print the values they read (uid, capabilities, `NoNewPrivs`, read-only root
+  filesystem, no network), and a scan for setuid/setgid files, shells and package managers that exits non-zero on any finding. A skipped, cancelled or
+  never-started job (for example no arm64 runner) is **not** a pass. This does not make distroless the default image and does not authorize production use.
+  The distroless workflows also run on every PR that touches their paths, whatever its base (the chain PRs are stacked), one run per PR; the amd64 image
+  is built by both workflows (accepted cost). The Node version expected of the distroless image no longer comes from the root Dockerfile: it is
+  pinned next to the base digest in `deploy/self-host/distroless/node-base.pin`, checked fail-closed by `scripts/distroless-expected-node.sh`
+  (pin matches the Dockerfile base, the tested image is built on that exact base pulled by digest, and the pin equals the version the base declares in
+  its metadata when it declares one), and compared EXACTLY with `process.version` by `runtime-image-checks.js`. The root Dockerfile and the production
+  image version policy are unchanged.
+  The production-image tests (`scripts/docker-runtime-test.sh`, `scripts/docker-migrate-test.sh`) no longer require the root Dockerfile to pin an exact `X.Y.Z`:
+  each stage is validated against ITS OWN base digest through `security/node-base-attestation.list` and `scripts/production-expected-node.sh` (same
+  fail-closed checks, and the base MUST declare a matching `NODE_VERSION`), and the version the container really runs is still compared EXACTLY.
+  The attestation is never updated automatically. The two bases differ today (main production `dc26…` = 24.22.3, chain/migrate/distroless `55fb…`
+  = 24.22.1); aligning them is DEP-032 and is NOT done here.
+- **Image hardening, P3-R2 (2026-10-24).** `npm` and `corepack` (shipped by the Node base image, with HIGH
+  advisories in their vendored `brace-expansion`, `undici` and `http-cache-semantics`) are removed from the final
+  `runtime` and `migrate` stages; `scripts/runtime-image-checks.js` no longer needs `npm ls` (it walks the
+  manifests from `/app`, fails on a missing or out-of-range dependency, and asserts npm/corepack are gone).
+  `fast-uri` 3.1.8 -> 3.1.9 (two copies) and 4.1.5 -> 4.2.3 (four moderate/low advisories). Debian OS findings
+  are not remediated by this change; see `docs/SELF_HOSTING.md`.
+- **Continuous image security and migration controls (2026-10-24, P3-R3, draft).** Trivy now scans the server and migration
+  images in CI (scanner pinned by digest, OS and Node packages, report uploaded as an artifact, plus a weekly independent
+  re-scan). The gate starts in **observe** mode: it reports exactly what would fail (125 blocking findings on the #521 images)
+  and exits 0; **no exception is registered** for any current finding. Prisma migrations are now linted and frozen by SHA-256,
+  require a reasoned annotation when not additive, and are probed for compatibility with the previous server version on a
+  throwaway database (`docs/MIGRATIONS.md`). Decision record: `docs/adr/ADR-006-self-host-image-security-and-migration-governance.md`;
+  open items: `docs/SELF_HOST_ACCEPTANCE.md`. Self-hosting is still not approved for production.
+- **Known HIGH/critical advisories removed from the shipped images (2026-10-23).** The server
+  image carried `fastify 5.12.1` (authentication bypass via malformed URLs and three validation
+  bypasses), `zod 4.4.3` (memory exhaustion on oversized constrained collections),
+  `brace-expansion 5.0.9` and `source-map-js 1.2.1`; the migration image carried the Prisma CLI chain
+  (`prisma`/`@prisma/config` 7.10.0, `mysql2 3.15.3`, `deepmerge-ts 7.1.5`). Now `fastify 5.12.7`,
+  `zod 4.6.7`, `brace-expansion 5.0.12`, `source-map-js 1.2.2`, Prisma 7.10.1 (`mysql2 3.24.4`,
+  `deepmerge-ts 8.0.2`); the example starter moves to `next 16.4.3`/`sharp 0.35.5`.
+  `npm audit --omit=dev`: 10 findings -> 0. The CI image audit now also covers the migration image and
+  `scripts/production-image-audit.exceptions.json` is empty (no advisory is excepted).
 
 - **Issue #303 - Capability Authority is a production-eligibility invariant.** A
   `NODE_ENV=production` process now refuses to boot unless
