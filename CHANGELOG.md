@@ -31,6 +31,11 @@ All notable changes to this project will be documented in this file.
   (pin matches the Dockerfile base, the tested image is built on that exact base pulled by digest, and the pin equals the version the base declares in
   its metadata when it declares one), and compared EXACTLY with `process.version` by `runtime-image-checks.js`. The root Dockerfile and the production
   image version policy are unchanged.
+  The production-image tests (`scripts/docker-runtime-test.sh`, `scripts/docker-migrate-test.sh`) no longer require the root Dockerfile to pin an exact `X.Y.Z`:
+  each stage is validated against ITS OWN base digest through `security/node-base-attestation.list` and `scripts/production-expected-node.sh` (same
+  fail-closed checks, and the base MUST declare a matching `NODE_VERSION`), and the version the container really runs is still compared EXACTLY.
+  The attestation is never updated automatically. The two bases differ today (main production `dc26…` = 24.22.3, chain/migrate/distroless `55fb…`
+  = 24.22.1); aligning them is DEP-032 and is NOT done here.
 - **Image hardening, P3-R2 (2026-10-24).** `npm` and `corepack` (shipped by the Node base image, with HIGH
   advisories in their vendored `brace-expansion`, `undici` and `http-cache-semantics`) are removed from the final
   `runtime` and `migrate` stages; `scripts/runtime-image-checks.js` no longer needs `npm ls` (it walks the

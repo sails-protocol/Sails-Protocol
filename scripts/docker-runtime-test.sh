@@ -55,16 +55,14 @@ trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 step() { STEP="$*"; echo; echo "=== $*"; }
 
-# --- The Node version the Dockerfile pins is the single source of truth. ----
-step "Resolve the pinned Node version from the Dockerfile"
-PINNED_VERSIONS=$(grep -E '^FROM node:' Dockerfile | sed -E 's/^FROM node:([0-9]+\.[0-9]+\.[0-9]+)-.*/\1/' | sort -u)
-[ "$(echo "$PINNED_VERSIONS" | wc -l)" -eq 1 ] || fail "Dockerfile pins more than one Node version: $PINNED_VERSIONS"
-echo "$PINNED_VERSIONS" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail "Dockerfile does not pin an exact Node version: '$PINNED_VERSIONS'"
-EXPECTED_NODE="$PINNED_VERSIONS"
-echo "pinned Node: ${EXPECTED_NODE}"
-
 step "Build the production image: docker build --target runtime"
 docker build --target runtime -t "$IMAGE" .
+
+# --- The EXACT Node version expected of this image is attested for the digest of its base (security/node-base-attestation.list), never read from the
+# image under test, and the comparison with the version that really runs stays exact (below and in runtime-image-checks.js). -----------------------
+step "Expected Node version of the runtime stage (attested for its base digest)"
+EXPECTED_NODE="$(bash scripts/production-expected-node.sh security/node-base-attestation.list Dockerfile runtime "$IMAGE")"
+echo "expected Node: ${EXPECTED_NODE}"
 
 step "Checks inside the image (Node version, non-root, requires, native modules)"
 docker run --rm -i -e "EXPECTED_NODE=${EXPECTED_NODE}" --entrypoint node "$IMAGE" - < scripts/runtime-image-checks.js
@@ -158,7 +156,7 @@ step "The running container"
 RUNNING_NODE=$(docker exec "$APP" node -p 'process.version')
 RUNNING_UID=$(docker exec "$APP" node -p 'process.getuid()')
 echo "node ${RUNNING_NODE}, uid ${RUNNING_UID}"
-[ "$RUNNING_NODE" = "v${EXPECTED_NODE}" ] || fail "the container runs ${RUNNING_NODE}, the Dockerfile pins v${EXPECTED_NODE}"
+[ "$RUNNING_NODE" = "v${EXPECTED_NODE}" ] || fail "the container runs ${RUNNING_NODE}, the attested version is v${EXPECTED_NODE}"
 [ "$RUNNING_UID" != "0" ] || fail "the container runs as root"
 if docker logs "$APP" 2>&1 | grep -q 'Cannot find module'; then fail "the server logged 'Cannot find module'"; fi
 

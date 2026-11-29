@@ -98,9 +98,10 @@ docker build --target migrate -t "$IMAGE" .
 step "Image properties"
 [ "$(docker run --rm --entrypoint id "$IMAGE" -u)" != "0" ] || fail "the migration image runs as root"
 pass "runs as a non-root user"
-PINNED=$(grep -E '^FROM node:' Dockerfile | sed -E 's/^FROM node:([0-9]+\.[0-9]+\.[0-9]+)-.*/\1/' | sort -u)
-[ "$(docker run --rm --entrypoint node "$IMAGE" -p process.versions.node)" = "$PINNED" ] || fail "Node is not the pinned $PINNED"
-pass "Node $PINNED (pinned in the Dockerfile)"
+# The expected version is attested for the digest of THIS stage's own base (security/node-base-attestation.list), never read from the image under test.
+PINNED="$(bash scripts/production-expected-node.sh security/node-base-attestation.list Dockerfile migrate "$IMAGE")"
+[ "$(docker run --rm --entrypoint node "$IMAGE" -p process.versions.node)" = "$PINNED" ] || fail "Node is not the attested $PINNED"
+pass "Node $PINNED (attested for the base digest of the migrate stage)"
 docker run --rm --entrypoint sh "$IMAGE" -c 'test ! -e /app/dist && test ! -e /app/packages' || fail "server code is present in the migration image"
 pass "no server code (dist/, packages/) in the image"
 # The job only runs `prisma migrate deploy` through node_modules/.bin; the Node base image's npm and
