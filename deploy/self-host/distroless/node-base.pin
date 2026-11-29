@@ -1,0 +1,13 @@
+# The EXACT Node of the distroless base this chain builds on (DEP-022 / CTO 31, amendment 02, option (c)).
+#
+# `scripts/distroless-expected-node.sh` reads this file in CI and requires, fail-closed:
+#   - base= is identical to `ARG DISTROLESS=` in deploy/self-host/distroless/Dockerfile (same digest);
+#   - the tested image is built on exactly that base (its layers start with the base's layers);
+#   - node= equals the version the base declares in its own metadata, when it declares one.
+# `scripts/runtime-image-checks.js` then compares `process.version` of the tested image with node= EXACTLY (no major-only).
+# The value of node= is attested by a reviewer. It is NEVER derived from the image under test.
+#
+# Rule: whoever changes the digest in the Dockerfile changes base= AND node= in the SAME commit. CI refuses one without the other.
+# node=24.22.1 was recorded from the runs of 2026-10-26 on this digest (validation PR #554, run 40412442614, both architectures).
+base=gcr.io/distroless/nodejs24-debian13@sha256:206cfbab1a64af20b63645150e3aa61b7babc17869e0254914947732963d6f07
+node=24.22.1

@@ -15,6 +15,7 @@ on:
       - 'scripts/self-host-test.sh'
       - 'scripts/self-host-backup-test.sh'
       - 'scripts/runtime-image-checks.js'
+      - 'scripts/distroless-expected-node.sh'
       - 'scripts/trivy-scan-image.sh'
       - '.github/workflows/distroless-candidate.yml'
 
@@ -41,8 +42,8 @@ jobs:
 
       - name: Image checks inside the server image (Node pin, non-root, requires, native modules, Bare starts)
         run: |
-          EXPECTED_NODE="$(sed -n 's/^FROM node:\([0-9][0-9.]*\)-bookworm-slim.*/\1/p' Dockerfile | sort -u)"
-          [ "$(echo "$EXPECTED_NODE" | wc -l)" -eq 1 ] || { echo "Dockerfile pins more than one Node version: $EXPECTED_NODE"; exit 1; }
+          EXPECTED_NODE="$(bash scripts/distroless-expected-node.sh deploy/self-host/distroless/node-base.pin deploy/self-host/distroless/Dockerfile sails-server:ci)"
+          [ -n "$EXPECTED_NODE" ] || { echo "expected Node is empty"; exit 1; }
           docker run --rm -i -e "EXPECTED_NODE=${EXPECTED_NODE}" -e REQUIRE_BARE_EXECUTABLE=1 --entrypoint /nodejs/bin/node sails-server:ci - < scripts/runtime-image-checks.js
 
       - name: Self-hosting kit on the distroless images (install, update, failed update, rollback, restore, process contract)

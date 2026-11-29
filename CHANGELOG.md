@@ -25,6 +25,12 @@ All notable changes to this project will be documented in this file.
   size and SHA-256 verified before use, sandbox assertions that print the values they read (uid, capabilities, `NoNewPrivs`, read-only root
   filesystem, no network), and a scan for setuid/setgid files, shells and package managers that exits non-zero on any finding. A skipped, cancelled or
   never-started job (for example no arm64 runner) is **not** a pass. This does not make distroless the default image and does not authorize production use.
+  The distroless workflows also run on every PR that touches their paths, whatever its base (the chain PRs are stacked), one run per PR; the amd64 image
+  is built by both workflows (accepted cost). The Node version expected of the distroless image no longer comes from the root Dockerfile: it is
+  pinned next to the base digest in `deploy/self-host/distroless/node-base.pin`, checked fail-closed by `scripts/distroless-expected-node.sh`
+  (pin matches the Dockerfile base, the tested image is built on that exact base pulled by digest, and the pin equals the version the base declares in
+  its metadata when it declares one), and compared EXACTLY with `process.version` by `runtime-image-checks.js`. The root Dockerfile and the production
+  image version policy are unchanged.
 - **Image hardening, P3-R2 (2026-10-24).** `npm` and `corepack` (shipped by the Node base image, with HIGH
   advisories in their vendored `brace-expansion`, `undici` and `http-cache-semantics`) are removed from the final
   `runtime` and `migrate` stages; `scripts/runtime-image-checks.js` no longer needs `npm ls` (it walks the
