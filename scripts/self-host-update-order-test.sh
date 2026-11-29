@@ -58,6 +58,13 @@ for step in bootstrap migrate; do
   grep -q 'up -d server' "$LOG" && fail "the NEW server was started after a failed $step"
   pass "failed $step: server stopped first, then the PREVIOUS image (old1) is started again, the new one never"
 done
+# A running server with no recorded current version cannot be restarted on failure: refuse BEFORE stopping anything.
+: >"$LOG"; : >"$WORK/home/state"
+if ( PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" FAIL_ON="" SERVER_RUNNING=1 SAILS_NODE_HOME="$WORK/home" SAILS_READY_TIMEOUT=4 bash deploy/self-host/sails-node update new2 ) >"$WORK/out" 2>&1; then fail "update ran with a server running and no recorded current version"; fi
+grep -q "records no current version" "$WORK/out" || fail "the refusal message is missing: $(tail -3 "$WORK/out")"
+grep -q 'stop server\|run --rm' "$LOG" && fail "something was stopped or run before the refusal"
+pass "server running but no recorded version: refused before anything is stopped"
+
 # A backup that fails (pg_dump dies after writing bytes, an empty dump, a dump pg_restore cannot read) must stop the update BEFORE any migration,
 # keep no backup file, and start the PREVIOUS server again. (cmd_backup runs plainly, so `set -e` works inside it; a die inside it is caught by the EXIT trap.)
 for dump in fail empty unreadable; do

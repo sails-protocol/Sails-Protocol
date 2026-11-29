@@ -249,6 +249,7 @@ cmd_update() {  need_init
   # trap starts the PREVIOUS image again on ANY exit (a failed step, a die inside cmd_backup, an unexpected error): the steps below
   # are called plainly, never under `||`, so `set -e` keeps working inside them.
   if [ -n "$(compose ps -q --status running server 2>/dev/null)" ]; then
+    [ -n "$previous" ] && [ "$previous" != "none" ] || die "a server is running but the state file records no current version, so it could not be started again if the update fails: nothing was stopped or changed (stop the server yourself, or restore the state file, then run update again)"
     say "stopping the running server for the update (it is started again if the update fails)"
     compose stop server
     QUIESCED_PREVIOUS="$previous"
