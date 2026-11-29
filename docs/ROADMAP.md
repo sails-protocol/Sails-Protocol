@@ -1,4 +1,6 @@
 # ROADMAP.md
+
+> **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
 ### Sails Protocol — Product / Engineering Roadmap
 
 > Dates are expressed **relative to launch** (Months 1-12), not as fixed
