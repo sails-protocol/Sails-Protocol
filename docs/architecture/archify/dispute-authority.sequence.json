@@ -9,7 +9,7 @@
     "viewBox": [920, 520],
     "views": [
       {"id":"signed-decision","label":"Ruling to attributed record","focus":["arbiter","dispute_svc","core","db"],"note":"The arbiter's ruling is signed and bound to this exact interaction and transition before Core ever evaluates it."},
-      {"id":"settlement","label":"Authorized Outcome to execution","focus":["core","dispute_svc","settlement","db"],"note":"Core returns the semantic result to Runtime; Runtime commits and reloads the record before settlement preparation. Translation must match the Outcome."},
+      {"id":"settlement","label":"Authorized Outcome to execution","focus":["core","dispute_svc","settlement","db"],"note":"Core returns the result; Runtime commits and reloads before settlement preparation. Translation must match the authorized Outcome."},
       {"id":"independent-verify","label":"SDK read for independent verification","focus":["parties","sdk","db"],"note":"A party reads the durable record and can check the signature independently of the server's own database."}
     ]
   },
