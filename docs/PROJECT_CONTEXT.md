@@ -1,4 +1,6 @@
 # PROJECT_CONTEXT.md
+
+> **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
 ### Sails Protocol — Institutional & Product Context
 
 > **Role:** primary context for positioning, product relationships, institutional decisions and historical framing. For the current system-level technical architecture, continue to [`SYSTEM_DESIGN.md`](SYSTEM_DESIGN.md), then the Semantic Kernel / Core architecture documents.

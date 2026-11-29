@@ -40,6 +40,8 @@
 > - **Break-even BTC MULTISIG (perfil Day 0, parâmetros iniciais, não ativos):** fMax = 25 sat/vB como parâmetro inicial do perfil; endereços de devolução P2WPKH/P2WSH/P2TR (Dmax 330 sats); a saída de coleta absorve o próprio custo marginal; quando a taxa não é cobrada, a reserva volta ao vendedor (descontado apenas o custo de rede da própria saída de devolução, quando ela for necessária), e o comprador nunca paga pela taxa; a cobrança só ocorre quando viável (acima do dust e do custo marginal); acima do limite de taxa de rede não se promete confirmação imediata. **Esse cálculo vale apenas para BTC MULTISIG e não deve ser extrapolado para outros rails.**
 > - **Cobrabilidade e custos de rede:** valores pequenos podem não ser cobráveis (dust, custo de rede). Nos demais rails (por exemplo EVM) o gas é custo próprio do rail, tratado na homologação de cada rail; o break-even BTC não se aplica.
 >
+> **Atualização de implementação (2026-11-28, PR #794):** os fundamentos da política assinada V2 (G3+G4, O3 refinado) foram integrados: digest com destino, rede e vigência; verificação 2-de-3 Ed25519; documento persistível e verificação de PSBT no SDK. A autoridade fixada no nó ainda tem lista de chaves vazia, que recusa a verificação. A imposição obrigatória da política assinada e a ativação econômica permanecem bloqueadas. A taxa de referência e as demais decisões acima não mudam. Ver [registro de merge e obrigações pré-ativação](https://github.com/sails-protocol/Sails-Protocol/pull/794#issuecomment-7247765522).
+>
 > Nada neste bloco ativa taxas, descontos, distribuição ou pagamentos.
 ---
 
@@ -788,7 +790,7 @@ Four concrete mechanisms:
 
 > Nota (Decisão CTO 36 (2026-11-22)): a cadeia FeeCollectionEvidence(CONFIRMED) → FeeObligation → DistributionPolicyVersion → EntitlementLedgerEntry é a autoridade econômica; pagar os direitos registrados exige execução e validação próprias. Ver o bloco no topo.
 
-> Nota (Decisão CTO 38 (2026-11-22)): distinguir **(a) política hoje implementada** — versionada localmente por nó (`FeePolicyVersion`/`DistributionPolicyVersion` no próprio nó) — de **(b) a nova autoridade global**, uma política assinada pela autoridade econômica do protocolo, que os nós reconhecem e validam. (b) é **direção ainda dependente de integração**; não está ativa e não altera as entidades descritas abaixo.
+> Nota (Decisão CTO 38 (2026-11-22)): distinguir **(a) política hoje implementada** — versionada localmente por nó (`FeePolicyVersion`/`DistributionPolicyVersion` no próprio nó) — de **(b) a nova autoridade global**, uma política assinada pela autoridade econômica do protocolo, que os nós reconhecem e validam. (b) era **direção ainda dependente de integração** na data dessa decisão. **Atualização 2026-11-28 (#794):** fundamentos V2 integrados, incluindo `FeePolicyVersion.signedDocument` (nullable, write-once na migration); publicação obrigatoriamente assinada, imposição para novas operações, autoridade SDK e ativação ainda pendentes. A migration não foi autorizada para ambiente persistente; não há autorização de cobrança, distribuição ou homologação. Ver atualização no topo.
 
 Three distinct real, implemented entities govern economics today — easy to
 conflate by name alone, so spelled out explicitly:
