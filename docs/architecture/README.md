@@ -169,7 +169,7 @@ pins for this reason, not because their content is less grounded.
 
 ## SNEA — strategic execution diagrams (separate from Archify Pass 1)
 
-These six diagrams represent the approved progressive engineering direction described in the [SNEA documentary proposal #820](https://github.com/sails-protocol/Sails-Protocol/pull/820), not new implemented capabilities. Their integration depends on the canonical SNEA document being integrated first, independent review, and successful validation with the pinned Archify renderer. Solid edges represent existing reference paths or normative responsibilities, dashed edges indicate directions, candidates or pending gates. No homologation is implied.
+These six diagrams represent the approved progressive engineering direction described in the canonical [Sails Native Execution Architecture (SNEA)](../engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) document, not new implemented capabilities. Solid edges represent existing reference paths or normative responsibilities, dashed edges indicate directions, candidates or pending gates. No homologation is implied.
 
 | Source | Topic |
 |---|---|
