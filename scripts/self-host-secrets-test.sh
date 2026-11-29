@@ -120,6 +120,19 @@ legacy_roles_commit "$K" || fail "a second commit failed"
 [ "$done_state" = "$(snap "$K")" ] || fail "a second commit changed files"
 pass "commit: db.env = runtime credential, legacy kept as db.env.pre-roles, second commit is a no-op"
 
+# C-K4: an existing db.env.pre-roles that is NOT the current db.env must stop the swap (it would destroy the only copy of the administrator credential).
+P="$WORK/k4p"; mk_legacy "$P"; legacy_roles_stage "$P"
+echo "SOMETHING=else" >"$P/db.env.pre-roles"
+p_before="$(snap "$P")"
+if ( legacy_roles_commit "$P" ) >"$WORK/out" 2>&1; then fail "commit replaced db.env although db.env.pre-roles held other content"; fi
+grep -q "is NOT the current db.env" "$WORK/out" || fail "wrong STOP message: $(cat "$WORK/out")"
+[ "$p_before" = "$(snap "$P")" ] || fail "the STOP changed files"
+[ "$(credential_state "$P")" = legacy ] || fail "db.env is no longer the legacy credential after the STOP"
+Q="$WORK/k4q"; mk_legacy "$Q"; legacy_roles_stage "$Q"; cp "$Q/db.env" "$Q/db.env.pre-roles"
+legacy_roles_commit "$Q" || fail "a retry whose db.env.pre-roles is byte-identical to db.env failed"
+[ "$(credential_state "$Q")" = new ] || fail "the retry did not complete the swap"
+pass "an existing db.env.pre-roles is accepted only if identical to the legacy db.env (else STOP, nothing changed)"
+
 K2d="$WORK/k4b"; mk_legacy "$K2d"
 if ( legacy_roles_commit "$K2d" ) >"$WORK/out" 2>&1; then fail "commit without a staged credential succeeded"; fi
 grep -q "not staged" "$WORK/out" || fail "wrong STOP message: $(cat "$WORK/out")"

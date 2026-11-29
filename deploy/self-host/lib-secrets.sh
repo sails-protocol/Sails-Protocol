@@ -128,6 +128,11 @@ legacy_roles_commit() {
   [ "$(credential_state "$dir")" = legacy ] || return 0
   [ -e "$dir/db.env.next" ] || _sec_die "$dir/db.env.next is missing: the upgrade was not staged"
   [ "$(env_url_user "$dir/db.env.next" DATABASE_URL)" = sails_runtime ] || _sec_die "$dir/db.env.next does not name sails_runtime"
-  ln "$dir/db.env" "$dir/db.env.pre-roles" 2>/dev/null || [ -e "$dir/db.env.pre-roles" ] || _sec_die "cannot keep the legacy db.env as db.env.pre-roles"
+  # An existing db.env.pre-roles is accepted ONLY if it is byte for byte the legacy db.env (a retry of this very step). Any other content
+  # would make the swap below destroy the only copy of the administrator credential: STOP, both files untouched.
+  if ! ln "$dir/db.env" "$dir/db.env.pre-roles" 2>/dev/null; then
+    [ -e "$dir/db.env.pre-roles" ] || _sec_die "cannot keep the legacy db.env as db.env.pre-roles"
+    cmp -s "$dir/db.env" "$dir/db.env.pre-roles" || _sec_die "$dir/db.env.pre-roles already exists and is NOT the current db.env: db.env is NOT replaced; move or inspect that file, then run update again"
+  fi
   mv -f "$dir/db.env.next" "$dir/db.env"
 }
