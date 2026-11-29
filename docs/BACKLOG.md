@@ -9,6 +9,10 @@
 
 ---
 
+## Economic documentation reconciliation — 2026-11-28 (#794)
+
+G3+G4 (refined O3) signed V2 groundwork is integrated, not economically activated. See [#794 merge record](https://github.com/sails-protocol/Sails-Protocol/pull/794#issuecomment-7247765522) and the existing Project #3 G3+G4 control for operational tracking. The existing nine pre-activation obligations are: D-E1 real 2-of-3 ceremony; W5 independently pinned SDK authority with node/SDK parity; W6 signed document/economic-field consistency; valid signed document required for publication and new operations; unsigned legacy policies refused for new commitments and escrows; publishing CLI and signed fixtures; Reference UI integration of `verifyFeeAwarePsbt()`; authority rotation governance; preservation of existing snapshots. Empty authority keys fail closed; never source them from node, environment or configuration. No persistent migration, SDK release/deployment, key ceremony, enforcement activation, collection, distribution, Merchant feature or homologation was authorized by the merge. No new execution mission is created by this dated note.
+
 ## Phase Verification — where the project actually stands
 
 Checked directly against the CTO's proposed 6-stage schedule, not assumed:
