@@ -25,6 +25,7 @@ describe("WS ticket bound to its issuing session (real Redis, Issue #312)", () =
   let appA: FastifyInstance | undefined
   let appB: FastifyInstance | undefined
   let redisB: any
+  let portB = 0
 
   beforeAll(async () => {
     process.env.REDIS_URL = REDIS_URL
@@ -51,7 +52,8 @@ describe("WS ticket bound to its issuing session (real Redis, Issue #312)", () =
       buildB = require('../../src/app').buildApp
     })
     appB = await buildB!({ registerSwaggerUi: false })
-    await appB!.ready()
+    await appB!.listen({ port: 0, host: '127.0.0.1' })
+    portB = (appB!.server.address() as { port: number }).port
   })
 
   afterAll(async () => {
@@ -157,10 +159,21 @@ describe("WS ticket bound to its issuing session (real Redis, Issue #312)", () =
     expect(res.statusCode).toBe(200)
     return JSON.parse(res.body).data.ticket
   }
-  function frames(ws: any): { seen: Array<{ type: string }>; closed: Promise<void> } {
+  const within = <T,>(p: Promise<T>, ms: number, what: string): Promise<T> =>
+    Promise.race([p, new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`timed out after ${ms} ms: ${what}`)), ms))])
+
+  /**
+   * A real client against instance B's real listening port. Every listener is attached at construction, before the
+   * handshake, so a server that sends ERROR and closes in the same tick is always observed (no injectWS race).
+   */
+  function connectB(path: string) {
+    const WebSocket = require('ws')
+    const ws = new WebSocket(`ws://127.0.0.1:${portB}${path}`)
     const seen: Array<{ type: string }> = []
     ws.on('message', (data: Buffer) => { try { seen.push(JSON.parse(data.toString())) } catch { seen.push({ type: 'NON_JSON' }) } })
-    return { seen, closed: new Promise<void>((resolve) => ws.once('close', () => resolve())) }
+    const opened = new Promise<void>((resolve, reject) => { ws.once('open', () => resolve()); ws.once('error', reject) })
+    const closed = new Promise<void>((resolve) => ws.once('close', () => resolve()))
+    return { ws, seen, opened, closed }
   }
 
   it.each(['/v1/openp2p/chat', '/ws/relay'])("multi-instance %s: a ticket issued on instance A is refused on instance B once its session has ended", async (route) => {
@@ -169,10 +182,9 @@ describe("WS ticket bound to its issuing session (real Redis, Issue #312)", () =
     const token = await session('p-multi')
     const ticket = await ticketOn(appA!, token)
     await redis.del(`auth:session:${token}`) // stand-in for revocation or expiry, done through instance A's client
-    const ws = await (appB as any).injectWS(`${route}?ticket=${ticket}`)
-    const { seen, closed } = frames(ws)
-    await closed
-    expect(seen.map((f) => f.type)).toEqual(['ERROR'])
+    const c = connectB(`${route}?ticket=${ticket}`)
+    await within(c.closed, 10_000, 'instance B to close the refused connection')
+    expect(c.seen.map((f) => f.type)).toEqual(['ERROR'])
     expect(await redisB.exists(`auth:ws-ticket:v2:${ticket}`)).toBe(0)
   })
 
@@ -181,14 +193,13 @@ describe("WS ticket bound to its issuing session (real Redis, Issue #312)", () =
     if (skip(2)) return
     const token = await session('p-multi-live')
     const ticket = await ticketOn(appA!, token)
-    const ws = await (appB as any).injectWS(`/v1/openp2p/chat?ticket=${ticket}`)
-    const pong = new Promise<{ type: string }>((resolve) => ws.on('message', (data: Buffer) => {
-      const f = JSON.parse(data.toString())
-      if (f.type === 'PONG' || f.type === 'ERROR') resolve(f)
-    }))
-    ws.send(JSON.stringify({ type: 'PING', payload: {} }))
-    expect((await pong).type).toBe('PONG')
-    ws.terminate()
+    const c = connectB(`/v1/openp2p/chat?ticket=${ticket}`)
+    await within(c.opened, 10_000, 'the chat connection on B to open')
+    c.ws.send(JSON.stringify({ type: 'PING', payload: {} }))
+    const deadline = Date.now() + 10_000
+    while (!c.seen.some((f) => f.type === 'PONG' || f.type === 'ERROR') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25))
+    expect(c.seen.map((f) => f.type).filter((t) => t === 'PONG' || t === 'ERROR')).toEqual(['PONG'])
+    c.ws.terminate()
   })
 
   it("multi-instance relay: with the session live, a ticket issued on A connects on B and stays open", async () => {
@@ -196,10 +207,10 @@ describe("WS ticket bound to its issuing session (real Redis, Issue #312)", () =
     if (skip(2)) return
     const token = await session('p-relay-live')
     const ticket = await ticketOn(appA!, token)
-    const ws = await (appB as any).injectWS(`/ws/relay?ticket=${ticket}`)
-    const { seen } = frames(ws)
+    const c = connectB(`/ws/relay?ticket=${ticket}`)
+    await within(c.opened, 10_000, 'the relay connection on B to open')
     await new Promise((r) => setTimeout(r, 1000))
-    expect({ errors: seen.filter((f) => f.type === 'ERROR').length, open: ws.readyState === 1 }).toEqual({ errors: 0, open: true })
-    ws.terminate()
+    expect({ errors: c.seen.filter((f) => f.type === 'ERROR').length, open: c.ws.readyState === 1 }).toEqual({ errors: 0, open: true })
+    c.ws.terminate()
   })
 })

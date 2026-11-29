@@ -750,11 +750,12 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
       const token = await authedSession('buyer-1')
       const ticket = await wsTicketFor(app, token)
       redisStore.delete(`auth:session:${token}`) // stand-in for revocation or expiry of the issuing session
+      // Asserts on readyState, as the unknown-ticket test below does: the server sends ERROR and closes in the same tick,
+      // so a message listener attached after injectWS() resolved can miss the frame. The ERROR frame itself is asserted
+      // with a real client in tests/integration/wsTicketSessionBinding.test.ts.
       const ws = await app.injectWS(`/v1/openp2p/chat?ticket=${ticket}`)
-      const frames: Array<{ type: string }> = []
-      ws.on('message', (data: Buffer) => frames.push(JSON.parse(data.toString())))
-      await new Promise<void>((resolve) => ws.once('close', () => resolve()))
-      expect(frames.map((f) => f.type)).toEqual(['ERROR'])
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(ws.readyState).toBe(ws.CLOSED)
       expect(redisStore.has(`auth:ws-ticket:v2:${ticket}`)).toBe(false) // consumed before the session check
     })
   })
