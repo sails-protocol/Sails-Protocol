@@ -1,5 +1,7 @@
 # Sails Protocol Documentation Router
 
+> **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
+
 This file is the navigation layer for the repository documentation.
 
 It does **not** define protocol truth, architecture truth, product truth, or implementation status. Its job is to route readers to the document that owns the question they are trying to answer.

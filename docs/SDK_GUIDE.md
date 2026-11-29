@@ -1,4 +1,6 @@
 # SDK_GUIDE.md
+
+> **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
 ### Sails Protocol — SDK Integration Guide
 
 > **Role in the canonical developer journey (Missão 07.4):** "how to
@@ -70,6 +72,8 @@ frozen-vs-additive-vs-experimental SDK contract, `docs/API_STABLE.md` wins.
 
 ---
 
+> **Fee-aware signing groundwork (2026-11-28, #794):** the repository SDK exports `verifyFeeAwarePsbt()` from `modules/fee-outputs.ts`. It verifies a signed V2 policy with an explicit verification context, derives fee outputs and the pre-funding waiver from the policy, and checks the MULTISIG PSBT against the expected Outcome and a mandatory client fee-rate cap. It is not an automatic check inside `signEscrowPsbt()`. The SDK's independently pinned authority and Reference UI signing integration remain pre-activation obligations; integrators must never accept authority keys from a node. This is repository implementation evidence, not npm release availability or fee activation. See [#794 merge scope](https://github.com/sails-protocol/Sails-Protocol/pull/794#issuecomment-7247765522).
+
 ## 1. Why the SDK exists
 
 The SDK is the developer-facing surface of the entire protocol. Instead of
@@ -138,12 +142,16 @@ interface SailsClient {
   // conventional values include 'payment_sent', 'invoice_paid',
   // 'oracle_verified', 'delivery_confirmed', 'collateral_held'. The SDK and Core
   // never special-case any of these; a new claimType needs no protocol change.
-  // Media evidence attached via submitProof() is stored through an
-  // EvidenceProvider (RFC-007) the Reference Implementation configures —
-  // the SDK/Core never receive or hold the raw media, only the resulting
-  // signed EvidenceReference. See the proof: namespace below for reading
-  // that evidence back.
-  releaseAsset(intentId: string, toAddress: string): Promise<Escrow>
+  // Corrected 2026-11-28: the earlier description stated that submitProof
+  // attached media and that the SDK never received raw media. The separate
+  // proof.attachEvidence(proofId, media, mimeType, wallet) accepts raw bytes,
+  // hashes them, requests a wallet signature, and uploads encoded media.
+  // The Reference Implementation verifies the digest/signature and stores
+  // bytes via EvidenceProvider; the resulting EvidenceReference is metadata.
+  // This does not establish production storage availability.
+  releaseAsset(intentId: string, toAddress?: string): Promise<Escrow>
+  // Corrected 2026-11-28: the earlier required toAddress argument is optional
+  // and inert; the registered PayoutAddress determines the destination.
   // Designed (RFC-007 D3), not yet migrated: settlement status is intended
   // to eventually pass through PENDING_BANK_SETTLEMENT before COMPLETED —
   // representing a payment held/processing at the payer's financial
@@ -306,7 +314,7 @@ interface SailsClient {
     assertClaim(input: { claimType: string; assertion: unknown }): Promise<Proof>   // requires an active session
     submitProof(input: { claimId: string; evidence: unknown; claimedHash?: string }): Promise<Proof>   // requires an active session
     issueVerificationNonce(proofId: string): Promise<{ nonce: string }>   // requires an active session
-    verifyProof(proofId: string, input: { verdict: 'ACCEPTED' | 'REJECTED'; nonce: string; reason?: string }): Promise<Proof>   // requires an active session
+    verifyProof(proofId: string, input: { verdict: 'ACCEPTED' | 'REJECTED'; nonce: string; reason?: string }): Promise<Verification>   // requires an active session
     getEvidenceBundle(claimId: string): Promise<EvidenceBundle>   // requires an active session — aggregates that Intent's Claims/Proofs/Verifications/Timeline/external references (RFC-007 D6)
   }
 }
