@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Sails SNEA — SNEA adoption roadmap",
+    "locale": "en",
+    "output": "snea-adoption-roadmap.architecture.html",
+    "quality_profile": "showcase"
+  },
+  "components": [
+    {
+      "id": "a",
+      "type": "backend",
+      "label": "001 Stage A",
+      "sublabel": "Inventory complete",
+      "pos": [
+        30,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "dep",
+      "type": "security",
+      "label": "DEP-024",
+      "sublabel": "Prerequisite",
+      "pos": [
+        290,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "b",
+      "type": "backend",
+      "label": "001 Stage B",
+      "sublabel": "Authorized, sequenced",
+      "pos": [
+        550,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "cd",
+      "type": "backend",
+      "label": "001 Stages C / D",
+      "sublabel": "Pending",
+      "pos": [
+        810,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "hold",
+      "type": "security",
+      "label": "DEP-047 / 414",
+      "sublabel": "HOLD",
+      "pos": [
+        1080,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "future",
+      "type": "external",
+      "label": "002–006",
+      "sublabel": "Strategic candidates",
+      "pos": [
+        550,
+        180
+      ],
+      "size": [
+        190,
+        72
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "edge0",
+      "from": "a",
+      "to": "dep",
+      "label": "sequence",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge1",
+      "from": "dep",
+      "to": "b",
+      "label": "after closure",
+      "variant": "dashed"
+    },
+    {
+      "id": "edge2",
+      "from": "b",
+      "to": "cd",
+      "label": "pending gates",
+      "variant": "dashed"
+    },
+    {
+      "id": "edge3",
+      "from": "hold",
+      "to": "cd",
+      "label": "preserve HOLD",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "Status and boundaries",
+      "items": [
+        "002 QVAC / Bare / Pear; 003 AOT; 004 Core WASM; 005 Bun; 006 benchmarks.",
+        "No new implementation or ordering among 002–006 authorized."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Reading convention",
+      "items": [
+        "Solid: existing reference path or normative responsibility. Dashed: direction, candidate or pending gate. No homologation implied."
+      ]
+    }
+  ]
+}
