@@ -176,14 +176,17 @@ const PIX_KEY: Record<string, RegExp> = {
 const BANK = { bankCode: /^\d{3,8}$/, branch: /^\d{1,10}$/, account: /^\d{1,20}$/, holderTaxId: /^(\d{11}|\d{14})$/ }
 // shortcut: address shape only, no checksum and no network list; the digest still binds the exact string. Upgrade when
 // the per-network canonical forms are decided (spec section 9).
-const CRYPTO_ADDRESS = [/^[a-z]{1,10}1[02-9ac-hj-np-z]{6,87}$/, /^[1-9A-HJ-NP-Za-km-z]{25,62}$/, /^0x[0-9a-f]{40}$/]
+const BECH32 = /^[a-z]{1,10}1[02-9ac-hj-np-z]{6,87}$/
+const CRYPTO_ADDRESS = [BECH32, /^[1-9A-HJ-NP-Za-km-z]{25,62}$/, /^0x[0-9a-f]{40}$/]
+// A bech32 address is accepted only lowercase, so its uppercase form never passes as base58: one destination, one digest.
+const cryptoAddress = (a: string) => CRYPTO_ADDRESS.some((r) => r.test(a)) && !(BECH32.test(a.toLowerCase()) && a !== a.toLowerCase())
 const bankRule = (f: Record<string, string>) => BANK.bankCode.test(f.bankCode) && BANK.branch.test(f.branch) && BANK.account.test(f.account)
   && BANK.holderTaxId.test(f.holderTaxId) && ['CHECKING', 'SAVINGS', 'PAYMENT'].includes(f.accountType)
 const DESTINATION_SCHEMAS: Record<string, { keys: readonly string[]; valid: (f: Record<string, string>) => boolean }> = {
   PIX: { keys: ['keyType', 'key'], valid: (f) => hasOwn(PIX_KEY, f.keyType) && PIX_KEY[f.keyType].test(f.key) },
   TED: { keys: ['bankCode', 'branch', 'account', 'accountType', 'holderTaxId'], valid: bankRule },
   BANK_TRANSFER: { keys: ['bankCode', 'branch', 'account', 'accountType', 'holderTaxId'], valid: bankRule },
-  CRYPTO_DIRECT: { keys: ['network', 'address'], valid: (f) => NETWORK.test(f.network) && CRYPTO_ADDRESS.some((r) => r.test(f.address)) },
+  CRYPTO_DIRECT: { keys: ['network', 'address'], valid: (f) => NETWORK.test(f.network) && cryptoAddress(f.address) },
   LIGHTNING_DIRECT: { keys: ['lightningAddress'], valid: (f) => LOWER_ADDRESS.test(f.lightningAddress) },
 }
 
@@ -216,7 +219,8 @@ export const newPaymentDestinationSalt = (): string => bytesToHex(nacl.randomByt
 
 /**
  * The buyer's check before the instruction is shown as the destination to pay: the received `(salt, instruction)` must
- * match the signed `paymentDestinationDigest`. The answer carries only a code and a field name, never the values.
+ * match the signed `paymentDestinationDigest`. The answer carries only a code and a field name, never the values. `c`
+ * must already be validated (`validateTradeCommitmentFields` / `evaluateTradeCommitment`); this checks the destination only.
  */
 export function verifyPaymentDestination(c: TradeCommitmentV1, saltHex: unknown, instruction: unknown): { ok: true } | E25Refusal {
   if (!isTradeCommitmentV2(c)) return refuse('E25_COMMITMENT_VERSION_REQUIRED', 'commitmentVersion')

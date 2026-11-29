@@ -6,7 +6,7 @@ import nacl from 'tweetnacl'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import {
   TRADE_COMMITMENT_DOMAIN_TAG, TRADE_COMMITMENT_V2_DOMAIN_TAG, canonicalizeTradeCommitment, checkCommitmentVersionPolicy, hashTradeCommitment,
-  newPaymentDestinationSalt, paymentDestinationDigestV1, paymentDestinationPreimage, tradeCommitmentDomainTag, validateTradeCommitmentFields,
+  newPaymentDestinationSalt, paymentDestinationDigestV1, paymentDestinationPreimage, tradeCommitmentDomainTag, validatePaymentInstruction, validateTradeCommitmentFields,
   verifyPaymentDestination, type TradeCommitmentV1,
 } from '../src/modules/trade-commitment'
 import { evaluateCommitmentPair, hashArbitrationCommitment } from '../src/modules/arbitration-commitment'
@@ -81,6 +81,14 @@ describe("TradeCommitmentV2 (SDK) - versions and the buyer's checks", () => {
     }
     expect(verifyPaymentDestination(c2, pd.saltHex.toUpperCase(), pd.instruction)).toEqual({ ok: false, code: 'E25_NONCANONICAL_FIELD', field: 'salt' })
     expect(verifyPaymentDestination(v1Fields, pd.saltHex, pd.instruction)).toEqual({ ok: false, code: 'E25_COMMITMENT_VERSION_REQUIRED', field: 'commitmentVersion' })
+  })
+
+  it("one destination, one form: CASH is refused in V2, a bech32 address only lowercase, an EVM address only lowercase hex", () => {
+    expect(validateTradeCommitmentFields({ ...c2, paymentMethod: 'CASH' })).toEqual({ ok: false, code: 'E25_NONCANONICAL_FIELD', field: 'paymentMethod' })
+    const addr = (address: string) => validatePaymentInstruction({ method: 'CRYPTO_DIRECT', fields: { network: 'bitcoin', address } })
+    expect(addr('bc1qarxsrrr7xfkvy5l643lydnw9re59gtzzwf5mdq')).toEqual({ ok: true })
+    expect(addr('BC1QARXSRRR7XFKVY5L643LYDNW9RE59GTZZWF5MDQ')).toEqual({ ok: false, field: 'fields' })
+    expect(addr('0x52908400098527886E0F7030069857D2E4169EE7')).toEqual({ ok: false, field: 'fields' })
   })
 
   it("the seller's salt is 32 fresh bytes as 64 lowercase hex characters", () => {

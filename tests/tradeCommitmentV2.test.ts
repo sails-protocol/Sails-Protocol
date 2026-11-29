@@ -189,6 +189,10 @@ describe("PaymentDestinationDigestV1 (server) - instruction schemas", () => {
     ok('CRYPTO_DIRECT', { network: 'bitcoin', address: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq' })
     ok('CRYPTO_DIRECT', { network: 'ethereum', address: '0x52908400098527886e0f7030069857d2e4169ee7' })
     no('CRYPTO_DIRECT', { network: 'ethereum', address: '0x52908400098527886E0F7030069857D2E4169EE7' })
+    // An uppercase bech32 with no 0 would otherwise pass the base58 shape: one destination must have one digest.
+    ok('CRYPTO_DIRECT', { network: 'bitcoin', address: 'bc1qarxsrrr7xfkvy5l643lydnw9re59gtzzwf5mdq' })
+    no('CRYPTO_DIRECT', { network: 'bitcoin', address: 'BC1QARXSRRR7XFKVY5L643LYDNW9RE59GTZZWF5MDQ' })
+    ok('CRYPTO_DIRECT', { network: 'bitcoin', address: '1BoatSLRHtKNngkdXEeobR76b53LETtpyT' })
     ok('LIGHTNING_DIRECT', { lightningAddress: 'seller@example.com' })
     no('LIGHTNING_DIRECT', { lightningAddress: 'Seller@Example.com' })
   })
