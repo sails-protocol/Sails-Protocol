@@ -76,9 +76,13 @@ compose run --rm migrate
 # A complete, NON-SECRET production configuration. EVIDENCE_S3_* are
 # placeholders: the provider is constructed at boot but contacts nothing
 # until evidence is stored, which this test never does.
+# DEP-022 work B (R6): the server connects as the unprivileged runtime role the compose migrate service created and granted (docker-compose.yml: sails_runtime, dev-only
+# password), NOT as the postgres superuser. The production protection that refuses a privileged connection stays as it is and is exercised below.
+RUNTIME_DATABASE_URL="${RUNTIME_DATABASE_URL:-postgresql://sails_runtime:runtime_dev_password@postgres:5432/sails_protocol}"
+SUPERUSER_DATABASE_URL="postgresql://postgres:password@postgres:5432/sails_protocol"
 PROD_ENV=(
   -e NODE_ENV=production
-  -e DATABASE_URL=postgresql://postgres:password@postgres:5432/sails_protocol
+  -e "DATABASE_URL=${RUNTIME_DATABASE_URL}"
   -e REDIS_URL=redis://redis:6379
   -e PORT=3000
   -e HOST=0.0.0.0
@@ -123,6 +127,8 @@ expect_refusal() {
 expect_refusal "MULTISIG_NETWORK missing" "MULTISIG_NETWORK" MULTISIG_NETWORK UNSET
 expect_refusal "MOCK_ESCROW enabled" "MOCK_ESCROW" MOCK_ESCROW true
 expect_refusal "ENFORCE_CAPABILITIES off" "ENFORCE_CAPABILITIES" ENFORCE_CAPABILITIES false
+# Regression guard for R6 (DEP-022): the SAME image must still refuse a privileged (superuser) database connection. Using sails_runtime above is not a relaxation.
+expect_refusal "a privileged (superuser) database connection" "Refusing a privileged database connection" DATABASE_URL "$SUPERUSER_DATABASE_URL"
 
 step "Boot the production image in NODE_ENV=production with the placeholder configuration"
 docker run -d --name "$APP" --network "$NETWORK" -p 127.0.0.1::3000 "${PROD_ENV[@]}" "$IMAGE" >/dev/null

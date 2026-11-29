@@ -89,6 +89,10 @@ run_migrate() {
 }
 
 URL="postgresql://postgres:${PASSWORD}@${DB}:5432/sails"
+# DEP-022 work B: the role-segregated path. Throwaway test passwords (the database is disposable and --internal), generated here and never reused.
+MIGRATOR_PASSWORD="mg-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+RUNTIME_PASSWORD="rt-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+MIGRATOR_URL="postgresql://sails_migrator:${MIGRATOR_PASSWORD}@${DB}:5432/sails"
 EXPECTED_MIGRATIONS=$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
 [ "$EXPECTED_MIGRATIONS" -gt 0 ] || fail "no migrations found under prisma/migrations"
 
@@ -130,6 +134,25 @@ for _ in $(seq 1 60); do
 done
 [ "$ready" -eq 1 ] || fail "PostgreSQL did not become ready"
 
+# DEP-022 work B: the cluster administrator (here the disposable postgres superuser) creates the roles BEFORE the migrations, with main's own, unmodified
+# scripts/db/bootstrap-roles.js carried by this very image (the M-1b migration REQUIRES sails_capacity_reviewer and refuses to create it).
+step "Bootstrap the database roles with the migration image (scripts/db/bootstrap-roles.js, as the cluster administrator)"
+docker run --rm --network "$NETWORK" --entrypoint node \
+  -e "ADMIN_DATABASE_URL=$URL" -e "SAILS_MIGRATOR_PASSWORD=$MIGRATOR_PASSWORD" -e "SAILS_RUNTIME_PASSWORD=$RUNTIME_PASSWORD" \
+  "$IMAGE" scripts/db/bootstrap-roles.js >"$LOGS/bootstrap.log" 2>&1 || { cat "$LOGS/bootstrap.log"; fail "the role bootstrap failed"; }
+grep -q 'sails_migrator and sails_runtime ready' "$LOGS/bootstrap.log" || fail "the bootstrap did not print its success line"
+for role in sails_migrator sails_runtime; do
+  [ "$(psql_q "select rolcanlogin and not rolsuper and not rolcreaterole and not rolcreatedb and not rolreplication and not rolbypassrls from pg_roles where rolname='${role}'")" = "t" ] || fail "${role} is missing or has elevated attributes"
+done
+[ "$(psql_q "select not rolcanlogin and not rolsuper from pg_roles where rolname='sails_capacity_reviewer'")" = "t" ] || fail "sails_capacity_reviewer is missing, can log in or is a superuser"
+[ "$(psql_q "select count(*) from pg_auth_members m join pg_roles u on u.oid=m.member where u.rolname='sails_runtime'")" = "0" ] || fail "sails_runtime is a member of another role"
+pass "sails_migrator and sails_runtime (login, no elevated attribute), sails_capacity_reviewer (NOLOGIN), runtime without memberships"
+docker run --rm --network "$NETWORK" --entrypoint node \
+  -e "ADMIN_DATABASE_URL=$URL" -e "SAILS_MIGRATOR_PASSWORD=$MIGRATOR_PASSWORD" -e "SAILS_RUNTIME_PASSWORD=$RUNTIME_PASSWORD" \
+  "$IMAGE" scripts/db/bootstrap-roles.js >"$LOGS/bootstrap2.log" 2>&1 || { cat "$LOGS/bootstrap2.log"; fail "the second bootstrap run failed"; }
+grep -q 'ownership moved for 0 object' "$LOGS/bootstrap2.log" || fail "the second bootstrap run was not a no-op"
+pass "the bootstrap is idempotent (second run moved 0 objects)"
+
 step "Fails closed without configuration"
 run_migrate no-url 64 --entrypoint sh "$IMAGE" scripts/migrate-deploy.sh
 grep -q 'DATABASE_URL is not set' "$LOGS/no-url.log" || fail "missing the explicit DATABASE_URL message"
@@ -157,8 +180,17 @@ done
 pass "4 malformed values -> non-zero exit, nothing connected"
 
 step "Empty database: migrate deploy + migrate status"
-run_migrate first 0 -e "DATABASE_URL=$URL" "$IMAGE"
+# As sails_migrator (MIGRATION_DATABASE_URL, what prisma.config.ts prefers), with the runtime role as the application's DATABASE_URL.
+RUNTIME_URL="postgresql://sails_runtime:${RUNTIME_PASSWORD}@${DB}:5432/sails"
+run_migrate first 0 -e "DATABASE_URL=$RUNTIME_URL" -e "MIGRATION_DATABASE_URL=$MIGRATOR_URL" "$IMAGE"
 grep -q 'database is up to date' "$LOGS/first.log" || fail "the success marker is missing"
+grep -q 'applying the runtime privilege matrix' "$LOGS/first.log" || fail "the runtime grants step did not run although MIGRATION_DATABASE_URL was set"
+grep -q "$MIGRATOR_PASSWORD" "$LOGS/first.log" "$LOGS/bootstrap.log" && fail "a password reached a log"
+pass "migrated as sails_migrator, then the runtime privilege matrix was applied; no password in the logs"
+[ "$(psql_q "select count(*) from sails_meta.runtime_table_class")" -gt 0 ] || fail "the runtime privilege matrix is not recorded in sails_meta"
+[ "$(psql_q "select has_table_privilege('sails_runtime','public.users','SELECT') and not has_table_privilege('sails_runtime','public.users','TRUNCATE') and not has_table_privilege('sails_runtime','public.users','TRIGGER')")" = "t" ] || fail "sails_runtime privileges on users are not the least privilege of the matrix"
+[ "$(psql_q "select not exists (select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r' and pg_get_userbyid(c.relowner) <> 'sails_migrator')")" = "t" ] || fail "a public table is not owned by sails_migrator"
+pass "least privilege: the runtime role can read users, cannot TRUNCATE or TRIGGER; every public table is owned by sails_migrator"
 applied=$(psql_q "select count(*) from _prisma_migrations where finished_at is not null and rolled_back_at is null")
 total=$(psql_q "select count(*) from _prisma_migrations")
 [ "$applied" = "$EXPECTED_MIGRATIONS" ] && [ "$total" = "$EXPECTED_MIGRATIONS" ] || fail "expected $EXPECTED_MIGRATIONS applied migrations, found $applied of $total"
@@ -167,6 +199,14 @@ for t in users offers trades escrows disputes intents proofs idempotency_keys du
   [ "$(psql_q "select to_regclass('public.${t}') is not null")" = "t" ] || fail "expected table ${t} was not created"
 done
 pass "expected tables exist"
+
+# Repetition (DEP-022 work B): the same segregated run again is a no-op for the migrations and the grants are idempotent. Done BEFORE the sentinel table below,
+# because scripts/db/runtime-grants.sql refuses to run while a public table is unclassified (fail-closed), which a test-only table would be.
+step "Repetition as sails_migrator: no migration re-applied, grants idempotent"
+run_migrate repeat-segregated 0 -e "DATABASE_URL=$RUNTIME_URL" -e "MIGRATION_DATABASE_URL=$MIGRATOR_URL" "$IMAGE"
+grep -q 'No pending migrations to apply' "$LOGS/repeat-segregated.log" || fail "the repeated run did not report 'No pending migrations to apply'"
+grep -q 'applying the runtime privilege matrix' "$LOGS/repeat-segregated.log" || fail "the repeated run did not re-apply the (idempotent) grants"
+pass "second segregated run: nothing migrated, grants re-applied without error"
 
 fingerprint() {
   psql_q "select md5(coalesce((select string_agg(table_name||'.'||column_name||':'||data_type||':'||is_nullable, ',' order by table_name, ordinal_position) from information_schema.columns where table_schema='public'),'')) || '/' || md5(coalesce((select string_agg(migration_name||':'||checksum, ',' order by migration_name) from _prisma_migrations),''))"
