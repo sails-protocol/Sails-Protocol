@@ -1,4 +1,6 @@
 # SDK_GUIDE.md
+
+> **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
 ### Sails Protocol — SDK Integration Guide
 
 > **Role in the canonical developer journey (Missão 07.4):** "how to
@@ -69,6 +71,8 @@ onboarding diagram is not an implementation-status authority. For the current
 frozen-vs-additive-vs-experimental SDK contract, `docs/API_STABLE.md` wins.
 
 ---
+
+> **Fee-aware signing groundwork (2026-11-28, #794):** the repository SDK exports `verifyFeeAwarePsbt()` from `modules/fee-outputs.ts`. It verifies a signed V2 policy with an explicit verification context, derives fee outputs and the pre-funding waiver from the policy, and checks the MULTISIG PSBT against the expected Outcome and a mandatory client fee-rate cap. It is not an automatic check inside `signEscrowPsbt()`. The SDK's independently pinned authority and Reference UI signing integration remain pre-activation obligations; integrators must never accept authority keys from a node. This is repository implementation evidence, not npm release availability or fee activation. See [#794 merge scope](https://github.com/sails-protocol/Sails-Protocol/pull/794#issuecomment-7247765522).
 
 ## 1. Why the SDK exists
 
