@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Sails SNEA — Cross-target conformance harness",
+    "locale": "en",
+    "output": "snea-conformance.architecture.html",
+    "quality_profile": "showcase"
+  },
+  "components": [
+    {
+      "id": "norm",
+      "type": "security",
+      "label": "Normative semantics",
+      "sublabel": "Language-neutral",
+      "pos": [
+        30,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "vectors",
+      "type": "database",
+      "label": "Public vectors",
+      "sublabel": "Existing material",
+      "pos": [
+        290,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "reference",
+      "type": "backend",
+      "label": "Reference evaluation",
+      "sublabel": "Existing baseline",
+      "pos": [
+        550,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "compare",
+      "type": "security",
+      "label": "Compare outputs",
+      "sublabel": "Required gate",
+      "pos": [
+        810,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "review",
+      "type": "external",
+      "label": "Independent review",
+      "sublabel": "Further gates",
+      "pos": [
+        1080,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "candidate",
+      "type": "backend",
+      "label": "Candidate evaluation",
+      "sublabel": "Proposed harness",
+      "pos": [
+        550,
+        180
+      ],
+      "size": [
+        190,
+        72
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "edge0",
+      "from": "norm",
+      "to": "vectors",
+      "label": "derive",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge1",
+      "from": "vectors",
+      "to": "reference",
+      "label": "exercise",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge2",
+      "from": "reference",
+      "to": "compare",
+      "label": "reference",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge3",
+      "from": "compare",
+      "to": "review",
+      "label": "evidence",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge4",
+      "from": "vectors",
+      "to": "candidate",
+      "label": "candidate tests",
+      "variant": "dashed"
+    },
+    {
+      "id": "edge5",
+      "from": "candidate",
+      "to": "compare",
+      "label": "compare",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "Status and boundaries",
+      "items": [
+        "Mismatch means HOLD; matching fixtures are not certification.",
+        "Require adversarial tests, exact arithmetic, crypto, state transitions, public contracts and provenance."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Reading convention",
+      "items": [
+        "Solid: existing reference path or normative responsibility. Dashed: direction, candidate or pending gate. No homologation implied."
+      ]
+    }
+  ]
+}
