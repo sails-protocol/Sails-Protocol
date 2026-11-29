@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Sails SNEA — Compiler and runtime separation",
+    "locale": "en",
+    "output": "snea-compiler-runtime.architecture.html",
+    "quality_profile": "showcase"
+  },
+  "components": [
+    {
+      "id": "source",
+      "type": "backend",
+      "label": "TypeScript",
+      "sublabel": "Existing source",
+      "pos": [
+        30,
+        150
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "compiler",
+      "type": "backend",
+      "label": "Compiler",
+      "sublabel": "Build and typecheck",
+      "pos": [
+        300,
+        150
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "js",
+      "type": "backend",
+      "label": "JS artifacts",
+      "sublabel": "Build output",
+      "pos": [
+        570,
+        150
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "node",
+      "type": "cloud",
+      "label": "Node LTS",
+      "sublabel": "Reference runtime",
+      "pos": [
+        900,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "bare",
+      "type": "cloud",
+      "label": "Bare",
+      "sublabel": "Specialized direction",
+      "pos": [
+        900,
+        150
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "bun",
+      "type": "cloud",
+      "label": "Bun",
+      "sublabel": "Candidate runtime",
+      "pos": [
+        900,
+        280
+      ],
+      "size": [
+        190,
+        72
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "edge0",
+      "from": "source",
+      "to": "compiler",
+      "label": "build",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge1",
+      "from": "compiler",
+      "to": "js",
+      "label": "emit",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge2",
+      "from": "js",
+      "to": "node",
+      "label": "execute",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge3",
+      "from": "js",
+      "to": "bare",
+      "label": "compatibility gate",
+      "variant": "dashed"
+    },
+    {
+      "id": "edge4",
+      "from": "js",
+      "to": "bun",
+      "label": "candidate",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "Status and boundaries",
+      "items": [
+        "Native compiler adoption is staged under SNEA-001.",
+        "Bun and Bare adoption is not established by this diagram."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Reading convention",
+      "items": [
+        "Solid: existing reference path or normative responsibility. Dashed: direction, candidate or pending gate. No homologation implied."
+      ]
+    }
+  ]
+}
