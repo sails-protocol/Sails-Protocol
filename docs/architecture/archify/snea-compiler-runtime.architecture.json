@@ -120,6 +120,7 @@
       "from": "js",
       "to": "bare",
       "label": "compatibility gate",
+      "labelDy": 13,
       "variant": "dashed"
     },
     {
