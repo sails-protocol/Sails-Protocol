@@ -123,6 +123,18 @@ jobs:
           SAILS_LEGACY_SINGLE_CREDENTIAL: "1"
         run: npm run db:migrate
 
+      # VALIDATION COMPOSITION ONLY (DEP-022, GK-1 C2; this branch is never merged). The migration lint extension is bound to the exact main
+      # SHA its hashes were taken from and verified against the 25 migrations this composition really contains.
+      - name: Migration lint extension is bound to main and verified
+        run: |
+          SHA="$(node -p "require('./scripts/migration-lint.extension-20261129.json').source.main")"
+          echo "extension source main: $SHA"
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --no-tags --unshallow --quiet origin; fi
+          git merge-base --is-ancestor "$SHA" HEAD || { echo "FAIL: $SHA is not an ancestor of HEAD; the extension hashes are not bound to this main"; exit 1; }
+          echo "OK: $SHA is an ancestor of HEAD"
+          node scripts/migration-lint.js --verify-extension | tee extension-verify.txt
+          grep -q "extension verified: 25 migrations" extension-verify.txt
+
       # Migration controls (docs/MIGRATIONS.md): no applied migration was edited, every new non-additive one
       # carries a reasoned contract annotation, and the previous server version stays compatible with the
       # schema the new migrations produce (the probe creates and drops its OWN database on the CI service).
