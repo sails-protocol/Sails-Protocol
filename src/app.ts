@@ -52,6 +52,9 @@ import packageJson from '../package.json'
 // stale (package.json is 0.1.1). Reading it from the one real source
 // means this can't silently drift again.
 const API_VERSION = packageJson.version
+// Pinned rather than inherited: Fastify's own default is also 1 MiB (v5.12.6 lib/config-validator.js), so a
+// dependency upgrade can never widen it silently.
+export const HTTP_BODY_LIMIT_BYTES = 1024 * 1024
 
 export interface BuildAppOptions {
   // Technical Debt #57 bounded remediation (2026-09-10). @fastify/swagger
@@ -97,6 +100,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   )
 
   const app = Fastify({
+    bodyLimit: HTTP_BODY_LIMIT_BYTES,
     logger: {
       level: config.app.logLevel,
       transport:
