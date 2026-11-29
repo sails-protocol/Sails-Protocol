@@ -312,7 +312,7 @@ jobs:
       - name: Require a positive verdict (tests ran, none failed or skipped)
         env:
           # Floor = size of the DEP-063 suite. Raise it when tests are added; never lower it.
-          MIN_TESTS: '15'
+          MIN_TESTS: '16'
         run: |
           clean=$(sed 's/\x1b\[[0-9;]*m//g' contracts-test-output.txt)
           if printf '%s\n' "$clean" | grep -qE '^ *[0-9]+ (failing|skipped)'; then echo "failing or skipped Solidity tests"; exit 1; fi
