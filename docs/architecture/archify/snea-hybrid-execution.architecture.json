@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Sails SNEA — Hybrid execution direction",
+    "locale": "en",
+    "output": "snea-hybrid-execution.architecture.html",
+    "quality_profile": "showcase"
+  },
+  "components": [
+    {
+      "id": "inputs",
+      "type": "backend",
+      "label": "Semantic material",
+      "sublabel": "Committed rules and inputs",
+      "pos": [
+        30,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "core",
+      "type": "security",
+      "label": "Pure Core",
+      "sublabel": "Evaluate",
+      "pos": [
+        290,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "runtime",
+      "type": "backend",
+      "label": "Node Runtime",
+      "sublabel": "Commit and dispatch",
+      "pos": [
+        550,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "providers",
+      "type": "cloud",
+      "label": "Providers",
+      "sublabel": "Execute and report",
+      "pos": [
+        810,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "specialized",
+      "type": "backend",
+      "label": "Bare / QVAC / Pear",
+      "sublabel": "Bounded adoption scope",
+      "pos": [
+        1080,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "target",
+      "type": "security",
+      "label": "AOT / WASM",
+      "sublabel": "Candidate equivalent Core",
+      "pos": [
+        550,
+        180
+      ],
+      "size": [
+        190,
+        72
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "edge0",
+      "from": "inputs",
+      "to": "core",
+      "label": "evaluate",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge1",
+      "from": "core",
+      "to": "runtime",
+      "label": "semantic result",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge2",
+      "from": "runtime",
+      "to": "providers",
+      "label": "post-commit",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge3",
+      "from": "runtime",
+      "to": "specialized",
+      "label": "bounded adoption",
+      "variant": "dashed"
+    },
+    {
+      "id": "edge4",
+      "from": "core",
+      "to": "target",
+      "label": "candidate target",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "Status and boundaries",
+      "items": [
+        "Core never persists or dispatches.",
+        "Providers report assertions, not external truth.",
+        "QVAC and transport acquire no economic authority; existing bounded integrations are not denied."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Reading convention",
+      "items": [
+        "Solid: existing reference path or normative responsibility. Dashed: direction, candidate or pending gate. No homologation implied."
+      ]
+    }
+  ]
+}
