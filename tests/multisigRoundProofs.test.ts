@@ -75,14 +75,21 @@ describe('verifySignerPartialSignature() - T11, real PSBTs', () => {
     expect(finalize(unsigned, [stored, sellerStored]).getId()).toBe(roundUnsignedTxid(unsigned, NETWORK))
   })
 
-  // DEP-065: the signer's registered key is not a curve point. No signature can belong to it, so any attempt is refused
-  // with the ordinary rejection (never an exception out of the curve library).
+  // DEP-065: the signer's registered key is not a curve point and it is part of the round's script (a historical escrow).
+  // No signature can belong to it, so any attempt is refused with the ordinary rejection (never an exception out of the
+  // curve library).
   it('refuses cleanly a partial signature attributed to a registered key that is not a curve point', () => {
     const invalid = Buffer.from(offCurvePubkeyHex(), 'hex')
-    const borrowedSignature = sign(unsigned, buyer).data.inputs[0].partialSig![0].signature
-    const forged = bitcoin.Psbt.fromBase64(unsigned, { network: NETWORK })
+    const p2ms = bitcoin.payments.p2ms({ m: 2, pubkeys: [invalid, Buffer.from(buyer.publicKey), Buffer.from(arbiter.publicKey)].sort(Buffer.compare), network: NETWORK })
+    const p2wsh = bitcoin.payments.p2wsh({ redeem: p2ms, network: NETWORK })
+    const psbt = new bitcoin.Psbt({ network: NETWORK })
+    psbt.addInput({ hash: FUNDING_TXID, index: 0, witnessUtxo: { script: p2wsh.output!, value: VALUE }, witnessScript: p2ms.output! })
+    psbt.addOutput({ address: address('payout'), value: 90_000n })
+    const roundWithInvalidKey = psbt.toBase64()
+    const borrowedSignature = sign(roundWithInvalidKey, buyer).data.inputs[0].partialSig![0].signature
+    const forged = bitcoin.Psbt.fromBase64(roundWithInvalidKey, { network: NETWORK })
     forged.updateInput(0, { partialSig: [{ pubkey: invalid, signature: borrowedSignature }] })
-    const attempt = () => verifySignerPartialSignature(unsigned, forged.toBase64(), hex(invalid), NETWORK)
+    const attempt = () => verifySignerPartialSignature(roundWithInvalidKey, forged.toBase64(), hex(invalid), NETWORK)
     expect(attempt).toThrow(RoundSignatureRejected)
     expect(attempt).toThrow(/does not verify against this round/)
   })

@@ -80,7 +80,7 @@ describe('Participant public-key validation (DEP-065, real PostgreSQL, real Mult
     pg.requirePostgres('historical row, no new address')
     const { buyer, seller, escrow } = await freshEscrow()
     // a row written before the validation existed (the service would now refuse it)
-    await prisma.escrowParticipantKey.create({ data: { escrowId: escrow.id, role: 'seller', participantId: seller.id, pubkey: offCurvePubkeyHex() } })
+    await prisma.escrowParticipantKey.create({ data: { escrowId: escrow.id, role: 'seller', participantId: seller.id, pubkey: offCurvePubkeyHex(), capabilityProfile: MULTISIG_CAPABILITY_PROFILE_V1 as any } })
     await expect(
       escrowService.submitParticipantKey(escrow.id, buyer.id, validKeyHex(`buyer-${escrow.id}`), MULTISIG_CAPABILITY_PROFILE_V1)
     ).rejects.toThrow('seller pubkey must be a valid compressed secp256k1 public key')
