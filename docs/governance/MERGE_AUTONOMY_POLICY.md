@@ -148,3 +148,29 @@ Dated amendment (CTO 31), appended without rewriting any earlier section; this c
 **Coordination.** The EPM distributes reviews between GK-1 and GK-2 without duplicate review, except for calibration or at the CTO's request. GK-1 samples the first five reviews of GK-2. The merge policy in force, including Section 12, is preserved. Scope never widens automatically.
 
 **Operational note of GK-1 (2026-11-29).** A PR that touches `.github/`, test scripts or CI, `package.json` or the lockfile, `src/`, `security/` or migrations is not Tier 1 automatically. A PR on `docs/architecture/archify/*.json` receives a GO only with the Archify validation.
+
+## 14. Amendment (dated 2026-11-29): Engineering Auxiliary 03
+
+Dated amendment (CTO 31, Despacho 066), appended without rewriting any earlier section. This change is merged only with express CTO authorization by SHA.
+
+**Institution.** The CTO instituted **Engineering Auxiliary 03 (Aux 03)**, an executor specialized in dependencies, toolchain, technology modernization and software supply-chain security. Aux 03 is the preferred executor for future authorized modernization missions. That preference grants no new authority.
+
+**Authority (executor only).**
+- Aux 03 executes authorized Tier 2 and Tier 3 missions.
+- Operationally, Aux 03 reports to the EPM.
+- Every change goes through mandatory review by GK-1.
+- Aux 03 follows the same operating rules as the other engineering executors: Draft PR, pre-push review, exact SHA, CI, and the GO that matches the Tier.
+
+**Aux 03 cannot:**
+- merge, deploy, publish or act on production;
+- change its scope or the governance on its own;
+- take over a mission in progress without coordination;
+- duplicate the SNEA-001 mission;
+- anticipate authorization of the SNEA-002 to SNEA-006 missions;
+- download or install anything locally without the owner's direct authorization in the session.
+
+**Resources.** Only one heavy local execution (Jest, builds, Docker builds) runs at a time, in windows the EPM assigns. Disposable CI is preferred. Concurrent work on the same files, manifests, lockfiles or branches is avoided.
+
+**Capacity.** The EPM monitors execution, review and CI bottlenecks. If GK-1 becomes a bottleneck again, the EPM presents evidence and a proposal to the CTO. No new engineer or Gatekeeper is instituted automatically.
+
+This amendment widens no authority defined elsewhere in this policy. Sections 12 and 13 are preserved.

@@ -199,7 +199,7 @@ export function MyOffersSection({ user, className }: { user: User; className?: s
                       </span>
                       <span><OfferStatusBadge status={o.status} /></span>
                       <span className="text-xs text-brand-text-muted tabular-nums basis-full xl:basis-auto"><span className="xl:hidden">{t('trades.offers.col.created')} </span>{formatDateTime(o.createdAt)}</span>
-                      <span className="flex items-center gap-1 xl:justify-end ml-auto xl:ml-0">
+                      <span className="flex flex-wrap items-center justify-end gap-1 ml-auto xl:ml-0">
                         {canManage && confirmingCancelId !== o.id && (
                           <>
                             <Button

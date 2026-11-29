@@ -7,6 +7,7 @@
   "type": "module",
   "scripts": {
     "compile": "hardhat compile",
+    "test": "hardhat test solidity",
     "clean": "hardhat clean"
   },
   "devDependencies": {
