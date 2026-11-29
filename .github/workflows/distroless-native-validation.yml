@@ -12,7 +12,8 @@ name: Distroless native validation (amd64 + arm64)
 # part of an image.
 #
 # No `branches` filter on purpose: the chain is stacked (#536 -> #541 -> #547), so the PRs of the chain do not target `main` and a
-# `branches: [main]` filter would leave this gate silent on exactly the PR that carries it.
+# `branches: [main]` filter would leave this gate silent on exactly the PR that carries it. Known, accepted cost: distroless-candidate.yml also
+# builds the amd64 image on the same PRs.
 on:
   workflow_dispatch:
   pull_request:
@@ -32,6 +33,12 @@ on:
 
 permissions:
   contents: read
+
+# One run per PR and workflow: a newer push to the same PR cancels the superseded run of THIS workflow only (the group carries the workflow name, so
+# candidate and native never cancel each other). workflow_dispatch never cancels (its group is the run id). A cancelled run is not evidence.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   SAILS_IMAGE_FLAVOR: distroless
