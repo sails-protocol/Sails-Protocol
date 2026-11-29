@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Sails SNEA — Source and compilation targets",
+    "locale": "en",
+    "output": "snea-source-targets.architecture.html",
+    "quality_profile": "showcase"
+  },
+  "components": [
+    {
+      "id": "source",
+      "type": "backend",
+      "label": "TypeScript",
+      "sublabel": "Existing source",
+      "pos": [
+        30,
+        150
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "traditional",
+      "type": "backend",
+      "label": "Traditional compiler",
+      "sublabel": "Existing build",
+      "pos": [
+        320,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "js",
+      "type": "backend",
+      "label": "JavaScript",
+      "sublabel": "Existing output",
+      "pos": [
+        610,
+        20
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "native",
+      "type": "backend",
+      "label": "Native TS compiler",
+      "sublabel": "Staged adoption",
+      "pos": [
+        320,
+        150
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "aot",
+      "type": "backend",
+      "label": "AOT target",
+      "sublabel": "Candidate",
+      "pos": [
+        320,
+        280
+      ],
+      "size": [
+        190,
+        72
+      ]
+    },
+    {
+      "id": "wasm",
+      "type": "backend",
+      "label": "WASM target",
+      "sublabel": "Candidate",
+      "pos": [
+        610,
+        280
+      ],
+      "size": [
+        190,
+        72
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "edge0",
+      "from": "source",
+      "to": "traditional",
+      "label": "compile",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge1",
+      "from": "traditional",
+      "to": "js",
+      "label": "emit",
+      "variant": "emphasis"
+    },
+    {
+      "id": "edge2",
+      "from": "source",
+      "to": "native",
+      "label": "staged",
+      "variant": "dashed"
+    },
+    {
+      "id": "edge3",
+      "from": "source",
+      "to": "aot",
+      "label": "evaluate",
+      "variant": "dashed"
+    },
+    {
+      "id": "edge4",
+      "from": "source",
+      "to": "wasm",
+      "label": "evaluate",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "Status and boundaries",
+      "items": [
+        "Compiler migration is not application execution speed.",
+        "AOT and WASM toolchains are not selected."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Reading convention",
+      "items": [
+        "Solid: existing reference path or normative responsibility. Dashed: direction, candidate or pending gate. No homologation implied."
+      ]
+    }
+  ]
+}
