@@ -87,6 +87,7 @@ export const WIRE_META: Readonly<Record<LooseWireId, WireMeta>> = {
   notifyDisputes: sim('Notificações', 'Configurações → Notificações'),
   // Aparência e conta.
   displayCurrency: sim('Aparência e conta', 'Configurações → Aparência'),
+  otherCurrencies: notice('Market e ofertas', 'Seletor de moeda (filtro do Market, publicar oferta, Sails Agent) · só USD negocia; cada outra moeda é liberada quando o backend a demonstrar (CP093 D1, MF-01/V3)'),
   publicAvatar: sim('Aparência e conta', 'Perfil (baralho de avatares); Configurações → Aparência'),
   publicMemberSince: sim('Aparência e conta', 'Detalhe da oferta; Perfil'),
   // Market e ofertas.
