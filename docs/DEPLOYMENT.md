@@ -404,9 +404,19 @@ Runtime privileges are per table, from the explicit classification in
 runtime sets once, only that column gets UPDATE: `custody_attestations."supersededAt"`
 (NULL -> timestamp, also trigger-guarded) and `intent_events."publishedAt"` (the
 publication marker of the hash-chained history). TRUNCATE, REFERENCES, TRIGGER,
-`CREATE` on the schema, any table privilege for PUBLIC and any access to `_prisma_migrations` are never granted,
+`CREATE` on the schema, any table privilege for PUBLIC and any direct access to `_prisma_migrations` are never granted,
 and there are no default privileges: a table added by a migration is unreachable
 until it is classified, and the grant step fails while any table is unclassified.
+
+**The one door to the migration bookkeeping (R7, migration `20261129120000_migration_state_reader`).** The runtime
+reads which migrations are applied only through `public.sails_migration_state()`: a `STABLE`, static-SQL
+`SECURITY DEFINER` function with `search_path = pg_catalog, pg_temp`, owned by the migration role, returning exactly
+`migration_name, checksum, finished_at, rolled_back_at` (never `logs`). `EXECUTE` is revoked from PUBLIC and granted to
+the runtime role alone (`scripts/db/runtime-grants.sql`). The production boot check (`runtime-privileges.ts`) refuses
+to start if the function is missing, differently defined, owned by an elevated role or by the runtime, executable by
+PUBLIC, or not executable by the runtime. A function created by the administrator (for example by a restore run as a
+superuser) would execute as a superuser: after such a restore, run `scripts/db/bootstrap-roles.js`, which hands the
+ownership of the functions in schema `public` back to the migration role, and then the migration job.
 
 ### Order (new or existing database)
 

@@ -62,6 +62,7 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
+- **R7: the runtime reads the migration bookkeeping only through `public.sails_migration_state()` (CTO 31 CP079 D3, option b).** Additive migration `20261129120000_migration_state_reader`; `scripts/db/runtime-grants.sql` revokes PUBLIC and grants `EXECUTE` to `sails_runtime` alone; direct access to `_prisma_migrations` stays forbidden (`tests/integration/runtimePrivileges.test.ts` unchanged). The production boot check verifies the function from the catalog (SECURITY DEFINER, fixed `search_path`, STABLE, exact four fields, non-elevated owner that is not the runtime, no PUBLIC execute). Not a contract migration. The consumer, the production migration gate, is in the DEP-022 chain (#827). Tests: `tests/integration/migrationStateReader.test.ts`.
 - **D030: `escrows.type` has no default (CTO 28 Despacho 030).** Draft, pending Gatekeeper VERIFY; no route or API change.
   - `Escrow.type` loses `@default(MOCK)`. An INSERT that omits the rail is refused by the database (NOT NULL, SQLSTATE `23502`) instead of silently becoming a MOCK escrow. Every writer in `src/` already passes `type` (`CreateEscrowData.type` is required).
   - **Migration** `20261122120000_escrow_type_drop_default`: `ALTER COLUMN type DROP DEFAULT` (catalog only, existing rows untouched), `lock_timeout` 5 s; reversal (`SET DEFAULT 'MOCK'`) in its header.
