@@ -7,8 +7,8 @@
     "quality_profile": "showcase",
     "viewBox": [1006, 534],
     "views": [
-      { "id": "recovery-function", "label": "RECOVERY = f(durable, external)", "focus": ["durable_facts", "external_facts", "recovery_fn"], "note": "This MULTISIG flow uses durable authorized facts and external Bitcoin evidence without re-deciding authority. Other recovery scopes are described in the cards." },
-      { "id": "converge-or-fail", "label": "Converge, dispatch once, or fail closed", "focus": ["ask_source", "converge", "dispatch_once", "fail_closed"], "note": "In this MULTISIG flow, insufficient or conflicting evidence requires manual review; dispatch requires the applicable authorization and idempotency guards." }
+      { "id": "recovery-function", "label": "RECOVERY = f(durable, external)", "focus": ["durable_facts", "external_facts", "recovery_fn"], "note": "MULTISIG recovery uses durable authorized facts and external Bitcoin evidence, without re-deciding authority. See cards for other rails." },
+      { "id": "converge-or-fail", "label": "Converge, dispatch once, or fail closed", "focus": ["ask_source", "converge", "dispatch_once", "fail_closed"], "note": "MULTISIG: insufficient or conflicting evidence requires manual review. Dispatch requires authorization and idempotency guards." }
     ]
   },
   "lanes": [
