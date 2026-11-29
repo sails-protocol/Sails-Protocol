@@ -1,0 +1,44 @@
+name: Scratch Archify validation (never merged)
+on:
+  push:
+    branches: ['scratch/archify-validate-**']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v3
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v3
+        with: { node-version: '20' }
+      - name: Pinned Archify CLI
+        run: git clone --quiet https://github.com/tt-a1i/archify.git /tmp/archify-src && git -C /tmp/archify-src checkout --quiet 06dd052602dd9a369e4d034e24faef0917b5a60c
+      - name: Render every diagram individually (collect all failures)
+        id: each
+        run: |
+          mkdir -p /tmp/each
+          fails=0; total=0
+          for f in docs/architecture/archify/*.json; do
+            total=$((total+1))
+            name=$(basename "$f" .json)
+            type=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).diagram_type||"")' "$f")
+            extra=""; [ "$type" = architecture ] && extra="--repo-root $GITHUB_WORKSPACE/"
+            if node /tmp/archify-src/archify/bin/archify.mjs deliver "$type" "$f" "/tmp/each/$name.html" --quality showcase --json $extra > "/tmp/each/$name.log" 2>&1; then
+              echo "PASS $name"
+            else
+              fails=$((fails+1)); echo "FAIL $name"
+              echo "    --- tail of raw log ---"; tail -c 3000 "/tmp/each/$name.log" | sed 's/^/    /'
+            fi
+          done
+          echo "SUMMARY: $total diagrams, $fails failed"
+          echo "fails=$fails" >> "$GITHUB_OUTPUT"
+      - name: Full Pages build (same script as the Pages workflow)
+        if: always()
+        run: node scripts/build-architecture-pages.mjs /tmp/archify-src/archify/bin/archify.mjs _site
+      - name: Verdict
+        if: always()
+        run: |
+          [ "${{ steps.each.outputs.fails }}" = "0" ] || { echo "VERDICT: FAIL (${{ steps.each.outputs.fails }} diagram(s))"; exit 1; }
+          echo "VERDICT: PASS"
