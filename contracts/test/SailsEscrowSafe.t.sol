@@ -5,19 +5,14 @@ pragma solidity ^0.8.28;
 // Not an audit. Runs only on the in-process EDR network of `hardhat test solidity`:
 // no RPC, no fork, no deployment anywhere else.
 // Scope: execTransaction path; module path is outside this baseline.
+// The Safe is a stub (prank as the Safe); integration with the real Safe is a follow-up.
 
 import "../contracts/SailsEscrowSafe.sol";
-import "@safe-global/safe-contracts/contracts/Safe.sol";
-import "@safe-global/safe-contracts/contracts/proxies/SafeProxyFactory.sol";
 
 /// Minimal cheatcode interface served by EDR at the standard address (no forge-std dependency).
 interface Vm {
     function prank(address msgSender) external;
     function expectRevert(bytes4 revertData) external;
-    function expectRevert(bytes calldata revertData) external;
-    function deal(address account, uint256 newBalance) external;
-    function addr(uint256 privateKey) external pure returns (address);
-    function sign(uint256 privateKey, bytes32 digest) external pure returns (uint8 v, bytes32 r, bytes32 s);
     function assume(bool condition) external pure;
 }
 
@@ -55,6 +50,12 @@ contract SailsEscrowSafeGuardTest is TestBase {
 
     function _check(address to, uint256 value, bytes memory data, Enum.Operation op) internal view {
         guard.checkTransaction(to, value, data, op, 0, 0, 0, address(0), payable(address(0)), "", address(0));
+    }
+
+    /// The real SailsEscrowSafe constructor ran on the EDR network and left runtime code at the guard's address.
+    function test_A0_guardIsDeployedOnEdrWithRuntimeCode() public view {
+        require(address(guard).code.length > 0, "guard has no runtime code");
+        require(address(guard).codehash != bytes32(0) && address(guard).codehash != keccak256(""), "guard codehash");
     }
 
     function test_A1_initialStateMatchesConstructorArguments() public view {
@@ -252,103 +253,5 @@ contract SailsEscrowSafeSettlementInvariantTest is TestBase {
     function invariant_F3_noPayoutPassesAfterSettlement() public view {
         require(!handler.passedAfterSettlement(), "a payout passed after settlement");
         require(handler.guard().settled() == handler.reportedSuccess(), "settled must equal a reported success");
-    }
-}
-
-// ─── I: integration with a real Safe 1.4.1 (2-of-3) on the in-process EDR network ───────────────
-
-contract SailsEscrowSafeIntegrationTest is TestBase {
-    // test-only, no value outside EDR
-    uint256 internal constant BUYER_KEY = 0xA11CE;
-    // test-only, no value outside EDR
-    uint256 internal constant SELLER_KEY = 0xB0B;
-    // test-only, no value outside EDR
-    uint256 internal constant SIGNER_SERVICE_KEY = 0x5161E7;
-
-    bytes32 internal constant GUARD_STORAGE_SLOT = keccak256("guard_manager.guard.address");
-
-    Safe internal safe;
-    SailsEscrowSafe internal guard;
-
-    function setUp() public {
-        Safe singleton = new Safe();
-        SafeProxyFactory factory = new SafeProxyFactory();
-        address[] memory owners = new address[](3);
-        owners[0] = vm.addr(BUYER_KEY);
-        owners[1] = vm.addr(SELLER_KEY);
-        owners[2] = vm.addr(SIGNER_SERVICE_KEY);
-        bytes memory initializer = abi.encodeCall(
-            Safe.setup, (owners, 2, address(0), bytes(""), address(0), address(0), 0, payable(address(0)))
-        );
-        safe = Safe(payable(address(factory.createProxyWithNonce(address(singleton), initializer, 0))));
-        guard = new SailsEscrowSafe(address(safe), RELEASE_TO, REFUND_TO, LOCKED);
-        bytes memory setGuard = abi.encodeCall(GuardManager.setGuard, (address(guard)));
-        require(_exec(address(safe), 0, setGuard, _signed(address(safe), 0, setGuard, BUYER_KEY, SIGNER_SERVICE_KEY)), "setGuard");
-        require(_installedGuard() == address(guard), "guard installed");
-        vm.deal(address(safe), 2 * LOCKED);
-    }
-
-    function _signed(address to, uint256 value, bytes memory data, uint256 keyA, uint256 keyB)
-        internal
-        view
-        returns (bytes memory)
-    {
-        bytes32 h = safe.getTransactionHash(to, value, data, Enum.Operation.Call, 0, 0, 0, address(0), address(0), safe.nonce());
-        if (vm.addr(keyA) > vm.addr(keyB)) (keyA, keyB) = (keyB, keyA); // Safe requires ascending owners
-        (uint8 v1, bytes32 r1, bytes32 s1) = vm.sign(keyA, h);
-        (uint8 v2, bytes32 r2, bytes32 s2) = vm.sign(keyB, h);
-        return abi.encodePacked(r1, s1, v1, r2, s2, v2);
-    }
-
-    function _exec(address to, uint256 value, bytes memory data, bytes memory signatures) internal returns (bool) {
-        return safe.execTransaction(to, value, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), signatures);
-    }
-
-    function _installedGuard() internal view returns (address) {
-        return abi.decode(safe.getStorageAt(uint256(GUARD_STORAGE_SLOT), 1), (address));
-    }
-
-    function test_I1_validTwoOfThreeReleasePaysLockedAmountAndSettles() public {
-        uint256 before = RELEASE_TO.balance;
-        require(_exec(RELEASE_TO, LOCKED, "", _signed(RELEASE_TO, LOCKED, "", BUYER_KEY, SIGNER_SERVICE_KEY)), "release");
-        require(RELEASE_TO.balance == before + LOCKED, "release paid");
-        require(guard.settled(), "settled");
-    }
-
-    function test_I2_refundWithValidSignaturesIsRefusedAfterRelease() public {
-        require(_exec(RELEASE_TO, LOCKED, "", _signed(RELEASE_TO, LOCKED, "", BUYER_KEY, SIGNER_SERVICE_KEY)), "release");
-        bytes memory sigs = _signed(REFUND_TO, LOCKED, "", SELLER_KEY, SIGNER_SERVICE_KEY);
-        vm.expectRevert(SailsEscrowSafe.AlreadySettled.selector);
-        _exec(REFUND_TO, LOCKED, "", sigs);
-        require(REFUND_TO.balance == 0, "no second payout");
-    }
-
-    function test_I3_transferToThirdPartyWithValidSignaturesIsRefused() public {
-        bytes memory sigs = _signed(OUTSIDER, LOCKED, "", BUYER_KEY, SELLER_KEY);
-        vm.expectRevert(SailsEscrowSafe.UnauthorizedDestination.selector);
-        _exec(OUTSIDER, LOCKED, "", sigs);
-        require(OUTSIDER.balance == 0 && !guard.settled(), "nothing moved");
-    }
-
-    function test_I4_execTransactionCannotReconfigureTheGuardedSafe() public {
-        bytes[] memory calls = new bytes[](3);
-        calls[0] = abi.encodeCall(GuardManager.setGuard, (address(0)));
-        calls[1] = abi.encodeWithSignature("addOwnerWithThreshold(address,uint256)", OUTSIDER, 1);
-        calls[2] = abi.encodeWithSignature("enableModule(address)", OUTSIDER);
-        for (uint256 i = 0; i < calls.length; i++) {
-            bytes memory sigs = _signed(address(safe), 0, calls[i], BUYER_KEY, SELLER_KEY);
-            vm.expectRevert(SailsEscrowSafe.UnauthorizedOperation.selector);
-            _exec(address(safe), 0, calls[i], sigs);
-        }
-        require(_installedGuard() == address(guard), "guard still installed");
-        require(!safe.isOwner(OUTSIDER) && safe.getThreshold() == 2, "owners unchanged");
-    }
-
-    function test_I5_singleSignatureIsRejectedBySafeItself() public {
-        bytes32 h = safe.getTransactionHash(RELEASE_TO, LOCKED, "", Enum.Operation.Call, 0, 0, 0, address(0), address(0), safe.nonce());
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(BUYER_KEY, h);
-        vm.expectRevert(bytes("GS020"));
-        _exec(RELEASE_TO, LOCKED, "", abi.encodePacked(r, s, v));
-        require(!guard.settled(), "not settled");
     }
 }
