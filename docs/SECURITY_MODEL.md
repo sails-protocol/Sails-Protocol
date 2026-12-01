@@ -313,10 +313,9 @@ holding a reputation bond, fee drawn from bonded collateral" model — an
 earlier vision that RFC-007 D4 replaced with the application-registered
 Trusted Arbitrator model actually implemented
 (`open-settlement/arbitration-provider.ts`'s `TrustedArbitratorProvider`,
-`API_REFERENCE.md`'s `TRUSTED_ARBITRATORS` config). No bonding/collateral
-mechanism exists in code; an arbiter's incentive today is their own
-`ReputationScore`, publicly and permanently damaged by a ruling the
-network judges unfair (`THREAT_MODEL.md`'s "Malicious Arbiter Collusion"
+`API_REFERENCE.md`'s `TRUSTED_ARBITRATORS` config). At the date of that correction, no bonding/collateral
+mechanism existed in code. The arbiter's `ReputationScore` was described
+as an accountability incentive, not a guaranteed automatic penalty (`THREAT_MODEL.md`'s "Malicious Arbiter Collusion"
 entry) — reputation-as-bond, not collateral-as-bond.
 
 **Corrected 2026-07-29 (RFC-021 implementation):** the "earlier vision"
@@ -329,7 +328,7 @@ mechanism exists in code") no longer applies. `MarketArbitrationProvider`
 collateral-and-reputation-weighted registration (`register()`), eligibility
 (`eligibleFor()`), first-instance selection (`assign()`), a
 reputation-weighted appeal panel that grows per round (`assignAppealPanel()`),
-and real slashing on an overturned ruling (`slash()` — forfeits
+and a slashing implementation on an overturned ruling (`slash()` — records forfeiture of
 `SLASH_COLLATERAL_FRACTION` of posted collateral plus a reputation
 penalty, `docs/DATABASE.md`'s `ArbiterProfile` model). `TrustedArbitratorProvider`
 is **not deleted** — a deployment chooses between the two via
@@ -340,6 +339,8 @@ risk this doesn't close — capital-based Sybil attacks on the market
 model itself, no closed-form solution — is disclosed in RFC-021's own
 "Known Risks — Mitigated, Not Solved" section, not implied fixed by this
 correction.
+
+**Day-0 boundary — reconciliation of the 2026-10-26 note:** the historical trusted-list direction does not homologate operator-curated arbitration or the node-held signing key. Market-mode implementation does not establish production eligibility or economically backed collateral (RFC-021, ADR-003, historical Issue #255). Current Bitcoin MULTISIG does not promise appeal or liveness (BACKLOG, CTO 104; Issue #121). The 0.40% protocol fee is a Day-0 launch requirement, not an active charge today. Historical arbitration-reserve and remuneration proposals do not authorize distribution or extra user charges. Treasury revenue and user escrow are distinct; treasury authority does not confer escrow signing or adjudication authority. Applicable technical, security and legal gates remain open.
 
 **Evidence and execution are separate (explanatory view of disputed settlement):**
 
@@ -372,8 +373,9 @@ An advisory signal is neither proof of payment nor a ruling. The ruling alone is
   or guarantee recovery after signer unavailability. This is an
   administrative deadline, not a Bitcoin-native on-chain timelock; see
   Scenario B and `BACKLOG.md`'s "Escrow timelock proactive sweeper" row.
-- Dispute history is public on the reputation layer — repeat bad actors
-  become visible to the whole network, not just one counterparty
+- Dispute history and reputation information depend on the implemented
+  read, authorization and publication paths; universal network visibility
+  is not established.
 
 ---
 
