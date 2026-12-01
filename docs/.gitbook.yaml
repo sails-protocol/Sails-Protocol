@@ -1,0 +1,4 @@
+root: ./
+redirects:
+  docs/semantic_kernel: SEMANTIC_KERNEL.md
+  docs/api_reference: API_REFERENCE.md
