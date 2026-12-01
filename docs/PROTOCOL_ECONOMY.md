@@ -42,6 +42,8 @@
 >
 > **Atualização de implementação (2026-11-28, PR #794):** os fundamentos da política assinada V2 (G3+G4, O3 refinado) foram integrados: digest com destino, rede e vigência; verificação 2-de-3 Ed25519; documento persistível e verificação de PSBT no SDK. A autoridade fixada no nó ainda tem lista de chaves vazia, que recusa a verificação. A imposição obrigatória da política assinada e a ativação econômica permanecem bloqueadas. A taxa de referência e as demais decisões acima não mudam. Ver [registro de merge e obrigações pré-ativação](https://github.com/sails-protocol/Sails-Protocol/pull/794#issuecomment-7247765522).
 >
+> **Esclarecimento do proprietário (2026-12-01) — requisito de lançamento Day 0:** a taxa global de 0,40% sobre o valor entregue pelo vendedor (`SELLER_PAYS` / `SELLER_DELIVERED_VALUE`) deve estar operacional e homologada desde o lançamento Day 0, conforme a Issue #165. Não é uma funcionalidade opcional pós-lançamento. A referência à taxa não ativa cobrança hoje; permanecem os limites de cobrabilidade por rail, inclusive break-even BTC, e os gates de política assinada, autoridade, vinculação pré-compromisso, coleta, contabilidade e autorização de produção. A distribuição histórica 35/30/25/10 e o pagamento de direitos não são autorizados por este esclarecimento.
+>
 > Nada neste bloco ativa taxas, descontos, distribuição ou pagamentos.
 ---
 
