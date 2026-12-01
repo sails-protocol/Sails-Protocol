@@ -152,20 +152,33 @@ document.
   internal to this reference implementation, not yet exposed as
   something a third-party team could adopt directly.
 - Market equivalents: Hummingbot, Gauntlet, trading bots generally.
-- Differentiator: on-device inference (no cloud dependency, no API key),
+- Differentiator: local inference in the reference runtime (not a guarantee of end-user-device execution),
   producing signals that feed a Capability/Policy check rather than
   acting unilaterally (RFC-007 D7 — an agent proposes, it doesn't decide
   alone).
 - **Architectural boundary (RFC-016,
   `docs/rfcs/RFC-016-qvac-crypto-native-agent-boundary.md`):** this is a
   **Crypto-Native Agent**, never a "PIX Agent" or "Banking Agent." It
-  only ever acts on digital assets already in the user's non-custodial
-  wallet, via WDK — negotiating, creating/accepting offers, moving
-  BTC/USDT/DePix/USDC, locking/releasing escrow. It never calls a
-  banking API and never touches PIX or any other fiat rail. Any future
+  is restricted to crypto-native coordination, never fiat execution.
+  RFC-016 describes the historical crypto/fiat boundary; RFC-023 governs
+  the current bounded discovery and proposal flow. Human approval is
+  required before trade creation, and QVAC has no autonomous settlement
+  authority. Asset examples do not establish rail eligibility. It never
+  calls a banking API or executes PIX or any other fiat rail. Any future
   "Sails Agent SDK" surface, and the negotiation-delegation concept
   prototyped (mocked) in `packages/sails-ui`, is scoped inside this
   boundary from the start, not retrofitted onto it later.
+
+```mermaid
+flowchart TD
+    A["User-defined negotiation bounds"] --> B["QVAC discovery and proposal"]
+    B --> C{"Human approves proposal?"}
+    C -->|No| D["No trade admission"]
+    C -->|Yes| E["Existing OpenP2P admission flow"]
+    E --> F["Separate rail-specific settlement authorization"]
+```
+
+This illustrates the bounded RFC-023 flow, not an autonomous fund-moving capability.
 
 ## Comparison table
 
@@ -176,7 +189,7 @@ document.
 | Liquidity | 1inch, CowSwap, OTC books | Liquidity discovery, order matching | Fiat rails (PIX/BRL) first-class, not EVM-only | 🏗️ Specified — real order book, cross-rail *routing* not yet proven live |
 | Reputation | Binance P2P ratings, Bisq | Trade-history-based score | Objective: portable across wallets and operators, not platform-locked (node-local score today; portability not demonstrated) | ✅ Proven as a module / 📋 Aspirational as a standalone SDK |
 | Policy | Internal permission/rule engines | Capability/rule validation | Not KYC/AML — a reusable authorization primitive | Capability Registry ✅ Proven+enforced / Policy Engine 📋 Aspirational |
-| AI (QVAC) | Hummingbot, Gauntlet | Automated offer/risk evaluation | On-device inference, feeds a policy check rather than deciding alone | Integration ✅ Proven / external Agent SDK surface 📋 Aspirational |
+| AI (QVAC) | Hummingbot, Gauntlet | Automated offer/risk evaluation | Local reference-runtime inference; bounded proposals, human approval, no autonomous settlement | Integration ✅ Proven / external Agent SDK surface 📋 Aspirational |
 
 ## What this document is for
 
