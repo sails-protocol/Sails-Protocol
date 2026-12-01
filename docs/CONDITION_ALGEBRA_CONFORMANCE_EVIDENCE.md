@@ -19,11 +19,13 @@
 
 **Claim structure, stated explicitly and preserved throughout this document:**
 
-```
-Mission origin:            Ruleset Composition Conformance
-Discovery:                 no currently-published Ruleset composes conditions
-Demonstrated property:     Condition Algebra Conformance
-Remaining open property:   Ruleset Composition Conformance
+```mermaid
+flowchart TD
+    A["Historical mission: Ruleset Composition Conformance"] --> B["Published Ruleset at mission baseline: no condition composition"]
+    B --> C["Scope narrowed to Condition Algebra"]
+    C --> D["Condition Algebra Conformance demonstrated within recorded scope"]
+    B --> E["Ruleset Composition Conformance remains open in this evidence record"]
+    D -. "does not establish" .-> E
 ```
 
 `Condition Algebra Conformance demonstrated` ≠ `Ruleset Composition Conformance demonstrated`.
@@ -132,6 +134,8 @@ vectors:
 | H — arity-truncation (ignores children past the first two) | (own addition) | 1 / 40 |
 | I — composition ignored, first child forced | (own addition) | 15 / 40 |
 
+**Documentary reconciliation (2026-11-30):** the committed vector file contains 39 entries at baseline `a125c10d`. The historical mutant table above reports denominators of 40 despite the preceding description of 39 vectors. Original mutant-run logs were not recovered in this review; the denominators and exact failure fractions are therefore unverified. Retain the historical figures rather than silently recalculating them. The following statement is the original mission's reported result, not a newly reproduced result.
+
 **Every mutant failed at least one vector.** The suite discriminates
 correct from deliberately incorrect composition behavior — the
 required Phase 8 evidence.
@@ -221,6 +225,7 @@ suite still passing identically before and after.
 - `npm run check:conformance` — **7/7 identities conformant**
   (timelock, attribution, condition-algebra [new], destination-correspondence),
   exit code 0
+  - **Documentary reconciliation (2026-11-30):** this historical entry reports 7/7 but names only four evaluator identities. The current committed evaluator inventory has four identities; that is not proof of the historical run count. Original run output was not recovered in this review. Do not cite 7/7 as a verified denominator or replace it with an inferred 4/4 result.
 - `npx jest tests/conformanceHarness.test.ts packages/sails-core/tests/leafEvaluatorAndConformance.test.ts` — 24/24 passed
 - `npx jest packages/sails-core/tests/conditionResult.test.ts` — 24/24 passed
 
