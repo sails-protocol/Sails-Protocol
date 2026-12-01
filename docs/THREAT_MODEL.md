@@ -182,7 +182,7 @@ production readiness evidence (Issue #105).
   good example of how an architectural bug becomes a security issue in a
   multi-tenant P2P system.
 - **Historical finding, superseded (2026-11-30):** WebSocket auth reused the full session token as a `?token=` query
-  parameter** (DX audit, 2026-08-10 — not previously written down
+  parameter (DX audit, 2026-08-10 — not previously written down
   anywhere, including here). `chat.routes.ts`/`relay.routes.ts` can't use
   `requireAuth`'s `Authorization` header check because a browser can't
   set arbitrary headers on a WS upgrade request — `ws-auth.ts`'s
