@@ -126,10 +126,11 @@ historical verification record.
 
 ## 3. Payload Confidentiality: Sealed-Box Encryption Over Pears
 
-**Guarantee: a payload sent peer-to-peer is unreadable by anyone except
-the intended recipient, even if the underlying transport's own
-encryption is weak, absent, or a future `TransportProvider` (RFC-002)
-implementation doesn't provide any.**
+**Scope: sealed payload confidentiality against parties without the
+recipient transport secret key, assuming correct recipient-key selection,
+uncompromised endpoints and the security of the primitive.** This is
+independent of the underlying wire encryption; it does not prove
+participant-device-only confidentiality or operator-blind processing.
 
 `infrastructure/p2p/payload-crypto.ts` — built specifically because
 Hyperswarm's own Noise_XX handshake (via `@hyperswarm/secret-stream`,
@@ -167,11 +168,12 @@ Mechanics:
 **What this does not protect against — stated explicitly, per this
 document's own discipline:**
 
-- **No forward secrecy.** `crypto_box_seal` uses the recipient's
-  long-term identity key directly. If a participant's secret key is
-  ever compromised, every sealed-box payload ever sent to them,
-  historically, becomes decryptable — there is no per-session ephemeral
-  key rotation. A production hardening pass should evaluate whether a
+- **No demonstrated application-layer forward secrecy.** `crypto_box_seal`
+  targets the recipient's transport key, not the stable economic identity
+  key. Captured ciphertext encrypted to a compromised recipient transport
+  key can be decrypted with that key. Fresh transport keys per node start
+  limit key reuse but do not establish a ratchet, secure erasure or formal
+  forward secrecy across sessions. A production hardening pass should evaluate whether a
   ratcheting scheme (e.g. Noise-based, similar to Signal's Double
   Ratchet) is warranted once real financial-detail payloads flow
   through this path at scale.
@@ -184,6 +186,18 @@ document's own discipline:**
   its own.
 
 ---
+
+**Sealed-box key boundary:**
+
+```mermaid
+flowchart TD
+    A["Stable economic identity key"] --> B["Participant authentication"]
+    C["Recipient transport public key"] --> D["Sealed-box encryption"]
+    E["Recipient transport secret key"] --> F["Sealed-box decryption"]
+    D --> F
+```
+
+Separate key domains; no demonstrated application-layer forward secrecy or operator blindness.
 
 ## 4. Integrity: Hash-Chained Event Logs
 
@@ -228,18 +242,30 @@ external anchoring, or production homologation.
 
 ### 4.3 What hash-chaining does and doesn't give you
 
-A hash chain proves *internal consistency* — that entry N's hash
-correctly derives from entry N-1's — not that entry N-1 itself was ever
-true, and not that the chain hasn't been silently truncated (only the
-remaining entries re-verify; a deleted prefix is undetectable from the
-chain alone). RFC-008's own D1 (`TimestampAnchor`, third-party-anchored
-proof of a hash's existence at a point in time) is the mechanism that
-closes the truncation/backdating gap — **that anchoring mechanism is
-designed (RFC-008 D1) but not implemented**; no code path calls an
-`anchor()` today. Treat the current hash chain as tamper-evidence for
-the entries you can see, not as a trustless timestamping guarantee.
+A hash chain supports checking internal consistency of the supplied
+sequence, not the truth, completeness or original publication time of
+its entries. Without an independently trusted commitment or boundary,
+a rewritten chain or omitted suffix may be internally consistent.
+RFC-008 D1 defines timestamp anchoring. `timestamp-anchor.ts` implements
+OpenTimestamps calendar submission, returning a pending proof with
+`upgraded: false`; `upgrade()` explicitly throws because Bitcoin proof
+verification is not implemented there. Submission alone does not prove
+an independently verified timestamp or complete event history. Treat
+hash chaining as bounded integrity evidence, not a trustless timestamp
+or completeness guarantee.
 
 ---
+
+**Timestamp submission versus verification:**
+
+```mermaid
+flowchart TD
+    A["Digest submitted to calendar"] --> B["Pending OpenTimestamps proof"]
+    B --> C["upgraded: false"]
+    C -.-> D["Bitcoin proof verification not implemented here"]
+```
+
+A submitted proof is not a verified Bitcoin timestamp or complete event-history proof.
 
 ## 5. Settlement Custody: What `WDK_USDT_EVM` Actually Signs With
 
@@ -249,10 +275,13 @@ describes," not by a design review. Documented here rather than only in
 `SECURITY_MODEL.md` because the mechanics belong with the other
 signing/key-material sections above.)*
 
-**Guarantee the protocol's design calls for: the user's own key signs
-every fund-moving action; the server never holds a key capable of
-moving user funds (`PROTOCOL_INVARIANTS.md` Constitutional Invariant 2,
-`SECURITY_MODEL.md` Principle 2).**
+**Custody requirement:** no server-controlled key or combination of
+server-controlled capabilities may unilaterally move user funds under
+the non-custodial model. Participant authorization and the applicable
+threshold or script rules govern movement; a server-held arbiter
+co-signing key is not by itself unilateral custody. See
+`PROTOCOL_INVARIANTS.md` Constitutional Invariant 2 and
+`SECURITY_MODEL.md` Principle 2.
 
 **What the server-seed EVM reference `SettlementProvider` — `WdkSettlementProvider`
 (`wdk-settlement.provider.ts`) — actually does: it does not meet that
@@ -279,8 +308,11 @@ that can lock funds can also move them anywhere."*
   `WDK_USDT_EVM`'s current reality.
 - It is disclosed at the code level, not hidden — but until this audit,
   no document above the code comment itself said so plainly. It is
-  explicitly testnet-only in every place it's invoked
-  (`config.wdk.*` test defaults, `demo/pix-to-usdt-flow.ts`).
+  restricted to reference/non-production use by RFC-019. Testnet defaults
+  are not a proof of network isolation; production boot/admission guards
+  and the provider's explicit production-ineligible classification are
+  distinct controls. The later execution-truth and receipt-reconciliation
+  work does not change this custody classification.
 
 **Not fixed here.** Closing this gap means building a real multisig or
 threshold-signature `SettlementProvider` for EVM (or restricting
@@ -292,14 +324,30 @@ reference-only, specifies the non-custodial target architecture, and
 lays out an incremental migration without committing to a build date.
 Also tracked as a blocking production-readiness item in `TODO.md`.
 
+**Custody comparison — key capability, not production eligibility:**
+
+```mermaid
+flowchart TD
+    A["WDK server seed"] --> B["Treasury and escrow signing accounts"]
+    B --> C["Unilateral server-controlled movement capability"]
+    D["Buyer key"] --> G["Gen-1 P2WSH 2-of-3"]
+    E["Seller key"] --> G
+    F["Arbiter co-signing key"] --> G
+    G --> H["Two valid signatures required"]
+```
+
+The threshold alone is not proof of independent key custody or production homologation.
+
 ### 5.1 RFC-020's real (but unwired) target: ERC-4337 UserOperation hashing + MuSig2
 
-*(Added 2026-07-28. RFC-020 is RFC-019's own Phase 2 — the real design
-this section's "Not fixed here" gap has been waiting for. None of this
-is called from `WdkSettlementProvider` or any live route; it is real,
-independently-tested cryptographic logic in new `@satsails/p2p-trading-sdk` custody
-modules, verified structurally and via `packages/sails-sdk/tests/custody-*.test.ts`,
-not exercised against live infrastructure.)*
+*(Added 2026-07-28; implementation scope reconciled 2026-11-30.)*
+RFC-020 describes the target design. The SDK custody modules contain
+cryptographic building blocks and historical test evidence, not a
+complete deployed settlement stack. In particular, the SDK
+`ERC4337CustodyProvider` is distinct from the later
+`SAFE_GUARD_EVM` settlement provider, which remains a candidate rather
+than a production-activated rail. No fresh test or live-infrastructure
+validation is claimed here.
 
 **EVM — `ERC4337CustodyProvider`'s `userOpHash`**
 (`packages/sails-sdk/src/custody/evm-4337.ts`). Transcribed
@@ -327,10 +375,37 @@ credentials or bundler endpoint exist in this sandbox.
 
 The one key the server still legitimately holds under this design —
 the arbiter-equivalent 2-of-3 co-signer on the `SailsEscrowSafe` Safe —
-moves from a raw seed phrase into AWS KMS via `SailsSignerService`
-(`packages/sails-sdk/src/custody/kms-signer.ts`): the service holds
-only a `KeyId`, never raw key material, and a KMS asymmetric signing
-key is provably non-exportable.
+is intended to be backed by AWS KMS via `SailsSignerService`
+(`packages/sails-sdk/src/custody/kms-signer.ts`). The SDK adapter
+implements public-key retrieval, digest signing and signature
+normalization using a configured KeyId. It is not evidence of a deployed
+KMS escrow integration. A non-exportable signing key does not prevent
+misuse of signing permissions; IAM authorization, signing policy and
+threshold enforcement remain separate security properties.
+
+**Infrastructure scope (owner clarification, 2026-11-30):** Sails Protocol
+is intended to remain hosting-provider agnostic. Operators may choose their
+own compatible VPS or infrastructure, subject to deployment and security
+requirements. The Sails team's own hosting provider has not been selected.
+AWS KMS is a concrete reference signing integration, not a universal hosting
+requirement or a decision to deploy on AWS. Hosting choice and signing-service
+choice are distinct. Alternative signing backends must independently satisfy
+the applicable custody, authorization and signature requirements; this
+clarification does not assert that interchangeable signing adapters exist,
+remove current SAFE_GUARD_EVM dependencies, or supersede RFC-020.
+
+**Reference signing integration and hosting independence:**
+
+```mermaid
+flowchart TD
+    A["Compatible operator infrastructure"] --> B["Sails runtime"]
+    B --> C["Applicable signing authorization and policy"]
+    C --> D["AWS KMS reference adapter"]
+    D --> E["Signature"]
+    C -.-> F["Alternative signing backend: not established"]
+```
+
+Hosting-provider choice is distinct from signing-service compatibility. KMS non-exportability does not prevent misuse of signing permissions. The Sails team's hosting provider is undecided.
 
 **Bitcoin — `BitcoinCustodyProvider`'s MuSig2 primitive**
 (`packages/sails-sdk/src/custody/bitcoin-taproot.ts`), a documented
@@ -339,7 +414,8 @@ not a replacement of it. Each of `MultisigProvider`'s three real
 signing pairs (buyer+seller cooperative, arbiter+buyer disputed-release,
 arbiter+seller disputed-refund) becomes its own MuSig2-aggregated
 2-of-2 x-only pubkey, usable as one Taproot script-tree leaf spent with
-a single Schnorr signature instead of P2WSH's revealed 3-of-3 script.
+a single Schnorr signature instead of revealing the current Gen-1 P2WSH
+2-of-3 script.
 Key/nonce aggregation, the partial-signature round, and combination use
 `@scure/btc-signer`'s real `musig2.js` — verified end-to-end (2-of-2
 aggregate → nonce exchange → partial-sign → combine →
@@ -362,10 +438,10 @@ feed into and the Threat Matrix, is in
 *(Added 2026-08-14 — a real security gap flagged live in the reference
 UI, not a design review. `packages/sails-ui/src/lib/keyEncryption.ts`.)*
 
-**Guarantee: a private key sitting in the browser's `localStorage`
-cannot be read as plaintext by anything that only has passive read
-access to the browser profile** — another script, a malicious
-extension, or offline access to the profile directory. This is
+**Scope: the encrypted key record is not stored as plaintext in
+`localStorage`.** Passive acquisition of ciphertext and salt does not
+immediately reveal the key, but permits offline passphrase guessing;
+security depends on passphrase entropy and uncompromised execution. This is
 distinct from every guarantee above: sections 1-5 are protocol-level
 primitives; this one is specific to `sails-ui`, the reference web
 client, and only covers two concrete secrets it persists client-side:
@@ -389,10 +465,12 @@ Mechanics:
   per encryption under the same key; reusing one would break the
   scheme's confidentiality guarantee.
 - **AES-GCM is authenticated**, so `decryptBytes()` distinguishes two
-  failure modes rather than silently producing garbage: `corrupt`
+  operational failure categories rather than silently producing garbage: `corrupt`
   (malformed packed string — pre-encryption legacy plaintext-hex data,
   or truly corrupted storage; safe to treat as "no key stored") vs.
-  `wrong-passphrase` (well-formed ciphertext, auth tag didn't verify).
+  `wrong-passphrase` (the implementation's label for a decryption
+  exception with syntactically accepted input; incorrect passphrase,
+  tampered ciphertext or other decryption failure are not distinguished).
   The distinction matters because collapsing `wrong-passphrase` into
   "no key stored" would silently regenerate a new identity/escrow key,
   orphaning whatever the old one controlled — an escrow key controls
