@@ -112,8 +112,7 @@ await sails.settlement.markPaymentSent(escrow.id) // buyer
 await sails.settlement.release(escrow.id) // seller
 ```
 
-This is the step that turns a negotiation into money actually moving -
-under the normative non-custodial model: Sails Protocol does not hold the funds itself. What each rail demonstrates differs (on the Bitcoin Gen-1 MULTISIG rail the node operator holds the arbiter key of a 2-of-3 script; the server-seed EVM reference is not non-custodial); see `SECURITY_MODEL.md` section 1.1.
+This step coordinates settlement through the selected provider. The MOCK example does not move real money. Non-custody is the normative design goal, not a guarantee of every reference path. Bitcoin Gen-1 MULTISIG uses a 2-of-3 script with participant-held keys and a node-held arbiter key; `WDK_USDT_EVM` uses a server-held escrow signing seed and is production-ineligible (RFC-019). `SAFE_GUARD_EVM` is a non-custodial architecture candidate, not production-activated (RFC-019/RFC-020). See `SECURITY_MODEL.md` section 1.1.
 
 **Providers with client-held keys (`MULTISIG`, `SAFE_GUARD_EVM`) do not use the direct `release()` call above**: the `MULTISIG` provider rejects it, and settlement goes through `submitKey()`, external funding, `initiateRelease()` and `submitTransactionSignature()` (signature collection). `examples/demo/multisig-testnet-flow.ts` runs that flow end to end on testnet, and `GETTING_STARTED.md` ("Settlement providers") lists what each provider needs and its limits. `LIGHTNING_HODL` is closed to new admissions.
 
@@ -132,7 +131,7 @@ Reputation is readable by every module on the same node, and it is keyed to the 
 ### Step 6 — Working Marketplace
 
 Five steps, one SDK, one keypair. What you have at this point is a wallet
-that can discover a counterparty, negotiate, settle under the normative non-custodial model (rail-specific; see `SECURITY_MODEL.md` section 1.1), and
+that can discover a counterparty, negotiate, coordinate settlement with the selected provider (rail-specific; see `SECURITY_MODEL.md` section 1.1), and
 build reputation that is node-local today — the definition of a P2P Financial Marketplace
 used throughout this project (`PROJECT_CONTEXT.md` section 1). Everything
 past this — OpenAgents fraud detection, OpenFinance's future modules — is
