@@ -1,4 +1,7 @@
 root: ./
+structure:
+  readme: README.md
+  summary: SUMMARY.md
 redirects:
   "docs/00-index": "00-INDEX.md"
   "docs/adaptive_execution_capability_routing": "ADAPTIVE_EXECUTION_CAPABILITY_ROUTING.md"
