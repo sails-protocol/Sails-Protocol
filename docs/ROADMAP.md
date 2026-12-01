@@ -23,6 +23,12 @@
 
 ---
 
+## Day-0 economic launch requirement — owner clarification, 2026-12-01
+
+The protocol fee of 0.40% is a Day-0 launch requirement, not an optional post-launch feature. This product direction does not establish that fee collection is currently active or homologated. Implementation, validation, applicable economic-policy authority and explicit production activation remain required before charging real operations. The implementation and activation gates remain open; see `PROTOCOL_ECONOMY.md` for the economic authority and accounting boundaries. This clarification does not authorize a persistent migration, collection, distribution or payout.
+
+---
+
 ## Status Legend (used throughout this document and every other doc in this handoff)
 
 - **✅ Proven** — implemented and functional in a reference implementation, with the evidence named in its row. Implementation, validation and production homologation are three different states: this label covers only implementation with the named evidence, and is not a production homologation or a conformance certification
