@@ -99,7 +99,7 @@ Origem: `ui-backend-gaps-2026-11-20.md`, o Despacho 039, o Despacho 051 com o Co
   - Origem: A4 e auditoria do catálogo (B1/B2), Despacho 039.
   - Módulo: OpenSettlement e SDK.
   - Contrato:
-    - só 4 dos 14 pares existem no `AssetType`, e só BTC on-chain tem rail de produção;
+    - levantamento histórico: só 4 dos 14 pares existiam no `AssetType`; BTC on-chain MULTISIG tem implementação e configuração mainnet suportada, mas não homologação nem autorização de produção (ver `../GETTING_STARTED.md` e ADR-002);
     - a publicação valida só o enum (`liquidity.routes.ts:44`).
   - Proposta:
     - modelo `Asset + SettlementRail` do ADR-002 (§12, itens 2 e 3);
