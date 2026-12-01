@@ -18,7 +18,7 @@
 * [Protocol Specification](PROTOCOL_SPECIFICATION.md)
 * [Trade Commitment V2](TRADE_COMMITMENT_V2.md)
 
-## Architecture
+## Architecture overview
 
 * [System Design](SYSTEM_DESIGN.md)
 * [Sails Protocol Anatomy](SAILS_PROTOCOL_ANATOMY.md)
@@ -136,7 +136,7 @@
 * [Technical Whitepaper](whitepapers/TECHNICAL_WHITEPAPER.md)
 * [Visual assets](whitepapers/assets/README.md)
 
-## Engineering
+## Engineering practices
 
 * [Engineering overview](engineering/README.md)
 * [AI Session Onboarding](engineering/AI_SESSION_ONBOARDING.md)
