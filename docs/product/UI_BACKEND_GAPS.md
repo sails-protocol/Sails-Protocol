@@ -18,7 +18,7 @@ Prioridade sugerida:
 | A1 | Ler avaliações (média, quantidade, comentários recentes) | Só existe `reputation.rate()` para gravar. A UI simula na demonstração e mostra "★ 4,8 (126)" na lista assim que o dado existir. |
 | A2 | Data de cadastro (mês/ano) nos dados públicos do anunciante | `PublicOfferSeller` não tem `createdAt`. |
 | A3 | Vários métodos de pagamento (até 5) e escolha do método no trade | Issue #735. `openp2p.trade()` não recebe método. |
-| A4 | Catálogo de 14 pares e trava de provider na publicação | Issue #734. Só 4 pares existem no enum e só BTC on-chain tem rail de produção. |
+| A4 | Catálogo de 14 pares e trava de provider na publicação | Issue #734. Levantamento histórico: 4 pares no enum. BTC on-chain MULTISIG possui implementação e configuração mainnet suportada, mas não homologação nem autorização de produção; ver `../GETTING_STARTED.md` e ADR-002. |
 
 ## B. Market e ofertas
 
