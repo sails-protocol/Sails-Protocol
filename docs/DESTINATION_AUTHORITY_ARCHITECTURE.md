@@ -166,7 +166,11 @@ proofVerified:             boolean               // computed by Runtime from a r
 The default path needs no such object at all — the existing,
 already-authenticated `PayoutAddress` write already carries all the
 attribution this path requires; Runtime only needs to snapshot its
-value, not verify a fresh claim.
+value, not verify a fresh claim. This establishes attribution of the
+participant's destination declaration, not cryptographic proof that the
+participant controls the destination's spending key. The latter is a
+separate property; the registration service's upsert alone does not
+establish it.
 
 **Why reuse, not a parallel mechanism (§13's own instruction to attack
 the analogy before adopting it):** the check "is this claim
@@ -183,6 +187,8 @@ correct reuse, not a category error. See §11 for why this does **not**
 mean K2 "applies" to destination authorization.
 
 ## 8. Ephemeral Destinations (Lightning) — Reference vs. Execution Artifact
+
+This section records an architectural design for ephemeral references, not evidence that a BOLT11 invoice-generation and correspondence flow is implemented by the current Arkade-based LIGHTNING_HODL provider.
 
 A literal Lightning invoice expires; "frozen at authorization time"
 cannot mean "use this exact, possibly-now-expired bolt11 string,"
@@ -291,6 +297,16 @@ rotation not yet durably committed when the Outcome commits simply did
 not happen in time for this Outcome, and affects only a future,
 not-yet-authorized one. **Deterministic, not "whichever read wins."**
 
+**Implementation boundary (2026-11-30):** the paragraph above expresses
+the required serialization property of F′. The current
+`payout-address.service.ts` registration method performs an upsert keyed
+by participant and asset. That operation alone does not demonstrate
+serialization of concurrent rotations against Outcome commitment. Do
+not infer adversarial race coverage from the upsert or the presence of
+a transaction; the relevant concurrent schedules require independent
+evidence. This note neither changes the policy nor establishes a runtime
+defect.
+
 **Wallet migration (§19).** Destination Authority is bound to the
 beneficiary's stable identity key (`User.publicKey`, the same key
 already used for session authentication and, in the optional-override
@@ -306,7 +322,22 @@ identity-authenticated action in this system already assumes
 (`INV-OP-6`). Key rotation, revocation, and recovery for a compromised
 identity key are OpenIdentity territory, not addressed here (§15 below).
 
+**F′ concurrency requirement — architectural, not demonstrated race coverage:**
+
+```mermaid
+flowchart TD
+    A["Participant address rotation"] --> C["Required serialization boundary"]
+    B["Outcome authorization commit"] --> C
+    C --> D["Historically bound destination"]
+    D --> E["Execution under applicable guards"]
+    D --> F["Recovery under applicable guards"]
+```
+
+The required ordering is not established by the registration upsert alone. See the implementation boundary above and the rail-specific limitations in §16. The existing Archify destination architecture remains the broader architectural view.
+
 ## 13. Timing / State Policy
+
+The table describes the selected F′ Outcome-bound model, not a universal description of every legacy provider's implementation. See §16 for the implemented rail-specific differences.
 
 | Phase | Rotation effect |
 |---|---|
@@ -376,7 +407,7 @@ question (§14) before being built:
 3. The optional explicit-override path (§7) remains available future
    work, not required to close the concrete M8 finding.
 
-> **Corrected/Implemented 2026-11-28 (temporal reconciliation, replaces the 2026-11-27 note that stood here):** the list above is the remaining work as recorded when this note was written (2026-08-30). Since then the destination work reached the disputed non-MULTISIG rails too. An arbiter-supplied destination is disregarded on every rail: `releaseToAddress` and `refundToAddress` were removed from `applyRuling()` (M8-R2, 2026-09-11) and are inert in `resolveDispute()` for all escrow types, so the destination always comes from the beneficiary's registered `PayoutAddress` (`resolvePayoutAddress()`). What differs is where that address becomes binding. `MULTISIG`: it is snapshotted atomically into the durable authoritative Outcome at ruling time (`applyRulingCoreAuthoritative()`). `LIGHTNING_HODL` and `SAFE_GUARD_EVM`: it is resolved when the ruling is applied and bound to the signature-collection round, and neither a later rotation of the `PayoutAddress` nor a retried signature submission re-resolves it. `WDK_USDT_EVM` and `MOCK`: direct-call rails, where resolution and execution happen in the same call and there is no separate binding step. The per-rail evidence is `tests/disputeDestinationAuthorityConformance.test.ts` (also exercised in `tests/disputeFlow.test.ts`, `tests/fullTradeLifecycle.test.ts`, `tests/lightningHodlProvider.test.ts` and `tests/safeGuardEvmProvider.test.ts`). This note does not declare any other engineering obligation closed.
+> **Corrected/Implemented 2026-11-28 (temporal reconciliation, replaces the 2026-11-27 note that stood here):** the list above is the remaining work as recorded when this note was written (2026-08-30). Since then the destination work reached the disputed non-MULTISIG rails too. An arbiter-supplied destination is disregarded on every rail: `releaseToAddress` and `refundToAddress` were removed from `applyRuling()` (M8-R2, 2026-09-11) and are inert in `resolveDispute()` for all escrow types, so those caller parameters cannot select the destination. Where the path resolves a beneficiary payout address, it uses the registered `PayoutAddress` (`resolvePayoutAddress()`). This is not a universal assertion that every settlement operation consults that registry. What differs is where that address becomes binding. `MULTISIG`: it is snapshotted atomically into the durable authoritative Outcome at ruling time (`applyRulingCoreAuthoritative()`). `LIGHTNING_HODL` and `SAFE_GUARD_EVM`: it is resolved when the ruling is applied and bound to the signature-collection round, and neither a later rotation of the `PayoutAddress` nor a retried signature submission re-resolves it. `WDK_USDT_EVM` and `MOCK`: direct-call rails, not the Core-authoritative Outcome snapshot flow. WDK RELEASE and SPLIT resolve the applicable registered payout addresses; WDK REFUND instead returns funds to the provider's treasury account (`wdk-settlement.provider.ts`, `refundFunds()`). MOCK refund has no real external transfer or destination resolution. WDK persists execution attempts; its terminal reconciler checks expected destinations against durable attempts and read-only receipts, with mismatches requiring manual review, not redirection or resubmission. The per-rail evidence is `tests/disputeDestinationAuthorityConformance.test.ts` (also exercised in `tests/disputeFlow.test.ts`, `tests/fullTradeLifecycle.test.ts`, `tests/lightningHodlProvider.test.ts` and `tests/safeGuardEvmProvider.test.ts`). The legacy public `resolveDispute()` signature still accepts the two deprecated address parameters for source compatibility, but neither is forwarded as destination authority to either ruling branch. Parameter presence is not authorization; removal of those parameters from the public contract is a separate compatibility decision. This note does not declare any other engineering obligation closed.
 
 ## 17. Explicit Non-Goals of This Document
 
