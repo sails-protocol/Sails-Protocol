@@ -93,10 +93,10 @@ survived, not the diary of reaching it (`GOVERNANCE.md` §6C).
 
 | Kernel element | Core architecture element |
 |---|---|
-| K1 — Valid Transition | Transition Evaluation (§23–24), the four-state condition model (§15–17), ruleset semantic identity (§20) |
-| K2 — Attributed Discretion | Attribution (§33), conditional Actor role (§31), decision-time evidence capture (Rule 5, §32) |
-| K3 — Semantic Settlement Independence | Outcome semantics (§25–26), execution correspondence (§27) |
-| Assertion rule | Assertion semantics (§22), Assertion Admission & Correction (§33) |
+| K1 — Valid Transition | Transition Evaluation (§32), the four-state condition model (§12–14), ruleset semantic identity (§17) |
+| K2 — Attributed Discretion | Attribution (§32), conditional Actor role (§28), decision-time evidence capture (Rule 5, §30) |
+| K3 — Semantic Settlement Independence | Outcome semantics (§22–23), execution correspondence (§24) |
+| Assertion rule | Assertion semantics (§19), Assertion admission (§32) |
 
 `SEMANTIC_KERNEL.md` → this document → future implementation. This
 dependency direction is fixed and never reversed: nothing in this
@@ -109,7 +109,8 @@ convenience may be read back into either.
 
 Four parts, in plain language first:
 
-- **Sails Core** decides what's true and what's meant — nothing else.
+- **Sails Core** evaluates semantic validity and derives authorized meaning
+  from explicit inputs — it does not establish external world truth.
 - **Runtime** does the actual work: fetching what Core needs, writing
   down what Core decided, dispatching real effects, recovering from
   crashes.
@@ -189,9 +190,9 @@ statement:
 
 Verification guarantees *change* across each boundary — they do not
 simply stop. Some behavior remains independently checkable across every
-boundary (§36); some becomes operationally trusted at the Runtime
-boundary (§9, §36); some is merely externally asserted once it crosses
-into the external world (§27, §36).
+boundary (§35); some becomes operationally trusted at the Runtime
+boundary (§9, §35); some is merely externally asserted once it crosses
+into the external world (§27, §35).
 
 ---
 
@@ -204,7 +205,7 @@ Sails Core does **not**, fundamentally:
 - call providers, retry, or perform crash recovery;
 - choose transport or storage;
 - decide whether a ruleset's own economics are substantively fair
-  (K1's "under the ruleset" is procedural, never substantive — §26);
+  (K1's "under the ruleset" is procedural, never substantive — §23 and §30);
 - establish world truth from a provider's own report (§27).
 
 It receives explicit semantic material and evaluates meaning. Precise
@@ -220,23 +221,23 @@ A conformant Runtime:
 - assembles the committed semantic material a candidate Transition
   needs;
 - establishes one authoritative ordering over whatever semantic scope
-  an evaluation actually spans (§29) — not necessarily one Interaction;
-- rejects stale semantic bindings before committing anything (§16, §24);
+  an evaluation actually spans (§26, §29) — not necessarily one Interaction;
+- rejects stale semantic bindings before committing anything (§15, §26);
 - commits an authoritative Transition Record visibly-consistent with
-  the State it describes (§24);
+  the State it describes (§21);
 - dispatches consequential external effects only after that commitment
-  is authoritative (§28), and only while execution-validity conditions
-  hold (§28);
+  is authoritative (§34), and only while execution-validity conditions
+  hold (§25);
 - prevents duplicate dispatch, in cooperation with Provider-declared
   idempotency;
 - preserves the semantic history needed for completeness auditing
-  (§19);
+  (§16);
 - performs recovery/reconciliation without ever inventing or
-  reconstructing discretionary authority (§41).
+  reconstructing discretionary authority (§40).
 
 Mechanism remains entirely open: single-process, distributed,
 snapshot/MVCC, or event-sourced Runtimes are all valid realizations of
-this same contract (§38).
+this same contract (§26).
 
 ## 10. Module Boundary
 
@@ -249,7 +250,7 @@ Module can still violate protocol conformance (e.g., by under-declaring
 what a leaf predicate actually reads, or by defining a correspondence
 function that always reports a match). This is a disclosed, accepted
 **Module Conformance** trust boundary, not something Core architecture
-can close by construction (§19).
+can close by construction (§16).
 
 ## 11. Provider Boundary
 
@@ -342,7 +343,7 @@ A **committed semantic-history position** (neutral term — no storage
 representation implied) binds one evaluation to the ruleset semantics,
 prior State, and admitted-Assertion history it depends on. Its purpose
 is fourfold: historical interpretation, staleness detection, semantic
-provenance, and completeness auditing (§19). **Not frozen**: MVCC,
+provenance, and completeness auditing (§16). **Not frozen**: MVCC,
 database transaction IDs, Merkle trees, blockchains, event-log offsets,
 or any specific hash format — all remain open, mechanism-independent
 choices.
@@ -368,7 +369,7 @@ architecture with no new mechanism: a party submits its own resolved
 ruleset commitment as an ordinary, admitted Assertion within the
 Interaction; comparing two admitted Assertions referencing the same
 ruleset for differing commitments is then durable, admissible evidence
-of equivocation. This is Level A (§36) — detectable when the practice is
+of equivocation. This is Level A (§35) — detectable when the practice is
 followed, never globally or automatically detected.
 
 **Semantic completeness**: all semantic material actually consumed by
@@ -389,6 +390,13 @@ responsibility, not duplicated into a shared profile. No encoding
 mechanism is prescribed here.
 
 ## 18. Canonical Semantic Profile
+
+> **Current-state clarification:** the first profile is published as
+> `conformance/profiles/sails-semantic-profile-1.0.json` (see §43).
+> Its scope is deliberately limited to the rules declared by that version;
+> publication is not certification or evidence of a second independent
+> implementation. The following is the original freeze-time requirement,
+> not a claim that no profile exists today.
 
 **Architecturally required, not yet specified.** A future conformance
 artifact (working name only — not approved terminology) must define,
@@ -446,7 +454,7 @@ material was actually consulted, per §16's completeness property).
 
 When K2 applies, the Record additionally binds attribution evidence,
 captured at the moment of decision — never re-derived later against a
-possibly-changed external world (Rule 5, §32). When K3 applies, it
+possibly-changed external world (Rule 5, §30). When K3 applies, it
 additionally binds the authorized Outcome.
 
 **"Decision" is descriptive terminology for a Record that happens to
@@ -479,7 +487,7 @@ tested as candidate corrections and found unnecessary: a partial
 execution report against a multi-leg authorization simply fails
 correspondence unless the ruleset's own function explicitly permits
 partial fulfillment — atomicity-of-meaning is already fully covered by
-the correspondence mechanism (§23) without any additional Core-level
+the correspondence mechanism (§24) without any additional Core-level
 structure.
 
 ## 23. Economic Specificity
@@ -602,7 +610,7 @@ process that found these rules, not to the rules themselves.
 
 | # | Rule | Source | Failure if removed | Layer |
 |---|---|---|---|---|
-| 1 | A Transition Record is bound to the exact semantic-history position it was evaluated against | K1 + completeness (§16, §19) | Silent substitution or omission becomes undetectable | Core + Runtime |
+| 1 | A Transition Record is bound to the exact semantic-history position it was evaluated against | K1 + completeness (§15, §16) | Silent substitution or omission becomes undetectable | Core + Runtime |
 | 2 | No consequential external effect is dispatched before its Record is durably, visibly committed with the State it authorizes | K1 / K2 | Orphaned or duplicated authority on crash | Core + Runtime |
 | 3 | A committed Record is never edited; corrections are new, validly-evaluated Transitions | K1 "never silently," K2 attributability | Silent historical rewrite | Core + Runtime |
 | 4 | Provider execution never defines semantic validity or redefines an authorized Outcome's meaning | K1 / K3 | Provider-defined economics | Provider + Core |
@@ -640,11 +648,15 @@ Committed Semantic Material
     +
 Candidate Transition
         ↓
-Transition Evaluation
+Transition Evaluation (Pure Core)
         ↓
-Authoritative Transition Record
+Transition Record to be committed
     (+ attribution material, when K2 applies)
     (+ authorized Outcome, when K3 applies)
+        ↓
+Runtime commits Record and State together (§21)
+        ↓
+Authoritative Transition Record
 ```
 
 ```
@@ -676,7 +688,7 @@ this document does not attempt, a per-rail classification table.
 |---|---|---|
 | Ruleset substitution | Detectable (content integrity) | Core + Runtime |
 | Equivocation | Conditionally detectable — only if the submitted-commitment practice (§16) is followed | Runtime + Counterparty |
-| Assertion omission | Detectable (completeness, §16) | Core + Runtime |
+| Assertion omission | Detectable only within the completeness boundary of §16; deliberate omission by a nonconformant Module is not universally detectable by Core | Core + Runtime; Module Conformance boundary |
 | Stale proposal | **Prevented** (pre-commit rejection, §16) | Runtime |
 | Duplicate execution | Prevented, if Runtime/Provider honor idempotency; else detectable after the fact | Runtime + Provider |
 | Outcome divergence | Detectable, never prevented (§24) | Core |
@@ -806,6 +818,13 @@ Bounded evidence for the next program, not a backlog to solve here.
 ---
 
 ## 45. Implementation Handoff
+
+> **Historical handoff:** this section and the decision register in §46
+> record the freeze-time implementation frontier. See §2 and §43 for
+> subsequent implementation context and §47 for the later implementation
+> architecture derivation. OPEN entries here are not a live execution queue;
+> current obligations must be reconciled against the relevant evidence and
+> `docs/BACKLOG.md`.
 
 **What is now frozen**: the macro architecture (§7); the nine rules
 (§30); the four responsibility areas (§31); the condition algebra
