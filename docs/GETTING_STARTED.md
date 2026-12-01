@@ -22,6 +22,7 @@ For the full narrated version of everything below, see `TRANSACTION_WALKTHROUGH.
   the root repository `engines.node` requirement. Commands such as
   `npm run dev`, workspace builds, tests and the in-repo examples use
   this development environment.
+- **Reference build and CI baseline:** the root `Dockerfile` and the main CI workflows select Node.js 24. The `engines.node` lower bound above is a manifest constraint, not a claim that all permitted Node releases are equally validated for server operation. Check the current pinned build image and applicable CI evidence before selecting a deployment runtime.
 - **External SDK consumer runtime:** the SDK package has its own runtime
   support statement in [`packages/sails-sdk/README.md`](../packages/sails-sdk/README.md).
   Do not infer the monorepo/server Node requirement as the SDK consumer
