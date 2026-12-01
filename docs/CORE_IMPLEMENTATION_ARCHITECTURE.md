@@ -210,14 +210,18 @@ execution is another).
 the historical correspondence of the original Outcome.**
 
 ```
-Outcome A  --execution evidence-->  DIVERGENT   (permanent, historical)
+Outcome A  --execution evidence-->  DIVERGENT   (recorded historical verdict)
 Transition B --> Outcome B  --own evidence-->  MATCH  (independent)
+Outcome B's MATCH does not revise Outcome A's recorded verdict
 ```
 
 The Interaction's *current net economic position* may become corrected
 by B's existence. Outcome A's own historical correspondence record
 never changes. Historical execution correspondence and current net
-economic position are never the same value.
+economic position are never the same value. A subsequent admissible
+observation about Outcome A itself may support a new correspondence
+verdict under the conditions stated above; this does not overwrite the
+previously recorded historical verdict.
 
 ## 11. Execution Validity
 
@@ -437,6 +441,15 @@ that remains governance's job. **Runtime cannot substitute the bare
 claim "this Ruleset was admitted" for Core's own deterministic
 structural verification.**
 
+**Reference implementation scope (2026-11-30):** `packages/sails-core/src/ruleset.ts`
+represents the Ruleset identity, version, opaque commitment and expected
+identities. `checkRulesetBinding()` compares the expected and supplied
+evaluator/profile identities; that function does not independently
+resolve or recompute a content commitment, or verify evaluator behavior.
+This is a bounded implementation of the structural check, not evidence
+that the full admission architecture above is implemented. General
+Ruleset Admission tooling remains open (Technical Debt item 38).
+
 ## 24. Time
 
 Time may be an explicit, committed semantic evaluation input — e.g. an
@@ -482,7 +495,7 @@ actual conditionality attached.
 
 ## 28. First Migration Slice
 
-> **Corrected/Implemented 2026-11-27 (historical delimitation):** this section records the slice recommended at freeze time. As later noted in `escrow.service.ts`, the shadow observer built for it was removed from the target slice once Core became the authority for that transition and was retained only on the still-unmigrated refund branch as diagnostic evidence. The statements below about the expiry sweeper describe the pre-migration state.
+> **Corrected/Implemented 2026-11-27 (historical delimitation):** this section records the slice recommended at freeze time. As later noted in `escrow.service.ts`, the shadow observer built for it was removed from the target slice once Core became the authority for that transition and was retained only on the still-unmigrated refund branch as diagnostic evidence. The statements below about the expiry sweeper describe the pre-migration state. In the retained legacy `FUNDS_LOCKED → REFUNDED` path, `escrow.service.ts` ignores the return value of `observeExpiryShadow()`; `expiry-shadow.ts` isolates evaluator and diagnostic-sink failures. Agreement, divergence or an inconclusive diagnostic does not authorize or block that refund. This is static implementation evidence, not a new shadow-run result or evidence of refund authority migration.
 
 Recommended: **`FUNDS_LOCKED → EXPIRED`** (the existing escrow-timelock
 expiry transition). Directly verified against the current implementation
@@ -493,7 +506,26 @@ structural adjacency), system-observed (`triggeredBy =
 and shadow-comparable against the existing sweeper. It exercises
 explicit committed time input (§24), never a synthetic time Assertion.
 
+**Retained legacy refund path — diagnostic boundary (current static implementation):**
+
+```mermaid
+flowchart TD
+    A["Legacy expired escrow selected"] --> B["Legacy refund decision"]
+    A --> C["Expiry Shadow observation"]
+    B --> D["Authorized legacy refund procedure"]
+    C --> E["AGREE, DIVERGE or INCONCLUSIVE"]
+    C --> F["Diagnostic failure isolated"]
+```
+
+The diagnostic branches do not gate the refund. This is not a new shadow-run result.
+
 ## 29. Migration Sequence
+
+> **Historical implementation program:** M0–M10 below describe the
+> original migration sequence and its authority-transfer prerequisites,
+> not a current completion checklist or a universal rail-conformance
+> claim. See §28 and §35 for later implementation context and reconcile
+> current scope against the relevant evidence records and `docs/BACKLOG.md`.
 
 ```
 M0  mechanical dependency/effect boundary established
