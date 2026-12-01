@@ -844,6 +844,20 @@ conflate by name alone, so spelled out explicitly:
   by any public route unless a concrete participant-facing use case
   requires it later.
 
+
+```mermaid
+flowchart TD
+    A["FeePolicyVersion: charging rules"] --> B["FeeObligation"]
+    C["Confirmed fee collection generation"] --> D["Freeze applicable distribution policy reference"]
+    B --> C
+    E["DistributionPolicyVersion at confirmation"] --> D
+    D --> F{"Frozen policy exists?"}
+    F -->|Yes| G["Allocation to entitlement ledger"]
+    F -->|No| H["No retroactive policy backfill"]
+    G --> I["Recorded entitlement, not payment"]
+    I -. "separate authorization and validation required" .-> J["Future payout mechanism"]
+```
+
 Both policy tables fail closed on ambiguity: a lookup that finds more
 than one simultaneously-PUBLISHED row throws `EconomicAuthorityAmbiguityError`
 rather than silently picking "the newest" — structurally prevented from
