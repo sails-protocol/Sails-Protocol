@@ -87,7 +87,7 @@ governs"), `src/modules/open-settlement/dispute-correspondence.ts`,
 | R7 — Manual recovery initiation | Human/operator causes recovery to run | **Yes, one scoped case** | `expiryRecoveryAuthority.test.ts` (`initiateExpiryRecovery()`) |
 | R8 — Correspondence reconstruction/recording | Recovery may produce/record correspondence facts | **Yes, MULTISIG only** | `recordLiveCorrespondenceIfApplicable()` called from PASS 0/1/2 |
 
-**Central scope finding, verified directly (not assumed):** every one of
+**Historical mission scope finding, verified at the mission baseline (not a current all-rail inventory):** every one of
 R1/R3/R4/R5/R8's real implementations is exclusively MULTISIG-scoped.
 `dispute.service.ts`'s `resolveDispute()` only commits a durable,
 Core-authoritative Outcome (`applyRulingCoreAuthoritative()`) for
@@ -96,7 +96,7 @@ Core-authoritative Outcome (`applyRulingCoreAuthoritative()`) for
 `applyRuling()` path, which produces no durable Outcome record for C4
 recovery to ever find. `escrow-settlement-reconciliation.service.ts`'s
 own header states PASS 1 "asks the chain, for MULTISIG only ... every
-every other rail fails closed" verbatim. See §16 BACKLOG DELTA.
+every other rail fails closed" verbatim. See §28 Backlog Delta.
 
 **Recovery limits by rail (Corrected/Implemented 2026-11-27).** Summary of what this record, the WDK evidence documents and the reconciler in `escrow-settlement-reconciliation.service.ts` establish (the evidence documents predate the WDK, LIGHTNING_HODL and SAFE_GUARD_EVM restart convergence listed below); a durable store of events is not a recovery guarantee, and an external result that is unknown stays unknown until a reconciler asks the external system. Two different mechanisms appear below and must not be confused: recovery that asks an external system (the chain for `MULTISIG`, a read-only receipt check for `WDK_USDT_EVM`), and recovery based only on persisted pre- and post-submission finalization evidence, with no external query (`LIGHTNING_HODL` and `SAFE_GUARD_EVM`, which do not make an automatic external query on this path).
 
@@ -108,6 +108,21 @@ every other rail fails closed" verbatim. See §16 BACKLOG DELTA.
 | `SAFE_GUARD_EVM` | The same `reconcileSignatureCollectionTerminalTransfer()` path as above (RELEASE and REFUND; neither provider implements a split). | The same limits: bundler-accepted-but-not-chain-confirmed (SUBMITTED) and SUBMISSION_UNKNOWN attempts are never converged automatically; never exercised against a live bundler, key service or funded account. |
 | `MOCK` | No external side effect exists to recover. | Development only; refused in production. |
 
+**Destination recovery comparison — scoped implementation summary:**
+
+```mermaid
+flowchart TD
+    A["MULTISIG disputed Outcome"] --> B["Historical destination snapshot"]
+    B --> C["Scoped chain-first recovery checks"]
+    D["WDK durable transfer attempt"] --> E["Re-derive expected destination"]
+    E --> F["Read-only receipt and attempt checks"]
+    F --> G{"Sufficient matching evidence?"}
+    G -->|Yes| H["Record supported settlement result"]
+    G -->|No| I["Manual review"]
+```
+
+Neither branch grants new destination authority. WDK split requires both legs confirmed. See also the architecture recovery workflow; this comparison does not replace it.
+
 ## 5. Fact Taxonomy
 
 | Category | What it is permitted to prove | Repository evidence |
@@ -118,7 +133,7 @@ every other rail fails closed" verbatim. See §16 BACKLOG DELTA.
 | Final/sufficient external fact | A confirmation depth judged "buried enough" for a given sweep's own purpose | Scoped per-sweep confirmation-depth threshold — **not a universal finality model**; Sails does not define one, and this mission does not invent one |
 | Derived fact | Recomputed from durable + external facts, deterministic | `evaluateFinalizedTransactionCorrespondence()`'s recomputed `CorrespondenceResult`; `deriveDistributableTotal()` |
 | Historical fact | Append-only, never mutated once written | `EscrowReleaseEvidence`, `EscrowFundingEvidence`, `CorrespondenceEvaluation` rows — a reorg or a new policy version always produces a NEW row |
-| Current fact | May legitimately change without rewriting history | `Escrow.status`, `PayoutAddress` — explicitly **never** consulted for destination during recovery (`resolvePayoutAddress()`'s `if (explicitAddress) return explicitAddress` short-circuit, fed the historical snapshot) |
+| Current fact | May legitimately change without rewriting history | `Escrow.status`, `PayoutAddress` — in the Core-authoritative MULTISIG path, destination recovery uses the historical snapshot; the separate WDK terminal reconciliation path checks current registered destinations against durable attempts (see §4). A mismatch requires manual review, not redirection. |
 | Operator input | A human/operator action that triggers a procedure | `initiateExpiryRecovery()` — authorization-gated; per `settlement-destination.architecture.json`'s own design note, "initiating a call is not economic authority" |
 
 `Observation != Finality` and `Historical Completion != Current
@@ -493,7 +508,7 @@ this evidence artifact and any future freeze record.
 
 **Supporting elaboration (same claim, with the specific crash windows
 named):** Sails demonstrates that its supported recovery/reconciliation
-paths — all currently scoped to MULTISIG — reconstruct or continue
+paths tested by this mission — scoped to MULTISIG — reconstruct or continue
 execution from durable and admissible external facts without
 re-authorizing selected economic meaning, under the tested crash (C4,
 C8, C13-14, C18), retry, and observation scenarios.
@@ -506,9 +521,10 @@ none of these are supported by the evidence above.
 
 ## 26. NOT PROVEN
 
-- Recovery/reconciliation for any rail other than MULTISIG — LIGHTNING_HODL,
-  WDK_USDT_EVM, and SAFE_GUARD_EVM have zero automated crash-recovery
-  coverage today (§4, §27 BACKLOG DELTA).
+- Recovery/reconciliation for any rail other than MULTISIG was not proven by
+  this mission. Later bounded implementation evidence for WDK_USDT_EVM,
+  LIGHTNING_HODL and SAFE_GUARD_EVM is summarized in §4; it does not extend
+  this mission's demonstrated property or establish live validation.
 - Multi-attempt execution identity (T1/T2) — already-tracked
   (TECHNICAL_DEBT_AUDIT.md #40), not resolved here, not needed for the
   scenarios this mission claims.
@@ -580,7 +596,10 @@ for `escrowForBranch.type === 'MULTISIG'`, so C4 recovery structurally
 never finds a candidate for any other rail; `escrow-settlement-reconciliation.service.ts`'s
 own header states PASS 1 fails closed for every non-MULTISIG rail. A
 crash during LIGHTNING_HODL, WDK_USDT_EVM, or SAFE_GUARD_EVM execution
-has no automated recovery path today. Distinct from — not a duplicate of
+had no automated recovery path at this mission's baseline. Later bounded
+reconciliation paths are documented in §4; this historical backlog delta
+is not a current claim of zero coverage or a closure of remaining gaps.
+Distinct from — not a duplicate of
 — Backlog Delta Sync #6's "Live Correspondence Coverage Across
 Settlement Paths" (that delta concerns post-execution *divergence
 detection*; this one concerns *crash-recovery automation itself*, a
