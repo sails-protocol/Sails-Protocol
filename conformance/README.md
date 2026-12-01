@@ -17,12 +17,16 @@ here appears to conflict with either, they govern and this is wrong.
 conformance/
   profiles/    Canonical Semantic Profile definitions
   evaluators/  Canonical Evaluator Identity semantic definitions
-  vectors/     Conformance vectors (one file per evaluator version)
+  rulesets/    Versioned Ruleset definitions and references
+  vectors/     Evaluator conformance vectors and separate trade-commitment vectors
 ```
 
-Every file has a stable, repository-relative path — never a line
-number, a private URL, a local absolute path, or an invented registry
-URL (`docs/CORE_IMPLEMENTATION_ARCHITECTURE.md` §36's own requirement).
+This repository uses stable, repository-relative paths for definition
+and vector-file references rather than private URLs, local absolute
+paths, line-number identifiers, or invented registry URLs. This is a
+repository convention supporting the publicly identifiable behavioral
+definition required by `docs/CORE_IMPLEMENTATION_ARCHITECTURE.md` §5;
+it is not a universal path-format requirement.
 
 ## What a Canonical Evaluator Identity actually is
 
@@ -35,17 +39,18 @@ A **Canonical Evaluator Identity** (`{ name, version }`) is a label that
 TypeScript source, is the semantic definition. `packages/sails-core/src/evaluators/`
 contains a **Reference TypeScript Evaluator** — one conformant
 *implementation* of that definition, in this language, in this
-repository. A Rust or Go implementation of the exact same identity,
-built only from the JSON file and its vectors, is an equally valid,
-equally first-class implementation of the same semantics.
+repository. An independent Rust or Go implementation may target the same
+identity using the public definition and vectors; declaring that identity
+or building from those artifacts does not establish conformance. A claim
+of matching behavior requires evidence from the specific implementation
+under evaluation, limited to the exercised inputs.
 
 ## Evaluator definition shape (`evaluators/*.json`)
 
 `evaluatorIdentity`, `semanticProfileIdentity`, `inputs` (name + type +
 description, per input — the evaluator's full input contract),
-`output` (the ConditionResult type, which of the four values are
-actually reachable and why, per `docs/CORE_ARCHITECTURE.md`'s own
-four-state model), `rule` (the exact deterministic behavior, in prose
+`output` (the evaluator's result type, either `ConditionResult` or
+`CorrespondenceResult`, with its reachable values and rationale), `rule` (the exact deterministic behavior, in prose
 precise enough to implement from), `determinism` (a purity/no-hidden-input
 statement), `normativeReferences` (pointers into the already-frozen
 documents — never duplicated here), `conformanceVectors` (a
@@ -59,11 +64,11 @@ canonical `ConditionResult` string values, and which vector fields are
 semantically binding versus documentation-only. A profile version's
 `notSpecifiedByThisVersion` field lists what is deliberately still
 open, so absence reads as a disclosed scope boundary, never a silent
-gap. A new rule is added only when a real evaluator needs it — see
-`docs/CORE_IMPLEMENTATION_ARCHITECTURE.md` §12's own minimality
-instruction.
+gap. The published profile describes a limited set of ambiguity classes;
+this inventory does not establish a complete canonical encoding surface.
+See `docs/CORE_ARCHITECTURE.md` §18 for the architectural requirement.
 
-## Vector shape (`vectors/*.vectors.json`)
+## Evaluator vector shape (`vectors/*.vectors.json`)
 
 A JSON array of `{ vectorId, evaluatorIdentity, profileIdentity, semanticDefinitionReference, input, expectedOutput }`.
 **Only `input` and `expectedOutput` are semantically binding** — the
@@ -74,6 +79,10 @@ the actual check still runs correctly). Every value is plain JSON —
 no `undefined`, `BigInt`, `Date`, functions, class instances, `Map`,
 `Set`, `NaN`, or `Infinity` — a constraint the JSON format itself
 enforces, not merely a style guide.
+
+The trade-commitment V1 and V2 vector files use separate, version-specific
+object layouts for commitment tests, not this evaluator-vector array
+contract. Do not apply the evaluator-vector schema to those files.
 
 ## Recognized ≠ conformant
 
@@ -116,9 +125,12 @@ conformance, not a defect this directory tries to paper over — see
 
 ## Status
 
-One evaluator (`sails-timelock-evaluator@1.0`) and one profile
-(`sails-semantic-profile@1.0`) exist as of this writing — sufficient to
-prove the mechanism, not a complete semantic surface. Ruleset admission
+The repository contains four evaluator definitions (timelock, attribution,
+condition algebra and destination correspondence), one semantic profile
+(`sails-semantic-profile@1.0`), one escrow-timelock-expiry Ruleset definition,
+and separate V1/V2 trade-commitment vector files. The evaluator harness
+registers the four evaluator identities; this inventory does not assert a
+fresh successful run or a complete semantic surface. Ruleset admission
 tooling (deciding whether a Ruleset/Evaluator/Profile combination is
 *trusted*, as opposed to merely *resolvable*) and a general external
 publication process for evaluator identities remain open — see
