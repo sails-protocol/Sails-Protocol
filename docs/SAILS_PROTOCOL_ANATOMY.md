@@ -218,6 +218,23 @@ The current specification defines **nine protocol primitives**:
 | **Proof** | HOW a claim gets verified by someone else |
 | **Dispute** | HOW a disagreement gets formally resolved |
 
+The following conceptual map groups the canonical vocabulary without
+introducing a sequence, hierarchy, or dependency between primitives.
+
+```mermaid
+flowchart TB
+    P["Nine protocol primitives"]
+    P --- ID["Identity"]
+    P --- IN["Intent"]
+    P --- DI["Discovery"]
+    P --- NE["Negotiation"]
+    P --- SE["Settlement"]
+    P --- RE["Reputation"]
+    P --- AG["Agent"]
+    P --- PR["Proof"]
+    P --- DS["Dispute"]
+```
+
 Two nearby concepts are deliberately **not** protocol primitives: **Capability** and **Policy** are supporting coordination components. The specification also explicitly rejects **Participant**, **Offer**, and **Event** as primitives. In particular, `Participant` is the abstraction referenced by other primitives; `Identity` is the current concrete participant implementation described by the specification.
 
 The important anatomical distinction is:
@@ -232,7 +249,7 @@ A primitive is protocol meaning. A Module organizes domain responsibility. A Pro
 
 ## 7. Capabilities & Authority
 
-Capability describes a functional category or a scoped permission to participate; it must not be collapsed into authority over an economic outcome. The protocol distinguishes several authority domains that may all need to be valid for one side effect.
+A `Capability` describes a functional category. A distinct `CapabilityGrant` expresses scoped permission to invoke it (RFC-005). Neither by itself establishes authority over an economic outcome. The protocol distinguishes several authority domains that may all need to be valid for one side effect.
 
 Mandatory separations include:
 
@@ -279,6 +296,32 @@ Therefore:
 **Retry permission does not create a new economic action.**
 
 Broader authority discovery is recorded in [AUTHORITY_MODEL_DISCOVERY.md](AUTHORITY_MODEL_DISCOVERY.md).
+
+### 7.3 Agent assistance and delegated scope
+
+The following conceptual diagram describes the bounded reference proposal
+path in [RFC-023](rfcs/RFC-023-qvac-negotiated-trade-proposal.md), not a
+universal AgentGrant API or an autonomous execution pipeline. User-declared
+proposal constraints do not themselves confer settlement authority.
+
+```mermaid
+flowchart TD
+    U["Participant: declares proposal constraints"] --> Q["QVAC: bounded discovery"]
+    Q --> P["Proposal or advisory counterproposal"]
+    P --> H{"Human approves a valid selected offer?"}
+    H -->|No| N["No trade admission from this proposal"]
+    H -->|Yes| T["Existing trade admission path"]
+    T --> A["Applicable authority and settlement checks"]
+    A --> S["Separately authorized execution"]
+    Q -. "no autonomous settlement authority" .-> S
+```
+
+A counterproposal is not itself an executable offer or a signed terms
+commitment. Human approval is required for this reference proposal path;
+that approval does not bypass admission, capability, disposition,
+destination, or execution checks. This diagram does not establish that
+any of these paths is production-homologated. See the authority stack
+above and the reference limits in RFC-023.
 
 ---
 
@@ -374,6 +417,19 @@ OpenProof handles evidence/proof concerns under explicit authorization, provenan
 **Availability ≠ integrity.**  
 **Authentication ≠ evidence authorization.**
 
+The following conceptual model distinguishes a claim, its supporting
+proof, and a verification verdict. It does not imply that every claim
+has proof, that every proof has been verified, or that a verdict is an
+economic ruling.
+
+```mermaid
+flowchart LR
+    C["Claim: what is asserted"] --> P["Proof: supporting evidence"]
+    P --> V["Verification: verdict about proof"]
+    EP["EvidenceProvider: media storage"] -. "stores referenced bytes" .-> P
+    V -. "does not itself authorize" .-> A["Economic disposition"]
+```
+
 A Proof/Assertion may become input to an evaluation; it does not acquire truth-status merely by existing or being cryptographically well-formed.
 
 ### 12.3 Reputation
@@ -420,18 +476,18 @@ flowchart LR
     T --> S["Settlement / Escrow"]
     S --> PAY["Payment / Funding"]
     S --> EV["Evidence / OpenProof"]
-    PAY --> D{"Authorized disposition"}
+    PAY --> D{"Disposition authority"}
     EV --> D
-    D --> R["Release"]
-    D --> F["Refund"]
-    D --> Q["Dispute / Arbitration"]
-    R --> OUT["Economic Outcome"]
-    F --> OUT
-    Q --> OUT
-    OUT --> REP["Reputation / Accounting / Projections"]
+    D -->|"disputed"| Q["Attributed arbitration decision"]
+    Q --> C["Authorized Outcome + durable commitment"]
+    D -->|"cooperative"| C
+    C --> EX["Authorized rail execution"]
+    EX --> OBS["Execution-report Assertion"]
+    OBS --> COR["Correspondence evaluation"]
+    COR --> REP["Projections under applicable rules"]
 ```
 
-This is a reading aid, **not a canonical state-transition map**. The repository's lifecycle evidence shows different levels of transition rigor across stateful objects, and cross-object ordering can matter economically. Exact transition guards and lifecycle claims must therefore be taken from the governing lifecycle/specification sources rather than inferred from this linear diagram.
+This is a reading aid, **not a canonical state-transition map**. An economic Outcome fixes authorized meaning before execution; a provider report is an Assertion, not external world truth. The diagram covers consequential economic transitions, not every transition (K3 is conditional). The repository's lifecycle evidence shows different levels of transition rigor across stateful objects, and cross-object ordering can matter economically. Exact transition guards and lifecycle claims must therefore be taken from the governing lifecycle/specification sources rather than inferred from this linear diagram.
 
 State transition semantics are governed, not inferred from message arrival order, transport state or a UI journey.
 
@@ -519,18 +575,20 @@ flowchart LR
     DUR["Durable operation identity + authority provenance"]
     COM["Commit / serialization boundary"]
     EXT["External side effect"]
-    OBS{"Outcome observable?"}
-    OK["Known outcome"]
+    OBS{"Sufficient execution evidence?"}
+    OK["Reconciled observation"]
     UNK["UNKNOWN"]
     REC["Reconcile same attempt"]
+    HOLD["Preserve uncertainty / fail closed"]
 
     INT --> DUR --> COM --> EXT --> OBS
     OBS -->|yes| OK
     OBS -->|ambiguous| UNK --> REC
-    REC --> OBS
+    REC -->|"new admissible evidence"| OBS
+    REC -->|"cannot establish"| HOLD
 ```
 
-A retry does not create new authority. A provider does not acquire authority because it can execute. A later mechanism does not get to reinterpret an earlier authorized outcome. An ambiguous provider result must be reconciled as the **same attempt**, not converted into permission for a blind duplicate submission.
+A retry does not create new authority. A provider does not acquire authority because it can execute. A later mechanism does not get to reinterpret an earlier authorized outcome. An ambiguous provider result must be reconciled as the **same attempt**, not converted into permission for a blind duplicate submission. Reconciliation may remain inconclusive; it does not guarantee eventual convergence or external finality.
 
 **Governing sources:** [CORE_ARCHITECTURE.md](CORE_ARCHITECTURE.md) · [ADR-004](adr/ADR-004-capability-grant-temporal-authority.md) · [ADR-005](adr/ADR-005-ruling-generation-economic-disposition-authority.md) · [SECURITY_MODEL.md](SECURITY_MODEL.md)
 
