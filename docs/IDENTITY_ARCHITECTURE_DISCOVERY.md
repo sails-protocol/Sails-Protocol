@@ -25,6 +25,8 @@ technical facts (the derivation scheme is real and technically sound)
 while removing the overclaimed endorsement/correlation-resistance
 language. This does not change the document's B/STOP verdict.
 
+**Current-status router (2026-11-30):** this document preserves the September discovery and its historical B/STOP verdict. For the subsequently accepted architectural direction, see [ADR-008](adr/ADR-008-portable-identity-market-ownership.md) (2026-11-23), which is not implemented. That decision separates social data, market ownership recovery and funds; market recovery authorizes a new participant key, not restoration of the old economic identity, and does not transfer reputation in the first release. Pubky experiments and the later PR #543 Model B naming are not proof of production integration. Historical present-tense findings below are read at their discovery baseline unless explicitly updated.
+
 ---
 
 ## 1. Scope
@@ -181,7 +183,13 @@ addressing identity-key rotation for `ParticipantIdentity` at all
 (confirmed by search: no hits for "key rotation" combined with
 `ParticipantIdentity`/`User.publicKey` anywhere in `docs/` or `rfcs/`).
 This is itself a real, disclosed gap this document surfaces, not
-overclaimed as "handled."
+overclaimed as "handled." **Scope clarification (2026-11-30):** the gap
+concerns rotation/recovery of the participant identity key. CapabilityGrant
+revocation and temporal authorization are separately defined by ADR-004;
+revocation of a capability is not revocation or recovery of the participant
+key. ADR-008 subsequently defines scoped market-ownership recovery, not
+general economic-identity recovery. Neither decision establishes the
+implementation of a unified identity recovery system.
 
 ### 3.3 Pears / HyperDHT
 
@@ -1143,8 +1151,10 @@ Every `UNKNOWN` cell above, consolidated:
 
 ## 15. Recommendation
 
-**B/STOP — evidence does not yet cleanly support committing to a single
-final model.** The evidence leans toward Model D's *shape* (derive where
+**Historical recommendation — B/STOP:** evidence at the September
+discovery baseline did not cleanly support committing to a single final
+model. This verdict is preserved as evidence, not a replacement for the
+later accepted ADR-008 direction or a current global STOP on identity work. The evidence leans toward Model D's *shape* (derive where
 a published derivation scheme exists — Nostr today, with its own
 unrecommended-status caveat noted — keep independent where none exists
 at all — Pears/Iroh/Pubky), but §14's unresolved unknowns (especially
@@ -1180,7 +1190,7 @@ directly per the mission's own required structure):
    document) — not because it blocks this ADR technically, but because
    it is a live, false claim in a document explicitly created to state
    cryptographic mechanics accurately, and should not sit uncorrected
-   indefinitely once discovered.
+   indefinitely once discovered. **Documentary status (2026-11-30):** the current `CRYPTOGRAPHIC_MODEL.md` §1 already distinguishes economic and ephemeral transport keys; the original same-key claim is historical, not an outstanding correction of that section.
 5. Decide whether Sails' own participant identity (`User.publicKey`)
    needs its *own* recovery mechanism as a prerequisite — §10 found this
    is currently the most foundational unaddressed gap of all, upstream
