@@ -59,6 +59,19 @@ Therefore:
 
 A partial state may be recoverable, but it must not be described as a completed release.
 
+```mermaid
+flowchart TD
+    A["Version and changelog prepared"] --> B["Exact source SHA frozen"]
+    B --> C["Artifact built and verified"]
+    C --> D["Artifact-specific tag at frozen SHA"]
+    D --> E["Authorized npm publication and registry verification"]
+    E --> F["GitHub Release recorded"]
+    F --> G{"Full release chain verified?"}
+    G -->|Yes| H["Release completed"]
+    G -->|No| I["Partial state: reconcile under section 7"]
+```
+
+
 ## 4. Release authority
 
 Release authority is role-based. One person may hold more than one role, but the responsibilities remain distinct.
