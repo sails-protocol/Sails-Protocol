@@ -52,7 +52,7 @@ verbs actually work.
 | `getTrade(tradeId)` | no |
 | `getTradeByIntent(intentId)` | no |
 | `updateTradeStatus(tradeId, status)` | yes |
-| `getMessages(tradeId)` | no |
+| `getMessages(tradeId, pagination?)` | yes — trade participant; returns `PaginatedMessages` (`items`, `total`, `hasMore`, `nextOffset`) |
 | `chat(tradeId)` → `WebSocketChannel` | yes (throws if no session) |
 
 ## `settlement` — `packages/sails-sdk/src/modules/settlement.ts`
