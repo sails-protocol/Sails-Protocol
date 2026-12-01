@@ -43,6 +43,8 @@ without modification.
 
 ## 3. Documented / Implemented / Tested / Demonstrated Matrix
 
+**Historical scope (documentary reconciliation, 2026-11-30):** the matrix and original attacks below record the mission baseline, not the current provider inventory. In particular, M8-R2 subsequently removed caller-supplied destination overrides from both dispute branches; see the dated note in §6. Later rail-specific recovery is described in `RECOVERY_RECONCILIATION_CONFORMANCE_EVIDENCE.md` §4. The historical test results are not new execution evidence.
+
 | Layer | Documented | Implemented | Tested | Demonstrated live |
 |---|---|---|---|---|
 | K3 (Semantic Settlement Independence) | Yes (`SEMANTIC_KERNEL.md` §7/§17) | N/A (Kernel-level statement) | N/A | Kernel's own Current Implementation Conformance table: **PARTIAL** — "not every provider's translation discipline has been independently re-verified against K3's exact wording" |
@@ -158,6 +160,7 @@ Not underspecified — proceeding past this phase.
   newly discovered by this mission — cited here because it is directly
   relevant to why Structural Replaceability is not uniform across
   providers.
+  **Current-state correction (2026-11-30):** the override finding above is historical. In `dispute.service.ts`, M8-R2 removes destination parameters from legacy `applyRuling()` and ignores deprecated caller-supplied addresses in both branches. The Core-authoritative disputed MULTISIG path calls `evaluateLiveDispatchEligibility()` through `dispute-dispatch.ts`; other rails retain legacy authority and settlement-time destination resolution where applicable. This does not establish equivalent signed Outcome/destination binding across rails. Static implementation evidence only; no new test or production authorization is claimed.
 - **A real historical provider-substitution violation existed and was
   fixed.** `getSettlementProvider()`'s own comment block
   (`escrow-providers.ts:428-449`) documents that this function used to
@@ -179,13 +182,24 @@ Not underspecified — proceeding past this phase.
   the latter, consistent with §13 of `SEMANTIC_KERNEL.md`'s own
   "Non-Custody Classification."
 
+**Historical override versus corrected disputed destination boundary:**
+
+```mermaid
+flowchart TD
+    A["Historical caller-supplied address"] --> B["Historical destination override"]
+    C["Current deprecated caller address"] --> D["Ignored for destination selection"]
+    E["Applicable beneficiary destination or rail-specific refund rule"] --> F["Rail-specific bounded execution"]
+```
+
+The correction is not evidence of uniform signed Outcome binding or operational provider substitution.
+
 ## 7. Actual Provider Inventory
 
 | Provider | Type | Status label (verbatim, own header/RFC) |
 |---|---|---|
 | `MockSettlementProvider` | MOCK | No formal label; `config/index.ts`'s own comment calls unmocked escrow with this active "theater" |
 | `LightningHodlProvider` | LIGHTNING_HODL | "real via Arkade... Replaces the previous throw-only stub"; "Testnet (mutinynet) only" |
-| `MultisigProvider` | MULTISIG | "Real, testable Bitcoin script/PSBT construction"; "Non-custodial in the fund-movement sense — unlike MOCK/WDK_USDT_EVM"; testnet only |
+| `MultisigProvider` | MULTISIG | Historical mission label: testnet only. Later scope correction: supported mainnet configuration and one disclosed micro-value rehearsal, not production homologation (see §16). |
 | `WdkSettlementProvider` | WDK_USDT_EVM | RFC-019: **"SERVER-CUSTODIAL REFERENCE IMPLEMENTATION / PRODUCTION-INELIGIBLE"** — boot-time FATAL guard in `config/index.ts` refuses production with a real seed configured |
 | `SafeGuardEvmProvider` | SAFE_GUARD_EVM | RFC-019: **"CURRENT EVM AUTHORITY CANDIDATE / NOT PRODUCTION-ACTIVATED"** — `lockFunds`/`verifyLock`/`broadcast` are real code but never exercised against live infrastructure |
 
@@ -377,16 +391,14 @@ this evidence artifact and any future freeze record.
 
 **Supporting elaboration (same claim, with the specific mechanisms
 named):** Sails enforces a uniform, fail-closed `SettlementProvider`
-dispatch boundary across all five registered providers, under which no
-provider receives or decides the authorized destination it executes
-against; a real historical violation of this boundary was found and
+dispatch boundary across all five registered providers, under which a provider may receive and translate an authorized destination
+but does not thereby acquire authority to decide or redefine it; a real historical violation of this boundary was found and
 closed, with a regression test. For the one rail with a live
 post-execution check (MULTISIG disputed releases), destination and
 amount mutation are demonstrated — via already-existing,
 rerun-and-passing tests — to be detected, never silently treated as a
 match. No two legitimate, distinct providers or mechanisms have been
-substituted for one another in this repository, because no such pair
-currently exists to test.
+substituted for one another in this repository, because no such pair was available to test at the mission baseline.
 
 Deliberately not "provider independence" or "provider substitution
 demonstrated" as unqualified claims — those would conflate the
@@ -403,8 +415,9 @@ opening caution).
   the scope disclosed above.
 - All settlement rails — LIGHTNING_HODL, WDK_USDT_EVM, and
   SAFE_GUARD_EVM have zero live post-execution correspondence coverage;
-  a destination/amount-diverging execution on any of them would go
-  undetected today.
+  the mission did not demonstrate live K3 correspondence detection on
+  those rails. This is not a claim that no other execution safety or
+  reconciliation checks exist.
 - Arbitrary mechanism substitution — no two mechanisms are
   interchangeable for the same disposition in production configuration.
 - Production provider interchangeability — no real provider is production-authorized, and the status differs per provider (Corrected/Implemented 2026-11-27): `MULTISIG` is the only one with a supported mainnet configuration and has one disclosed micro-value mainnet rehearsal, but is not decided or homologated for production; `LIGHTNING_HODL` and `SAFE_GUARD_EVM` are testnet only; `WDK_USDT_EVM` and `MOCK` are production-ineligible (RFC-019).
