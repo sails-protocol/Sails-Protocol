@@ -287,3 +287,5 @@ redirects:
   "whitepapers/sdk_paper": "whitepapers/SDK_PAPER.md"
   "whitepapers/technical_whitepaper": "whitepapers/TECHNICAL_WHITEPAPER.md"
   "whitepapers/assets": "whitepapers/assets/README.md"
+  "architecture": "ARCHITECTURE.md"
+  "engineering": "engineering/README.md"
