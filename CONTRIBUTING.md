@@ -198,9 +198,10 @@ milestone changes what's expected from anyone — including Claude —
 working on this project from here forward:
 
 - **The job is now "implement exactly what's specified," not "design."**
-  The 5 RFCs, `PROTOCOL_SPECIFICATION.md`, and `BACKLOG.md` are the
-  source of truth for what to build — not a starting point to improve on
-  unprompted.
+  The applicable accepted RFCs and ADRs, `PROTOCOL_SPECIFICATION.md`, and
+  the governing sources routed by `docs/00-INDEX.md` define the contracts
+  to implement; `BACKLOG.md` records obligations. None is a license to
+  redesign the protocol unprompted.
 - **An architectural doubt during implementation is never resolved
   unilaterally.** It becomes a written proposal — the problem, the
   trade-off, a recommendation — handed to the CTO for review, the same
@@ -285,7 +286,11 @@ follow-up mission — never as a side effect of an unrelated PR.
 
 Applies equally — `docs/ENGINEERING_GOVERNANCE.md` §7. AI-generated code
 satisfies the same Definition of Ready/Done, the same tests, the same
-STOP gates, and gets the same human review before merge as anyone else's.
+STOP gates, and requires the same independent review and applicable merge
+authorization as anyone else's. The current tier-specific delegation and
+review limits are governed by `docs/governance/MERGE_AUTONOMY_POLICY.md`,
+including §§12–13; independent review is not self-approval and is not
+necessarily a separate human approval on every PR.
 "An AI wrote it" is not evidence and is not authorization. Agent access
 never implies agent authority — `docs/ENGINEERING_GOVERNANCE.md` §16.18.
 
