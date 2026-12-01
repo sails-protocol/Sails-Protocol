@@ -79,7 +79,7 @@ Dispute     → HOW a disagreement gets formally resolved
 formal architectural review. The two additions (Proof, Dispute) are
 documented in sections 1.8-1.9, each passing the same test the original
 seven were held to: irreducible, orthogonal to the others, has its own
-participant-facing lifecycle, and is cross-cutting across modules. Three
+participant-facing lifecycle, and is cross-cutting across modules. Two
 other candidates proposed during that review — **Capability** and
 **Policy** — turned out to be real and valuable but did *not* pass that
 test (no participant-facing lifecycle of their own); they were classified
@@ -195,6 +195,9 @@ checks are server-mediated (see `TRUST_BOUNDARY.md` boundary 1b and
 `NODE_ARCHITECTURE.md`). Portability and recovery remain open Day-0
 integration/evidence gates under ADR-001 / #105. Do not present the
 technology-neutral identity contract as a shipped portability guarantee.
+ADR-008 (2026-11-23) subsequently accepted a portable identity, social-data
+and market-ownership recovery direction; that decision is architectural
+direction, not evidence that its implementation has shipped.
 
 **Operational Profiles (RFC-007, `rfcs/RFC-007-real-world-p2p-requirements.md`).**
 A further additive, OpenIdentity-module-level attribute, orthogonal to the
@@ -338,11 +341,11 @@ nor this status change alone authorizes settlement. Exact accepted-offer
 and economic-commitment semantics require their own authority checks
 and Day-0 evidence (ADR-001 / Issue #105).
 
-**Two illustrative implementations of the same primitive, today and later —
-neither requires a Core change:**
+**Two conceptual channel examples — not evidence of implemented
+end-to-end terms authorization or settlement autonomy:**
 
 ```
-Implementation 1 (today) — Human ↔ Human, via HumanChatChannel
+Illustration 1 — Human ↔ Human, via HumanChatChannel
   OFFER_PROPOSED → rendered as a chat bubble
   MESSAGE_EXCHANGED → free-text, e.g. "sending payment now"
   COUNTER_OFFERED → rendered as a chat bubble
@@ -350,13 +353,13 @@ Implementation 1 (today) — Human ↔ Human, via HumanChatChannel
   → Settlement
   (this is exactly how Bisq and HodlHodl operate today)
 
-Implementation 2 (future) — Agent ↔ Agent, via a StructuredChannel
+Illustration 2 (future) — Agent ↔ Agent, via a StructuredChannel
   OFFER_PROPOSED → JSON, no human-readable rendering at all
   COUNTER_OFFERED → JSON
   TERMS_ACCEPTED → JSON, agreed programmatically
-  → Settlement
-  (no chat, no human interface — human only approves via AgentScope's
-  requiresApprovalAbove threshold, PROTOCOL_SPECIFICATION.md §1.7)
+  → separately authorized Settlement path
+  (future conceptual channel; not an authorization mechanism.
+   RFC-023 QVAC requires human approval of the proposal, see §1.7)
 ```
 
 A concrete `NegotiationChannel` implementation may internally separate
@@ -374,9 +377,13 @@ an assumption that the other side is a human typing.**
 - **Relationships:** created after Discovery finds a candidate. Produces
   `AgreedTerms` consumed by Settlement. References the Identities of
   participants.
-- **Implemented by:** Sails OpenP2P, today via a `HumanChatChannel` over
-  Secretstream E2E — one valid `NegotiationChannel` implementation, not
-  the definition of the primitive.
+- **Implemented by:** Sails OpenP2P reference negotiation/chat paths,
+  including `HumanChatChannel` over Pears and WebSocket message routes.
+  `chat.routes.ts` documents shared message persistence and event-driven
+  distribution, conditional WS-to-Pears relay, and the remaining live
+  two-node verification boundary. Transport encryption is not a blanket
+  claim of participant-only plaintext access or complete end-to-end
+  negotiation authority.
 - **Why this still matters:** this is where a buyer and seller exchange
   fiat payment proof (see `SECURITY_MODEL.md`) — the protocol never
   touches fiat directly, so negotiation is the only place that
@@ -412,8 +419,8 @@ interface Settlement {
   triggers a Reputation update. Fulfills the Intent.
 - **Implemented by:** Sails OpenSettlement
 
-**`PendingBankSettlement` (RFC-007, decision D3).** `SettlementStatus`
-gains a state representing payment that has left the payer (e.g. a PIX or
+**`PendingBankSettlement` (RFC-007, decision D3 — designed, not migrated).**
+The proposed `SettlementStatus` extension adds a state representing payment that has left the payer (e.g. a PIX or
 bank transfer initiated) but is held or still processing at the financial
 institution before it actually clears — distinct from a status meaning
 the payer has not yet acted:
@@ -423,7 +430,8 @@ PAYMENT_PENDING → PENDING_BANK_SETTLEMENT → COMPLETED
                                           ↘ DISPUTED
 ```
 
-This adds one enum value and one transition edge; `Settlement`'s fields
+The design calls for one additional enum value and the transition shown
+above; `Settlement`'s fields
 are unchanged. A Liquidity Provider with a qualifying `OperationalProfile`
 (section 1.1) may be granted a Policy Engine rule
 (`trustedSettlementAcceleration`) that triggers `release()` on reaching
@@ -474,6 +482,7 @@ above primitives on behalf of a Participant (RFC-001), within explicitly defined
 permission boundaries.
 
 ```typescript
+// Conceptual delegation model, not a claim of a shipped AgentGrant API.
 interface AgentGrant {
   agentId: string
   delegatorId: string          // the Identity that delegated
@@ -483,8 +492,8 @@ interface AgentGrant {
 interface AgentScope {
   canCreateIntent: boolean
   canNegotiate: boolean
-  maxAutoSettleValue: number
-  requiresApprovalAbove?: number
+  maxAutoSettleValue: string       // decimal financial amount (RFC-009)
+  requiresApprovalAbove?: string  // decimal financial amount (RFC-009)
 }
 ```
 
@@ -497,21 +506,31 @@ interface AgentScope {
 - **Implemented by:** Sails OpenAgents (via QVAC — cross-cutting, not a
   hard dependency of any other module)
 
+The financial fields above describe the conceptual delegation model;
+RFC-009 requires decimal strings at financial boundaries. Their presence
+is not evidence of implemented automatic-settlement permission.
+
 **The unified Agent action chain (v7.4 — CTO review finding: this flow
 existed narratively in `LONG_TERM_VISION.md` but not as one concrete
 diagram tied to the primitive itself):**
 
+```mermaid
+flowchart TD
+    A["Agent: express goal within delegated limits"] --> B["Discovery and negotiation"]
+    B --> C["Proposal or advisory counterproposal"]
+    C --> D{"Human approves a valid selected offer?"}
+    D -->|No| E["No trade admission from this proposal"]
+    D -->|Yes| F["Existing trade admission path"]
+    F --> G["Applicable authority and settlement checks"]
+    G --> H["Separately authorized execution"]
+    H -. "future, aspirational" .-> I["Local learning from outcomes"]
 ```
-Agent
-  ↓ createIntent()        — expresses a goal within AgentScope's budget
-  ↓ negotiate()            — participates in the Negotiation primitive
-  ↓ selectCounterparty()   — chooses from Discovery's ranked candidates
-  ↓ sign()                 — the delegating Identity's WDK key signs, the
-  │                          Agent itself never holds a signing key of its own
-  ↓ coordinateSettlement()  — triggers the Settlement primitive
-  ↓ learn()                — updates local, on-device weighting for future
-                              ranking decisions based on this outcome
-```
+
+The diagram describes the conceptual lifecycle, with the RFC-023 QVAC
+boundary made explicit: autonomous discovery/negotiation is not autonomous
+escrow or settlement authority. Approval uses the existing authorized
+path; the Agent does not acquire a signing key or permission to move funds
+from this flow. This is not a claim that all diagram steps are implemented.
 
 The **learn** step is the one addition this review surfaced that did not
 already exist anywhere in the project: an Agent should locally adjust how
@@ -525,12 +544,19 @@ mechanism exists in code today, and none should be implemented before
 first.
 
 **Social Engineering Agent (RFC-007, decision D7).** A specialized
-OpenAgents behavior, not a new primitive: it evaluates each Timeline entry
-(section 1.9) for known fraud-precursor patterns (off-channel migration
-requests, unexpected payment-instruction changes, other configurable
-patterns) and emits a `RiskSignal` for the Policy Engine to act on — the
-agent detects, it never acts unilaterally. Runs on-device under the same
-`AgentGrant`/`AgentScope` boundaries as every other Agent behavior.
+OpenAgents behavior, not a new primitive. In the RFC-017 reference path,
+`SocialEngineeringAgent.evaluate()` filters Timeline entries to non-empty
+text-bearing `openp2p.message.sent` events, reads recent conversation
+context and the actual Trade/Escrow status, and invokes QVAC risk
+assessment. The three named patterns are off-channel migration, payment
+instruction change and unexpected flow deviation. Detection is
+config-gated and returns an advisory `RiskSignal`; the current consumer
+broadcasts a human-facing `RISK_WARNING`, not an automatic economic
+action. Policy Engine integration remains deferred (RFC-017).
+Local inference in the reference runtime is not evidence of inference
+exclusively on the participant's device or of operator-blind chat:
+the reference chat path persists messages and distributes events.
+Detection neither establishes world truth nor authorizes settlement.
 
 ### 1.8 Proof Primitive
 
@@ -587,7 +613,10 @@ interface Verification {
   `MESSAGE_EXCHANGED` or a dedicated evidence event) is a `Claim`
   ("payment_sent") plus its `Proof` (the receipt). Consumed by the
   Dispute primitive (section 1.9) — a dispute's evidence is a set of
-  `Proof`s, and its ruling is recorded as a `Verification`. Any future
+  `Proof`s. A `Verification` records a verdict about a Proof; it is not
+  itself the discretionary economic ruling. The latter has its own
+  attributed authority boundary (see §1.9 and `arbitration-authority.ts`).
+  Any future
   OpenFinance credit-underwriting flow needing proof of collateral or
   income follows the identical three-step shape.
 - **Implemented by:** Sails OpenProof (RFC-006, `rfcs/RFC-006-openproof-module-and-packages.md`)
@@ -660,8 +689,9 @@ interface Dispute {
 - **Relationships:** consumes **Proof** (section 1.8) as evidence and
   **Reputation** (section 1.6) for arbiter bonding — exactly the mechanism
   already narratively described in `SECURITY_MODEL.md` section 3, now
-  given a real primitive. A resolved Dispute always resolves back into a
-  **Settlement** state transition (release, refund, or split).
+  given a real primitive. A ruling authorizes the corresponding
+  **Settlement** disposition (release, refund, or split); resolution alone
+  is not evidence that the external effect executed or became final.
 - **Implemented by:** Sails OpenSettlement today (community arbiters for
   OpenP2P trades); a future OpenFinance module could implement its own
   Dispute resolution (e.g., an insurance-backed resolver for loan
@@ -669,29 +699,30 @@ interface Dispute {
   different `SettlementProvider`s coexist.
 
 **Escalation order and `ArbitrationProvider` (RFC-007, decision D4).**
-`Dispute.status`'s progression is now explicit rather than jumping
-straight to arbitration:
+The original escalation design below is historical; its automatic
+resolution stages are not a statement of current economic authority.
+RFC-021 D8 was subsequently narrowed to advisory-only in Mission 13
+Phase 2 (INV-12):
 
 ```
-Evidence collected (OpenProof's EvidenceBundle, section 1.8)
+Evidence collected
   ↓
-Policy Engine  — checks configured auto-resolution rules
+Optional QVAC recommendation (config-gated, advisory only)
   ↓
-OpenAgents      — attempts automated resolution from policy + evidence
+Assigned arbiter — attributed decision, not a QVAC verdict
   ↓
-Trusted Arbitrator (via ArbitrationProvider) — only if the above do not resolve it
+Authorized settlement path — release / refund / split
   ↓
-Settlement — release / refund / split
+Execution / correspondence / recovery evidence (separate from ruling)
 ```
 
 `ArbitrationProvider` is a new Adapter interface, registered per
 application (not a protocol-native role) — deliberately not called
 "Guardian" or any term implying the protocol itself governs or controls
 arbitration outcomes, which would risk both a technical and a regulatory
-misreading of a neutral coordination layer. `Dispute.arbiterId` and
-`ruling` are populated via `ArbitrationProvider.assign()` /
-`.rule()`; `Dispute`'s fields are unchanged — this formalizes how they get
-set, not their shape.
+misreading of a neutral coordination layer. `Dispute.arbiterId` is assigned through `ArbitrationProvider.assign()`;
+the ruling is submitted through the dispute service, not computed by
+a provider `rule()` method. Assignment is not authority to execute funds.
 
 **First implementation (dispute-flow work, post-RFC-011):** the `Dispute`
 primitive is now persisted (`DATABASE.md`'s `disputes` table) and
@@ -706,11 +737,14 @@ Promise<Dispute['ruling']>` implied the provider *computes* a ruling, but
 a Trusted Arbitrator's ruling is a human decision — an external input.
 `rule()` is dropped from the implemented interface;
 `resolveDispute(disputeId, arbiterId, ruling)` takes the ruling as a
-parameter instead. The Policy Engine → OpenAgents auto-resolution stages
-of the escalation order above remain unimplemented (they depend on the
-Evidence Bundle, section 1.8) — today every dispute goes straight to the
-assigned Trusted Arbitrator, which is the escalation order's *last* stage
-implemented first, not a different order.
+parameter instead. The reference implementation also defines optional
+appeal-panel assignment, slashing and ruling-recording methods for the
+market arbitration provider (RFC-021 D6), not for every provider.
+A config-gated QVAC recommendation can enter `AUTO_PROPOSED`; an expired
+uncontested recommendation returns to `EVIDENCE_SUBMITTED`, rather than
+executing settlement. See `dispute.service.ts` and INV-12. In the signed
+MULTISIG ruling path, authority is verified independently of execution.
+No universal rail-conformance or production-activation claim follows.
 
 **Timeline (RFC-007, decision D5; key corrected by RFC-017).** Also
 considered as a candidate primitive in RFC-007 and rejected, on the same
@@ -746,15 +780,16 @@ external timestamp anchoring, or production homologation.
 ### 1.10 Capability and Policy — Why They Are Coordination Components, Not Protocol Primitives
 
 Two more concepts were proposed during architectural review: **Capability**
-(what a Participant/Agent/Application is allowed to do) and **Policy** (a
+(the abstract functional category; permission to invoke it is expressed
+by a distinct `CapabilityGrant`, per RFC-005) and **Policy** (a
 configurable rule governing a primitive's behavior, e.g. fee rates, trust
 limits). Both are real and valuable — but neither passes the primitive
 test applied consistently to the nine above (irreducible, orthogonal, has
 its own participant-facing lifecycle, cross-cutting):
 
 - **Capability** doesn't have participants transacting around it the way
-  Intent or Settlement do — it's a permission check performed by the
-  protocol's coordination machinery on every other primitive's behalf. In
+  Intent or Settlement do — it describes a functional category, while
+  the associated grant is checked by the protocol's coordination machinery. In
   the historical/reference architecture it lives in the **Capability
   Registry**, a named coordination component (see `ARCHITECTURE.md`), not a
   tenth primitive. This historical classification does not place the
@@ -791,7 +826,15 @@ its own participant-facing lifecycle, cross-cutting):
   ```
 
   `AgentScope` (section 1.7) and `verificationLevel` (section 1.1) are
-  both concrete uses of `CapabilityGrant`, unified under one mechanism.
+  conceptual uses of the grant mechanism, not evidence that every
+  described constraint is enforced in every reference path.
+
+  **Reference production eligibility:** `src/config/index.ts` requires
+  `ENFORCE_CAPABILITIES=true` exactly when booting in production (#303;
+  ADR-004). Outside production the configuration can be disabled; the
+  presence of a registry or a grant alone does not prove enforcement.
+  The production startup gate is necessary, not sufficient evidence of
+  complete authorization coverage, revocation correctness or homologation.
 
   **Spec-vs-implementation drift claimed 2026-07-19 (consolidation
   audit), corrected 2026-08-01 — the claim itself was wrong.** The
@@ -877,9 +920,8 @@ rules this table's CANNOT column restates concretely.
   question, an implementation one): `liquidity.service.ts`'s
   `createOffer()` never calls `intentEngine.create()`, and
   `trade.service.ts`'s `createTrade()` (the real "start a trade from an
-  offer" path) never imports `core/intent-engine.ts` at all. **No real
-  `Offer` or `Trade` in this codebase has an `Intent` database row behind
-  it today** — `Intent`/`IntentEvent` (`core/intent.routes.ts`) is a
+  offer" path) never imports `core/intent-engine.ts` at all. **At the time of that audit, no real
+  `Offer` or `Trade` had an `Intent` database row behind it** — `Intent`/`IntentEvent` (`core/intent.routes.ts`) is a
   fully separate, working code path
   (`src/core/intent-engine.ts`'s `create()`/`cancel()`/`transition()`
   are real, tested — see `TODO.md`) that the real OpenP2P trade flow
@@ -891,8 +933,13 @@ rules this table's CANNOT column restates concretely.
   route through the Intent Engine) is real, scoped engineering work, not
   something a documentation pass can silently assert into existence.
   **RFC-018** (`rfcs/RFC-018-intent-as-canonical-trade-entry-point.md`)
-  is the accepted, registered plan for closing it — also tracked in
-  `TODO.md`.
+  was the accepted plan for closing that gap. **Subsequent reference
+  implementation:** `liquidity.service.ts` creates or resolves an Offer
+  Intent and persists `Offer.intentId` (unique, nullable for legacy rows).
+  `trade.service.ts` copies that Offer Intent reference and creates a
+  distinct Trade Intent within trade admission, linked by `tradeIntentId`
+  and `parentIntentId`. Legacy nullable references remain; this is not a
+  universal backfill, full lifecycle migration or production-readiness claim.
 - **Event** — proposed as a primitive. Rejected on a category distinction:
   Identity through Dispute (above) are *domain concepts* the protocol
   coordinates. Event is the *mechanism* by which any of their state
@@ -904,20 +951,20 @@ rules this table's CANNOT column restates concretely.
   mechanism's contract without promoting it to a primitive: every event
   now requires durability-capability (via a new `EventStore` Adapter —
   same category as `SettlementProvider`, never naming a specific backend)
-  and a mandatory `correlationId` (`tradeId` today, `intentId` once Intent
-  persistence exists — §2.6). Still a mechanism, just a stronger one.
+  and a mandatory `correlationId` (trade-scoped events use `tradeId`;
+  Intent-scoped events can use `intentId`, see §1.9 and §2.6). Still a mechanism, just a stronger one.
 
 ### 1.12 How Each Module Uses the Primitives (summary table)
 
 | Module | Primitives it implements/consumes |
 |---|---|
-| **Historical/reference coordination layer** (not a module) | In the historical/reference topology, hosts the Capability Registry, Policy/Rules Engine, and (RFC-007) the per-Intent Timeline read-model over the Event Bus that every primitive below relies on — see `ARCHITECTURE.md`. This row does **not** describe the modern Pure Sails Core boundary. |
+| **Historical/reference coordination layer** (not a module) | In the historical/reference topology, hosts the Capability Registry, Policy/Rules Engine, and (RFC-007) the per-`correlationId` Timeline read-model over the Event Bus that every primitive below relies on — see `ARCHITECTURE.md`. This row does **not** describe the modern Pure Sails Core boundary. |
 | OpenIdentity | Implements: Identity, incl. Operational Profiles (RFC-007, module growth-path addition). Consumed by every other module. |
 | OpenReputation | Implements: Reputation, incl. Outcome Engine (RFC-007) — `recordOutcome()` is the sole score input, `rate()` is informational only. Consumes: Settlement (outcomes), Identity, Proof (evidence of claimed history). |
-| OpenSettlement | Implements: Settlement (incl. `PendingBankSettlement`, RFC-007), Dispute (incl. escalation order + `ArbitrationProvider`, RFC-007). Consumes: Negotiation (AgreedTerms), Proof (dispute evidence), Reputation (arbiter bonding). |
+| OpenSettlement | Implements: Settlement and Dispute (including `ArbitrationProvider`); `PendingBankSettlement` and the original automatic escalation design are not shipped capabilities (§1.5, §1.9). Consumes: Negotiation (AgreedTerms), Proof (dispute evidence), Reputation (arbiter bonding). |
 | OpenLiquidity | Implements: Discovery. Consumes: Intent, Reputation (ranking), Identity. |
 | OpenP2P | Implements: Negotiation. Orchestrates: Intent → Discovery → Negotiation → Settlement using the modules above. Produces Proof (payment confirmation) during Negotiation. |
-| OpenAgents | Implements: Agent, incl. Social Engineering Agent (RFC-007). Consumes: Intent (creates on behalf of Identity), Capability (delegation scope, via the Capability Registry), Timeline (RFC-007), all others via delegation. |
+| OpenAgents | Agent assistance, including config-gated advisory Social Engineering detection (RFC-017) and bounded QVAC proposals (RFC-023). Consumes: Intent, scoped CapabilityGrant, Timeline context. No autonomous settlement authority follows. |
 | OpenProof | Implements: Proof, incl. Proof Registry, `EvidenceProvider`, and Evidence Bundle (RFC-007, RFC-006). Consumes: Timeline (RFC-007) to compose the Evidence Bundle. |
 | OpenFinance | Future application module. Reuses Discovery, Negotiation, Settlement, Reputation, Dispute, Proof (collateral/income verification) — adds new Intent types. |
 | Sails SDK (MVP release: Sails P2P Trading SDK) | Implements no primitive — wraps every module's interface into `SailsClient`. |
@@ -969,7 +1016,7 @@ decision tree — essential for trusting financial automation.
 
 ```typescript
 type IntentType =
-  | 'TradeIntent'     // Sails OpenP2P — ✅ implemented (as `Offer` today)
+  | 'TradeIntent'     // Sails OpenP2P — implemented; Offer and Trade Intent links (§1.11)
   | 'PaymentIntent'    // Sails OpenFinance — 📋 future
   | 'SwapIntent'       // Sails OpenFinance — 📋 future
   | 'LoanIntent'       // Sails OpenFinance — 📋 future
@@ -979,8 +1026,8 @@ type IntentType =
 interface TradeIntentPayload {
   asset: AssetType
   side: 'BUY' | 'SELL'
-  maxValue?: number
-  minValue?: number
+  maxValue?: string // decimal quantity, RFC-009
+  minValue?: string
   currency?: string
   fiatMethod?: FiatMethod
   network?: Network
@@ -989,7 +1036,7 @@ interface TradeIntentPayload {
 
 interface PaymentIntentPayload {
   recipientId?: string
-  amount: number
+  amount: string // decimal amount, RFC-009
   asset: AssetType
   network: Network
   memo?: string
@@ -998,23 +1045,23 @@ interface PaymentIntentPayload {
 interface SwapIntentPayload {
   fromAsset: AssetType
   toAsset: AssetType
-  amount: number
+  amount: string // decimal amount, RFC-009
   maxSlippage: number
   crossChain: boolean
 }
 
 interface LoanIntentPayload {
   collateralAsset: AssetType
-  collateralAmount: number
+  collateralAmount: string
   borrowAsset: AssetType
-  borrowAmount: number
+  borrowAmount: string
   termDays: number
   maxInterestRate?: number
 }
 
 interface EarnIntentPayload {
   asset: AssetType
-  amount: number
+  amount: string // decimal amount, RFC-009
   minAPY?: number
   lockupDays?: number
   riskTolerance: 'LOW' | 'MEDIUM' | 'HIGH'
@@ -1022,25 +1069,22 @@ interface EarnIntentPayload {
 
 interface AgentIntentPayload {
   goal: string                                // natural-language objective
-  budget: { asset: AssetType, maxAmount: number, period: 'DAY' | 'WEEK' | 'MONTH' }
-  approvalThreshold?: number                  // above this, requires human approval
+  budget: { asset: AssetType, maxAmount: string, period: 'DAY' | 'WEEK' | 'MONTH' }
+  approvalThreshold?: string                  // conceptual decimal amount; no settlement authority implied
   allowedIntentTypes: IntentType[]            // which sub-Intents this agent may create
   expiresAt: Timestamp
 }
 ```
 
-**Convention for future implementation (RFC-009).** The `number`-typed
-amount fields above (`maxValue`/`minValue`, `amount`,
-`collateralAmount`/`borrowAmount`, `maxAmount`) belong to Intent types
-that are 📋 future / not yet implemented in any Reference Implementation.
-They are **not** updated here retroactively — there is no live code to
-fix — but RFC-009 (`rfcs/RFC-009-decimal-precision-for-financial-fields.md`)
-establishes the rule any implementation of these payloads must follow:
-financial amount fields are decimal strings (`string`), never `number`,
-for the same reason `Settlement.amount` (§1.5) was corrected. Whoever
-implements `PaymentIntent`, `SwapIntent`, `LoanIntent`, or `EarnIntent`
-should apply this convention at build time rather than reintroducing the
-bug RFC-009 fixed elsewhere.
+**Financial representation (RFC-009).** Financial amount fields above
+use decimal strings, not JavaScript numbers. `TradeIntentPayload` already
+uses string-valued `maxValue` and `minValue` in `src/common/types/intent.ts`;
+these are asset-quantity bounds, distinct from the USD price filters
+`maxPriceUsd` / `minPriceUsd` (RFC-023). Other payload examples remain
+conceptual where their types are marked future. Counts, durations and
+illustrative non-amount thresholds are not changed by this amount-only
+reconciliation. This is not a complete public API schema or a claim of
+implementation for the future Intent types.
 
 ### 2.4 Lifecycle (canonical states)
 
@@ -1190,10 +1234,12 @@ zero changes to the Core.
 
 ---
 
-## 3. Trade Lifecycle (Sails OpenP2P's concrete state machine)
+## 3. Trade Lifecycle (Sails OpenP2P's conceptual flow)
 
-The 9 canonical states a Trade moves through, sitting on top of the Intent
-Engine's more generic states:
+The nine illustrative milestones below describe the original OpenP2P
+journey, not the literal persisted state machine or a guarantee of
+end-to-end implementation. The actual Trade and Escrow state machines
+remain distinct from the generic Intent lifecycle:
 
 ```
 01 OFFER CREATED        — participant publishes a TradeIntent
@@ -1202,22 +1248,28 @@ Engine's more generic states:
 04 AGREEMENT CONFIRMED  — terms agreed via chat, escrow type selected
 05 ESCROW LOCKED        — digital asset locked, SettlementProvider activated
 06 PAYMENT INITIATED    — fiat sent peer-to-peer, proof shared via chat
-07 ASSET SETTLEMENT     — WDK signature releases the asset to the buyer
+07 ASSET SETTLEMENT     — authorized rail-specific execution; evidence determines completion
 08 COMPLETED            — trade closed, both parties rate each other
 09 DISPUTE (branch)     — either party opens a dispute → Resolution Layer
 ```
 
-This maps onto `TradeStatus` and `EscrowStatus` enums in `DATABASE.md` —
+This conceptual flow relates to, but is not a one-to-one mapping onto,
+`TradeStatus` and `EscrowStatus` enums in `DATABASE.md` —
 Trade is the coarse OpenP2P-owned lifecycle, Escrow is OpenSettlement's more
 granular sub-machine.
 
 ### 3.1 Reconciling This With the Intent Engine's Generic Lifecycle (v7.2)
 
-The CTO review correctly flagged that two 9-state lifecycles exist in this
-document — the Intent Engine's generic one (section 2.4) and this
+The CTO review originally flagged two lifecycle descriptions in this
+document — the Intent Engine's generic one (section 2.4, since extended
+by RFC-012) and this
 OpenP2P-specific one — without an explicit mapping between them. That
 mapping is not a new design, it already existed implicitly; it is made
 explicit here so no future reader has to reverse-engineer it:
+
+The historical mapping below is illustrative, not a transition table
+for the current implementation. In particular, a COMMITTED Intent does
+not itself prove that funds have been locked or that settlement is final.
 
 | Intent Engine (generic, section 2.4) | Trade Lifecycle (OpenP2P-specific, above) |
 |---|---|
@@ -1239,7 +1291,7 @@ open" or "escrow locked" state in the same sense a trade does. The Trade
 Lifecycle above is OpenP2P's own refinement of that generic shape for one
 specific Intent type. Every future application module (Sails OpenFinance,
 for instance) is expected to define its own refinement the same way —
-always mapping back to the same seven generic states, never inventing a
+always mapping back to the canonical state set in §2.4, never inventing a
 parallel top-level lifecycle. This table is the pattern future modules
 should follow when documenting their own refinement.
 
@@ -1248,7 +1300,9 @@ should follow when documenting their own refinement.
 ## 4. Fiat Settlement — Protocol Behavior (not an implementation detail)
 
 The protocol coordinates fiat exchange without ever touching fiat funds.
-This is a behavioral guarantee, not just a reference-implementation choice:
+This is a normative behavioral requirement, not evidence of compliance by
+every reference implementation. The following is an illustrative BTC/PIX
+journey, not a production deployment or a completed trade record:
 
 ```
 Alice: SELL 0.05 BTC | Method: BRL via PIX | Price: R$340,000/BTC
@@ -1256,12 +1310,19 @@ Bob:   BuyIntent(BTC, maxBRL: 17,000, method: PIX)
 
 1. HyperDHT discovers Alice's offer → OpenLiquidity ranks by price + reputation
 2. Secretstream chat opens E2E → Alice shares her PIX key
-3. Escrow locks Alice's 0.05 BTC in a 2-of-3 script (Sails does not hold the BTC; on the Gen-1 rail the node derives the arbiter key)
+3. BTC escrow uses a 2-of-3 script; the reference MULTISIG custody model has client-held buyer/seller keys and a server-held arbiter key
 4. Bob sends R$17,000 via PIX directly to Alice — outside the protocol
-5. Alice confirms receipt via chat → signs the escrow release
-6. 0.05 BTC arrives in Bob's WDK wallet
+5. Receipt confirmation and the applicable authorized release/signature flow remain distinct from chat messages
+6. Authorized Bitcoin settlement delivers funds to the bound recipient destination; execution and finality require evidence
 7. Reputation updated for both parties
 ```
+
+The BTC MULTISIG example does not establish universal non-custodial
+implementation or production homologation. A participant wallet is not
+the `WDK_USDT_EVM` settlement provider: RFC-019 classifies that provider
+as a server-custodial reference, ineligible for production, and
+`SAFE_GUARD_EVM` as the EVM authority candidate, not production-activated.
+See ADR-002 and the rail-specific evidence records.
 
 Supported fiat methods are protocol-agnostic — the protocol only records
 which method a participant prefers, never processes the payment itself:
@@ -1279,9 +1340,9 @@ already established for Mock/Multisig/Lightning HODL/Liquid Covenant.
 
 ### Settlement Adapters — never depend on a specific blockchain
 
-`SettlementProvider` (section 1.5) was always chain-agnostic in principle,
-but the roadmap only ever named Bitcoin, Lightning, Liquid, Stacks, and
-RSK. Broadened here to make the pattern explicit:
+`SettlementProvider` (section 1.5) was always chain-agnostic in principle.
+The following historical example predates ADR-002 and is retained for
+provenance only; its inheritance relationship is not the current design:
 
 ```typescript
 // The interface never changes. Only the list of implementations grows.
@@ -1295,7 +1356,8 @@ chains, Solana, and TON as equally valid future adapters — the protocol
 commits to none of them specifically (`PRINCIPLES.md` principle 6,
 "Infrastructure Neutral"). Adding a new chain is adding a new
 `SettlementAdapter` implementation, never a change to `SettlementProvider`
-itself or to any module that calls it.
+itself or to any module that calls it. This paragraph records the
+original direction, subject to the composition clarification below.
 
 **Clarification (2026-09-12, ADR-002, `docs/adr/ADR-002-asset-settlement-rail-adapter-provider-architecture.md`).**
 The `SettlementAdapter extends SettlementProvider` wording above is
@@ -1312,6 +1374,12 @@ runtime code, which co-locates both concerns in one class per rail
 fully conformant** — this clarification does not require, and does not
 by itself authorize, any runtime separation. No `AssetType`,
 `EscrowType`, or provider code is changed by this note.
+
+Current architecture: Provider uses Adapter (composition). A cataloged
+SettlementScope, a provider registration, an implementation, evidence,
+and governed beta/production eligibility are distinct facts (ADR-002).
+Registration does not imply implementation or homologation; no new
+runtime separation or registry entry is authorized by this clarification.
 
 ### OpenFinance Adapters — the module is a category, not an integration
 
@@ -1373,8 +1441,8 @@ interface TransportProvider {
   onPeerDisconnected(handler: (peerId: string) => void): void
 }
 
-// Today's only implementation — Pears/HyperDHT, exactly what PearNode
-// already does, now behind the interface instead of hardcoded to it:
+// Original reference implementation example — Pears/HyperDHT, wrapping
+// PearNode behind the interface:
 class PearsTransportProvider implements TransportProvider {
   name = 'pears'
   // ... wraps the existing PearNode/PearNodeRegistry logic
@@ -1383,6 +1451,12 @@ class PearsTransportProvider implements TransportProvider {
   // rewrite of working code.
 }
 ```
+
+**Reference implementation context:** `src/infrastructure/p2p/transport-provider.ts`
+contains `PearsTransportProvider` and `FallbackTransportProvider`, which
+uses a WebSocket relay when Pears does not connect within its timeout.
+This does not imply feature parity: direct peer-intent delivery and other
+Pears-specific routes remain outside that fallback's capabilities.
 
 `NegotiationChannel` (section 1.4) and `Discovery`'s peer-announcement
 mechanism (section 1.3) both consume a `TransportProvider` rather than
@@ -1492,12 +1566,17 @@ intentional.**
   `EvidenceProvider` implementation stores it; OpenProof persists only a
   signed, hashed `EvidenceReference`.
 - A self-declared `EvidenceReference.timestamp` MUST NOT be treated as
-  proof of existence-at-a-time — only a populated `anchorProof` (RFC-008)
-  provides that guarantee.
+  proof of existence-at-a-time. An `anchorProof` (RFC-008) must be verified
+  against its anchoring mechanism before making that claim; mere presence
+  of pending proof bytes is insufficient. The reference `TimestampAnchor`
+  submits a digest to an OpenTimestamps calendar and returns pending proof
+  (`upgraded: false`); its `upgrade()` does not yet verify the Bitcoin
+  anchor. This is submission evidence, not a verified timestamp guarantee.
 
 **Dispute (§1.9)**
-- A resolved Dispute MUST always resolve back into a Settlement state
-  transition (release, refund, or split).
+- A resolved Dispute MUST identify the authorized Settlement disposition
+  (release, refund, or split); execution and finality remain separate
+  evidence obligations.
 - `ArbitrationProvider` MUST be registered per application — MUST NOT be
   treated as a protocol-native role.
 
