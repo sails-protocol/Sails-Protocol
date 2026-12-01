@@ -87,6 +87,20 @@ an unresolvable pointer into a review process's private notes.
 
 ---
 
+**Reading the hierarchy (explanatory, not an additional invariant):**
+
+```mermaid
+flowchart TD
+    A["Level 1: Structural and Behavioral Core Invariants"] --> B["Level 2: Derived Properties"]
+    B --> C["Level 3: Operational Invariants"]
+    C --> D["Scoped implementation evidence"]
+    A --> E["Architectural review"]
+    D --> F["Conformance assessment"]
+    E --> F
+```
+
+The evidence layer is not a fourth constitutional level. Conformance assessment is not production authorization.
+
 ## Level 1 — Structural Core Invariants
 
 > Retitled from "The Invariants" *(2026-07-19, same consolidation pass
@@ -223,6 +237,8 @@ the ten-year horizon `LONG_TERM_VISION.md` argues for: an invariant that
 secretly privileged one chain, one transport, or one identity scheme would
 not survive contact with year eight the way TCP/IP or Bitcoin's base
 layer have.
+
+**Reading scope (2026-11-30):** neutrality is not a declaration that every named rail, transport or identity scheme is currently implemented, conformant or production-eligible. The owner's hosting clarification also distinguishes operator-selected compatible infrastructure from the Sails team's still-undecided hosting provider. Concrete integrations may have specific dependencies; neutrality does not establish interchangeable adapters.
 
 ---
 
@@ -462,6 +478,8 @@ phase was explicitly told not to create"); independently reproduced
 during Kimi K3 R1 (REORG-01/MULTI-03: the claimed "permanent fund
 denial" did not survive reproduction precisely because this invariant
 already held).
+
+**Evidence boundary:** availability of a recovery path is distinct from guaranteed completion or liveness. The cited funding-uncertainty exemptions do not demonstrate recovery under every signer, network or provider failure; see the explicit limitations in INV-OP-11/12. This note does not relax the normative recovery requirement.
 
 ### INV-08. Capability-Bound Settlement
 
@@ -723,6 +741,20 @@ exempts these two paths).
 any `SettlementProvider` call for release/refund/split, when
 enforcement is active — never as an afterthought once funds have
 already moved.
+
+**Reading DP-4 with ADR-004:** admission and execution commitment are distinct in the asynchronous signature-collection path. Revocation or expiry before Gate B prevents execution under the affected grant; later revocation does not erase an already committed operation-bound authorization. Recovery of that same attempt must not create new economic authority. See ADR-004 for scope and alternatives involving another valid grant.
+
+```mermaid
+flowchart TD
+    A[Admission and pending operation] --> B[Signature collection]
+    B --> C{Applicable Gate B authorization valid?}
+    C -->|No| D[Block execution under that grant]
+    C -->|Yes| E[Durable operation-bound authorization]
+    E --> F[Applicable execution guards and provider attempt]
+    F --> G[Same-attempt reconciliation if needed]
+```
+
+This explanatory view omits other required guards and does not establish provider idempotency or universal coverage.
 
 **DP-5 — One Server-Side Construction Path Per Settlement Rail.**
 *(Derives from INV-09, INV-11.)* Formalized directly as `INV-OP-9`
