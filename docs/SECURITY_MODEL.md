@@ -57,6 +57,19 @@ dependencies remain part of the adversarial surface and must be evaluated
 under the security audit; the point is to assess the authority they can
 actually exercise rather than infer custody from code location alone.
 
+## 0.1 Scope note: security guarantees are rail- and implementation-specific
+
+This document describes both architectural security goals and reference-implementation controls. A statement about one settlement rail must not be generalized to every rail, nor treated as evidence of production deployment. In particular:
+
+- The Bitcoin multisig/PSBT flow described below and the WDK USDT EVM reference path have different signing and custody boundaries (classification in §0). Application-level two-party approval (RFC-015) is **not** on-chain multisig or independently held signing keys.
+- RFC-015 is a feature-flagged application-layer maker-checker gate for ordinary release. The flag `REQUIRE_DUAL_APPROVAL_RELEASE` defaults to disabled (`src/config/index.ts:477`; `docs/rfcs/00-INDEX.md:23`), so the deployed flag state and its effectiveness require environment-specific evidence. Arbitrated release follows a distinct authority path.
+- ADR-005 is an accepted/frozen requirement for ruling-generation-bound economic disposition authority. Its own implementation note describes scoped code-level controls (`economic-disposition-authority.ts`), "not independent evidence of all acceptance tests passing, universal provider recovery or production homologation". A passing isolated test or a green CI check must not be presented as production-homologated protection.
+- ADR-003 (rail-scoped arbitration policy) carries the file status "Proposed for CTO Gate" (2026-09-18), while the CTO gate recorded in issue #207 states "IMPLEMENTED / FROZEN" for its first implementation (PR #214, merge `deb4537`). Both records exist and this note changes neither. It does not show that per-rail arbitration is enabled in any production environment; production eligibility per rail is a separate evidence question (issue #220).
+- RFC-022 (arbiterless, decentralized reputation on a Lightning substrate) is a **Draft** open for discussion: it is neither accepted nor implemented, and `docs/rfcs/00-INDEX.md:30` records it as such. The reputation mechanisms described in this document are those of the reference implementation's OpenReputation module. Do not read this document as describing the RFC-022 model as an available feature.
+- Where a provider side effect has an uncertain outcome, **UNKNOWN is not FAILED**. Retry and recovery claims must be checked against durable authorization and idempotency evidence; do not imply that uncertainty permits a fresh economic decision. For `LIGHTNING_HODL` / `SAFE_GUARD_EVM`, provider-specific UNKNOWN-outcome and restart semantics are not claimed (`docs/PROTOCOL_INVARIANTS.md:1318`).
+
+This scope note clarifies how to read existing claims; it does not change any ADR, rail design, feature flag, or deployment status. For normative requirements consult accepted ADRs and protocol invariants; for actual coverage consult the current integrated implementation and Gatekeeper evidence.
+
 ---
 
 ## 1. Trust Without a Trusted Third Party
@@ -163,6 +176,20 @@ reputation alone does not establish a safe trade size.
 
 ---
 
+**Reading the custody boundary (rail-specific explanatory view):**
+
+```mermaid
+flowchart TD
+    A["Bitcoin Gen-1 buyer and seller keys"] --> C["P2WSH 2-of-3 spending policy"]
+    B["Node-held arbiter key"] --> C
+    C --> D["Two valid signatures required"]
+    E["WDK server-held seed"] --> F["Unilateral movement capability"]
+    F --> G["Production-ineligible reference"]
+    H["Independent Signing Federation"] -.-> I["Proposed direction, not implemented"]
+```
+
+The threshold does not establish independent arbiter custody, production homologation or equivalent protection on every rail.
+
 ## 2. Six Security Principles
 
 1. **Non-Custodial by Design (normative)** — the protocol must not custody user funds. This is a design requirement, **not a blanket claim about every implementation**: the server-seed `WDK_USDT_EVM` reference provider has a treasury and can unilaterally move escrow funds; it is production-ineligible (RFC-019). Bitcoin Gen-1 uses P2WSH 2-of-3, but its arbiter key remains on the node server; independent Signing Federation is not implemented. See principle 2 below and `docs/architecture/SAILS_SIGNING_FEDERATION/README.md`.
@@ -197,13 +224,15 @@ reputation alone does not establish a safe trade size.
    to `WDK_USDT_EVM`'s current implementation, not a design flaw.
 3. **Escrow Isolation** — escrow logic is architecturally separate from the
    application layer (see the layer-violation fix documented in
-   `ARCHITECTURE.md`). Compromising reference-implementation infrastructure
-   does not expose escrowed funds.
+   `ARCHITECTURE.md`). This separation is a software-design boundary, not a
+   universal cryptographic guarantee that compromising reference-implementation
+   infrastructure cannot expose escrowed funds: that depends on each rail's
+   implemented custody and signing model (§0). In particular, compromise of the
+   `WDK_USDT_EVM` reference path's signing seed or of the infrastructure that
+   controls it can expose escrowed funds (principle 2 above). Do not infer
+   production eligibility from this principle.
 4. **Distributed transport does not imply distributed economic truth** — HyperDHT/Secretstream provide distributed/E2E transport properties, but current economic state is still materially node-local in the Reference Implementation. Day-0 multi-operator/shared-market resilience is an explicit open completion gate under ADR-001 / #105. Do not claim "no single server holds critical state" until that evidence exists.
-5. **AI-Assisted Fraud Detection (future)** — QVAC will monitor patterns
-   locally: new accounts with high volume, repeated PIX keys across
-   accounts, coordinated rating manipulation. Not yet implemented — see
-   `THREAT_MODEL.md` section 4.
+5. **AI-Assisted Risk Detection (bounded implementation)** — the configuration-gated RFC-017 social-engineering detector evaluates nonempty text-bearing chat events with recent context and trade/escrow status, producing advisory risk signals. Broader account-volume, PIX-key and coordinated-rating fraud detection is not established by that implementation. RFC-023 negotiation does not confer autonomous settlement authority.
 6. **Open & Auditable** — the protocol spec and implementation are reviewable. Protocol invariants define intended security semantics, but each implementation/integration must still prove that it preserves them. Integrators do not inherit implementation-level security merely by adopting the protocol.
 
 ---
@@ -312,9 +341,23 @@ model itself, no closed-form solution — is disclosed in RFC-021's own
 "Known Risks — Mitigated, Not Solved" section, not implied fixed by this
 correction.
 
+**Evidence and execution are separate (explanatory view of disputed settlement):**
+
+```mermaid
+flowchart TD
+    A["Participant evidence"] --> B["Assigned arbitration authority"]
+    C["Optional advisory risk signal"] -.-> B
+    B --> D["Authorized disposition"]
+    D --> E["Applicable destination and execution guards"]
+    E --> F["Rail-specific signatures and execution"]
+    F --> G["Execution evidence and reconciliation"]
+```
+
+An advisory signal is neither proof of payment nor a ruling. The ruling alone is not a spending signature; recovery and finality remain rail-specific. This view does not assert universal Core-authoritative Outcome binding.
+
 ### Resolution Principles
 
-- QVAC assists analysis locally and privately — no cloud dependency (future)
+- QVAC provides bounded advisory analysis in the configured runtime. This does not demonstrate participant-device-only processing, operator-blind confidentiality, payment-proof verification or autonomous adjudication.
 - Bitcoin Gen-1 P2WSH 2-of-3 prevents spending with a single key, but any two authorized signers can spend; the arbiter key is currently node-held. This is not an EVM guarantee or proof of independent federation.
 - Reputation penalties depend on the implemented outcome/event and appeal
   paths; a disputed or allegedly bad-faith claim alone is not proof that a
@@ -344,9 +387,7 @@ the protocol collects, not a promise about how collected data is handled.
 3. **No Mandatory Identity** — a keypair is sufficient to participate.
    Phone/document verification is optional, only needed for higher trust
    limits.
-4. **Local AI Intelligence** — QVAC agents (future) run entirely on the
-   user's device. Matching, fraud detection, and counterparty scoring never
-   send data to the cloud.
+4. **Local AI Intelligence** — the current QVAC integration can process data in the configured node runtime; local inference is not equivalent to processing exclusively on the participant's device. Device-only intelligence and broader privacy guarantees remain objectives, not demonstrated properties.
 5. **User / operator data boundaries** — current Reference Implementation trade/economic history is materially persisted in node/runtime storage, not solely on the user's device. Reputation is tied to economic participant identity and its provenance; external applications/providers may also associate real-world identity under their own policies.
 6. **Permissionless Participation** — no account creation, email, or KYC
    required at the protocol level. Applications built on the protocol may
