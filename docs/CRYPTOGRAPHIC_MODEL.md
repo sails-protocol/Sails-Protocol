@@ -1,3 +1,7 @@
+---
+description: "Cryptographic model and documented signing and verification boundaries."
+---
+
 # CRYPTOGRAPHIC_MODEL.md
 ### Sails Protocol — Cryptographic Mechanics, Consolidated
 
