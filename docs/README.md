@@ -18,6 +18,8 @@ Sails separates protocol semantics from execution infrastructure. Its first conc
 | Understand trust and risk | [Security model](SECURITY_MODEL.md) · [Threat model](THREAT_MODEL.md) |
 | Read the formal rules | [Semantic kernel](SEMANTIC_KERNEL.md) · [Protocol specification](PROTOCOL_SPECIFICATION.md) |
 | Follow development | [Roadmap](ROADMAP.md) · [Governance](GOVERNANCE.md) |
+| Understand the engineering method | [Engineering governance](ENGINEERING_GOVERNANCE.md) · [Native execution strategy](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) |
+| Review launch readiness | [Day-0 evidence gate](https://github.com/sails-protocol/Sails-Protocol/issues/105) · [Economic activation gate](https://github.com/sails-protocol/Sails-Protocol/issues/165) |
 
 ## Architecture and research
 
@@ -29,5 +31,7 @@ Sails separates protocol semantics from execution infrastructure. Its first conc
 ## Documentation and maturity
 
 Design proposals, implementation evidence, formal decisions and production availability are distinct. Read the applicable canonical specification and current evidence before relying on any capability. This website is a navigation surface, not a new normative authority.
+
+The Day-0 gate and economic activation gate are live records; consult their current evidence rather than inferring readiness from this site. Architecture diagrams are explanatory, and their interactive publication depends on a successful build and deployment.
 
 For the full reading map, see the [documentation router](00-INDEX.md). For source code and contribution history, visit [GitHub](https://github.com/sails-protocol/Sails-Protocol).
