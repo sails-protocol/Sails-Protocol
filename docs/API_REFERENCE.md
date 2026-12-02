@@ -250,7 +250,7 @@ tracked; see that file's "Resolved Items" section.
 | GET | `/v1/openp2p/trades/by-intent/:intentId` | Resolve an `intentId` to the Trade it produced (RFC-018) — new, backs `@satsails/p2p-trading-sdk`'s `dispute()`, `releaseAsset()` and `openp2p.getTradeByIntent()`. Requires auth. **Caller-scoped, 2026-11-15 (E21 slice 1, PR #651):** a trade's own Intent (`tradeIntentId`) resolves to that trade for its buyer and seller; an Offer's Intent resolves to the caller's only trade on that Offer. Several of the caller's trades on it: `409 AMBIGUOUS_INTENT`, `details: { tradeIds }` (the caller's own trades only; before, one was picked arbitrarily). A non-party and an unknown Intent both get the same `404 NOT_FOUND` (a non-party got `403` before). |
 | PATCH | `/v1/openp2p/trades/:id/status` | Update trade status (ACTIVE/DISPUTED/CANCELLED) |
 | WS | `/v1/openp2p/chat` | WebSocket negotiation channel (see below) |
-| GET | `/v1/openp2p/chat/:tradeId/messages` | Message history for a trade |
+| GET | `/v1/openp2p/chat/:tradeId/messages` | Authenticated trade participant only. Optional `limit` and `offset` (defaults 50 and 0); returns `{ items, total, hasMore, nextOffset }` in `data`, ordered by `createdAt` ascending. |
 
 Legacy equivalents: `POST /trade/create`, `GET /trade/:id`, `PATCH
 /trade/:id/status`, `WS /ws`, `GET /chat/:tradeId/messages`, `GET
