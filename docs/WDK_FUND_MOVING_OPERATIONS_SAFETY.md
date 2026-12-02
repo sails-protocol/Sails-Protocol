@@ -39,6 +39,8 @@ safely resume."*
 
 ## 1. Properties Under Investigation
 
+> **Successor evidence:** Property B's original finding below predates the bounded remediation in §15 and §15.1. The current reconciler also contains read-only WDK RELEASE/REFUND (#251) and SPLIT (#250) convergence paths; SPLIT requires both legs confirmed, and incomplete or unknown evidence is not permission to repeat transfers. See [inspected source](https://github.com/sails-protocol/Sails-Protocol/blob/a125c10da22115fe76f0d7604369b0c1402e4454/src/modules/open-settlement/escrow-settlement-reconciliation.service.ts). Production-ineligible classification remains unchanged; no live transfer or new validation is claimed here.
+
 - **Property A — Unknown Outcome / Retry Safety.** A side-effecting
   economic action must not be repeated merely because the previous
   attempt's outcome is unknown. (The same property `#56` investigated for
