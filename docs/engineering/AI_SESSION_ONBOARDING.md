@@ -1,3 +1,7 @@
+---
+description: "Contributor and AI agent onboarding, canonical reading paths and live evidence requirements."
+---
+
 # Sails Protocol — Timeless Contributor & AI Session Onboarding
 
 > **Purpose:** a stable entry path for humans, AI-assisted engineers, autonomous coding agents, reviewers, Gatekeepers, and new CTO sessions. This is a **router and readiness protocol**, not a parallel constitution, architecture, backlog, harness specification, or dated handoff.
