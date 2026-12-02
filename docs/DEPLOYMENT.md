@@ -1,3 +1,7 @@
+---
+description: "Reference runtime deployment guidance, configuration and migration procedures, subject to live production gates."
+---
+
 # DEPLOYMENT.md
 ### Sails Protocol — Reference Runtime Deployment Guide
 
