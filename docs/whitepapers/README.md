@@ -95,4 +95,4 @@ Day-0 status uses:
 - **Roadmap**
 - **Future Vision**
 
-Open engineering domains must not be smoothed over as completed work. For current launch evidence, consult the [Day-0 completion gate](https://github.com/sails-protocol/Sails-Protocol/issues/105) and the [economic activation gate](https://github.com/sails-protocol/Sails-Protocol/issues/165).
+Open engineering domains must not be smoothed over as completed work. For current launch evidence, consult the [Day-0 completion gate](https://github.com/sails-protocol/Sails-Protocol/issues/105) and the [Beta integration and reality-validation gate](https://github.com/sails-protocol/Sails-Protocol/issues/165).
