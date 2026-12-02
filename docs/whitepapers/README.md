@@ -1,3 +1,7 @@
+---
+description: "Canonical explanatory papers, visual companions and the boundaries between protocol truth, evidence and vision."
+---
+
 # Sails Protocol — Whitepaper Set
 
 ## Canonical explanatory papers
