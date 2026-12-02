@@ -28,7 +28,7 @@ this without reading `PROTOCOL_SPECIFICATION.md`.
 ### Step 1 — Install the Sails P2P Trading SDK
 
 **Status: ✅ Real / published.** The repository package is currently
-`@satsails/p2p-trading-sdk@0.2.0`. Install it with:
+`@satsails/p2p-trading-sdk@0.2.0`. Publishing the SDK is not a homologation of the runtime it talks to. Install it with:
 
 ```bash
 npm install @satsails/p2p-trading-sdk
@@ -91,23 +91,30 @@ chat.send({ content: 'Sending payment now', msgType: 'TEXT' })
 
 ### Step 4 - Enable Settlement (escrow)
 
-**Status: ✅ Implemented interfaces and tested paths** (`sails.settlement.create` / `lock` / `release` cover MULTISIG, LIGHTNING_HODL, SAFE_GUARD_EVM, WDK_USDT_EVM, and MOCK). Implementation and test coverage do not establish equivalent custody guarantees or production eligibility across providers (see RFC-019/RFC-020 and `GETTING_STARTED.md`'s provider matrix).
+**Status: ✅ Real code; maturity depends on the rail.** `sails.settlement.create` / `lock` / `release` are implemented for the `MOCK` provider (development only) and for `WDK_USDT_EVM` (server-custodial reference, testnet). The client-held-key providers (`MULTISIG`, `SAFE_GUARD_EVM`) use a signature-collection flow instead of a direct `release()`, and `LIGHTNING_HODL` is closed to new admissions. No provider here is a production authorization; see `GETTING_STARTED.md` ("Settlement providers").
 
 ```typescript
 // create() takes an object body (EscrowType, lockedAmount, asset,
 // network?, timelockHours?) - not positional args.
+// This example uses the MOCK provider (local development, no real money).
+// Each call runs under the session of the party named in its comment.
 const escrow = await sails.settlement.create({
   tradeId: trade.id,
-  type: 'MULTISIG',
+  type: 'MOCK',
   lockedAmount: '0.001',
   asset: 'BTC',
 })
-await sails.settlement.lock(escrow.id)
+await sails.settlement.lock(escrow.id) // seller
 // buyer sends fiat directly to seller, shares proof via chat
-await sails.settlement.release(escrow.id, buyerPayoutAddress)
+await sails.settlement.markPaymentSent(escrow.id) // buyer
+// The destination is the buyer's registered payout address
+// (setPayoutAddress); release() ignores any address passed to it.
+await sails.settlement.release(escrow.id) // seller
 ```
 
-This step coordinates settlement through the selected provider. Non-custody is the protocol's normative design goal, not a guarantee of every reference path: Bitcoin MULTISIG uses participant-held signing keys; `WDK_USDT_EVM` instead uses a server-held escrow signing seed and is production-ineligible (RFC-019). `SAFE_GUARD_EVM` is a non-custodial architecture candidate, not production-activated (RFC-019/RFC-020).
+This step coordinates settlement through the selected provider. Non-custody is a normative protocol requirement, not a guarantee of every reference implementation. Bitcoin Gen-1 MULTISIG uses participant-held signing keys and a node-held arbiter key in a 2-of-3 script. `WDK_USDT_EVM` is a server-custodial reference and production-ineligible; `SAFE_GUARD_EVM` is not production-activated. See `SECURITY_MODEL.md` section 1.1 and RFC-019/RFC-020.
+
+**Providers with client-held keys (`MULTISIG`, `SAFE_GUARD_EVM`) do not use the direct `release()` call above**: the `MULTISIG` provider rejects it, and settlement goes through `submitKey()`, external funding, `initiateRelease()` and `submitTransactionSignature()` (signature collection). `examples/demo/multisig-testnet-flow.ts` runs that flow end to end on testnet, and `GETTING_STARTED.md` ("Settlement providers") lists what each provider needs and its limits. `LIGHTNING_HODL` is closed to new admissions.
 
 ### Step 5 — Enable Reputation
 
@@ -119,15 +126,13 @@ Use `API_STABLE.md` for the exact frozen surface.
 await sails.reputation.rate(trade.id, 5)
 ```
 
-Reputation is portable across every module and every wallet that
-integrates the protocol — it's tied to the keypair from Step 2, not to
-your app (`ARCHITECTURE.md` section 3).
+Reputation is readable by every module on the same node, and it is keyed to the participant identity from Step 2, not to your app (`ARCHITECTURE.md` section 3). **Corrected/Implemented 2026-11-27:** the score is computed and held by each node, so it does not yet follow a participant across operators; that portability is an objective and is not demonstrated. The `peerId` is a separate, ephemeral transport key and is not the participant's identity.
 
 ### Step 6 — Working Marketplace
 
 Five steps, one SDK, one keypair. What you have at this point is a wallet
-that can discover a counterparty, negotiate, coordinate settlement with the selected provider, and
-build portable reputation — the definition of a P2P Financial Marketplace
+that can discover a counterparty, negotiate, coordinate settlement with the selected provider (subject to rail-specific custody and eligibility; see `SECURITY_MODEL.md` section 1.1), and
+build reputation that is node-local today — the definition of a P2P Financial Marketplace
 used throughout this project (`PROJECT_CONTEXT.md` section 1). Everything
 past this — OpenAgents fraud detection, OpenFinance's future modules — is
 additive, not required to reach a working Marketplace.
