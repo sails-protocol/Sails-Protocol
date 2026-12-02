@@ -392,6 +392,8 @@ control) is separate follow-up work, not claimed done here.
 
 ## 7C. Sails OpenProof — `/v1/proof/` (RFC-006, RFC-007, RFC-008)
 
+> **HTTP response clarification (SDK-A04):** `POST /v1/proof/claims` returns HTTP 201 with `{ success: true, data: claim }`, not a Proof. The service persists a Claim and emits `claim.asserted`. At the inspected repository revision, the SDK still declares `Promise<Proof>` for `assertClaim`; the typed-contract correction is pending under the existing [institutional alignment record](https://github.com/sails-protocol/Sails-Protocol/issues/125#issuecomment-7297722322). This note describes the existing HTTP behavior, not a changed SDK contract or released fix.
+
 Not previously documented here despite being real, working routes
 (`proof.service.ts`/`proof.routes.ts`) — added alongside the RFC-007
 D1/D2/D6 and RFC-008 D1 work (2026-08-04) that extended this surface,
