@@ -1,5 +1,7 @@
 # Partner Beta / Integration Reality Discovery
 
+> **Reading note:** this is a dated discovery record, not a live readiness certificate. For current multi-operator and independent partner evidence use [Issue #105](https://github.com/sails-protocol/Sails-Protocol/issues/105); for general integration and reality-validation scenarios use [Issue #165](https://github.com/sails-protocol/Sails-Protocol/issues/165). Historical findings must be reconciled with their current owners before being treated as current defects or completed work.
+
 **Type:** Production Reality / Developer Experience / Integration
 Architecture / Partner Beta Readiness. **Status:** discovery/evidence
 only. No pagination, cursor system, new provider APIs, quote primitive,
