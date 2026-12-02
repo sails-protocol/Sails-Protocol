@@ -1,3 +1,7 @@
+---
+description: "Ecosystem integration direction and historical fit analysis, distinct from implementation and production eligibility."
+---
+
 # ECOSYSTEM_INTEGRATIONS.md
 ### Sails Protocol — Ecosystem Integration Direction & Historical Fit Analysis
 
