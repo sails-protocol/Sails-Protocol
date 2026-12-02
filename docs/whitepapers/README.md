@@ -35,14 +35,14 @@ No paper is a canonical source for another paper.
 
 Normative and institutional authority remains in the repository's governing sources, including:
 
-- `docs/SEMANTIC_KERNEL.md`
-- `docs/PROTOCOL_INVARIANTS.md`
-- `docs/PROTOCOL_SPECIFICATION.md`
+- [Semantic Kernel](../SEMANTIC_KERNEL.md)
+- [Protocol Invariants](../PROTOCOL_INVARIANTS.md)
+- [Protocol Specification](../PROTOCOL_SPECIFICATION.md)
 - frozen architecture documents
 - accepted ADRs
 - accepted RFCs
 
-For the consolidated current system-level technical map and reading path, use `docs/SYSTEM_DESIGN.md`. It is an orientation/consolidation surface, not a replacement for the governing sources above.
+For the consolidated current system-level technical map and reading path, use [System Design](../SYSTEM_DESIGN.md). It is an orientation/consolidation surface, not a replacement for the governing sources above.
 
 ## Editorial positioning
 
@@ -91,4 +91,4 @@ Day-0 status uses:
 - **Roadmap**
 - **Future Vision**
 
-Open engineering domains must not be smoothed over as completed work.
+Open engineering domains must not be smoothed over as completed work. For current launch evidence, consult the [Day-0 completion gate](https://github.com/sails-protocol/Sails-Protocol/issues/105) and the [economic activation gate](https://github.com/sails-protocol/Sails-Protocol/issues/165).
