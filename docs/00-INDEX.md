@@ -80,7 +80,7 @@ Use this path for software boundaries, implementation structure and visual archi
 - [`DATABASE.md`](DATABASE.md) — schema and persistence model.
 - [`TRUST_BOUNDARY.md`](TRUST_BOUNDARY.md) — structural trust boundaries from user device to settlement chain.
 - [`CRYPTOGRAPHIC_MODEL.md`](CRYPTOGRAPHIC_MODEL.md) — identity, signatures, encryption and hash-chain mechanics.
-- [`architecture/`](architecture/) — canonical visual representations. Diagrams represent architecture; they do not define it.
+- [`architecture/`](architecture/README.md) — canonical visual representations. Diagrams represent architecture; they do not define it.
 - [`whitepapers/SAILS_TECHNICAL_PAPER.md`](whitepapers/SAILS_TECHNICAL_PAPER.md) — technical explanatory companion for the architecture.
 - [`architecture/UNIVERSAL_SETTLEMENT_ARCHITECTURE_STUDY_01.md`](architecture/UNIVERSAL_SETTLEMENT_ARCHITECTURE_STUDY_01.md) — non-normative companion study (Study 01): candidate settlement constructions only; RFC-024 remains a candidate; no decision.
 
@@ -107,7 +107,7 @@ Use this path when you need to understand what was decided, how it was governed,
 
 - [`rfcs/00-INDEX.md`](rfcs/00-INDEX.md) — RFC navigation and accepted protocol decisions.
 - [`GOVERNANCE.md`](GOVERNANCE.md) — decision/governance process and publication discipline.
-- Relevant ADRs under [`adr/`](adr/) — scoped architectural decisions.
+- Relevant ADRs under [`adr/`](https://github.com/sails-protocol/Sails-Protocol/tree/main/docs/adr) — scoped architectural decisions.
 - Discovery, validation and proof documents — evidence and institutional findings.
 - [`BACKLOG.md`](BACKLOG.md) — unresolved findings, dependency context and supersession links.
 
@@ -169,7 +169,7 @@ The router above is the preferred entry surface. Use this map when you already k
 |---|---|
 | Positioning / project context | [`PROJECT_CONTEXT.md`](PROJECT_CONTEXT.md), [`REFERENCE_IMPLEMENTATIONS.md`](REFERENCE_IMPLEMENTATIONS.md), [`ECOSYSTEM_INTEGRATIONS.md`](ECOSYSTEM_INTEGRATIONS.md) |
 | Protocol semantics | [`SEMANTIC_KERNEL.md`](SEMANTIC_KERNEL.md), [`PROTOCOL_INVARIANTS.md`](PROTOCOL_INVARIANTS.md), [`PROTOCOL_SPECIFICATION.md`](PROTOCOL_SPECIFICATION.md), [`rfcs/00-INDEX.md`](rfcs/00-INDEX.md) |
-| Architecture | [`SYSTEM_DESIGN.md`](SYSTEM_DESIGN.md), [`SAILS_PROTOCOL_ANATOMY.md`](SAILS_PROTOCOL_ANATOMY.md) *(consolidated anatomy/router; non-normative)*, [`CORE_ARCHITECTURE.md`](CORE_ARCHITECTURE.md), [`CORE_IMPLEMENTATION_ARCHITECTURE.md`](CORE_IMPLEMENTATION_ARCHITECTURE.md), [`ARCHITECTURE.md`](ARCHITECTURE.md) *(broad/reference + historical topology)*, [`NODE_ARCHITECTURE.md`](NODE_ARCHITECTURE.md), [`architecture/`](architecture/) |
+| Architecture | [`SYSTEM_DESIGN.md`](SYSTEM_DESIGN.md), [`SAILS_PROTOCOL_ANATOMY.md`](SAILS_PROTOCOL_ANATOMY.md) *(consolidated anatomy/router; non-normative)*, [`CORE_ARCHITECTURE.md`](CORE_ARCHITECTURE.md), [`CORE_IMPLEMENTATION_ARCHITECTURE.md`](CORE_IMPLEMENTATION_ARCHITECTURE.md), [`ARCHITECTURE.md`](ARCHITECTURE.md) *(broad/reference + historical topology)*, [`NODE_ARCHITECTURE.md`](NODE_ARCHITECTURE.md), [`architecture/`](architecture/README.md) |
 | Data / APIs | [`DATABASE.md`](DATABASE.md), [`API_REFERENCE.md`](API_REFERENCE.md), [`API_STABLE.md`](API_STABLE.md) |
 | SDK / developer journey | [`GETTING_STARTED.md`](GETTING_STARTED.md), [`SDK_GUIDE.md`](SDK_GUIDE.md), [`DEVELOPER_JOURNEY.md`](DEVELOPER_JOURNEY.md), [`TRANSACTION_WALKTHROUGH.md`](TRANSACTION_WALKTHROUGH.md), [`SDK_usecases.md`](SDK_usecases.md), [`SDK_FAMILY_RELEASE_GOVERNANCE.md`](SDK_FAMILY_RELEASE_GOVERNANCE.md), [`SDK_RELEASE.md`](SDK_RELEASE.md), [`SCHEMAS_RELEASE.md`](SCHEMAS_RELEASE.md) |
 | Security / trust / crypto | [`THREAT_MODEL.md`](THREAT_MODEL.md), [`SECURITY_MODEL.md`](SECURITY_MODEL.md), [`TRUST_BOUNDARY.md`](TRUST_BOUNDARY.md), [`CRYPTOGRAPHIC_MODEL.md`](CRYPTOGRAPHIC_MODEL.md), [`security/`](security/) |
