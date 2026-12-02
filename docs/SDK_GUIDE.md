@@ -7,6 +7,8 @@ description: "Developer guide to integrating the Sails SDK and understanding its
 > **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
 ### Sails Protocol — SDK Integration Guide
 
+> **SDK-A06 (source reconciliation):** `getMessages` already returns `PaginatedMessages` in the SDK source. Its earlier array-only description was stale; the frozen API inventory still requires coordinated reconciliation under [Issue #125](https://github.com/sails-protocol/Sails-Protocol/issues/125#issuecomment-7297722322). This is not a new SDK release or change in runtime behavior.
+
 > **Known typed-contract discrepancy (SDK-A04):** the `assertClaim` signature shown below reflects the existing SDK declaration, not the HTTP response shape. The backend creates and returns a Claim, not a Proof. The correction of SDK types, React bindings and the frozen contract remains pending under the [existing audit record](https://github.com/sails-protocol/Sails-Protocol/issues/125#issuecomment-7297722322); no corrected package release is implied.
 
 > **Release and evidence navigation:** the repository package version is not evidence of an npm publication or production eligibility. Consult [SDK Release](SDK_RELEASE.md), [SDK Family Release Governance](SDK_FAMILY_RELEASE_GOVERNANCE.md), and the [live Beta validation gate](https://github.com/sails-protocol/Sails-Protocol/issues/165) for the respective boundaries.
@@ -294,7 +296,7 @@ interface SailsClient {
     getTradeByIntent(intentId: string): Promise<Trade>
     updateTradeStatus(tradeId: string, status: 'ACTIVE' | 'CANCELLED'): Promise<Trade>   // requires an active session
     chat(tradeId: string, options?: WebSocketChannelOptions): WebSocketChannel   // requires an active session — real reconnect-with-backoff by default (2026-08-02); onConnectionStateChange() reports 'open'/'reconnecting'/'closed'
-    getMessages(tradeId: string): Promise<Message[]>   // requires an active session
+    getMessages(tradeId: string, pagination?: { limit?: number; offset?: number }): Promise<PaginatedMessages>   // active session and trade participation required; use items / nextOffset
     reconcileTrade(tradeId: string, sinceMessageCreatedAt: Date | null): Promise<ReconciliationResult>   // requires an active session — RFC-011 client-side reconciliation: { tradeId, currentTradeStatus, currentEscrowStatus, missedMessages[] } (an object, not an array; at most 100 messages, oldest first)
   }
 
