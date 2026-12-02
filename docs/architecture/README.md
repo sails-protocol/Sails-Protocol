@@ -61,7 +61,7 @@ a descendant of the **SAILS M10 SDK ADAPTER BASELINE** at `02e7fb2f`).
 | [recovery.workflow.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/recovery.workflow.json) | workflow (schema v2) | RECOVERY = f(durable facts, external facts) — MULTISIG-only today |
 | [sdk-adapter.architecture.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/sdk-adapter.architecture.json) | architecture | Core evaluation → durable semantic record → read-only projection → HTTP → SDK → integrator |
 
-## Live, always-current rendered site
+## Rendered architecture site
 
 **[sails-protocol.github.io/Sails-Protocol](https://sails-protocol.github.io/Sails-Protocol/)**
 — published automatically by
@@ -71,8 +71,8 @@ using [`scripts/build-architecture-pages.mjs`](https://github.com/sails-protocol
 against a pinned Archify commit. Diagram type is read from each file's
 own `diagram_type` field, so adding or renaming a diagram never needs
 a workflow edit. This is the easiest way to view a diagram — no local
-install needed — and it can never drift from what's actually committed,
-since nothing else produces the published HTML.
+install needed — and it is generated from committed sources
+when the build and deployment succeed. A committed source change alone is not evidence of a successful public deployment. If the rendered site is unavailable or stale, consult the source artifacts above and the [Architecture Diagrams workflow runs](https://github.com/sails-protocol/Sails-Protocol/actions/workflows/architecture-pages.yml).
 
 ## Regenerating and validating the HTML locally
 
