@@ -5,6 +5,8 @@ description: "Protocol economic design, fee policy and the distinction between r
 # PROTOCOL_ECONOMY.md
 ### Sails Protocol — Economic Architecture & Historical Policy Rationale
 
+> **Current launch requirement — live evidence registry:** [Issue #165, Protocol fee at Day-0](https://github.com/sails-protocol/Sails-Protocol/issues/165) specifies a 0.40% production launch target and prohibits production launch at 0%. The historical reference-rate and non-activation statements below remain valid as descriptions of their recorded state; the launch requirement does not establish active collection, a frozen distribution policy, or payout authorization. Consult the live gate for binding, provider-independent accounting and activation evidence.
+
 > **Authority / status:** economic architecture, policy rationale and historical proposals. This document does not by itself activate fees, distribution policies or production economics. Current economic execution truth is owned by implemented policy/versioning/ledger mechanisms plus live operator configuration/evidence.
 >
 > **Where this fits:** this document covers economic design `ROADMAP.md` covers engineering phases (external funding
