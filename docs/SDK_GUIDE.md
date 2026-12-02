@@ -7,6 +7,8 @@ description: "Developer guide to integrating the Sails SDK and understanding its
 > **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
 ### Sails Protocol — SDK Integration Guide
 
+> **Release and evidence navigation:** the repository package version is not evidence of an npm publication or production eligibility. Consult [SDK Release](SDK_RELEASE.md), [SDK Family Release Governance](SDK_FAMILY_RELEASE_GOVERNANCE.md), and the [live Beta validation gate](https://github.com/sails-protocol/Sails-Protocol/issues/165) for the respective boundaries.
+
 > **Role in the canonical developer journey (Missão 07.4):** "how to
 > build a real integration." Come here after `examples/simple-wallet`
 > has already proven the golden path works for you — this document goes
