@@ -1,3 +1,7 @@
+---
+description: Architecture diagram catalog, Archify source artifacts, rendering instructions and scope limitations.
+---
+
 # Sails Protocol — Architecture Diagrams (Archify Pass 1)
 
 ## Purpose
@@ -49,21 +53,21 @@ a descendant of the **SAILS M10 SDK ADAPTER BASELINE** at `02e7fb2f`).
 
 | File | Type | Represents |
 |---|---|---|
-| `sails-high-level.architecture.json` | architecture | Semantic Kernel → Modules → Pure Core → Runtime → Providers → SDK Adapter → Integrator |
-| `authority.architecture.json` | architecture | Economic Disposition / Destination / Execution / Information-Access authority — four independent axes |
-| `economic-transition.lifecycle.json` | lifecycle | Condition evaluation → transition → durable record → execution → recovery |
-| `dispute-authority.sequence.json` | sequence | Raise dispute → signed attributed ruling → Core evaluation → durable record → settlement → independent SDK read |
-| `settlement-destination.architecture.json` | architecture | Authorized Outcome → Destination Authority → Settlement Provider → execution → external observation |
-| `recovery.workflow.json` | workflow (schema v2) | RECOVERY = f(durable facts, external facts) — MULTISIG-only today |
-| `sdk-adapter.architecture.json` | architecture | Core evaluation → durable semantic record → read-only projection → HTTP → SDK → integrator |
+| [sails-high-level.architecture.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/sails-high-level.architecture.json) | architecture | Semantic Kernel → Modules → Pure Core → Runtime → Providers → SDK Adapter → Integrator |
+| [authority.architecture.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/authority.architecture.json) | architecture | Economic Disposition / Destination / Execution / Information-Access authority — four independent axes |
+| [economic-transition.lifecycle.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/economic-transition.lifecycle.json) | lifecycle | Condition evaluation → transition → durable record → execution → recovery |
+| [dispute-authority.sequence.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/dispute-authority.sequence.json) | sequence | Raise dispute → signed attributed ruling → Core evaluation → durable record → settlement → independent SDK read |
+| [settlement-destination.architecture.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/settlement-destination.architecture.json) | architecture | Authorized Outcome → Destination Authority → Settlement Provider → execution → external observation |
+| [recovery.workflow.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/recovery.workflow.json) | workflow (schema v2) | RECOVERY = f(durable facts, external facts) — MULTISIG-only today |
+| [sdk-adapter.architecture.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/sdk-adapter.architecture.json) | architecture | Core evaluation → durable semantic record → read-only projection → HTTP → SDK → integrator |
 
 ## Live, always-current rendered site
 
 **[sails-protocol.github.io/Sails-Protocol](https://sails-protocol.github.io/Sails-Protocol/)**
 — published automatically by
-[`.github/workflows/architecture-pages.yml`](../../.github/workflows/architecture-pages.yml)
+[`.github/workflows/architecture-pages.yml`](https://github.com/sails-protocol/Sails-Protocol/blob/main/.github/workflows/architecture-pages.yml)
 every time a push to `main` touches `docs/architecture/archify/**.json`,
-using [`scripts/build-architecture-pages.mjs`](../../scripts/build-architecture-pages.mjs)
+using [`scripts/build-architecture-pages.mjs`](https://github.com/sails-protocol/Sails-Protocol/blob/main/scripts/build-architecture-pages.mjs)
 against a pinned Archify commit. Diagram type is read from each file's
 own `diagram_type` field, so adding or renaming a diagram never needs
 a workflow edit. This is the easiest way to view a diagram — no local
@@ -173,9 +177,9 @@ These six diagrams represent the approved progressive engineering direction desc
 
 | Source | Topic |
 |---|---|
-| [snea-source-targets.architecture.json](archify/snea-source-targets.architecture.json) | Source and compilation targets |
-| [snea-compiler-runtime.architecture.json](archify/snea-compiler-runtime.architecture.json) | Compiler and runtime separation |
-| [snea-hybrid-execution.architecture.json](archify/snea-hybrid-execution.architecture.json) | Hybrid execution direction |
-| [snea-wallet-independence.architecture.json](archify/snea-wallet-independence.architecture.json) | Multi-Wallet-Kit independence |
-| [snea-conformance.architecture.json](archify/snea-conformance.architecture.json) | Cross-target conformance harness |
-| [snea-adoption-roadmap.architecture.json](archify/snea-adoption-roadmap.architecture.json) | Adoption roadmap |
+| [snea-source-targets.architecture.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/snea-source-targets.architecture.json) | Source and compilation targets |
+| [snea-compiler-runtime.architecture.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/snea-compiler-runtime.architecture.json) | Compiler and runtime separation |
+| [snea-hybrid-execution.architecture.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/snea-hybrid-execution.architecture.json) | Hybrid execution direction |
+| [snea-wallet-independence.architecture.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/snea-wallet-independence.architecture.json) | Multi-Wallet-Kit independence |
+| [snea-conformance.architecture.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/snea-conformance.architecture.json) | Cross-target conformance harness |
+| [snea-adoption-roadmap.architecture.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/snea-adoption-roadmap.architecture.json) | Adoption roadmap |

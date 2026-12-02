@@ -1,3 +1,7 @@
+---
+description: Reading map for Sails protocol specifications, architecture, SDK integration, governance and evidence.
+---
+
 # Sails Protocol Documentation Router
 
 > **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
@@ -10,13 +14,13 @@ Sails does not use one universal linear documentation hierarchy. Different docum
 
 ## I am a new developer, AI agent, reviewer, or CTO session
 
-Start with the root [`AGENTS.md`](../AGENTS.md) and the [timeless contributor and AI session onboarding guide](engineering/AI_SESSION_ONBOARDING.md). They define the reading path, live-state reconciliation and role-specific readiness checks, without superseding the canonical documents linked below.
+Start with the root [`AGENTS.md`](https://github.com/sails-protocol/Sails-Protocol/blob/main/AGENTS.md) and the [timeless contributor and AI session onboarding guide](engineering/AI_SESSION_ONBOARDING.md). They define the reading path, live-state reconciliation and role-specific readiness checks, without superseding the canonical documents linked below.
 
 ## I want to understand Sails
 
 Start here if you are new to the project and want the shortest path to the core idea before reading implementation detail.
 
-1. [`../README.md`](../README.md) — repository homepage, current positioning, repository map, developer entry points.
+1. [`../README.md`](https://github.com/sails-protocol/Sails-Protocol/blob/main/README.md) — repository homepage, current positioning, repository map, developer entry points.
 2. [`PROJECT_CONTEXT.md`](PROJECT_CONTEXT.md) — institutional project context, positioning history, v1 focus, product relationships, current project framing.
 3. [`SYSTEM_DESIGN.md`](SYSTEM_DESIGN.md) — consolidated current system-level technical map and routing surface; summarizes current architecture without replacing deeper governing owners.
 4. [`whitepapers/SAILS_PROTOCOL_WHITEPAPER.md`](whitepapers/SAILS_PROTOCOL_WHITEPAPER.md) — broad explanatory paper covering the coordination problem, thesis, architecture, ecosystem, economics and long-term direction.
@@ -36,7 +40,7 @@ Current positioning layers are intentionally distinct:
 Use this path if you are a wallet, application or integrator trying to build with the real public developer surface.
 
 1. [`GETTING_STARTED.md`](GETTING_STARTED.md) — zero to first real operation; includes the npm install command.
-2. [`../examples/simple-wallet/`](../examples/simple-wallet/) — continuously verified golden-path example.
+2. [`../examples/simple-wallet/`](https://github.com/sails-protocol/Sails-Protocol/tree/main/examples/simple-wallet) — continuously verified golden-path example.
 3. [`SDK_GUIDE.md`](SDK_GUIDE.md) — integration guidance for building a real application.
 4. [`API_REFERENCE.md`](API_REFERENCE.md) — detailed route and API reference.
 5. [`API_STABLE.md`](API_STABLE.md) — frozen public SDK contract and compatibility surface.
@@ -113,7 +117,7 @@ Use this path when you need to understand what was decided, how it was governed,
 
 Use these documents before proposing or implementing changes.
 
-- [`../CONTRIBUTING.md`](../CONTRIBUTING.md) — contribution rules, architecture boundaries and RFC triggers.
+- [`../CONTRIBUTING.md`](https://github.com/sails-protocol/Sails-Protocol/blob/main/CONTRIBUTING.md) — contribution rules, architecture boundaries and RFC triggers.
 - [`CODE_STYLE.md`](CODE_STYLE.md) — code/comment/error/testing conventions.
 - [`ENGINEERING_GOVERNANCE.md`](ENGINEERING_GOVERNANCE.md) — consequence-weighted engineering method, STOP gates, evidence discipline, Definition of Ready/Done and Human + AI contributor model.
 - [`SDK_FAMILY_RELEASE_GOVERNANCE.md`](SDK_FAMILY_RELEASE_GOVERNANCE.md) — npm artifact packaging decisions, package-family dependency order, Trusted Publishing, release gates and recovery for Sails SDK families.
@@ -169,7 +173,7 @@ The router above is the preferred entry surface. Use this map when you already k
 | Data / APIs | [`DATABASE.md`](DATABASE.md), [`API_REFERENCE.md`](API_REFERENCE.md), [`API_STABLE.md`](API_STABLE.md) |
 | SDK / developer journey | [`GETTING_STARTED.md`](GETTING_STARTED.md), [`SDK_GUIDE.md`](SDK_GUIDE.md), [`DEVELOPER_JOURNEY.md`](DEVELOPER_JOURNEY.md), [`TRANSACTION_WALKTHROUGH.md`](TRANSACTION_WALKTHROUGH.md), [`SDK_usecases.md`](SDK_usecases.md), [`SDK_FAMILY_RELEASE_GOVERNANCE.md`](SDK_FAMILY_RELEASE_GOVERNANCE.md), [`SDK_RELEASE.md`](SDK_RELEASE.md), [`SCHEMAS_RELEASE.md`](SCHEMAS_RELEASE.md) |
 | Security / trust / crypto | [`THREAT_MODEL.md`](THREAT_MODEL.md), [`SECURITY_MODEL.md`](SECURITY_MODEL.md), [`TRUST_BOUNDARY.md`](TRUST_BOUNDARY.md), [`CRYPTOGRAPHIC_MODEL.md`](CRYPTOGRAPHIC_MODEL.md), [`security/`](security/) |
-| Governance / engineering method | [`GOVERNANCE.md`](GOVERNANCE.md), [`ENGINEERING_GOVERNANCE.md`](ENGINEERING_GOVERNANCE.md), [`SDK_FAMILY_RELEASE_GOVERNANCE.md`](SDK_FAMILY_RELEASE_GOVERNANCE.md), [`PRINCIPLES.md`](PRINCIPLES.md), [`../CONTRIBUTING.md`](../CONTRIBUTING.md), [`CODE_STYLE.md`](CODE_STYLE.md) |
+| Governance / engineering method | [`GOVERNANCE.md`](GOVERNANCE.md), [`ENGINEERING_GOVERNANCE.md`](ENGINEERING_GOVERNANCE.md), [`SDK_FAMILY_RELEASE_GOVERNANCE.md`](SDK_FAMILY_RELEASE_GOVERNANCE.md), [`PRINCIPLES.md`](PRINCIPLES.md), [`../CONTRIBUTING.md`](https://github.com/sails-protocol/Sails-Protocol/blob/main/CONTRIBUTING.md), [`CODE_STYLE.md`](CODE_STYLE.md) |
 | Planning / current work | [`ROADMAP.md`](ROADMAP.md), [`GITHUB_PROJECT.md`](GITHUB_PROJECT.md), [`BACKLOG.md`](BACKLOG.md), [`TODO.md`](TODO.md), [`HANDOFF.md`](HANDOFF.md) *(historical handoff)* |
 | Economics | [`PROTOCOL_ECONOMY.md`](PROTOCOL_ECONOMY.md) |
 | Public explanatory papers | [`whitepapers/README.md`](whitepapers/README.md) |
