@@ -1,3 +1,7 @@
+---
+description: "Engineering principles governing technical decisions and implementation discipline."
+---
+
 # Satsails Engineering Principles
 
 ## **1. Purpose**
