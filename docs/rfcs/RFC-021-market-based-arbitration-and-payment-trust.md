@@ -117,6 +117,15 @@ was in the right") rather than "I am the entity that moved your
 money." Every interface and doc description of `ArbitrationProvider`
 going forward must preserve this framing.
 
+> **Corrected 2026-11-18 (E26; CTO 104, decision 5).** The paragraph above is true of the *ruling* path only: `resolveDispute()` writes the
+> ruling and does not itself move funds. It is **not** a limit on the arbiter's power under MULTISIG. In the 2-of-3 P2WSH script the arbiter key
+> is a **spending key**: the arbiter plus either party can sign a spend, so a colluding arbiter and party can move the funds outside Sails
+> (`multisig.provider.ts`: `custodyModel = 'client-held-buyer-seller-keys-server-held-arbiter'`, the arbiter is `trustedArbitrators[0]`, its key is
+> derived from `MULTISIG_SEED`). The "attestor, not fund mover" framing must not be read as describing the script.
+> **Not claimed by this note:** that the arbiter is independent (proof of possession of a key does not prove exclusive control; a server-held
+> `MULTISIG_SEED` is not independent custody), nor any liveness or appeal-reassignment guarantee for the current MULTISIG script. No code, ADR or
+> policy is changed. See #237, #619 and the README of `docs/architecture/SAILS_SIGNING_FEDERATION/`.
+
 ### D2 — Permissionless arbiter registration
 
 Replaces `TrustedArbitratorProvider`'s static list. Any participant may
@@ -166,7 +175,25 @@ effectiveStake(candidate) = monetaryCollateral(candidate)
 ```
 
 - `monetaryCollateral` — BTC/USDT posted into escrow for this
-  arbitration role, refundable only if never slashed.
+  arbitration role, refundable only if never slashed. **Corrected
+  (Issue #255, 2026-09-22):** this line described the intended design,
+  not the shipped code. `MarketArbitrationProvider.register()` (called
+  from `POST /v1/settlement/arbitration/register`) accepts
+  `monetaryCollateral` as a bare, caller-declared decimal string —
+  there is no deposit txid, no on-chain lock, no escrow, and no funding
+  verification of any kind anywhere in this codebase. `slash()`
+  likewise only ever decrements this same internal `ArbiterProfile`
+  column; there is no external seizure/burn to perform. Real economic
+  consequences DO flow from the declared number regardless (the
+  eligibility/selection/appeal-panel weighting below is real code, not
+  aspirational) — which is exactly why Issue #255 classifies this
+  capability as **not economically backed** and refuses to boot with
+  `ARBITRATION_MODE=market` in production
+  (`arbitration-policy.ts`'s `assertMarketArbitrationCollateralProductionEligible()`)
+  until a real funding/custody adapter exists. Safe as a deliberate
+  dev/test/sandbox capability, same as `MOCK` escrow already is; never
+  safe as something a production deployment treats as real, verified
+  stake.
 - `reputationAtRisk` — a portion of the candidate's accumulated
   arbiter-reputation score, converted to an "at-risk" value. Reputation
   is not free to lose: a veteran arbiter with little capital but years
@@ -199,7 +226,10 @@ effectiveStake(candidate) = monetaryCollateral(candidate)
   `MarketArbitrationProvider.slash()`): forfeits
   `SLASH_COLLATERAL_FRACTION` (starting `0.5`) of posted collateral
   plus a fixed reputation penalty (`OVERTURNED_PENALTY`, starting
-  `-10`, floored at 0).
+  `-10`, floored at 0). **Corrected (Issue #255):** "posted collateral"
+  here means the same declared, not-economically-backed
+  `monetaryCollateral` column — see the D3 correction above; this is an
+  internal `ArbiterProfile` decrement, not an external seizure.
 
 ### D4 — Cost-to-fabricate floor (fee-based reputation lower bound)
 
@@ -225,7 +255,7 @@ verified against the real code before implementing, not assumed:
 computed anywhere in `escrow.service.ts`. Real fee collection needed to
 be built first (**Phase 0**, resolving that stub) before this floor
 could be anything but a formula — `config.settlement.protocolFeeRate`
-(code default `0` for safety — no production env should ever charge a
+(**Corrected/Implemented 2026-11-27:** this setting and Phase 0's `FeeDistribution` split were retired; the current mechanism is a published `FeePolicyVersion` (versioned locally on each node today; a signed global economic authority is the approved direction and is still being implemented) -> `FeeObligation` -> a frozen `DistributionPolicyVersion` -> `EntitlementLedgerEntry`, which is accounting attribution and not a payment, and none of it is economically activated. Original text follows) (code default `0` for safety — no production env should ever charge a
 fee by silent fallback; see the 2026-08-11 note below for what the real
 production value is), `Escrow.feeCharged`, and a `FeeDistribution` row
 recording the same Node Operator/Treasury/Wallet Rebate/Arbitrator
@@ -241,6 +271,8 @@ the trader-side one) — and both stay `0` for any deployment that
 doesn't set `PROTOCOL_FEE_RATE`, which is the honest number for that
 deployment, not a bug.
 
+> Atualizado: ver CTO 36 (2026-11-22); 0,40% é referência, não ativo.
+
 **Added 2026-08-11:** the split cited above was 40/30/20/10 when this
 correction was originally written (2026-07-29); `PROTOCOL_ECONOMY.md`
 §6.2 revised it to 35/30/25/10 (Wallet Rebate/Node Operator/Treasury/
@@ -250,7 +282,7 @@ originally cited no longer describes the plan: `PROTOCOL_ECONOMY.md`
 §3 now has the fee active at 0.40% from Day 0 rather than after a
 12-month grace period. The code default stays `0` regardless (a safety
 default, not a phase marker) — production deployments are expected to
-set `PROTOCOL_FEE_RATE=0.004` explicitly from launch. **D3 correction:** `cumulativeFeesObserved`
+set `PROTOCOL_FEE_RATE=0.004` explicitly from launch. **Corrigido 2026-11-17:** that expectation no longer holds — `PROTOCOL_FEE_RATE` had no reader after Missão 11 Fase 6.5.2 retired `chargeProtocolFee()`, and was removed; the rate is a published `FeePolicyVersion`, a governance decision, never an env var. **D3 correction:** `cumulativeFeesObserved`
 does **not** compose into `reputationAtRisk` in the shipped code — see
 D3's own correction above; the two ended up as independent signals, not
 one feeding the other.
@@ -425,6 +457,10 @@ and `tests/routes.test.ts`.
 
 ### D8 — QVAC-assisted automated first-pass resolution (arbiters as a fallback, not the default)
 
+> **Corrected/Implemented 2026-11-27 (supersession note).** Parts of this section were superseded on 2026-08-29 (Mission 13 Phase 2). The text below is kept unchanged as the 2026-08-02 historical record; where it says that an uncontested recommendation is applied automatically, or that the sweep exercises the assigned arbiter's slot with that arbiter's identity as `triggeredBy`, it no longer describes the implementation and is not a protocol rule.
+>
+> Current behavior: QVAC is advisory only and its recommendation never executes a settlement; the sweep moves no funds. When the contest window expires without a contest, `sweepExpiredAutoResolutions()` (`dispute.service.ts`) returns the dispute to `EVIDENCE_SUBMITTED` and keeps the recommendation as context; the assigned arbiter must then produce a decision, and `resolveDispute()` requires an independently verified signature from that arbiter's own identity key (`arbitration-authority.ts`; `PROTOCOL_INVARIANTS.md`, INV-12, Attributed Authority Integrity, and the Corrected/Implemented note under it). Economic authority is never inferred from a recommendation, from an assigned or attributed identity, or from the absence of a contest. See also `SEMANTIC_KERNEL.md` section 6 (K2, Attributed Discretion), ADR-004 (capability authority at execution) and ADR-005 (ruling generation and economic disposition authority). Automated execution under a scoped, signed delegation from the human arbiter would be a separate decision; nothing in this section approves it.
+
 Synthesized from a second design session (project owner + dev partners,
 2026-08-02), building directly on D1's "attestor, not mover" framing
 rather than introducing a new authority model: *"os árbitros só são
@@ -463,6 +499,8 @@ it. Three things must all be true before anything is even proposed:
 3. Confidence is at or above `qvacAutoResolutionConfidenceThreshold`
    (config, default `0.85`) — a real, tunable number, not a fixed
    assumption.
+
+> Historical text (2026-08-02), superseded on 2026-08-29: the next three paragraphs, which describe automatic application of an uncontested recommendation, are kept for the record. See the supersession note at the start of this section.
 
 Even then, the recommendation is only *proposed* (`DisputeStatus.AUTO_PROPOSED`),
 with a visible confidence score and reasoning, and a contest window
@@ -522,6 +560,8 @@ exact behavior (every dispute goes straight to its assigned human
 arbiter) until explicitly turned on. 48 new tests across
 `tests/qvacDisputeEvidence.test.ts`, `tests/disputeFlow.test.ts`,
 `tests/qvacAutoResolutionHandler.test.ts`, and `tests/routes.test.ts`.
+
+> Update (2026-08-29): the sweep named above now executes nothing; see the supersession note at the start of this section.
 
 ### D9 — SPLIT ruling: a real settlement action for §1.9's third option (2026-08-02)
 
@@ -730,7 +770,7 @@ Bitcoin's own well-known theoretical attacks have.
    bounded: both parties would need to actively cooperate against their
    own dispute (unlike an ordinary dispute, where the two parties are
    adversarial by definition) — a narrower, higher-coordination-cost
-   attack than ordinary reputation fabrication, but not impossible.
+   attack than ordinary reputation fabrication, but not impossible. (Updated 2026-08-29: because QVAC is advisory only, a clear-match recommendation no longer replaces the assigned arbiter's signed decision; this risk now concerns what the arbiter is shown.)
 7. **D7 vouching, worst case**: an established account with real
    reputation could spend it deliberately, vouching for a sockpuppet it
    controls and accepting the `VOUCH_BURN_PENALTY` hit as a cost of
@@ -842,12 +882,13 @@ status per this repo's convention (`docs/DEVELOPER_JOURNEY.md`) so the
 history of what was proposed vs. what shipped stays visible, not
 overwritten.
 
-0. ✅ Real Protocol Fee collection — resolved `policy-engine.ts`'s
+0. ✅ (**Corrected/Implemented 2026-11-27:** superseded, see the note in the Phase 0 text above; this line records history, not the current mechanism) Real Protocol Fee collection — resolved `policy-engine.ts`'s
    disclosed `FeePolicy` stub (a genuine prerequisite this RFC
    surfaced, not originally one of D1-D7): `config.settlement.protocolFeeRate`
    (code default `0`, production expected to set `0.004`), `Escrow.feeCharged`,
    `FeeDistribution` (the real 35/30/25/10 split `PROTOCOL_ECONOMY.md`
    §6.2 already decided — revised 2026-08-11 from the original 40/30/20/10).
+   (Atualizado: ver CTO 36 (2026-11-22); 0,40% é referência, não ativo.)
 1. ✅ `ArbiterProfile` Prisma model + `register()`/`eligibleFor()`/
    `assign()` (D1-D3) — `market-arbitration.provider.ts`, gated behind
    `config.settlement.arbitrationMode`.
@@ -870,7 +911,7 @@ overwritten.
    `payment-account.service.ts`'s pre-signing check, the
    `settlement.escrow.released`/`refunded` burn reaction, new route
    `POST /v1/reputation/vouch`.
-6. ✅ D8's QVAC-assisted automated first-pass resolution (2026-08-02) —
+6. ✅ D8's QVAC-assisted automated first-pass resolution (2026-08-02; advisory only since 2026-08-29) —
    `assessDisputeEvidence()`, `submitEvidence()`/`proposeAutoResolution()`/
    `contestAutoResolution()`/`sweepExpiredAutoResolutions()`, the
    config-gated event reaction, two new routes, the sweeper interval.
@@ -891,6 +932,6 @@ settles its outcome (FORFEITED/REFUNDED). Still tracked separately
 `docs/DATABASE.md` does not yet document
 `ArbiterProfile`/`PaymentAccount`/`DisputeAppealFee`/`Vouch`.
 
-## Status note — 2026-10-26 (dated; text above preserved)
+## Historical status clarification — reconciliation of the 2026-10-26 amendment
 
-The phases above are implemented and tested, but the `market` arbitration mode is production-ineligible: the startup guard accepts `market` only for rails declared `DYNAMIC_REASSIGNABLE` (today only `MOCK`; ADR-003). Day 0 uses the trusted-list arbitration, which has no appeal. The appeal-fee multiplier (D6) and any arbitration fee are not Day-0 charges: no charge exists beyond the 0.40% Protocol Fee. The 10% arbitration reserve of the fee distribution is protocol-treasury revenue earmarked to finance arbitration, not a user balance and not an automatic payment to an arbiter; effective arbiter remuneration is a later (POST-DAY0) policy that must not depend on the direction of a ruling. The self-declared collateral accepted by the always-mounted registration route is not economically backed (Issue #255) and must not be presented as such. Formal acceptance remains pending under the CTO decision recorded in `docs/BACKLOG.md` item 43 (B2): add `Implementation Impact`, run the Core RFC Review Checklist, disclose uncapped appeal rounds in Known Risks.
+The market-mode implementation and tests do not establish production eligibility. The historical Day-0 trusted-list direction must be read with ADR-003 and the later rail-specific authority decisions in BACKLOG (including CTO 104); do not promise appeal or liveness for current Bitcoin MULTISIG. The 0.40% protocol fee is a Day-0 launch requirement (owner clarification 2026-12-01), not an active charge today. Historical appeal fees and the proposed 10% arbitration reserve are not authorized charges or published distribution policy; see PROTOCOL_ECONOMY and CTO 36/38. No treasury entitlement or automatic arbiter payout follows from a proposal. Self-declared collateral must not be represented as economically backed without independent evidence (historical Issue #255). Formal acceptance and the historical B2 review obligations remain subject to current evidence; this note closes none of them.
