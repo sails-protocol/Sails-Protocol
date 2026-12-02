@@ -19,6 +19,8 @@ description: "Development roadmap, release stages and outstanding readiness requ
 
 ## Current production-open status
 
+> **Live gate navigation:** [Day-0 multi-operator completion](https://github.com/sails-protocol/Sails-Protocol/issues/105), [Beta integration and reality validation](https://github.com/sails-protocol/Sails-Protocol/issues/165), and [Production Surface Audit](https://github.com/sails-protocol/Sails-Protocol/issues/220). These registries, not the historical roadmap dates, govern the evidence required for launch. Issue #165 explicitly requires the 0.40% Day-0 fee policy and prohibits production launch at 0%; this does not authorize collection or establish homologation.
+
 > **Current truth (2026-09-19): Sails is not yet production-open.** The roadmap describes target sequencing and commitments; it is not a production-readiness certificate.
 >
 > Production-open remains gated by the Day-0 / Partner Beta completion program and unresolved MUST-FIX owners, including current work on evidence durability/authorization, economic-limit enforcement, temporal ordering, authority liveness, accounting crash consistency and durable downstream projection completion.
