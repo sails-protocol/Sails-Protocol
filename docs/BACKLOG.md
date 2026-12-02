@@ -1,6 +1,8 @@
 # BACKLOG.md
 
 > **SNEA BACKLOG DELTA (2026-11-28, CTO 31):** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records strategic missions SNEA-001–006 and their initial state. SNEA-001 A inventory complete; B authorized after DEP-024; C/D pending; DEP-047 / #414 HOLD. No implementation or gate closure implied. EPM to reconcile existing operational controls and Project #3; no duplicate issue created.
+>
+> **SNEA-DOC-001 (2026-11-29, #822, `6895edeb`):** six SNEA strategic execution diagrams added under `docs/architecture/archify/` and published by the Architecture Diagrams (Pages) workflow on that commit. Documentation only: SNEA remains an approved progressive-implementation directive; no new obligation, implementation or gate closure implied.
 ### Sails Protocol — Institutional Technical Backlog & Unresolved Truth Ledger
 
 > **Authority / status:** current institutional technical backlog and unresolved-truth ledger. It preserves dated implementation history and correction notes, but current operational execution is additionally represented by live GitHub Issues/Project. When a historical row conflicts with a later correction in this file, current code/evidence, accepted ADR/RFCs, or a live bounded owner, the newer current truth governs.
