@@ -1,3 +1,7 @@
+---
+description: "Release contract for the independently versioned P2P schemas artifact, including immutable identity and verification gates."
+---
+
 # Sails P2P Schemas — Release Contract
 
 ## 1. Purpose and authority
