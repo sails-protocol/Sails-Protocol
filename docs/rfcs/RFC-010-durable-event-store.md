@@ -115,7 +115,7 @@ interface EventStore {
 
 `SailsEventBus` (`event-bus.ts`) no longer extends `EventEmitter`
 directly — it wraps an injected `EventStore` (`InMemoryEventStore` by
-default) and delegates `emit()`/`on()` to it. `emit()` now requires a
+default when written; **Corrected/Implemented 2026-11-27:** `PostgresEventStore` is the default now, `src/common/events/event-bus.ts`) and delegates `emit()`/`on()` to it. `emit()` now requires a
 third `correlationId: string` argument; `on()`'s handler signature is
 **unchanged** — still receives the bare payload, per the alternative
 above.
@@ -136,6 +136,8 @@ above.
   when there is no trade to correlate to.
 
 ### `InMemoryEventStore` — the default, explicitly non-durable
+
+> **Corrected/Implemented 2026-11-27:** this describes the state when the RFC was written. `PostgresEventStore` (`durable: true`, `src/common/events/event-store.ts`) is the default `EventStore` of `SailsEventBus`; `InMemoryEventStore` is kept for tests. Durable storage is not exactly-once delivery. Selected handlers use transactional effect claims and incomplete-projection recovery (`src/common/events/handlers.ts`); this does not establish universal at-least-once delivery, ordering or idempotency for every consumer. The PostgreSQL store dispatches to in-process subscribers after persistence; optional cross-instance signaling is not itself a durable consumer checkpoint.
 
 Implemented and verified in this pass (`common/events/event-store.ts`):
 wraps a private `EventEmitter`, generates `eventId`/`publishedAt`,
@@ -161,6 +163,8 @@ implemented'` — the same pattern `escrow.service.ts`'s
 `LightningHodlProvider`/`LiquidCovenantProvider` already use for
 unverified providers, rather than shipping code that looks complete but
 was never exercised.
+
+> **Corrected/Implemented 2026-11-27:** the paragraph above is historical. `RedisStreamsEventStore` is implemented in `common/events/event-store.ts` (XADD-based) and has an integration test (`tests/integration/redisStreamsEventStore.test.ts`), but it is not the default store (`PostgresEventStore` is). Being implemented and tested does not by itself make it eligible for production use, and no such eligibility is established here.
 
 **Historical correction (2026-09-10, Product Truth Sweep, F5).** The
 reference to `LiquidCovenantProvider` above was already stale when
@@ -206,7 +210,7 @@ without promoting it to anything more than it already was.
 
 | Component | Change |
 |---|---|
-| `common/events/event-store.ts` (new file) | `DurableEvent`, `EventStore` interfaces; `InMemoryEventStore` (working, default); `RedisStreamsEventStore` (throws, not wired) |
+| `common/events/event-store.ts` (new file) | `DurableEvent`, `EventStore` interfaces; `InMemoryEventStore` (working, default); `RedisStreamsEventStore` (throws, not wired when this RFC was written; implemented later, see the dated note above) |
 | `common/events/event-bus.ts` | `SailsEventBus` no longer extends `EventEmitter`; wraps an injected `EventStore`. `emit()` requires `correlationId: string`. `once()`/`off()` removed (unused anywhere in the codebase, and semantically unclear once at-least-once/replay delivery is possible) |
 | `escrow.service.ts`, `handlers.ts`, `negotiation.service.ts`, `pear.service.ts` | All 13 `eventBus.emit()` call sites updated with a `correlationId` argument (`tradeId` or `userId` per the rule above) |
 | `ARCHITECTURE.md` §1B | Event Bus component description updated: durability now pluggable via `EventStore` |
@@ -216,7 +220,7 @@ without promoting it to anything more than it already was.
 
 `protocolVersion` bump recommended. Zero live-data migration — this is a
 code-shape/interface change, not a schema change; no new database columns.
-Runtime behavior with the default `InMemoryEventStore` is unchanged from
+Runtime behavior with the default `InMemoryEventStore` (the default when this RFC was written) is unchanged from
 before this RFC (still non-durable) — the only externally-visible change
 is that `eventBus.emit()` now requires a third argument, a compile-time
 break for any code calling it without one. Verified via `npm run build`
@@ -271,13 +275,13 @@ succeeding), and one booting the full `buildApp()` with
    for every Intent-scoped event family — no interface change required,
    only the value each call site passes.
 
-## Amendment — 2026-10-26: processing guarantees (dated; text above preserved)
+## Processing guarantees — reconciliation of the 2026-10-26 amendment
 
-This RFC requires durability and a mandatory `correlationId`. It does not by itself guarantee that a durable event is processed, processed once, or processed in order. The default store is `PostgresEventStore` (since Missão 05.7): it persists the event and then emits to in-process subscribers, with no consumer checkpoint and no redelivery, so a handler failure or a crash between persistence and handler leaves the event durable but its effects possibly missing. `InMemoryEventStore` is a non-durable option for tests and is not the default (the Specification and Backward Compatibility sections above describe it as the default for historical reasons). Every handler of an economically relevant event is therefore required to satisfy four properties:
+The following requirements remain distinct from proof of implementation or production homologation:
 
-1. **Effect-level idempotency under a canonical economic identity.** The key of an economic effect is the canonical identity of the economic fact it records — for example the escrow, its terminal state or dispute/ruling generation, the projection name and the subject (participant) — not the `eventId`, because distinct events can represent the same economic conclusion. Persistence of the effect and of its key is transactional, and database uniqueness backs the key.
-2. **Independence from arrival order.** An older or delayed event must never overwrite a newer economic state; conditional, state-aware writes replace unconditional ones.
-3. **Crash convergence.** A persisted economic event must lead every required projection to converge exactly once or idempotently across crash and restart; a reconciler re-drives missing effects, and presence of the event record is not evidence that all downstream effects ran.
-4. **Replay safety.** A replay or redelivery has no additional effect.
+1. **Effect-level idempotency:** identify the canonical economic fact, projection and subject, rather than relying solely on an event ID; persist the claim and database effect transactionally where applicable.
+2. **Order independence:** delayed events must not overwrite newer economic state; use state-aware conditional writes.
+3. **Crash convergence:** durable event persistence alone does not prove completion of required projections; missing effects must be recoverable across restart.
+4. **Replay safety:** repeating an economic fact must not create an additional economic effect.
 
-Owners: Issues #236 (audit of all handlers, ordering) and #253 (crash consistency and reconciliation), with #252, #245, #254 and #341 where they apply. The known-gap test that documents double counting of a duplicated `settlement.escrow.released` is to become a passing contract test once the property holds. Evidence required: duplication, reordering, replay and crash/restart tests against a real PostgreSQL. `RedisStreamsEventStore` remains off for production until these guarantees are closed and the Redis Gate 2 is independently homologated. This amendment states requirements; it does not state that any of them is implemented or homologated.
+Issues #236 and #253 are the historical coordination references; current closure and applicable evidence must be verified separately. Required evidence includes duplication, reordering, replay and crash/restart against real PostgreSQL. Redis Streams production eligibility remains subject to its own independent gates. No new delivery or economic activation is authorized by this note.
