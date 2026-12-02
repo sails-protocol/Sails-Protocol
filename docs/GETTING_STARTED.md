@@ -15,7 +15,7 @@ description: "Getting started with the Sails P2P Trading SDK: setup, integration
 > `API_REFERENCE.md`, in that order.
 
 Commands only — no architectural context here, that's `PROJECT_CONTEXT.md`.
-For the full narrated version of everything below, see `TRANSACTION_WALKTHROUGH.md`.
+For the full narrated version of everything below, see [Transaction Walkthrough](TRANSACTION_WALKTHROUGH.md). The [simple-wallet example](https://github.com/sails-protocol/Sails-Protocol/tree/main/examples/simple-wallet) is maintained in the repository; a successful local run is not production eligibility. Consult the [live Beta evidence gate](https://github.com/sails-protocol/Sails-Protocol/issues/165) for that distinction.
 
 ## Prerequisites: choose the path you are actually using
 
