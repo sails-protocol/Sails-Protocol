@@ -1,3 +1,7 @@
+---
+description: "Security model, assumptions and safeguards documented for Sails Protocol."
+---
+
 # SECURITY_MODEL.md
 ### Sails Protocol — Security Architecture & Current Controls
 
