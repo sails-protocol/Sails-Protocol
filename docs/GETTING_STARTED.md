@@ -1,3 +1,7 @@
+---
+description: "Getting started with the Sails P2P Trading SDK: setup, integration steps and supported development paths."
+---
+
 # Getting Started
 
 > **Role in the canonical developer journey (Missão 07.4):** this

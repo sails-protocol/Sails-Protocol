@@ -1,3 +1,7 @@
+---
+description: "Technical reference for Sails APIs, their interfaces and documented behavior."
+---
+
 # API_REFERENCE.md
 ### Sails Protocol — Detailed Reference API
 

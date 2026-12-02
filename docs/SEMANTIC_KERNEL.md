@@ -1,3 +1,7 @@
+---
+description: "Canonical semantic foundations of Sails Protocol and the rules that govern valid transitions."
+---
+
 # SEMANTIC_KERNEL.md
 ### Sails Protocol — Engineering Handoff · Semantic Kernel Baseline
 

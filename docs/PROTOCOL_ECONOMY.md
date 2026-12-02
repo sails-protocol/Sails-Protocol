@@ -1,3 +1,7 @@
+---
+description: "Protocol economic design, fee policy and the distinction between requirements and activation."
+---
+
 # PROTOCOL_ECONOMY.md
 ### Sails Protocol — Economic Architecture & Historical Policy Rationale
 
