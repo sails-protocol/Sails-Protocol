@@ -1,4 +1,6 @@
 # ROADMAP.md
+
+> **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
 ### Sails Protocol — Product / Engineering Roadmap
 
 > Dates are expressed **relative to launch** (Months 1-12), not as fixed
@@ -18,14 +20,28 @@
 > Production-open remains gated by the Day-0 / Partner Beta completion program and unresolved MUST-FIX owners, including current work on evidence durability/authorization, economic-limit enforcement, temporal ordering, authority liveness, accounting crash consistency and durable downstream projection completion.
 >
 > Canonical operational owners: GitHub Issue #105 (Day-0 completion gate), #220 (Production Surface Audit / remediation program), and their bounded child/related issues. Do not infer Production Eligibility from implementation existence, passing unit tests, provider registration, or roadmap placement.
->
-> **Dated note, 2026-10-26 — release steps (Founder/CTO decision; text above preserved).** "Day 0" is the target set of capabilities and obligations, not a production certificate. Release is organized in three steps. **Partner Beta**: shared staging with no external real funds; a single operator is allowed before the network gates C–F, with no claim of decentralization, shared liquidity or multi-operator homologation. **Controlled Beta**: limited, authorized real value; requires an external audit and explicit authorization before any external participant's funds (self-funded internal rehearsals are a separate category). **Public Production**: only homologated capabilities; "GO Day 0" means a governed authorization to open public production with those capabilities only and is not equivalent to all 25 lines being finished. Eligibility per line is recorded in Issue #105 Gate B with evidence in Issue #165, independent review and CTO authorization; a disabled line does not count as delivered capability. Paykit remains outside the mandatory Day-0 scope. The Protocol Fee is 0.40% from the first operation of any line enabled for real funds (see `docs/PROTOCOL_ECONOMY.md` and the 2026-10-26 entry of `docs/BACKLOG.md`).
+
+---
+
+## Day-0 economic launch requirement — owner clarification, 2026-12-01
+
+The protocol fee of 0.40% is a Day-0 launch requirement, not an optional post-launch feature. This product direction does not establish that fee collection is currently active or homologated. Implementation, validation, applicable economic-policy authority and explicit production activation remain required before charging real operations. The implementation and activation gates remain open; see `PROTOCOL_ECONOMY.md` for the economic authority and accounting boundaries. This clarification does not authorize a persistent migration, collection, distribution or payout.
+
+---
+
+## Release stages — historical 2026-10-26 direction reconciled with current gates
+
+- **Partner Beta:** bounded staging and independent partner integration evidence; no external real funds by virtue of this label. Single-operator staging is not evidence of multi-operator readiness or shared liquidity.
+- **Controlled Beta:** any external real-value use requires applicable security review, external audit, rail eligibility and explicit authorization; internal self-funded rehearsals do not establish external readiness.
+- **Public Production:** only explicitly authorized and homologated capabilities, subject to Issues #105, #165 and #220. Disabled capabilities are not delivered capabilities. The Day-0 0.40% protocol fee remains a launch requirement, subject to the binding and accounting evidence in #165; this note does not activate collection or payout. The successor 14-combination scope in ADR-002 governs over historical scope counts.
+
+These stages describe the historical release direction, not current gate closure or authorization to proceed.
 
 ---
 
 ## Status Legend (used throughout this document and every other doc in this handoff)
 
-- **✅ Proven** — implemented and functional in a reference implementation
+- **✅ Proven** — implemented and functional in a reference implementation, with the evidence named in its row. Implementation, validation and production homologation are three different states: this label covers only implementation with the named evidence, and is not a production homologation or a conformance certification
 - **🏗️ Specified** — interface/contract defined, implementation partial or stubbed
 - **📋 Aspirational** — on the roadmap, spec not yet written
 
@@ -79,6 +95,18 @@ Spark. XAUT (Tether Gold) targets Ethereum. None of this authorizes an
 `AssetType` change, a new provider, or a settlement-architecture
 decision — see `docs/BACKLOG.md`'s canonical matrix for the full,
 authoritative, current version of this target.
+
+**Successor note (2026-11-01, Product Owner + CTO; paragraph above
+preserved as the 2026-09-10 record).** The Day-0 commitment is now 14
+native P2P combinations (BTC: `BITCOIN_L1`, `LIQUID`; USDT: Ethereum,
+Polygon, Base, Arbitrum, TON, Tron, Solana; USDC: Ethereum, Polygon,
+Base, Arbitrum, Solana) — see `docs/adr/ADR-002-asset-settlement-rail-adapter-provider-architecture.md`
+§5A. Spark, Lightning, Arkade, DePix, XAUT, Optimism, Avalanche, BNB
+Chain and USDT on Liquid left the Day-0 commitment: all twelve are
+native P2P roadmap with no date commitment. Sails Market may offer
+routes, swaps and direct purchase through commercial partners, which is
+not native P2P support. The statement "USDC targets the six EVM networks
+above only" is historical.
 
 ## Months 1-3 — Foundation (Commitment)
 
