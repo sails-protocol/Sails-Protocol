@@ -1,3 +1,7 @@
+---
+description: "Institutional inventory of unresolved obligations, dependencies and historical findings."
+---
+
 # BACKLOG.md
 
 > **SNEA BACKLOG DELTA (2026-11-28, CTO 31):** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records strategic missions SNEA-001–006 and their initial state. SNEA-001 A inventory complete; B authorized after DEP-024; C/D pending; DEP-047 / #414 HOLD. No implementation or gate closure implied. EPM to reconcile existing operational controls and Project #3; no duplicate issue created.
