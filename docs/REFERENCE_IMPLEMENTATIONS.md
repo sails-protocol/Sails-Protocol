@@ -1,3 +1,7 @@
+---
+description: "Reference application surfaces, historical product evidence and native protocol scope boundaries."
+---
+
 # REFERENCE_IMPLEMENTATIONS.md
 ### Sails Protocol — First-Party / Reference Application Surfaces
 
