@@ -1,7 +1,7 @@
 # DEPLOYMENT.md
 ### Sails Protocol — Reference Runtime Deployment Guide
 
-> **Authority / status:** deployment guide for the TypeScript Reference Implementation. It is not a production-readiness certificate. Current production eligibility is governed by #105/#220 and bounded remediation owners; current scripts/configuration in the repository override dated deployment prose.
+> **Authority / status:** deployment guide for the TypeScript Reference Implementation. It is not a production-readiness certificate. Current production eligibility is governed by [#105](https://github.com/sails-protocol/Sails-Protocol/issues/105), [#165](https://github.com/sails-protocol/Sails-Protocol/issues/165) and [#220](https://github.com/sails-protocol/Sails-Protocol/issues/220) and bounded remediation owners; current scripts/configuration in the repository override dated deployment prose.
 >
 > **Rewritten 2026-07-18, updated 2026-08-02** — the 2026-07-18 rewrite
 > predated `RFC-020`/`RFC-021`'s entire build-out and had already drifted
@@ -107,14 +107,14 @@ letting a non-technical project owner or a brand-new contributor get a
 real, working instance up without installing a JS toolchain first):
 
 ```bash
-git clone https://github.com/alan-schramm/Sails-Protocol.git
+git clone https://github.com/sails-protocol/Sails-Protocol.git
 cd Sails-Protocol
 docker compose up -d --build      # Postgres + Redis + the server itself — http://localhost:3000
 ```
 
 That's the whole setup. `docker-compose.yml` (repo root) now has three
 services: `postgres`/`redis` (real local infra, unchanged from before),
-plus `migrate` (a one-shot `npx prisma db push` against `postgres`,
+plus `migrate` (a one-shot role bootstrap and `scripts/migrate-deploy-safe.sh` against `postgres`,
 built from the Dockerfile's own `builder` stage so the real `prisma` CLI
 is present) and `app` (the server itself, also built from `builder` —
 deliberately not the slim `runtime` stage the production Dockerfile path
