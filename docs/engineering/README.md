@@ -1,3 +1,7 @@
+---
+description: "Institutional engineering guidance, contributor onboarding and the relationship between methodology, principles and execution strategy."
+---
+
 # Sails Engineering — Institutional Memory
 
 > **Execution strategy:** [Sails Native Execution Architecture](SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
