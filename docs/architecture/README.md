@@ -58,7 +58,7 @@ a descendant of the **SAILS M10 SDK ADAPTER BASELINE** at `02e7fb2f`).
 | [economic-transition.lifecycle.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/economic-transition.lifecycle.json) | lifecycle | Condition evaluation → transition → durable record → execution → recovery |
 | [dispute-authority.sequence.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/dispute-authority.sequence.json) | sequence | Raise dispute → signed attributed ruling → Core evaluation → durable record → settlement → independent SDK read |
 | [settlement-destination.architecture.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/settlement-destination.architecture.json) | architecture | Authorized Outcome → Destination Authority → Settlement Provider → execution → external observation |
-| [recovery.workflow.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/recovery.workflow.json) | workflow (schema v2) | RECOVERY = f(durable facts, external facts) — MULTISIG-only today |
+| [recovery.workflow.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/recovery.workflow.json) | workflow (schema v2) | RECOVERY = f(durable facts, external facts) — original Pass 1 MULTISIG workflow |
 | [sdk-adapter.architecture.json](https://github.com/sails-protocol/Sails-Protocol/blob/main/docs/architecture/archify/sdk-adapter.architecture.json) | architecture | Core evaluation → durable semantic record → read-only projection → HTTP → SDK → integrator |
 
 ## Rendered architecture site
@@ -138,7 +138,9 @@ at all as of Archify v2.17.0-dev.1 — `economic-transition.lifecycle`,
 `dispute-authority.sequence`, and `recovery.workflow` carry no source
 pins for this reason, not because their content is less grounded.
 
-## Known residuals and limitations (Pass 1 does not claim these are solved)
+## Known residuals and limitations (historical Pass 1)
+
+The residuals below record the original pass and subsequent dated corrections; they are not a live capability matrix. For proposed recovery and lifecycle diagram corrections, consult [PR #811](https://github.com/sails-protocol/Sails-Protocol/pull/811) and [PR #814](https://github.com/sails-protocol/Sails-Protocol/pull/814). Pending candidates are not merged architecture evidence or production eligibility.
 
 - **Correspondence Canonical Read Semantics** — not exposed through the
   SDK; multiple legitimate `CorrespondenceEvaluation` rows can exist
