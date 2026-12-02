@@ -4,7 +4,7 @@
 - **Date:** 2026-09-18
 - **Owner:** Issue #207
 - **Related:** #165, #206, RFC-021, ADR-002
-- **Status note (2026-10-26):** the policy is implemented (Issue #214, merged) and exercised by the arbitration-policy tests. The status line above is the historical text of 2026-09-18 and is not edited here; whether the ADR's formal status has moved past Proposed for CTO Gate is for the CTO to confirm. Day 0 uses the trusted-list; market remains production-ineligible and off.
+- **Note:** Declaring a Gen-2 rail depends on RFC-024 and Delivery A (candidates, not homologated).
 
 ## Context
 
@@ -196,3 +196,7 @@ This ADR does not:
 - solve stale pending-transaction authority after appeal;
 - decide CapabilityGrant lifetime (#211);
 - declare any UNKNOWN rail dynamically reassignable without evidence.
+
+## Historical status clarification — 2026-10-26 amendment
+
+Issue #214 integrated rail-scoped arbitration policy implementation; implementation does not change the historical ADR status or establish production homologation. The historical Day-0 direction is trusted-list, not permissionless market arbitration; MOCK validation is not real-value eligibility. Production authorization, independent arbiter evidence and rail-specific gates remain separate. No appeal or liveness guarantee is inferred for current Bitcoin MULTISIG (see BACKLOG and Issue #121). Formal ADR acceptance remains subject to the applicable CTO record.
