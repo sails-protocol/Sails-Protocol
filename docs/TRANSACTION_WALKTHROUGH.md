@@ -1,3 +1,8 @@
+---
+description: >-
+  End-to-end narrative of a P2P trade across Sails modules and RFCs, distinguishing real, emulated and deferred steps.
+---
+
 # TRANSACTION_WALKTHROUGH.md
 ### Sails Protocol — One Real P2P Trade, End to End
 

@@ -1,3 +1,8 @@
+---
+description: >-
+  Reference-runtime persistence model; the Prisma schema is authoritative for current models, while PostgreSQL and Prisma are not protocol requirements.
+---
+
 # DATABASE.md
 ### Sails Protocol — Reference Runtime Persistence Model
 

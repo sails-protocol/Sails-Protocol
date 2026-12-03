@@ -1,3 +1,8 @@
+---
+description: >-
+  Specification for binding trade terms and a payment-destination digest; design-only, not implemented or activated.
+---
+
 # TradeCommitmentV2 and PaymentDestinationDigestV1 (specification)
 
 Status: specification only. Nothing in this document is implemented or activated yet; the implementation follows in

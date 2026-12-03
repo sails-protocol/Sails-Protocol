@@ -1,3 +1,8 @@
+---
+description: >-
+  Describes the reference transport and node runtime, including Pears and HyperDHT; it does not own Day-0 multi-operator architecture.
+---
+
 # NODE_ARCHITECTURE.md
 ### Sails Protocol — Reference Transport & Node Runtime Architecture
 

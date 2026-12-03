@@ -1,3 +1,8 @@
+---
+description: >-
+  Production-safety investigation of WDK_USDT_EVM release, refund and split paths, preserving historical findings and later remediation status.
+---
+
 # WDK Fund-Moving Operations Safety Sweep
 
 **Scope:** `releaseFunds()`, `refundFunds()`, and `splitFunds()` on

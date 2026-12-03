@@ -1,3 +1,8 @@
+---
+description: >-
+  Engineering handoff explaining who may authorize payment destinations and how destination binding and provenance are established.
+---
+
 # DESTINATION_AUTHORITY_ARCHITECTURE.md
 ### Sails Protocol — Engineering Handoff · Destination Authority & Provenance
 

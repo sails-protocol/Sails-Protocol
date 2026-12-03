@@ -1,3 +1,8 @@
+---
+description: >-
+  Design and bounded implementation record for capability-aware execution routing, its constraints and explicitly unimplemented selection paths.
+---
+
 # Adaptive Execution / Capability Routing — Mission 4
 
 **Status:** Design + bounded implementation slice (2026-09-14). **Baseline:**

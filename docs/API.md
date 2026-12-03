@@ -1,3 +1,8 @@
+---
+description: >-
+  Narrow reference for wallet-requiring SailsClient convenience methods; API_REFERENCE and API_STABLE remain the canonical API authorities.
+---
+
 # SailsClient Convenience Methods
 
 > **Status / authority:** this is a narrow reference for the wallet-requiring
