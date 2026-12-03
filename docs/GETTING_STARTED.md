@@ -239,8 +239,12 @@ participant authority, not independent third-party authorization.
 **Revocation consequence:** `revoke(grantId)` revokes that grant, but the
 reference UI's next-login onboarding can issue a replacement canonical grant.
 Therefore revocation is not a persistent opt-out from the reference UI's
-current onboarding behavior. A durable opt-out would require a separately
-designed consent/onboarding policy; do not assume one exists today.
+current onboarding behavior. This is the intended recoverable onboarding behavior under ADR-004 /
+Issue #303: a later successful login is the reference UI's onboarding step,
+and the participant self-issues a replacement canonical grant. External
+integrators that need revocation to persist across sessions must not
+automatically rerun the helper after revocation and should require fresh
+consent at their own onboarding point.
 
 ## Settlement providers — what's actually usable today
 
