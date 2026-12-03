@@ -109,7 +109,7 @@ describe('SailsCapabilitiesModule.ensureCanonicalGrants (Issue #303)', () => {
   })
 
   it('re-issues a canonical grant whose expiry is malformed', async () => {
-    const malformed = { ...settlement, constraints: { expiresAt: 'not-a-date' } }
+    const malformed = { ...settlement, constraints: { expiresAt: '2026-02-30T00:00:00.000Z' } }
     const fetchImpl = jest.fn()
       .mockResolvedValueOnce(ok(200, [trade, malformed]))
       .mockResolvedValueOnce(ok(201, { ...settlement, grantId: 's2' }))
