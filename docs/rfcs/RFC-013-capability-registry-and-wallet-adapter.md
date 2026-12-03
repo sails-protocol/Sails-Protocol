@@ -34,6 +34,8 @@ already built in this codebase (`pear.service.ts`, `qvac-agent.provider.ts`)
 — two significant misattributions were found and corrected; see
 Motivation.
 
+> **Corrected/Implemented 2026-11-27 (supersession note, historical text preserved):** the "portable identity via peerId" framing below is superseded. `PearNode.start()` takes no caller key and generates an ephemeral transport keypair per session, so `User.peerId` is a transport identity, not a portable economic identity, and its link to the participant is mediated by the node, not a cryptographic binding (`docs/CRYPTOGRAPHIC_MODEL.md`). The `GET /v1/reputation/peer/:peerId` lookup remains a lookup key into node-local data.
+
 ## Motivation
 
 The proposal is a good-faith architecture document with real, buildable
@@ -234,6 +236,21 @@ agent, is follow-up work, not claimed done here). `GET
 /v1/capabilities/:grantId/revoke` (auth required) revokes one — added
 during implementation since a grant system with no revoke endpoint would
 be incomplete, not specified above but consistent with it.
+
+**Current registration boundary.** `capability.routes.ts` still binds
+both issuer and holder to the authenticated participant; this is
+self-declaration, not independently issued agent delegation. The registry
+now rejects names and scopes outside `CANONICAL_CAPABILITY_SCOPES`:
+`trade-coordination` (intent creation/discovery) and `settlement`
+(release/refund/split). The `agent-delegation` module mapping is not itself
+an accepted grant scope. Revocation requires the authenticated holder
+and is serialized against execution authorization (ADR-004). The registry
+checks scope and expiry; arbitrary JSON constraints such as `maxValue`
+are not financial limits enforced by this registry. A self-issued grant
+does not substitute for participant ownership, ruling authority or
+required settlement signatures. See ADR-004 and RFC-014 for enforcement
+and production boundaries; no multi-party delegation or production
+homologation is established by this registration path.
 
 **6. Reputation becomes addressable by `peerId`**, the portable identity
 this RFC's Motivation section corrects the record on:
