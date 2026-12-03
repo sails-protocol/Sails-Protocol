@@ -76,7 +76,7 @@ export function PeriodPicker({ value, onChange, start, today, rangeText, range, 
       </div>
       <Popover open={open} onOpenChange={openChange}>
         <PopoverTrigger asChild>
-          <Button type="button" variant="secondary" size="sm" aria-pressed={custom} className={cn('touch:min-h-11', custom && 'bg-brand-selected text-brand-text')}>
+          <Button type="button" variant="secondary" size="sm" aria-pressed={custom} className={cn('touch:min-h-11 max-w-full whitespace-normal text-left', custom && 'bg-brand-selected text-brand-text')}>
             {custom ? <Check aria-hidden="true" /> : <CalendarRange aria-hidden="true" />}
             {copy.custom}
             <ChevronDown aria-hidden="true" />
