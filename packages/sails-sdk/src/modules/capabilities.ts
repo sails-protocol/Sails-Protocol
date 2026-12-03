@@ -32,8 +32,17 @@ export const CANONICAL_CAPABILITY_SCOPES: Readonly<Record<string, readonly strin
 }
 
 function grantIsLive(grant: CapabilityGrant): boolean {
-  const expiresAt = grant.constraints?.expiresAt
-  return !(typeof expiresAt === 'string' && new Date(expiresAt) <= new Date())
+  const constraints = grant.constraints
+  if (constraints === undefined || constraints === null) return true
+  if (typeof constraints !== 'object' || Array.isArray(constraints)) return false
+  if (!Object.prototype.hasOwnProperty.call(constraints, 'expiresAt')) return true
+  const expiresAt = constraints.expiresAt
+  if (
+    typeof expiresAt !== 'string' ||
+    !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$/i.test(expiresAt)
+  ) return false
+  const timestamp = Date.parse(expiresAt)
+  return Number.isFinite(timestamp) && timestamp > Date.now()
 }
 
 export class SailsCapabilitiesModule {
