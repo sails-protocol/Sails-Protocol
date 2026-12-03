@@ -139,14 +139,18 @@ adjudication is Dispute's (§1.9) and Policy Engine's job.
 
 ### D2 — `EvidenceProvider` (`RWR-002`): new Adapter interface
 
-**Implemented 2026-08-04** (`src/modules/open-proof/evidence-provider.ts`).
-`LocalFilesystemEvidenceProvider` is the real, always-available default —
-same role `InMemoryEventStore` plays for RFC-010's `EventStore`: genuinely
-functional with zero external credentials, content-addressed (identical
-bytes always land at the same path), a disclosed limitation for a
-multi-instance deployment (each instance needs the same shared disk).
-Real S3/R2/IPFS/Arweave implementations of this exact interface remain
-unbuilt — swapping one in needs no change to `proof.service.ts`.
+**Implemented 2026-08-04; provider implementation updated under #265.**
+`LocalFilesystemEvidenceProvider` remains the zero-credential, content-addressed
+development/reference default, with the disclosed shared-disk limitation
+for multi-instance deployment. A generic S3-compatible provider adapter is
+now implemented (`src/modules/open-proof/s3-evidence-provider.ts`) behind
+the same `EvidenceProvider` contract; `proof.service.ts` does not need to
+know the backend. This is implementation evidence, not operational
+homologation: no live bucket provisioning, production-credential write/read,
+cross-instance exercise, restart/redeploy durability, backup/restore or DR
+proof is implied by adapter code or mocked contract tests. Those remain
+under the [#265 production gate](https://github.com/sails-protocol/Sails-Protocol/issues/265).
+R2/IPFS/Arweave-specific provider implementations are not claimed here.
 `store()`/`retrieve()` deliberately return/accept less than this
 section's literal `EvidenceReference` (no `proofId`/`signature` — a
 storage backend cannot know either; `proof.service.ts`'s new
