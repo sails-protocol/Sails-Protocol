@@ -1,3 +1,8 @@
+---
+description: >-
+  Historical, category-oriented implementation-gap inventory; use BACKLOG and live GitHub issues for current ownership and execution order.
+---
+
 # TODO.md
 ### Sails Protocol — Historical / Category-Oriented Implementation Gap Inventory
 

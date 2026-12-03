@@ -1,3 +1,7 @@
+---
+description: "Packaging and release governance for schema, SDK and framework binding artifacts."
+---
+
 # SDK Family Packaging & Release Governance
 
 ## 1. Purpose

@@ -1,3 +1,8 @@
+---
+description: >-
+  Evidence inventory of foundational rules and standards, including later CTO-gate corrections and its errata/supersession map.
+---
+
 # Foundational Rules & Standards Inventory — Evidence Report for CTO Gate
 
 **Mission**: Foundational Rules & Standards Inventory (full-repository institutional investigation, not implementation).

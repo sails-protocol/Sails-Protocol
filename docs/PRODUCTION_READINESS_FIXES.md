@@ -1,3 +1,8 @@
+---
+description: >-
+  Historical handoff of an earlier production-readiness cleanup round; current work and readiness are owned by live backlog and production gates.
+---
+
 # Production Readiness Fixes — Historical Claude Code Handoff
 
 > **Gerado em:** 2026-08-07

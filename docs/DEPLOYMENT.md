@@ -1,7 +1,11 @@
+---
+description: "Reference runtime deployment guidance, configuration and migration procedures, subject to live production gates."
+---
+
 # DEPLOYMENT.md
 ### Sails Protocol — Reference Runtime Deployment Guide
 
-> **Authority / status:** deployment guide for the TypeScript Reference Implementation. It is not a production-readiness certificate. Current production eligibility is governed by #105/#220 and bounded remediation owners; current scripts/configuration in the repository override dated deployment prose.
+> **Authority / status:** deployment guide for the TypeScript Reference Implementation. It is not a production-readiness certificate. Current production eligibility is governed by [#105](https://github.com/sails-protocol/Sails-Protocol/issues/105), [#165](https://github.com/sails-protocol/Sails-Protocol/issues/165) and [#220](https://github.com/sails-protocol/Sails-Protocol/issues/220) and bounded remediation owners; current scripts/configuration in the repository override dated deployment prose.
 >
 > **Rewritten 2026-07-18, updated 2026-08-02** — the 2026-07-18 rewrite
 > predated `RFC-020`/`RFC-021`'s entire build-out and had already drifted
@@ -79,12 +83,22 @@ no `PEAR_PEER_ID` env var either — a participant's `peerId` is generated
 per-node at runtime (`pear.service.ts`'s `PearNode.start()`), not
 configured statically.
 
-**Important:** `MOCK_ESCROW=true`/`MOCK_SETTLEMENT=true` must be
-`false` in any environment handling real value — `MockSettlementProvider`
-generates fake transaction IDs and moves nothing real. Left `true` in
-`NODE_ENV=production`, the app refuses to boot (`config/index.ts`'s own
-hard stop, `RED_TEAM_REVIEW.md` RT-001) rather than silently running
-theater-escrow in production.
+**Production safety:** explicitly set both `MOCK_ESCROW=false` and
+`MOCK_SETTLEMENT=false` in any production environment handling real value.
+These are boot-safety controls, not interchangeable provider selectors:
+the production process refuses to boot if `MOCK_ESCROW` is not explicitly
+false, and also refuses if `MOCK_ESCROW=false` while
+`MOCK_SETTLEMENT` remains true (real funds could otherwise be locked
+while release/refund/split are no-ops).
+
+Provider resolution is based on the escrow's persisted `type`.
+`MOCK_ESCROW` is only a creation-time convenience default: when a caller
+omits `type`, it determines whether the new escrow defaults to `MOCK`.
+An explicitly persisted non-`MOCK` type resolves to its registered
+provider regardless of either flag. `MOCK` itself is development/test
+only and is refused in production. `MOCK_SETTLEMENT` participates in the
+production boot guard and non-production health disclosure; it does not
+select or replace the provider for an already-persisted escrow.
 
 **Low-priority hardening note (2026-09-06):** the `.env.example` values
 shown above (`NODE_ENV=development`, `MOCK_ESCROW=true`,
@@ -107,14 +121,14 @@ letting a non-technical project owner or a brand-new contributor get a
 real, working instance up without installing a JS toolchain first):
 
 ```bash
-git clone https://github.com/alan-schramm/Sails-Protocol.git
+git clone https://github.com/sails-protocol/Sails-Protocol.git
 cd Sails-Protocol
 docker compose up -d --build      # Postgres + Redis + the server itself — http://localhost:3000
 ```
 
 That's the whole setup. `docker-compose.yml` (repo root) now has three
 services: `postgres`/`redis` (real local infra, unchanged from before),
-plus `migrate` (a one-shot `npx prisma db push` against `postgres`,
+plus `migrate` (a one-shot role bootstrap and `scripts/migrate-deploy-safe.sh` against `postgres`,
 built from the Dockerfile's own `builder` stage so the real `prisma` CLI
 is present) and `app` (the server itself, also built from `builder` —
 deliberately not the slim `runtime` stage the production Dockerfile path

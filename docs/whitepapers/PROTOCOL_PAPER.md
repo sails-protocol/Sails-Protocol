@@ -1,3 +1,8 @@
+---
+description: >-
+  Retired legacy protocol paper retained for historical links; use the current Sails Protocol Whitepaper and governing specifications instead.
+---
+
 # Sails Protocol — Legacy Protocol Paper
 
 > **Status: RETIRED AS A CANONICAL / NORMATIVE PAPER — September 2026**

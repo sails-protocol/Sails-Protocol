@@ -1,3 +1,8 @@
+---
+description: >-
+  CTO operational proposal for sequencing gates after the Master Backlog; it authorizes no implementation, merge, deploy or readiness claim.
+---
+
 # CTO — Fila de execução e gates pós-Master Backlog
 
 > **Status:** proposta operacional do CTO para revisão institucional; **não** é autorização de implementação, merge, deploy, Beta ou freeze.  

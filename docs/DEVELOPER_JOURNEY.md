@@ -1,3 +1,7 @@
+---
+description: "Developer integration journey and the documented boundaries of the reference implementation."
+---
+
 # DEVELOPER_JOURNEY.md
 ### Sails Protocol — Current Developer Journey
 

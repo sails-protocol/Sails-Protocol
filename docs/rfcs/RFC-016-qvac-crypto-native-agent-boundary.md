@@ -1,3 +1,8 @@
+---
+description: >-
+  Defines the QVAC agent boundary: agents operate on user-held digital assets and do not call banking APIs or move fiat.
+---
+
 # RFC-016: QVAC as a Crypto-Native Agent — the Fiat/Crypto Boundary
 
 ## Summary

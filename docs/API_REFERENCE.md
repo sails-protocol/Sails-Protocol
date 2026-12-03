@@ -1,3 +1,7 @@
+---
+description: "Technical reference for Sails APIs, their interfaces and documented behavior."
+---
+
 # API_REFERENCE.md
 ### Sails Protocol — Detailed Reference API
 
@@ -246,7 +250,7 @@ tracked; see that file's "Resolved Items" section.
 | GET | `/v1/openp2p/trades/by-intent/:intentId` | Resolve an `intentId` to the Trade it produced (RFC-018) — new, backs `@satsails/p2p-trading-sdk`'s `dispute()`, `releaseAsset()` and `openp2p.getTradeByIntent()`. Requires auth. **Caller-scoped, 2026-11-15 (E21 slice 1, PR #651):** a trade's own Intent (`tradeIntentId`) resolves to that trade for its buyer and seller; an Offer's Intent resolves to the caller's only trade on that Offer. Several of the caller's trades on it: `409 AMBIGUOUS_INTENT`, `details: { tradeIds }` (the caller's own trades only; before, one was picked arbitrarily). A non-party and an unknown Intent both get the same `404 NOT_FOUND` (a non-party got `403` before). |
 | PATCH | `/v1/openp2p/trades/:id/status` | Update trade status (ACTIVE/DISPUTED/CANCELLED) |
 | WS | `/v1/openp2p/chat` | WebSocket negotiation channel (see below) |
-| GET | `/v1/openp2p/chat/:tradeId/messages` | Message history for a trade |
+| GET | `/v1/openp2p/chat/:tradeId/messages` | Authenticated trade participant only. Optional `limit` and `offset` (defaults 50 and 0); returns `{ items, total, hasMore, nextOffset }` in `data`, ordered by `createdAt` ascending. |
 
 Legacy equivalents: `POST /trade/create`, `GET /trade/:id`, `PATCH
 /trade/:id/status`, `WS /ws`, `GET /chat/:tradeId/messages`, `GET
@@ -388,6 +392,8 @@ control) is separate follow-up work, not claimed done here.
 
 ## 7C. Sails OpenProof — `/v1/proof/` (RFC-006, RFC-007, RFC-008)
 
+> **HTTP response clarification (SDK-A04):** `POST /v1/proof/claims` returns HTTP 201 with `{ success: true, data: claim }`, not a Proof. The service persists a Claim and emits `claim.asserted`. At the inspected repository revision, the SDK still declares `Promise<Proof>` for `assertClaim`; the typed-contract correction is pending under the existing [institutional alignment record](https://github.com/sails-protocol/Sails-Protocol/issues/125#issuecomment-7297722322). This note describes the existing HTTP behavior, not a changed SDK contract or released fix.
+
 Not previously documented here despite being real, working routes
 (`proof.service.ts`/`proof.routes.ts`) — added alongside the RFC-007
 D1/D2/D6 and RFC-008 D1 work (2026-08-04) that extended this surface,
@@ -400,7 +406,7 @@ rather than leaving the new routes documented next to nothing.
 | POST | `/v1/proof/proofs/:id/verify-nonce` | Issues a single-use nonce required before `verify` below accepts a verdict. |
 | POST | `/v1/proof/proofs/:id/verify` | `{ verdict, nonce, reason? }` |
 | GET | `/v1/proof/claims/:id/bundle` | Per-claim evidence bundle (claim + its proofs + their verifications). |
-| POST | `/v1/proof/proofs/:id/evidence` | *(new, 2026-08-04, RFC-007 D2)* `{ mediaBase64, mimeType, signatureHex }` — stores real media bytes via `EvidenceProvider` (local filesystem by default) and persists an `EvidenceReference`. `signatureHex` must verify (Ed25519) against the authenticated caller's own registered `User.publicKey`, over the media's own sha256 digest — a caller cannot attach evidence "as" someone else. |
+| POST | `/v1/proof/proofs/:id/evidence` | *(RFC-007 D2)* `{ mediaBase64, mimeType, signatureHex }` — stores media bytes via the configured `EvidenceProvider` and persists an `EvidenceReference`. The local-filesystem provider is the development/reference default; a generic S3-compatible adapter is implemented, but a live bucket and production durability are not thereby validated (see [#265](https://github.com/sails-protocol/Sails-Protocol/issues/265)). The server has a global 1 MiB HTTP request-body limit; base64/JSON overhead makes the usable raw-media payload smaller. `signatureHex` must verify (Ed25519) against the authenticated caller's own registered `User.publicKey`, over the media's SHA-256 digest — a caller cannot attach evidence "as" someone else. |
 | POST | `/v1/proof/evidence/:id/anchor` | *(new, 2026-08-04, RFC-008 D1)* Submits the `EvidenceReference`'s hash to a real, live OpenTimestamps calendar server, persisting the resulting `AnchorProof`. A genuine network call/cost — not automatic on every `evidence` submission above; a caller (or a future real Policy Engine hook) decides when it's warranted. |
 | GET | `/v1/proof/trades/:tradeId/bundle` | *(new, 2026-08-04, RFC-007 D6; corrected 2026-11-28)* Requires an authenticated trade participant. Earlier wording described public read with no session; the route requires authentication and the service enforces trade participation (Issue #264). The real per-trade `EvidenceBundle` — every Claim/Proof/Verification/EvidenceReference for a trade, plus its real hash-chained Timeline (RFC-008 D2). Distinct from `GET /v1/proof/claims/:id/bundle` above (per-claim, already has its own real SDK/React-hook surface — kept unchanged). |
 

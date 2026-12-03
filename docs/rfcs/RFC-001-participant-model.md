@@ -1,3 +1,8 @@
+---
+description: >-
+  Defines the abstract Participant boundary so protocol Core depends on participant abstractions rather than concrete identity or wallet types.
+---
+
 # RFC-001: Participant Model — Core Depends on an Abstraction, Not on Identity
 
 ## Summary

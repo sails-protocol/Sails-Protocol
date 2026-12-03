@@ -1,3 +1,8 @@
+---
+description: >-
+  Architecture discovery of the properties and design space for a Day-0 multi-operator network; no federation mechanism is selected or implemented here.
+---
+
 # Day-0 Multi-Operator Network Architecture Discovery
 
 **Type:** Architecture Discovery (OpenP2P / OpenLiquidity / Interoperability

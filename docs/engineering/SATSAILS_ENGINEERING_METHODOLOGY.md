@@ -1,3 +1,7 @@
+---
+description: "Satsails engineering methodology and the documented workflow for delivering evidence-based changes."
+---
+
 # **Satsails Engineering Methodology**
 
 > **Execution strategy:** [Sails Native Execution Architecture](SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.

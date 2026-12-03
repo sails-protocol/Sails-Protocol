@@ -1,3 +1,8 @@
+---
+description: >-
+  Defines the TransportProvider abstraction and keeps Pears/HyperDHT as a reference implementation rather than a mandatory protocol dependency.
+---
+
 # RFC-002: Transport Provider — Pears Is an Implementation, Not a Dependency
 
 ## Summary

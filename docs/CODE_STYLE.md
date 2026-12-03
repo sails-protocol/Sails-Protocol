@@ -1,3 +1,8 @@
+---
+description: >-
+  Contributor guide to the repository's coding voice, consistency and maintainability conventions.
+---
+
 # CODE_STYLE.md
 
 > **Read this before writing a single line, if you're a new contributor

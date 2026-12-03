@@ -1,3 +1,8 @@
+---
+description: >-
+  Evidence record for WDK_USDT_EVM lockFunds unknown-outcome and retry safety, including later remediation and production-ineligible status.
+---
+
 # WDK_USDT_EVM `lockFunds()` — Unknown-Outcome / Retry-Safety Investigation
 
 **Mission:** CTO Mission #56 (`docs/TECHNICAL_DEBT_AUDIT.md` #56, `docs/BACKLOG.md`'s

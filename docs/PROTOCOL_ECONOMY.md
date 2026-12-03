@@ -1,5 +1,11 @@
+---
+description: "Protocol economic design, fee policy and the distinction between requirements and activation."
+---
+
 # PROTOCOL_ECONOMY.md
 ### Sails Protocol — Economic Architecture & Historical Policy Rationale
+
+> **Current launch requirement — live evidence registry:** [Issue #165, Protocol fee at Day-0](https://github.com/sails-protocol/Sails-Protocol/issues/165) specifies a 0.40% production launch target and prohibits production launch at 0%. The historical reference-rate and non-activation statements below remain valid as descriptions of their recorded state; the launch requirement does not establish active collection, a frozen distribution policy, or payout authorization. Consult the live gate for binding, provider-independent accounting and activation evidence.
 
 > **Authority / status:** economic architecture, policy rationale and historical proposals. This document does not by itself activate fees, distribution policies or production economics. Current economic execution truth is owned by implemented policy/versioning/ledger mechanisms plus live operator configuration/evidence.
 >
@@ -932,9 +938,16 @@ arbitration fee %) are **defaults proposed for the bootstrap phase**, owned
 by Satsails during Months 1-12 while the ecosystem was still early in its reference-implementation phase. This sentence is historical rationale, not a current module-count statement. As the ecosystem
 matures per the roadmap:
 
-- **Months 1-12:** Satsails proposes and can adjust these defaults as
-  needed to support adoption (e.g., keeping the Protocol Fee at 0% longer
-  if that better serves growth).
+- **Months 1-12:** the historical bootstrap rationale gave Satsails
+  discretion over early economic defaults. That discretion does not permit
+  deferring the Day-0 Protocol Fee requirement: the launch rate is 0.40%,
+  operational from the first real Day-0 operation, and production must not
+  launch at 0% (Issue #165). This is a launch requirement, not current
+  activation; collection remains inactive until the applicable
+  `FeePolicyVersion`, rail-specific collectability, accounting, security
+  and independent-homologation gates pass and activation is explicitly
+  authorized. The former example of keeping the fee at 0% longer is
+  superseded and retained only as historical rationale.
 - **Months 10-12 onward:** "Governance layer v1" (already committed in
   `ROADMAP.md`) becomes the body that reviews and approves changes to fee
   parameters — composed of recognized ecosystem stakeholders (reference

@@ -1,3 +1,8 @@
+---
+description: >-
+  Evidence record for portable signed-offer ownership and validation, including documented corrections and remaining invariants.
+---
+
 # Portable Signed Offers — Evidence
 
 > **Status: CORRECTED, Seventh Pass (2026-09-09).** A Third-Pass CTO Gate

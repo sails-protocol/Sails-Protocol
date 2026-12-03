@@ -1,3 +1,8 @@
+---
+description: >-
+  Defines NegotiationEvent as the state-transition abstraction and treats chat or other channels as pluggable event transports.
+---
+
 # RFC-004: Negotiation State Machine — Events Are the Abstraction, Channel Is the Implementation
 
 ## Summary

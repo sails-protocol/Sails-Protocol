@@ -1,3 +1,7 @@
+---
+description: "Engineering governance, review responsibilities and evidence requirements."
+---
+
 # ENGINEERING_GOVERNANCE.md
 
 > **Sails Protocol — Engineering Operating System, Document 1 of 2**

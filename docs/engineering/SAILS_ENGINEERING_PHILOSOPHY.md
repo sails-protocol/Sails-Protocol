@@ -1,3 +1,7 @@
+---
+description: "Engineering philosophy and rationale for the Sails development approach."
+---
+
 # Sails Engineering Philosophy
 
 ### Essa filosofia não foi inventada primeiro para depois obrigarmos o projeto a segui-la. Ela emergiu dos problemas reais encontrados na interação Alan Schramm ↔ IA ↔ código ↔ adversários ↔ evidência. Depois nós a reconhecemos e começamos a formalizá-la. Esse histórico vale ser preservado.

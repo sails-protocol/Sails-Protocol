@@ -1,3 +1,8 @@
+---
+description: >-
+  Evidence record for recovery and reconciliation conformance, distinguishing observed results from properties and claims.
+---
+
 # RECOVERY_RECONCILIATION_CONFORMANCE_EVIDENCE.md
 
 ### Recovery / Reconciliation Conformance Mission — Evidence Record

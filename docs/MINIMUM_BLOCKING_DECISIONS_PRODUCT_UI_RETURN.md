@@ -1,3 +1,8 @@
+---
+description: >-
+  Bounded decision dossier listing the minimum unresolved decisions before product/UI work resumes; it does not reopen frozen missions.
+---
+
 # Minimum Blocking Decisions Before Return to Product/UI
 
 **Status:** Narrow decision mission (2026-09-14). **Baseline:**

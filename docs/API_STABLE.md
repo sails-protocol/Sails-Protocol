@@ -1,3 +1,7 @@
+---
+description: "Stable public API contracts and documented compatibility boundaries."
+---
+
 # @satsails/p2p-trading-sdk — Stable API (pre-v1 compatibility contract)
 
 > **Role in the canonical developer journey (Missão 07.4):** "the

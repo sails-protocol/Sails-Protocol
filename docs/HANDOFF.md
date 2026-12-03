@@ -1,3 +1,8 @@
+---
+description: >-
+  Historical technical handoff of early implementation priorities; consult the live BACKLOG and current evidence for today's execution frontier.
+---
+
 # HANDOFF.md
 ### Sails Protocol — Technical Handoff (2026-07-17, updated 2026-07-20)
 

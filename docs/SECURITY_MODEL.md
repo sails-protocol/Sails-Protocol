@@ -1,3 +1,7 @@
+---
+description: "Security model, assumptions and safeguards documented for Sails Protocol."
+---
+
 # SECURITY_MODEL.md
 ### Sails Protocol — Security Architecture & Current Controls
 
@@ -197,8 +201,13 @@ reputation alone does not establish a safe trade size.
    to `WDK_USDT_EVM`'s current implementation, not a design flaw.
 3. **Escrow Isolation** — escrow logic is architecturally separate from the
    application layer (see the layer-violation fix documented in
-   `ARCHITECTURE.md`). Compromising reference-implementation infrastructure
-   does not expose escrowed funds.
+   `ARCHITECTURE.md`). This separation is a software-design boundary, not a
+   universal cryptographic guarantee that compromising reference-implementation
+   infrastructure cannot expose escrowed funds: that depends on each rail's
+   implemented custody and signing model (§0). In particular, compromise of the
+   `WDK_USDT_EVM` reference path's signing seed or of the infrastructure that
+   controls it can expose escrowed funds (principle 2 above). Do not infer
+   production eligibility from this principle.
 4. **Distributed transport does not imply distributed economic truth** — HyperDHT/Secretstream provide distributed/E2E transport properties, but current economic state is still materially node-local in the Reference Implementation. Day-0 multi-operator/shared-market resilience is an explicit open completion gate under ADR-001 / #105. Do not claim "no single server holds critical state" until that evidence exists.
 5. **AI-Assisted Fraud Detection (future)** — QVAC will monitor patterns
    locally: new accounts with high volume, repeated PIX keys across

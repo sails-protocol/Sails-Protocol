@@ -1,3 +1,8 @@
+---
+description: >-
+  Defines validation and coordination states for incoming TradeIntents, including the boundary between agent proposals and protocol state.
+---
+
 # RFC-012: Intent Validation and Coordination States
 
 **Status:** Accepted. Triggered by a concrete integration need — the

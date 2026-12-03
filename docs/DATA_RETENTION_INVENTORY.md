@@ -1,3 +1,8 @@
+---
+description: >-
+  Analysis of persisted data categories, retention classifications and policy decisions; it does not implement deletion or TTL mechanisms.
+---
+
 # Data Retention Inventory
 
 **Missão 11, Fase 9.1 §14 — analysis only.** No deletion mechanism, TTL,

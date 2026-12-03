@@ -1,3 +1,8 @@
+---
+description: >-
+  Evidence and research review of QVAC SDK capability changes; it does not upgrade or change the pinned @qvac/sdk dependency.
+---
+
 # QVAC SDK Capability Delta Review
 
 > First real application of `docs/ENGINEERING_GOVERNANCE.md` §8A

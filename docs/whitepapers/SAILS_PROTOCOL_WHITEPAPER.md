@@ -1,3 +1,8 @@
+---
+description: >-
+  Canonical explanatory paper for a broad technical and product audience; it does not override protocol specifications, invariants, ADRs or RFCs.
+---
+
 # Sails Protocol Whitepaper
 
 ### Economic Coordination Protocol

@@ -1,3 +1,8 @@
+---
+description: >-
+  Accepted architecture decision for independent Sails Nodes sharing one Day-0 market without mandatory central authority; it authorizes no implementation.
+---
+
 # ADR-001: Day-0 Multi-Operator Sails Network
 
 **Status:** Accepted (architecture decision only — no implementation

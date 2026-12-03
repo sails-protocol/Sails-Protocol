@@ -1,3 +1,8 @@
+---
+description: >-
+  Decision proposal for a Taproot Gen-2 Bitcoin signing federation; conditionally approved direction only, with no implementation or migration of existing Gen-1 escrows.
+---
+
 > **Status: Superseded by Revision 3: conditional approval (CTO 28).** Delivery A received conditional approval (CTO 28); Delivery B is not authorized; nothing has been implemented or homologated. (Original text: PROPOSAL / PENDING_CTO_APPROVAL, joint Principal + GK recommendation.) All values (n/k, r/m, T_rec, Δ, D_max) are reference values only. E26 remains on documentary HOLD. The original document is in English; Revision 2 (§13) takes precedence where applicable, subject to the subsequent Revision 3 decision.
 
 # DELIVERY A: Gen-2 Bitcoin (Taproot) + Sails Signing Federation. Decision document (Principal draft for the GK and the Documentary Auditor; for the CTO's decision)

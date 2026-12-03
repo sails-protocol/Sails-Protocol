@@ -1,3 +1,7 @@
+---
+description: "Intellectual provenance and comparative engineering references used to derive properties and adversarial questions."
+---
+
 # Intellectual & Engineering References of Sails Protocol
 
 Vale a pena relembrar isso porque esses autores não “criaram o Sails”, mas ajudaram a fortalecer áreas fundamentais que o Sails precisava resolver para não virar só mais uma implementação de marketplace P2P.

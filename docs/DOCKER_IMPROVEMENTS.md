@@ -1,3 +1,8 @@
+---
+description: >-
+  Historical record of Docker and deployment-infrastructure improvements, including caching, health checks and startup order without application behavior changes.
+---
+
 ﻿# Docker Infrastructure Improvements
 
 > **Date**: 2026-08-07

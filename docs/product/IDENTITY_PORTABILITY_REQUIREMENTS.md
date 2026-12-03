@@ -1,3 +1,8 @@
+---
+description: >-
+  Product requirements for portable identity and recovery; the Product Requirements Registry governs and this document homologates nothing.
+---
+
 # Requisitos de identidade e portabilidade
 
 > Extraído do [registro](PRODUCT_REQUIREMENTS_REGISTRY.md); em caso de divergência o registro prevalece. Não homologa nada.
