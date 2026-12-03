@@ -1,3 +1,8 @@
+---
+description: >-
+  Actor-experience model describing what Sails participants see and may do, with authority and privacy boundaries; it adds no protocol authority.
+---
+
 # Product Interaction Model — Actor Experience Model (`MISSÃO 1`, 2026-09-12)
 
 **Status:** Product/UX/Interaction Model. Institutionalizes who interacts
