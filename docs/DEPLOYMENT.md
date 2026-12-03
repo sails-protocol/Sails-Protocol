@@ -83,12 +83,22 @@ no `PEAR_PEER_ID` env var either — a participant's `peerId` is generated
 per-node at runtime (`pear.service.ts`'s `PearNode.start()`), not
 configured statically.
 
-**Important:** `MOCK_ESCROW=true`/`MOCK_SETTLEMENT=true` must be
-`false` in any environment handling real value — `MockSettlementProvider`
-generates fake transaction IDs and moves nothing real. Left `true` in
-`NODE_ENV=production`, the app refuses to boot (`config/index.ts`'s own
-hard stop, `RED_TEAM_REVIEW.md` RT-001) rather than silently running
-theater-escrow in production.
+**Production safety:** explicitly set both `MOCK_ESCROW=false` and
+`MOCK_SETTLEMENT=false` in any production environment handling real value.
+These are boot-safety controls, not interchangeable provider selectors:
+the production process refuses to boot if `MOCK_ESCROW` is not explicitly
+false, and also refuses if `MOCK_ESCROW=false` while
+`MOCK_SETTLEMENT` remains true (real funds could otherwise be locked
+while release/refund/split are no-ops).
+
+Provider resolution is based on the escrow's persisted `type`.
+`MOCK_ESCROW` is only a creation-time convenience default: when a caller
+omits `type`, it determines whether the new escrow defaults to `MOCK`.
+An explicitly persisted non-`MOCK` type resolves to its registered
+provider regardless of either flag. `MOCK` itself is development/test
+only and is refused in production. `MOCK_SETTLEMENT` participates in the
+production boot guard and non-production health disclosure; it does not
+select or replace the provider for an already-persisted escrow.
 
 **Low-priority hardening note (2026-09-06):** the `.env.example` values
 shown above (`NODE_ENV=development`, `MOCK_ESCROW=true`,

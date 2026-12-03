@@ -228,8 +228,19 @@ await sails.capabilities.register({
 ```
 **How to revoke one:** `await sails.capabilities.revoke(grantId)`.
 
-This is documentation only — no automatic onboarding UI/flow exists for
-Capability, and building one is explicitly out of scope for this pass.
+**Automatic onboarding in the reference UI:** after authenticating a participant,
+`packages/sails-ui/src/context/AuthContext.tsx` calls
+`sailsClient.capabilities.ensureCanonicalGrants(participant.id)` on every
+login. The helper is idempotent when the canonical grants are already live;
+when a canonical grant is missing, expired or revoked, it self-issues a
+replacement under the participant's active session. This is self-issued
+participant authority, not independent third-party authorization.
+
+**Revocation consequence:** `revoke(grantId)` revokes that grant, but the
+reference UI's next-login onboarding can issue a replacement canonical grant.
+Therefore revocation is not a persistent opt-out from the reference UI's
+current onboarding behavior. A durable opt-out would require a separately
+designed consent/onboarding policy; do not assume one exists today.
 
 ## Settlement providers — what's actually usable today
 

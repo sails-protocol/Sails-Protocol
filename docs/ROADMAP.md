@@ -214,10 +214,16 @@ above only" is historical.
 Specific funding discussions, amounts, and counterparties are intentionally
 not disclosed in this public document — internal only, and not finalized.
 The Months 1-3/4-6/7-9/10-12 phases above stand on their own regardless of
-external funding outcomes: `PROTOCOL_ECONOMY.md` §3 (**revised 2026-08-11**)
-has the Protocol Fee active from launch, independent of whether any
-external funding is secured, so the roadmap does not depend on a specific
-grant landing to fund engineering, security, SDK work, or operations.
+external funding outcomes. The Day-0 economic gate requires the Protocol
+Fee at 0.40% to be operational from the first real operation at launch;
+this is a launch requirement, not a statement that collection is active
+today. Production collection remains inactive until the applicable
+`FeePolicyVersion` is published and the rail-specific collectability,
+accounting, security and independent-homologation gates are satisfied and
+activation is explicitly authorized. This requirement is independent of
+whether any external funding is secured, so the roadmap does not depend on
+a specific grant landing to fund engineering, security, SDK work, or
+operations.
 
 ---
 
