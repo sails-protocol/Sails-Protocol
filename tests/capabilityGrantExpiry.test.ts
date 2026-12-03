@@ -9,6 +9,11 @@ describe('CapabilityGrant expiry semantics (ADR-004)', () => {
     expect(isCapabilityGrantExpired({}, now)).toBe(false)
   })
 
+  it('accepts the ISO-8601 maximum numeric UTC offsets', () => {
+    expect(hasMalformedCapabilityGrantExpiry({ expiresAt: '2099-12-03T12:00:00+14:00' })).toBe(false)
+    expect(hasMalformedCapabilityGrantExpiry({ expiresAt: '2099-12-03T12:00:00-14:00' })).toBe(false)
+  })
+
   it('recognizes valid past and future ISO timestamps', () => {
     expect(isCapabilityGrantExpired({ expiresAt: '2026-12-03T11:59:59.000Z' }, now)).toBe(true)
     expect(isCapabilityGrantExpired({ expiresAt: '2026-12-03T12:00:01.000Z' }, now)).toBe(false)
@@ -16,6 +21,10 @@ describe('CapabilityGrant expiry semantics (ADR-004)', () => {
   })
 
   it.each([
+    '2026-12-03T12:00:00+14:01',
+    '2026-12-03T12:00:00-14:01',
+    '2026-12-03T12:00:00+23:59',
+    '2026-12-03T12:00:00-23:59',
     'not-a-date',
     '',
     '2026-02-30T00:00:00.000Z',
