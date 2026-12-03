@@ -108,6 +108,17 @@ describe('SailsCapabilitiesModule.ensureCanonicalGrants (Issue #303)', () => {
     expect(result.map((g) => g.grantId).sort()).toEqual(['s2', 't'])
   })
 
+  it('re-issues a canonical grant whose expiry is malformed', async () => {
+    const malformed = { ...settlement, constraints: { expiresAt: 'not-a-date' } }
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce(ok(200, [trade, malformed]))
+      .mockResolvedValueOnce(ok(201, { ...settlement, grantId: 's2' }))
+    const result = await new SailsCapabilitiesModule(authedTransport(fetchImpl)).ensureCanonicalGrants('u')
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body).capabilityName).toBe('settlement')
+    expect(result.map((g) => g.grantId).sort()).toEqual(['s2', 't'])
+  })
+
   it('ignores non-canonical grants a participant may hold', async () => {
     const legacy = { grantId: 'x', grantedTo: 'u', capabilityName: 'legacy', scope: ['a'], issuedBy: 'u' }
     const fetchImpl = jest.fn().mockResolvedValueOnce(ok(200, [legacy, trade, settlement]))
