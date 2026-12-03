@@ -28,6 +28,23 @@ both counterparties' clients already depend on via the HTTP API — for
 every trade the two reconnecting peers share, and emits
 `negotiation.reconciled` with what changed.
 
+## Current implementation boundary
+
+The reference reconciliation service reads Trade, Escrow and Message
+state from its available PostgreSQL database. Its message query returns
+at most 100 rows ordered by creation time ascending; the optional
+creation-time cursor is not a complete paginated replay protocol.
+This is local trade-state catch-up, not peer-to-peer replication of
+independent databases or a guarantee of complete message delivery.
+
+Portable signed offer revision selection and cancellation are separate
+from RFC-011. DHT topic announcements and generic broadcast primitives
+do not by themselves establish signed-offer propagation, offline
+revision/tombstone delivery, late-join anti-entropy, partition healing
+or stale-resurrection prevention after compaction. These remain separate
+evidence requirements under ADR-001 §26.1 and Issue #105. Do not infer
+shared-market convergence from the existence of local reconciliation.
+
 ## Motivation
 
 The audit's scenario, concretely: buyer marks payment sent (an HTTP call
@@ -128,6 +145,8 @@ endpoint (`POST /v1/openp2p/trades/:id/reconcile`) where the client
 supplies its own last-seen cursor and gets back the true delta instead of
 full recent history.
 
+**Implementation status (2026-11-28):** the authenticated `POST /v1/openp2p/trades/:id/reconcile` route now exposes client-driven reconciliation, checks trade participation and accepts `sinceMessageCreatedAt`. The original paragraph above is historical. This remains shared-database catch-up, not independent-node replication.
+
 **Wired in `handlers.ts`** — a new `peer.connected` reaction, guarded on
 `localUserId` being present:
 
@@ -222,7 +241,7 @@ already disclosed for this environment). Natural next steps, tracked in
    HTTP endpoint once trade/chat routes are restored (`app.ts`'s own
    comments confirm they aren't wired up yet), so a client can request a
    precise delta instead of the automatic trigger's full recent history.
-2. Once Timeline (RFC-008 D5) ships, switch `reconcileTrade()` to compare
+2. (**Corrected/Implemented 2026-11-27:** Timeline has since shipped, RFC-017, `core/timeline.ts`; whether `reconcileTrade()` was switched to compare `entryHash` chain tips is not established here, and this item is historical.) Once Timeline (RFC-008 D5) ships, switch `reconcileTrade()` to compare
    `entryHash` chain tips instead of `Message.createdAt` — same
    `ReconciliationService` interface, different internal query.
 3. Decide, separately, whether `NegotiationService`'s in-memory status

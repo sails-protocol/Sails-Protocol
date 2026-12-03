@@ -341,6 +341,8 @@ model OfferEnvelope {
   // four-column constraint exceeds Postgres's 63-byte identifier limit
   // (NAMEDATALEN) and would be silently truncated, risking a name
   // Prisma's own migration tooling doesn't recognize.
+  acceptedByTrades Trade[] // E21 R1: trades that accepted exactly this revision
+
   @@unique([ownerPublicKey, logicalOfferId, revision, contentDigest], map: "offer_envelopes_identity_revision_digest_key")
   @@index([logicalOfferId])
   @@index([ownerPublicKey])
@@ -370,7 +372,14 @@ model Trade {
   // creation (createTrade()). Nullable, same rationale as Offer.intentId
   // above.
   intentId        String?
-  intent          Intent?     @relation(fields: [intentId], references: [id])
+  intent          Intent?     @relation("TradeOfferIntent", fields: [intentId], references: [id])
+  // E21 slice 1 (migration 20261115120000) - the trade's own Intent, created with the trade in one transaction.
+  // NULL for every trade admitted before it (legacy: those keep following the shared Offer Intent in `intentId`).
+  tradeIntentId   String?     @unique
+  tradeIntent     Intent?     @relation("TradeOwnIntent", fields: [tradeIntentId], references: [id], onDelete: Restrict)
+  // E21 R1 (migration 20261121120000) - the exact offer-envelope revision this trade accepted; write-once, NULL for legacy.
+  acceptedEnvelopeId String?
+  acceptedEnvelope   OfferEnvelope? @relation(fields: [acceptedEnvelopeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   completedAt     DateTime?
   cancelledAt     DateTime?
   createdAt       DateTime    @default(now())
@@ -379,10 +388,12 @@ model Trade {
   messages         Message[]
   reputationEvents ReputationEvent[]
   disputes         Dispute[]
+  commitmentPairs  CommitmentPair[] // E25/E26 F3: pairs anchored on this trade's own Intent (tradeIntentId)
 
   @@index([buyerId])
   @@index([sellerId])
   @@index([status])
+  @@index([intentId])
   @@map("trades")
 }
 
@@ -390,7 +401,7 @@ model Escrow {
   id                                    String            @id @default(uuid())
   tradeId                               String            @unique
   trade                                 Trade             @relation(fields: [tradeId], references: [id])
-  type                                  EscrowType        @default(MOCK)
+  type                                  EscrowType
   status                                EscrowStatus      @default(CREATED)
   lockedAmount                          Decimal           @db.Decimal(24, 8)
   asset                                 AssetType
@@ -499,6 +510,14 @@ model Escrow {
   createdAt                             DateTime          @default(now())
   updatedAt                             DateTime          @updatedAt
 
+  // F4 / invariant 3b (migration 20261122122000_f4_escrow_commitment_binding). A NEW escrow of an executable type is bound to a
+  // COMMITTED commitment pair, in the database (trigger), and the binding never changes. The two marks exist ONLY on rows that
+  // existed at the economic cut: written once by that migration, never by the runtime (no grant, trigger-immutable).
+  commitmentPairId                      String?
+  commitmentPair                        CommitmentPair?   @relation(fields: [commitmentPairId], references: [id], onDelete: Restrict)
+  legacyPreCommitmentAt                 DateTime?         @db.Timestamptz(3)
+  addressPresentAtCutAt                 DateTime?         @db.Timestamptz(3)
+
   events             EscrowEvent[]
   disputes           Dispute[]
   feeDistribution    FeeDistribution?
@@ -522,6 +541,11 @@ model Escrow {
   // durable pre-submission execution-boundary truth (see that model's own
   // header comment). Empty for every non-WDK_USDT_EVM escrow.
   wdkTransferAttempts WdkTransferAttempt[]
+  // Issue #239 - retired cooperative MULTISIG signing rounds (append-only).
+  pendingRoundRetirements EscrowPendingRoundRetirement[]
+  // Issue #240 — LIGHTNING_HODL/SAFE_GUARD_EVM's own durable finalize-submission evidence (see that
+  // model's own header comment). At most one row (escrowId is @unique there), empty for every other type.
+  signatureCollectionFinalizationAttempt SignatureCollectionFinalizationAttempt?
 
   // Missão 10 — cross-escrow double-claim protection for a funding
   // outpoint. Deliberately a plain (non-partial) unique constraint: see
@@ -573,10 +597,9 @@ model FeeDistribution {
 // and does NOT choose any real economic parameter (rate, bucket split,
 // confirmation depth) — every FeePolicyVersion this pass's own tests create
 // is an explicitly-labeled fixture, never a production value.
-// config.settlement.protocolFeeRate and chargeProtocolFee() (RFC-021 Phase 0,
-// escrow-lifecycle.ts) are UNCHANGED and remain the ONLY live fee mechanism
-// until a future, separately-authorized phase wires this foundation into a
-// real settlement flow. See Missão 11 Fase 1/1.1/1.2/2/2.1 for the full
+// (Corrected 2026-11-17: RFC-021 Phase 0's chargeProtocolFee() was retired in
+// Fase 6.5.2 and config.settlement.protocolFeeRate removed; neither is a live
+// fee mechanism any more.) See Missão 11 Fase 1/1.1/1.2/2/2.1 for the full
 // design rationale this implements.
 enum FeePolicyStatus {
   DRAFT
@@ -758,6 +781,54 @@ model WdkTransferAttempt {
   @@map("wdk_transfer_attempts")
 }
 
+// Issue #240 - durable pre/post-submission evidence for the LIGHTNING_HODL/SAFE_GUARD_EVM finalize
+// boundary (RestArkProvider.submitTx()+finalizeTx() / the ERC-4337 bundler's eth_sendUserOperation).
+// Unlike MULTISIG (Bitcoin broadcast is idempotent by construction - the same signed transaction
+// always produces the same txid, so a second broadcast of it is harmless or a no-op) and unlike
+// WDK_USDT_EVM (WdkTransferAttempt, a self-initiated direct-call transfer with its own receipt-query
+// primitive), neither Ark's submission protocol nor an ERC-4337 bundler's resubmission behavior is
+// proven idempotent anywhere in this codebase, and neither provider currently exposes a verified,
+// live-tested external query this codebase can safely call during recovery (see each provider's own
+// finalizeRelease()/finalizeRefund() header comment). This table therefore exists ONLY to answer one
+// question safely: "did Sails already attempt this exact finalize once?" - written SUBMISSION_UNKNOWN
+// immediately before the external call (same corrected lesson wdk-execution-truth.ts's own header
+// documents: a crash at ANY point from this write onward, including mid-call after a real submission
+// may have already gone out, must never look like "never attempted"), then advanced to SUBMITTED or
+// CONFIRMED only once the call itself returns - never earlier, never guessed.
+//
+// SUBMITTED vs CONFIRMED is a REAL distinction only for SAFE_GUARD_EVM: eth_sendUserOperation returns
+// the bundler-ACCEPTED userOpHash, not on-chain finality (safe-guard-evm.provider.ts's own broadcast()
+// comment) - recorded as SUBMITTED. LIGHTNING_HODL's finalizeTx() has no further async confirmation
+// step in this codebase, so a successful return is recorded as CONFIRMED directly - the same standard
+// this codebase already applies everywhere else (a SettlementProvider/SignatureCollectionProvider
+// finalize call returning without throwing is already treated as done the instant it returns; see
+// escrow-pending-tx.ts's own submitTransactionSignature() two-error-boundary comment).
+//
+// Exactly one row per (escrowId, pendingTxId) - EscrowPendingTransaction.escrowId is itself @unique
+// (at most one live signature-collection round per escrow), so this identity never needs WdkTransferAttempt's
+// own activeKey/generation-replacement machinery: a genuinely new pending row (a new initiateRelease()/
+// initiateRefund() call, only reachable once the prior one was deleted) gets a fresh pendingTxId and
+// therefore a fresh identity automatically.
+enum SignatureCollectionFinalizationStatus {
+  SUBMISSION_UNKNOWN
+  SUBMITTED
+  CONFIRMED
+}
+
+model SignatureCollectionFinalizationAttempt {
+  id          String                                 @id @default(uuid())
+  escrowId    String                                 @unique
+  escrow      Escrow                                 @relation(fields: [escrowId], references: [id])
+  pendingTxId String
+  kind        String // 'release' | 'refund' - mirrors EscrowPendingTransaction.kind (never 'split': neither provider supports it)
+  status      SignatureCollectionFinalizationStatus @default(SUBMISSION_UNKNOWN)
+  txHash      String?
+  createdAt   DateTime                               @default(now())
+  updatedAt   DateTime                                @updatedAt
+
+  @@map("signature_collection_finalization_attempts")
+}
+
 // One immutable-once-published policy per (railScope, label). Economic
 // columns below (protocolFeeRate through triggerSemantics) are protected by
 // TWO independent layers once status leaves DRAFT: (1) the narrow
@@ -793,8 +864,8 @@ model FeePolicyVersion {
 
   // Structural validation only (Fase 2.1 §4 / Fase 2.2 §4): rate >= 0 —
   // enforced in fee-policy.service.ts, using Decimal arithmetic (never
-  // float, correcting the imprecision already flagged in
-  // config.settlement.protocolFeeRate's own live parseFloat typing). The
+  // float, correcting the parseFloat imprecision of the since-removed
+  // config.settlement.protocolFeeRate). The
   // ACTUAL rate is a governance decision explicitly NOT made in this
   // phase — every value used by this pass's own tests is a clearly-labeled
   // fixture.
@@ -839,6 +910,9 @@ model FeePolicyVersion {
   // schema-approved.
   smallTradeRule        Json             @default("{}")
   triggerSemantics      Json             @default("{}")
+  // G3 (Despacho 069): the document signed by the economic authority, frozen with the row once it leaves DRAFT
+  // (migration 20261128160000). Requiring it on PUBLISHED and refusing unsigned rows for new use come with D-E1.
+  signedDocument        Json?
 
   createdBy   String // caller-supplied identifier; no real admin/operator role model exists in this codebase yet (Fase 2 §15, open question)
   createdAt   DateTime  @default(now())
@@ -847,6 +921,7 @@ model FeePolicyVersion {
 
   obligations FeeObligation[]
   escrows     Escrow[]
+  commitmentPairs CommitmentPair[] // E25/E26 F3: the version a pair's fee digest was reproduced from
 
   @@index([railScope, status])
   @@map("fee_policy_versions")
@@ -926,6 +1001,13 @@ model FeeCollectionEvidence {
   confirmedAtHeight Int?
   note              String?
   recordedAt        DateTime                  @default(now())
+  // CTO 239/245/246 — record order. "Latest evidence" = greatest seq among committed rows; every
+  // reader orders by seq alone. seq is nextval at INSERT (after the collectionStatus lock for
+  // BROADCAST), never updated (DB trigger). recordedAt is informational: it is not commit order
+  // (a lock-waiting writer can carry the smaller one) and it ties within a millisecond.
+  // Pre-existing rows keep the physical-order seq from migration 20261116120000 (not economic
+  // evidence; review per docs/DEPLOYMENT.md 6.5).
+  seq               Int                       @default(autoincrement())
 
   // Missão 11 Fase 7.2 — CTO-frozen decision: DistributionPolicyVersion
   // becomes economically binding at COLLECTED time, not at whenever an
@@ -1407,7 +1489,14 @@ model Dispute {
   autoResolutionConfidence     Float?
   autoResolutionReasoning      String?
   autoResolutionDeadline       DateTime?
+  // #308 / D-308 — immutable-per-proposal identity: incremented (never reset, never reused) by each
+  // proposeAutoResolution() claim, and re-asserted by the contest/expiry compare-and-set, so a request or
+  // sweeper that observed proposal A can never apply its transition to a later proposal B (ABA).
+  autoProposalGeneration       Int                @default(0)
   autoResolved                 Boolean            @default(false)
+  transitionOutbox             DisputeTransitionOutbox[]
+  // Issue #239 - cooperative rounds this dispute's ruling superseded (append-only).
+  supersededRoundRetirements   EscrowPendingRoundRetirement[]
 
   // Missão 13 Fase 2 — INV-12 (Attributed Authority Integrity) closure.
   // Additive/nullable: existing rows (every dispute resolved before this
@@ -1456,6 +1545,27 @@ model Dispute {
   @@index([status])
   @@index([arbiterId, status]) // P2: performance for arbiter case list queries
   @@map("disputes")
+}
+
+// #308 / D-308 — transactional outbox for the AUTO_PROPOSED -> EVIDENCE_SUBMITTED transition event. The row is
+// inserted in the SAME transaction as the compare-and-set that won the transition, so a crash after the commit
+// cannot lose the event: dispute-transition-outbox.ts publishes pending rows through the EXISTING
+// PostgresEventStore (hash chain untouched) and de-duplicates by the causal key carried in the event payload.
+// (disputeId, generation, kind) is unique: one proposal generation has at most one transition.
+model DisputeTransitionOutbox {
+  id          String    @id @default(uuid())
+  disputeId   String
+  dispute     Dispute   @relation(fields: [disputeId], references: [id], onDelete: Restrict)
+  generation  Int
+  kind        String // 'CONTESTED' | 'EXPIRED'
+  tradeId     String // the event's correlationId
+  payload     Json
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  @@unique([disputeId, generation, kind])
+  @@index([publishedAt, createdAt])
+  @@map("dispute_transition_outbox")
 }
 
 // RFC-021 D6 — real appeal-fee collection (BACKLOG.md P0, closed
@@ -1908,8 +2018,9 @@ model Intent {
   //   a composite-business-key uniqueness constraint on Trade creation
   //   for exactly this reason — see `src/common/idempotency.ts`'s own
   //   header).
-  offers Offer[]
-  trades Trade[]
+  offers     Offer[]
+  trades     Trade[] @relation("TradeOfferIntent")
+  ownerTrade Trade?  @relation("TradeOwnIntent")
 
   @@index([participantId])
   @@index([status])
@@ -1944,6 +2055,15 @@ model IntentEvent {
   // separate sort step for that. Composite index lets it be satisfied
   // directly.
   @@index([intentId, createdAt])
+
+  // Issue #253 (Intent atomicity) - transactional outbox. The status change, this row and the owed
+  // publication commit together; `publishedAt` is set only after the domain event was published.
+  // NULL eventName = a row written before these columns existed (nothing owed, never backfilled).
+  eventName    String?
+  eventPayload Json?
+  publishedAt  DateTime?
+
+  @@index([publishedAt, createdAt])
   @@map("intent_events")
 }
 
@@ -2272,6 +2392,40 @@ model EscrowPendingTransaction {
   @@map("escrow_pending_transactions")
 }
 
+// Issue #239 - append-only record of a cooperative MULTISIG signing round that Sails stopped collecting and
+// executing (seller cancellation, or supersession by a valid ruling). Retired, not revoked: signatures already
+// handed out stay valid for exactly this transaction until the funding outpoint is spent by another one. Not a
+// child of EscrowPendingTransaction, so deleting the live round cannot erase it. CHECKs, the per-escrow hash chain
+// and the UPDATE/DELETE/TRUNCATE guards live in the migration.
+model EscrowPendingRoundRetirement {
+  id                            String   @id @default(uuid())
+  pendingOperationId            String   @unique
+  escrowId                      String
+  escrow                        Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict)
+  kind                          String
+  unsignedTxid                  String
+  fundingTxid                   String
+  fundingVout                   Int
+  outpointCheckedAt             DateTime
+  operationDigest               String
+  requiredSigners               String[]
+  signedBy                      String[]
+  signatureSetDigest            String
+  reason                        String
+  retiredBy                     String
+  disputeId                     String?
+  dispute                       Dispute? @relation(fields: [disputeId], references: [id], onDelete: Restrict)
+  appealRound                   Int?
+  supersedingPendingOperationId String?
+  prevRecordHash                String
+  recordHash                    String   @unique
+  retiredAt                     DateTime @default(now())
+
+  @@index([escrowId, retiredAt])
+  @@index([unsignedTxid])
+  @@map("escrow_pending_round_retirements")
+}
+
 // ADR-005 / #218 — durable authorization committed at the Economic
 // Disposition Commit Gate, immediately before the first provider side
 // effect for a pending operation that originated from a disputed ruling.
@@ -2515,4 +2669,119 @@ model IdempotencyKey {
   // concurrent or retried caller is told "someone already claimed this."
   @@unique([scope, participantId, key])
   @@map("idempotency_keys")
+}
+
+// Issue #298 - durable delivery/replay identity for event-derived projections
+// (see migration 20260921121000_event_projection_claims for the full reasoning;
+// eventId intentionally has no FK to durable_events: it holds the source transition
+// id for escrow transitions, see effectIdentity()). Written only through
+// applyEventProjectionOnce() (src/common/events/event-projection.ts), in the
+// same transaction as the mutation it guards.
+model EventProjectionClaim {
+  id            String   @id @default(uuid())
+  eventId       String
+  projectionKey String
+  subjectId     String
+  appliedAt     DateTime @default(now())
+
+  @@unique([eventId, projectionKey, subjectId], map: "event_projection_claim_identity_key")
+  @@index([projectionKey, subjectId])
+  @@map("event_projection_claims")
+}
+
+/// E25/E26 F3 (CTO 28 Despacho 021) - the bilateral TradeCommitmentV1 + ArbitrationCommitmentV1 pair, one row per pair.
+/// Migration 20261120120000: every invariant (K1-K4, write-once signatures, the server-stamp window, transitions,
+/// append-only) is enforced by CHECKs and triggers in the database; see that migration. `executable` is not stored:
+/// it is state = 'COMMITTED'. anchorRef is the trade's OWN Intent (CTO 28 Despacho 025): FK to trades.tradeIntentId.
+model CommitmentPair {
+  id                          String           @id @default(uuid())
+  anchorRef                   String
+  anchorTrade                 Trade            @relation(fields: [anchorRef], references: [tradeIntentId], onDelete: Restrict, onUpdate: Restrict)
+  /// = anchorRef while COMMITTED, NULL otherwise (CHECK): one COMMITTED pair per anchor (INV-5, C2).
+  committedAnchorRef          String?          @unique
+  commitmentDigest            String           @unique
+  arbitrationCommitmentDigest String           @unique
+  trade                       Json
+  arbitration                 Json
+  policy                      Json
+  feePolicyVersionId          String
+  feePolicyVersion            FeePolicyVersion @relation(fields: [feePolicyVersionId], references: [id], onDelete: Restrict)
+  rail                        String
+  capability                  String
+  state                       String
+  reason                      String?
+  makerTradeSig               String?
+  makerArbitrationSig         String?
+  makerReceivedAt             DateTime?        @db.Timestamptz(3)
+  takerTradeSig               String?
+  takerArbitrationSig         String?
+  takerReceivedAt             DateTime?        @db.Timestamptz(3)
+  withdrawnBy                 String?
+  withdrawProof               String?
+  createdAt                   DateTime         @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+
+  /// F4: the escrows bound to this pair (inverse side of Escrow.commitmentPairId; no column here).
+  escrows                     Escrow[]
+
+  @@index([anchorRef])
+  @@map("commitment_pairs")
+}
+
+/// F4 / invariant 3b (CTO Despacho 030, gate 3): the environment marker that makes the MOCK exemption of the escrow commitment-pair
+/// trigger bound to the DATABASE. At most one row (singleton), mode 'development' | 'test' only: there is no 'production' value, the
+/// absence of the row IS production. The migration inserts nothing; only the database admin writes it (runtime: SELECT only);
+/// the production boot check refuses to start when the row exists.
+model DeploymentMode {
+  singleton Boolean  @id @default(true)
+  mode      String
+  createdBy String   @default(dbgenerated("current_user")) @map("created_by")
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+
+  @@map("deployment_mode")
+}
+
+/// M-1b (migration 20261122130000): aggregate capacity of ONE logical Offer, shared by every revision (PK = identity).
+/// NULL capacityTotal = not configured = nothing executable (fail-closed). Raised/lowered only by an owner-signed declaration
+/// (service); the database keeps it for offline re-verification and enforces shape, monotonic capacityRevision and block rules.
+model OfferCapacity {
+  ownerPublicKey       String
+  logicalOfferId       String
+  capacityTotal        Decimal?                    @db.Decimal(24, 8)
+  capacityRevision     Int
+  declaredAt           DateTime?                   @db.Timestamptz(3)
+  declaration          Json?
+  declarationSignature String?
+  blockedAt            DateTime?                   @db.Timestamptz(3)
+  blockReason          String?
+  blockEvidence        String?
+  unblockProof         String?
+  createdAt            DateTime                    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  updatedAt            DateTime                    @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  reservations         OfferCapacityReservation[]
+
+  @@id([ownerPublicKey, logicalOfferId])
+  @@map("offer_capacity")
+}
+
+/// M-1b: one reservation per trade (tradeIntentId UNIQUE) and per pair, written by the COMMITTED transition under the
+/// capacity row lock; RESERVED -> RELEASED only by the release path.
+model OfferCapacityReservation {
+  id                         String         @id @default(uuid())
+  ownerPublicKey             String
+  logicalOfferId             String
+  capacity                   OfferCapacity  @relation(fields: [ownerPublicKey, logicalOfferId], references: [ownerPublicKey, logicalOfferId], onDelete: Restrict, onUpdate: Restrict)
+  tradeIntentId              String         @unique
+  commitmentPairId           String         @unique
+  amount                     Decimal        @db.Decimal(24, 8)
+  capacityRevisionObserved   Int
+  capacityTotalAtReservation Decimal        @db.Decimal(24, 8)
+  offerRevision              Int
+  offerEnvelopeDigest        String
+  state                      String         @default("RESERVED")
+  reservedAt                 DateTime       @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  releasedAt                 DateTime?      @db.Timestamptz(3)
+  releaseKind                String?
+  releaseProof               String?
+
+  @@map("offer_capacity_reservations")
 }

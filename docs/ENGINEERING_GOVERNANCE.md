@@ -248,17 +248,41 @@ AI agent does not receive special standing to bypass §1's central
 principle; a challenge it raises is evaluated on the evidence it presents,
 exactly like a human's.
 
-**Who fills the disciplinary roles today (§3.1), stated plainly, not
-aspirationally:** Sails does not yet have dedicated headcount per
-discipline. The repository owner (`alan-schramm`) holds Product Direction
-and final merge authority; a second collaborator (`renipinto`) holds
-write access and participates in engineering/infrastructure work; AI
-sessions (Claude Code and others) do a substantial share of
-implementation, architecture investigation, and evidence-gathering under
-this same governance, always subject to human review before merge. This
-is disclosed here rather than implied by an org chart that does not
-exist — see `docs/GITHUB_PROJECT.md`'s CODEOWNERS discussion for the
-concrete, current reviewer configuration.
+**Current staffing update (2026-11-07; proposed temporary exception):** The
+repository owner (`alan-schramm`) reports being the only active human
+developer and having removed former collaborator `renipinto`. AI sessions
+(Claude Principal, Gatekeeper and CTO) support implementation, technical
+audit and decision preparation, but do not become human reviewers or
+acquire merge authority. The owner has explicitly approved a temporary
+solo-maintainer policy proposal in PR #589; the operational procedure,
+limits and sunset are recorded in
+`docs/governance/SOLO_MAINTAINER_TRANSITION_PROPOSAL.md`. The historical
+staffing and protection record remains in `docs/GITHUB_PROJECT.md` §8/§8.1.
+
+**Reconciled 2026-11-08:** this replaces the sentence "Until live branch
+protection is verified and reconciled, the existing human-review gate
+remains binding; no merge bypass is implied."
+
+- PR #589 was merged into `main` (`da3a2544`), and the owner's approval
+  of the temporary solo-maintainer policy is recorded in it.
+- Live protection on `main`, read back 2026-11-08 (see
+  `docs/GITHUB_PROJECT.md` §8.2):
+  - **zero** required human approvals;
+  - required checks `build`, `test` and `Analyze (javascript-typescript)`;
+  - the branch must be up to date (`strict`), applied to admins too
+    (`enforce_admins: true`);
+  - force pushes and deletions blocked.
+- The earlier one-approval requirement is historical. Who changed it to
+  zero, and when, is not established. No document authorizes reducing
+  any other protection.
+- Every merge still needs the solo-maintainer procedure: a Gatekeeper
+  verdict on the exact head, the CTO gate, and the owner's written,
+  SHA-specific authorization. Green CI is not permission.
+- **Gatekeeper names (2026-11-29):** "Gatekeeper" and "GK" in this document mean
+  GK-1; the Tier 1-only GK-2 is defined in
+  `docs/governance/MERGE_AUTONOMY_POLICY.md` §13 and holds no merge authority.
+
+**Amended 2026-11-21 (Despachos 058 and 059; owner approval recorded in PR #751):** from the date the CTO declares `docs/governance/MERGE_AUTONOMY_POLICY.md` in force, the merge authorization above is delegated to the EPM for Tier 1 and Tier 2 changes only, under that policy's gates. Tier 3 and 4 keep the owner/CTO authorization. Until that declaration, the text above applies unchanged. **In force since 2026-11-21** (CTO Despacho 064); formalized on GitHub on 2026-11-28 (CTO Despacho 065, [PR #751 comment 7231746187](https://github.com/sails-protocol/Sails-Protocol/pull/751#issuecomment-7231746187)).
 
 ---
 
@@ -738,7 +762,7 @@ Vocabulary for classifying a document's authority:
   explicitly marked otherwise inside the file.
 - **SUPERSEDED** — was canonical, replaced by a later decision; the file
   usually says so inline (e.g. `docs/PROTOCOL_INVARIANTS.md`'s own
-  "Corrigido/Implementado" annotations, `docs/BACKLOG.md`'s "Superseded"
+  "Corrected/Implemented" annotations, `docs/BACKLOG.md`'s "Superseded"
   markings on the old Protocol Fee row).
 - **HISTORICAL** — a true record of a past state or decision, not a
   current instruction (e.g. mission reports, `rfcs/` entries for a

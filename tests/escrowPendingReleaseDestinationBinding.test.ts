@@ -1,3 +1,10 @@
+// Issue #239 - this suite's PSBTs are placeholders: the real signature check (multisig-round-proofs.ts) is proven with
+// real Bitcoin PSBTs in tests/multisigRoundProofs.test.ts and tests/integration/pendingRoundLifecycle.test.ts.
+jest.mock('../src/modules/open-settlement/multisig-round-proofs', () => ({
+  ...jest.requireActual('../src/modules/open-settlement/multisig-round-proofs'),
+  verifySignerPartialSignature: (_unsigned: string, signed: string) => signed,
+}))
+
 /**
  * Sails Core Implementation Program M8-R2 (Destination Authority
  * Conformance, cooperative path, 2026-09-11) — proves the FULL
@@ -30,7 +37,7 @@ jest.mock('../src/config', () => ({
     return {
       features: { mockEscrow: true, enforceCapabilities: false, requireDualApprovalForRelease: false },
       trade: { defaultTimelockHours: 24 },
-      settlement: { trustedArbitrators: [], protocolFeeRate: 0 },
+      settlement: { trustedArbitrators: [] },
       arkade: { seed: '' },
       escrowCircuitBreaker: { failureThreshold: 1000, windowMs: 60_000, cooldownMs: 60_000 },
     }
@@ -67,6 +74,8 @@ jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
     custodyModel: 'client-held-buyer-seller-keys-server-held-arbiter',
     buildUnsignedRelease: (...args: unknown[]) => mockBuildUnsignedRelease(...args),
     finalizeRelease: (...args: unknown[]) => mockFinalizeRelease(...args),
+    storedArbiterSignatureState: () => 'absent',
+    signAsArbiterAtExecution: () => 'arbiter-signed',
   },
   identifyFeeOutput: jest.fn(),
   networkFor: jest.fn(),
@@ -77,7 +86,7 @@ const mockEscrowUpdateMany = jest.fn().mockResolvedValue({ count: 1 })
 const mockEscrowUpdate = jest.fn()
 const mockTradeFindUnique = jest.fn()
 const mockDisputeFindFirst = jest.fn()
-const mockEscrowEventCreate = jest.fn().mockResolvedValue({})
+const mockEscrowEventCreate = jest.fn().mockResolvedValue({ id: 'transition-1' })
 const mockEscrowEventFindFirst = jest.fn().mockResolvedValue(null)
 const mockParticipantKeyFindMany = jest.fn().mockResolvedValue([])
 const mockEscrowFundingEvidenceFindMany = jest.fn().mockResolvedValue([])
@@ -144,7 +153,11 @@ jest.mock('../src/common/database', () => ({
     },
     $transaction: (callback: (tx: unknown) => Promise<unknown>) =>
       callback({
+        // Issue #298 - emitEscrowTransition() records the 'transition.claimed' marker in the same transaction as the claim.
+        eventProjectionClaim: { create: jest.fn().mockResolvedValue({}), createMany: jest.fn().mockResolvedValue({ count: 1 }), findMany: jest.fn().mockResolvedValue([]) },
         $executeRaw: jest.fn().mockResolvedValue(0),
+        // Issue #291 - persistSettlementResult() reads then writes the escrow inside its own locked transaction.
+        escrow: { findUnique: (...args: unknown[]) => mockEscrowFindUnique(...args), update: (...args: unknown[]) => mockEscrowUpdate(...args) },
         escrowEvent: {
           findFirst: (...args: unknown[]) => mockEscrowEventFindFirst(...args),
           create: (...args: unknown[]) => mockEscrowEventCreate(...args),
@@ -152,7 +165,12 @@ jest.mock('../src/common/database', () => ({
         escrowFundingEvidence: { findMany: (...args: unknown[]) => mockEscrowFundingEvidenceFindMany(...args) },
         escrowPendingTransaction: {
           create: (arg: { data: Record<string, unknown> }) => mockPendingTxCreate(arg),
+          findFirst: (arg: unknown) => mockPendingTxFindUnique(arg), // Issue #291 - operation-bound result write
+          findUnique: (arg: unknown) => mockPendingTxFindUnique(arg), // Issue #244 - the round is read and signed under the escrow lock
         },
+        escrowTransactionSignature: { upsert: (arg: { create: { pendingTxId: string; participantId: string; signedPsbtBase64: string } }) => mockSignatureUpsert(arg), findMany: (arg: unknown) => require('../src/common/database').prisma.escrowTransactionSignature.findMany(arg) },
+      // Issue #239 - the signature set and the signer's registered key are read under the same escrow lock.
+      escrowParticipantKey: { findFirst: async () => ({ pubkey: 'test-signer-pubkey' }) },
         // ADR-005 / #218 — authorizeDisputedPendingExecution()'s own
         // $transaction callback needs these two, reused from the
         // top-level mocks so both call sites observe the same state.
@@ -221,14 +239,57 @@ describe('escrow-pending-tx.ts — disputed disposition authority', () => {
     expect(mockPendingTxCreate).not.toHaveBeenCalled()
   })
 
-  it('keeps the current assigned arbiter authorized for initiateRelease', async () => {
-    mockDisputeFindFirst.mockResolvedValue({ id: 'dispute-1', tradeId: TRADE_ID, arbiterId: 'arbiter-1' })
+  it('keeps the current assigned arbiter authorized for initiateRelease once the dispute is RESOLVED with a RELEASE ruling', async () => {
+    mockDisputeFindFirst.mockResolvedValue({ id: 'dispute-1', tradeId: TRADE_ID, arbiterId: 'arbiter-1', status: 'RESOLVED', ruling: 'RELEASE' })
+    // GK C-a3: re-read under the dispute lock inside the round's transaction
+    mockDisputeFindUniqueLive.mockResolvedValue({ id: 'dispute-1', tradeId: TRADE_ID, arbiterId: 'arbiter-1', status: 'RESOLVED', ruling: 'RELEASE' })
 
     const pending: any = await escrowService.initiateRelease(ESCROW_ID, undefined, 'arbiter-1')
 
     expect(pending.toAddress).toBe('address-A')
     expect(mockBuildUnsignedRelease).toHaveBeenCalled()
     expect(mockPendingTxCreate).toHaveBeenCalledTimes(1)
+  })
+
+  // A disputed round only executes a recorded ruling of the same kind: the assigned arbiter alone is not enough.
+  it.each([
+    ['an open dispute (no ruling)', { status: 'OPENED', ruling: null }, 'release'],
+    ['an evidence-stage dispute', { status: 'EVIDENCE_SUBMITTED', ruling: null }, 'refund'],
+    ['a RESOLVED dispute with a different ruling', { status: 'RESOLVED', ruling: 'REFUND' }, 'release'],
+    ['a RESOLVED dispute with a different ruling (refund)', { status: 'RESOLVED', ruling: 'RELEASE' }, 'refund'],
+    ['a RESOLVED dispute with a different ruling (split)', { status: 'RESOLVED', ruling: 'RELEASE' }, 'split'],
+  ])('refuses the assigned arbiter on %s, before building or persisting anything', async (_label, fields, kind) => {
+    mockDisputeFindFirst.mockResolvedValue({ id: 'dispute-1', tradeId: TRADE_ID, arbiterId: 'arbiter-1', ...fields })
+    const call = kind === 'release' ? escrowService.initiateRelease(ESCROW_ID, undefined, 'arbiter-1')
+      : kind === 'refund' ? escrowService.initiateRefund(ESCROW_ID, 'arbiter-1')
+      : escrowService.initiateSplit(ESCROW_ID, undefined, undefined, 5000, 'arbiter-1')
+    await expect(call).rejects.toMatchObject({ code: 'DISPUTE_RULING_REQUIRED', statusCode: 409 })
+    expect(mockBuildUnsignedRelease).not.toHaveBeenCalled()
+    expect(mockPendingTxCreate).not.toHaveBeenCalled()
+  })
+
+  // GK C-a3: the ruling is re-read under the dispute lock inside the round's transaction; a ruling that changed between the
+  // first check and the write leaves no round.
+  it('refuses when the ruling changed between the check and the round write (re-read inside the transaction)', async () => {
+    mockDisputeFindFirst.mockResolvedValue({ id: 'dispute-1', tradeId: TRADE_ID, arbiterId: 'arbiter-1', status: 'RESOLVED', ruling: 'RELEASE', appealRound: 0 })
+    mockDisputeFindUniqueLive.mockResolvedValue({ id: 'dispute-1', status: 'APPEALED', ruling: null, appealRound: 1 })
+    await expect(escrowService.initiateRelease(ESCROW_ID, undefined, 'arbiter-1')).rejects.toMatchObject({ code: 'DISPUTE_RULING_REQUIRED' })
+    expect(mockPendingTxCreate).not.toHaveBeenCalled()
+  })
+
+  // GK C1: same generation, ruling reverted (no signature on either read): only the in-transaction re-check can refuse it.
+  it('refuses when the ruling was reverted at the same generation between the check and the round write', async () => {
+    mockDisputeFindFirst.mockResolvedValue({ id: 'dispute-1', tradeId: TRADE_ID, arbiterId: 'arbiter-1', status: 'RESOLVED', ruling: 'RELEASE', appealRound: 0, authoritySignature: null })
+    mockDisputeFindUniqueLive.mockResolvedValue({ id: 'dispute-1', status: 'OPENED', ruling: null, appealRound: 0, authoritySignature: null })
+    await expect(escrowService.initiateRelease(ESCROW_ID, undefined, 'arbiter-1')).rejects.toMatchObject({ code: 'DISPUTE_RULING_REQUIRED' })
+    expect(mockPendingTxCreate).not.toHaveBeenCalled()
+  })
+
+  // GK C-a1: a split round executes the ratio the ruling signed.
+  it('refuses a split whose buyerBps differs from the one the ruling signed', async () => {
+    mockDisputeFindFirst.mockResolvedValue({ id: 'dispute-1', tradeId: TRADE_ID, arbiterId: 'arbiter-1', status: 'RESOLVED', ruling: 'SPLIT', authorityBuyerBps: 6000 })
+    await expect(escrowService.initiateSplit(ESCROW_ID, undefined, undefined, 5000, 'arbiter-1')).rejects.toMatchObject({ code: 'DISPUTE_RULING_REQUIRED' })
+    expect(mockPendingTxCreate).not.toHaveBeenCalled()
   })
 
   // ADR-005 / #218 — the ruling-generation provenance snapshot captured
@@ -239,9 +300,10 @@ describe('escrow-pending-tx.ts — disputed disposition authority', () => {
   // not just that it doesn't throw.
   it('snapshots the ruling generation onto the pending row when created from a disputed ruling', async () => {
     mockDisputeFindFirst.mockResolvedValue({
-      id: 'dispute-1', tradeId: TRADE_ID, arbiterId: 'arbiter-1',
+      id: 'dispute-1', tradeId: TRADE_ID, arbiterId: 'arbiter-1', status: 'RESOLVED',
       appealRound: 0, ruling: 'RELEASE', authoritySignature: 'sig-0', authorityIssuedAt: new Date('2026-09-18T00:00:00.000Z'),
     })
+    mockDisputeFindUniqueLive.mockResolvedValue({ id: 'dispute-1', status: 'RESOLVED', appealRound: 0, ruling: 'RELEASE', authoritySignature: 'sig-0' })
 
     await escrowService.initiateRelease(ESCROW_ID, undefined, 'arbiter-1')
 
@@ -281,11 +343,13 @@ describe('escrow-pending-tx.ts submitTransactionSignature() — Economic Disposi
 
   async function createDisputedPending(generation: { appealRound: number; arbiterId: string; ruling: string; authoritySignature: string }) {
     mockEscrowFindUnique.mockResolvedValue(escrowRow({ status: 'DISPUTED' }))
-    mockDisputeFindFirst.mockResolvedValue({
-      id: 'dispute-1', tradeId: TRADE_ID, arbiterId: generation.arbiterId,
+    const recorded = {
+      id: 'dispute-1', tradeId: TRADE_ID, arbiterId: generation.arbiterId, status: 'RESOLVED',
       appealRound: generation.appealRound, ruling: generation.ruling, authoritySignature: generation.authoritySignature,
       authorityIssuedAt: new Date('2026-09-18T00:00:00.000Z'),
-    })
+    }
+    mockDisputeFindFirst.mockResolvedValue(recorded)
+    mockDisputeFindUniqueLive.mockResolvedValue(recorded) // the round is created while this generation is the live one
     await escrowService.initiateRelease(ESCROW_ID, undefined, generation.arbiterId)
     // submitTransactionSignature() re-fetches escrow.status directly —
     // still DISPUTED until the atomic claim inside it transitions it.

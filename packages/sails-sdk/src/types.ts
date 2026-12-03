@@ -308,10 +308,15 @@ export interface EscrowPendingTransaction {
   requiredSigners: string[]
   triggeredBy: string
   createdAt: string
-  // Only present on getPendingTransaction() — initiateRelease()/
-  // initiateRefund()'s own create response doesn't include it (no
-  // signatures can exist yet at that point).
+  /**
+   * @deprecated Issue #239 - no longer returned by getPendingTransaction():
+   * the server never hands out another participant's signed PSBT. Read
+   * `signedBy` instead. Kept (optional) so existing code still type-checks.
+   */
   signatures?: EscrowTransactionSignature[]
+  // Issue #239 - who has already signed this round, and when (no signature
+  // material). Only present on getPendingTransaction().
+  signedBy?: Array<{ participantId: string; submittedAt: string }>
 }
 
 export interface Dispute {
@@ -359,6 +364,24 @@ export interface Message {
   msgType: string
   readAt: string | null
   createdAt: string
+}
+
+// POST /v1/openp2p/trades/:id/reconcile's real response (reconciliation.service.ts's ReconciliationResult, as it arrives over
+// JSON: createdAt is an ISO string). The items are NOT `Message`: they carry no tradeId and no readAt.
+export interface ReconciledMessage {
+  id: string
+  senderId: string
+  content: string
+  msgType: string
+  createdAt: string
+}
+
+export interface ReconciliationResult {
+  tradeId: string
+  currentTradeStatus: string
+  currentEscrowStatus: string | null
+  /** Messages created after the cursor, oldest first, at most 100. */
+  missedMessages: ReconciledMessage[]
 }
 
 // GET /v1/openp2p/chat/:tradeId/messages's real pagination shape
@@ -471,7 +494,11 @@ export interface TradeIntentPayload {
   // (that's OpenLiquidity follow-up work) — this is the vocabulary.
   // kycRequired removed 2026-08-09 — this protocol does not do KYC, see
   // src/common/types/intent.ts's matching removal note.
-  minReputationRating?: number // 0-5, mirrors ReputationScore's scale
+  // UX-048: minimum canonical OpenReputation score (cumulative, no ceiling, may be negative; |value| <= 1e9).
+  // Filters the offers proposed by proposeTrade(); the trade itself is still created only by your explicit call.
+  minReputationScore?: number
+  /** @deprecated Use minReputationScore. The same number against the same score (never rescaled), 0-5 only. */
+  minReputationRating?: number
   // RFC-023 (rfcs/RFC-023-qvac-negotiated-trade-proposal.md) — read by
   // intentFacade.proposeTrade() below via POST /v1/intents/:id/propose.
   // Decimal strings (RFC-009), USD-denominated — matches Offer.priceUsd,

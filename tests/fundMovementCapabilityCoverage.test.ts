@@ -36,7 +36,7 @@ jest.mock('../src/config', () => ({
     return {
       features: { mockEscrow: true, enforceCapabilities, requireDualApprovalForRelease: false },
       trade: { defaultTimelockHours: 24 },
-      settlement: { trustedArbitrators: [], protocolFeeRate: 0 },
+      settlement: { trustedArbitrators: [] },
       arkade: { seed: '' },
       // escrow-circuit-breaker.ts's claimEscrowTransition() first line — same
       // threshold-too-high-to-trip shape tests/escrowReleaseControls.test.ts
@@ -77,7 +77,7 @@ const mockEscrowUpdate = jest.fn()
 const mockEscrowUpdateMany = jest.fn().mockResolvedValue({ count: 1 })
 const mockTradeFindUnique = jest.fn()
 const mockDisputeFindFirst = jest.fn().mockResolvedValue(null)
-const mockEscrowEventCreate = jest.fn().mockResolvedValue({})
+const mockEscrowEventCreate = jest.fn().mockResolvedValue({ id: 'transition-1' })
 const mockEscrowEventFindFirst = jest.fn().mockResolvedValue(null)
 const mockFeeDistributionCreate = jest.fn().mockResolvedValue({})
 const mockPendingTxFindUnique = jest.fn().mockResolvedValue(null)
@@ -127,7 +127,11 @@ jest.mock('../src/common/database', () => ({
     // — reuses the same mocks as the top-level escrowEvent block above.
     $transaction: (callback: (tx: unknown) => Promise<unknown>) =>
       callback({
+        // Issue #298 - emitEscrowTransition() records the 'transition.claimed' marker in the same transaction as the claim.
+        eventProjectionClaim: { create: jest.fn().mockResolvedValue({}), createMany: jest.fn().mockResolvedValue({ count: 1 }), findMany: jest.fn().mockResolvedValue([]) },
         $executeRaw: jest.fn().mockResolvedValue(0),
+        // Issue #291 - persistSettlementResult() reads then writes the escrow inside its own locked transaction.
+        escrow: { findUnique: (...args: unknown[]) => mockEscrowFindUnique(...args), update: (...args: unknown[]) => mockEscrowUpdate(...args) },
         escrowEvent: {
           findFirst: (...args: unknown[]) => mockEscrowEventFindFirst(...args),
           create: (...args: unknown[]) => mockEscrowEventCreate(...args),
@@ -235,7 +239,7 @@ describe('Fund-movement capability coverage — release/refund/split (Missão 06
 
   it('8. initiateSplit without capability — DENY (this is the exact drift the audit found: initiateRelease had the check, initiateSplit silently never did)', async () => {
     mockEscrowFindUnique.mockResolvedValue(escrowRow({ type: 'MULTISIG', status: 'DISPUTED' }))
-    mockDisputeFindFirst.mockResolvedValue({ id: 'dispute-1', tradeId: TRADE_ID, arbiterId: ARBITER_ID })
+    mockDisputeFindFirst.mockResolvedValue({ id: 'dispute-1', tradeId: TRADE_ID, arbiterId: ARBITER_ID, status: 'RESOLVED', ruling: 'SPLIT', authorityBuyerBps: 5000 })
     await expect(escrowService.initiateSplit(ESCROW_ID, 'addr-buyer', 'addr-seller', 5000, ARBITER_ID)).rejects.toThrow(
       `${ARBITER_ID} has no active 'settlement' capability grant covering 'settlement.escrow.split'`
     )

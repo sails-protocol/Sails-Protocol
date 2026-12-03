@@ -1,4 +1,4 @@
-import type { EventStore } from './event-store'
+import type { DurableEvent, EventStore, EventStoreTransaction } from './event-store'
 import { PostgresEventStore } from './event-store'
 
 /**
@@ -32,6 +32,15 @@ export interface OpenP2PTradeStatusChangedEvent {
   triggeredBy: string
 }
 
+// E21 slice 1 - a LEGACY trade (no own Intent) was cancelled and the Offer Intent it shares was deliberately left as
+// it is: a sibling trade is still live, or the shared Intent is already terminal. Audit record, no state change.
+export interface OpenP2PTradeIntentUnchangedEvent {
+  tradeId: string
+  intentId: string
+  reason: 'SHARED_INTENT_SIBLING_TRADES_LIVE' | 'SHARED_INTENT_ALREADY_TERMINAL'
+  triggeredBy: string
+}
+
 export interface OpenP2PMessageSentEvent {
   messageId: string
   tradeId: string
@@ -58,6 +67,18 @@ export interface SettlementEscrowStatusChangedEvent {
   triggeredBy: string
   txId?: string
   note?: string
+  // Issue #298 - id of the EscrowEvent transition claim that produced this event: the stable
+  // identity recovery uses to tell 'claimed' from 'published' from 'projected'.
+  transitionId?: string
+  // Issue #254 - set by a settlement action driven by a real dispute ruling (dispute.service.ts's
+  // applyRuling(), or the pending operation frozen for it - Issue #254B), never a cooperative seller
+  // action - captured at the exact moment fund movement is triggered, immutable and event-carried from
+  // that point forward. A later appeal() mutating Dispute.status/ruling can never retroactively change
+  // what THIS event means: common/events/settlement-provenance.ts reads this field
+  // instead of re-querying current (mutable) Dispute state. Absent for a plain, non-disputed
+  // release/refund and for a publication recovered by the reconciler: settlement-provenance.ts then reads
+  // the durable records it lists.
+  disputeId?: string
 }
 
 
@@ -180,6 +201,16 @@ export interface DisputeOpenedEvent extends DisputeEvent {
 // dispute.resolved's real payload — was sharing the generic DisputeEvent
 // shape, which had no ruling field; a resolution notification with no
 // ruling in it isn't useful to anyone listening.
+// A human decision on a settlement held for missing provenance (settlement-provenance.ts): the durable
+// record of who decided, what, and on what evidence.
+export interface SettlementProvenanceResolvedEvent {
+  escrowId: string
+  transitionId: string
+  decision: 'DISPUTED' | 'COOPERATIVE'
+  decidedBy: string
+  evidence: string
+}
+
 export interface DisputeResolvedEvent extends DisputeEvent {
   tradeId: string
   ruling: 'RELEASE' | 'REFUND' | 'SPLIT'
@@ -238,6 +269,10 @@ export interface DisputeAutoResolutionProposedEvent extends DisputeEvent {
 export interface DisputeAutoResolutionContestedEvent extends DisputeEvent {
   tradeId: string
   contestedBy: string
+  // #308 — causal identity `<disputeId>:<proposal generation>:<CONTESTED|EXPIRED>`, set by the transactional
+  // outbox so a recovery after a crash can prove this transition was already published. Additive; consumers
+  // ignore it.
+  transitionKey?: string
 }
 
 // arbiter.slashed's real payload — RFC-021 D6, first real emitter is
@@ -378,6 +413,7 @@ export interface SailsEventMap {
   'openp2p.trade.completed': OpenP2PTradeStatusChangedEvent
   'openp2p.trade.disputed': OpenP2PTradeStatusChangedEvent
   'openp2p.trade.cancelled': OpenP2PTradeStatusChangedEvent
+  'openp2p.trade.intent_unchanged': OpenP2PTradeIntentUnchangedEvent
   'openp2p.message.sent': OpenP2PMessageSentEvent
 
   // Sails OpenSettlement — escrow lifecycle
@@ -387,6 +423,7 @@ export interface SailsEventMap {
   'settlement.escrow.released': SettlementEscrowStatusChangedEvent
   'settlement.escrow.disputed': SettlementEscrowStatusChangedEvent
   'settlement.escrow.refunded': SettlementEscrowStatusChangedEvent
+  'settlement.provenance.resolved': SettlementProvenanceResolvedEvent
   'settlement.escrow.split': SettlementEscrowStatusChangedEvent // RFC-021 D9
   // Fase 7.3.1 §C, made a real status transition by Fase 7.3.3 §B —
   // FUNDS_LOCKED -> EXPIRED, a real, durable, observed-not-acted-upon
@@ -483,6 +520,32 @@ export class SailsEventBus {
     await this.store.publish(event, payload, correlationId)
   }
 
+  /**
+   * E21 slice 1 - writes a durable event inside the caller's open database transaction (see
+   * PostgresEventStore.publishInTransaction()). Fails closed on any store that cannot join a PostgreSQL transaction:
+   * an in-memory or Redis store would make the event visible or lost independently of the caller's commit.
+   */
+  async publishInTransaction<K extends SailsEventName>(
+    tx: EventStoreTransaction,
+    event: K,
+    payload: SailsEventMap[K],
+    correlationId: string
+  ): Promise<DurableEvent<K>> {
+    return this.transactionalStore().publishInTransaction(tx, event, payload, correlationId)
+  }
+
+  /** Dispatches an event returned by publishInTransaction(), only once its transaction has committed. */
+  dispatchCommitted(event: DurableEvent): void {
+    this.transactionalStore().dispatchCommitted(event)
+  }
+
+  private transactionalStore(): PostgresEventStore {
+    if (!(this.store instanceof PostgresEventStore)) {
+      throw new Error(`Event store '${this.store.storeName}' cannot publish inside a database transaction (PostgreSQL store required)`)
+    }
+    return this.store
+  }
+
   // Handler signature is unchanged from pre-RFC-010 (still receives the bare
   // payload) — this is what let every existing eventBus.on(...) call site in
   // handlers.ts stay untouched. correlationId is available on the event as
@@ -512,6 +575,18 @@ export class SailsEventBus {
     listener: (event: import('./event-store').DurableEvent<K>) => void | Promise<void>
   ): void {
     this.store.subscribe(event, listener)
+  }
+
+  // Issue #298 - re-drive an ALREADY-persisted durable event to this instance's local handlers
+  // (recovery of an incomplete projection). Not part of the generic EventStore interface for the
+  // same reason enableCrossInstanceFanout() is not: only PostgresEventStore can reload a row by id.
+  // Safe because every economically relevant projection is idempotent per (source transition, projectionKey,
+  // subjectId) - redelivery cannot duplicate an effect. Returns false if the event does not exist.
+  async redeliver(eventId: string): Promise<boolean> {
+    if ('redeliver' in this.store) {
+      return (this.store as import('./event-store').PostgresEventStore).redeliver(eventId)
+    }
+    return false
   }
 
   // Missão 08B — thin passthrough, same shape as getEvents() above. Not

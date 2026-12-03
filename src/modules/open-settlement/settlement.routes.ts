@@ -9,11 +9,13 @@
  * pure HTTP wiring, no new business logic.
  */
 import type { FastifyInstance } from 'fastify'
+import * as bitcoin from 'bitcoinjs-lib'
 import { z } from 'zod'
 import { ESCROW_TYPE_VALUES, ASSET_TYPE_VALUES } from '@satsails/p2p-schemas'
 import { escrowService } from './escrow.service'
 import { getDisputeService } from './dispute.service'
 import { loadDisputeRulingRecord } from './dispute-outcome'
+import { getPartyAbsenceSignals } from './party-absence-signals.service'
 import { marketArbitrationProvider } from './market-arbitration.provider'
 import { paymentAccountService } from './payment-account.service'
 import { payoutAddressService } from './payout-address.service'
@@ -23,6 +25,7 @@ import type { AuthenticatedRequest } from '../../common/middleware/auth'
 import { createSharedRateLimit } from '../../common/middleware/redis-rate-limit'
 import { config } from '../../config'
 import { ForbiddenError, NotFoundError } from '../../common/errors'
+import { asTrustedActor } from './escrow-lifecycle'
 import { docsOnlySchema } from '../../common/openapi'
 import { MAX_PAGE_LIMIT } from '../../common/pagination'
 import { positiveDecimalString } from '../../common/validation'
@@ -117,7 +120,35 @@ const initiateReleaseSchema = z.object({
 // signEscrowPsbt() returns.
 const submitTransactionSignatureSchema = z.object({
   signedPsbtBase64: z.string().min(1),
+  // Issue #239 - optional generation binding: a signature for any other round of this escrow is refused.
+  pendingTransactionId: z.string().min(1).optional(),
 })
+
+// Issue #239 - the round to cancel, by its exact generation (EscrowPendingTransaction.id).
+const cancelPendingTransactionSchema = z.object({
+  pendingTransactionId: z.string().min(1),
+})
+
+// Issue #239 (D-1) - the HTTP shape of a pending round: never another participant's signed PSBT. Only who has
+// signed, and when. The service (and every internal caller) still sees the full row.
+export function toPendingTransactionResponse<T extends { signatures?: Array<{ participantId: string; createdAt: Date }>; unsignedPsbtBase64?: string }>(pending: T) {
+  const { signatures, ...round } = withoutPartialSignatures(pending)
+  return { ...round, signedBy: (signatures ?? []).map((s) => ({ participantId: s.participantId, submittedAt: s.createdAt })) }
+}
+
+// A round's PSBT is returned UNSIGNED, always: a partial signature already stored on a round (for example the
+// arbiter's) never leaves the server in any response.
+export function withoutPartialSignatures<T extends { unsignedPsbtBase64?: string }>(pending: T): T {
+  if (!pending?.unsignedPsbtBase64) return pending
+  try {
+    const psbt = bitcoin.Psbt.fromBase64(pending.unsignedPsbtBase64)
+    if (!psbt.data.inputs.some((i) => (i.partialSig ?? []).length > 0)) return pending
+    for (const input of psbt.data.inputs) delete (input as { partialSig?: unknown }).partialSig
+    return { ...pending, unsignedPsbtBase64: psbt.toBase64() }
+  } catch {
+    return pending // not a Bitcoin PSBT (another rail's bundle): returned as stored
+  }
+}
 
 // Exported — Issue #266 CTO Gate re-gate. Lets a test prove the real
 // HTTP-boundary schema (not a hand-copied duplicate that could silently
@@ -371,7 +402,7 @@ export async function settlementRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParam.parse(request.params)
     initiateReleaseSchema.parse(request.body ?? {})
     const pending = await escrowService.initiateRelease(id, undefined, participantId(request))
-    return reply.code(201).send(success(pending))
+    return reply.code(201).send(success(withoutPartialSignatures(pending)))
   })
 
   // Mirror of initiate-release above, for refund.
@@ -381,7 +412,7 @@ export async function settlementRoutes(app: FastifyInstance): Promise<void> {
   }, async (request, reply) => {
     const { id } = idParam.parse(request.params)
     const pending = await escrowService.initiateRefund(id, participantId(request))
-    return reply.code(201).send(success(pending))
+    return reply.code(201).send(success(withoutPartialSignatures(pending)))
   })
 
   // Each required signer (EscrowPendingTransaction.requiredSigners) calls
@@ -395,7 +426,22 @@ export async function settlementRoutes(app: FastifyInstance): Promise<void> {
   }, async (request, reply) => {
     const { id } = idParam.parse(request.params)
     const body = submitTransactionSignatureSchema.parse(request.body)
-    const result = await escrowService.submitTransactionSignature(id, participantId(request), body.signedPsbtBase64)
+    const result = await escrowService.submitTransactionSignature(id, participantId(request), body.signedPsbtBase64, body.pendingTransactionId)
+    const safe = 'pendingTransaction' in result && result.pendingTransaction ? { ...result, pendingTransaction: withoutPartialSignatures(result.pendingTransaction) } : result
+    return reply.code(200).send(success(safe))
+  })
+
+  // Issue #239 - the seller withdraws a cooperative MULTISIG round that is not fully signed. Retired, NOT revoked:
+  // signatures already handed out stay valid for that exact transaction until the funding outpoint is spent.
+  // Only the authenticated seller reaches this through HTTP (participantId() is the caller's own id); the arbiter
+  // never cancels, and in a dispute only a valid ruling replaces a round.
+  app.post('/v1/settlement/escrow/:id/cancel-pending-transaction', {
+    preHandler: requireAuth,
+    ...docsOnlySchema({ tags: ['open-settlement'], params: idParam, body: cancelPendingTransactionSchema }),
+  }, async (request, reply) => {
+    const { id } = idParam.parse(request.params)
+    const body = cancelPendingTransactionSchema.parse(request.body)
+    const result = await escrowService.cancelPendingSignatureRound(id, body.pendingTransactionId, asTrustedActor(participantId(request)))
     return reply.code(200).send(success(result))
   })
 
@@ -422,7 +468,28 @@ export async function settlementRoutes(app: FastifyInstance): Promise<void> {
       throw new ForbiddenError(`${callerId} is not authorized to view escrow ${id}'s pending transaction`)
     }
     const pending = await escrowService.getPendingTransaction(id)
-    return reply.code(200).send(success(pending))
+    return reply.code(200).send(success(toPendingTransactionResponse(pending)))
+  })
+
+  // F32 alternative A (CTO Despacho 012, P46) - READ-ONLY operational signals while a MULTISIG dispute ruling waits for
+  // the signature of the required party. Same visibility as pending-transaction above (buyer, seller or assigned
+  // arbiter). Evidence only: the response never proves a party is unavailable and nothing here moves, signs or
+  // authorizes anything. See party-absence-signals.ts and docs/F32_PARTY_ABSENCE_LIMITATION.md.
+  app.get('/v1/settlement/escrow/:id/party-absence-signals', {
+    preHandler: [criticalRateLimit, requireAuth],
+    ...docsOnlySchema({ tags: ['open-settlement'], params: idParam }),
+  }, async (request, reply) => {
+    const { id } = idParam.parse(request.params)
+    const callerId = participantId(request)
+    const escrow = await escrowService.getEscrow(id)
+    const trade = await tradeService.getTrade(escrow.tradeId)
+    const isParty = callerId === trade.buyerId || callerId === trade.sellerId
+    const isAssignedArbiter = escrow.disputes.some((d: { arbiterId: string | null }) => d.arbiterId === callerId)
+    if (!isParty && !isAssignedArbiter) {
+      throw new ForbiddenError(`${callerId} is not authorized to view escrow ${id}'s party-absence signals`)
+    }
+    const signals = await getPartyAbsenceSignals(id)
+    return reply.code(200).send(success(signals))
   })
 
   // RFC-015 — two-person control. Records the calling participant's

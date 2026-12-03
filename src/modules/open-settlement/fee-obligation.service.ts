@@ -36,8 +36,22 @@ import {
 import { feePolicyVersionRepository, type FeePolicyVersionRepository } from './fee-policy-repository'
 import { computeProtocolFee } from './fee-reserve-math'
 import { EscrowError } from '../../common/errors'
+import { parseBreakEven } from './fee-break-even'
 import { Prisma } from '@prisma/client'
 import type { AssetType } from '../../common/types'
+
+/**
+ * Issue #245 — thrown when the conditional status claim affected zero rows (another writer moved the
+ * obligation first). Still an EscrowError with the exact same message as before, so every existing
+ * caller is unaffected; a distinct type only lets a caller that holds a transaction tell "lost the
+ * race" (then verify the current state) from every other failure (then roll back and rethrow).
+ */
+export class CollectionStatusClaimLostError extends EscrowError {
+  constructor(readonly feeObligationId: string, readonly fromStatus: FeeCollectionStatus) {
+    super(`FeeObligation ${feeObligationId} was not in status ${fromStatus} — a concurrent transition already moved it.`)
+    this.name = 'CollectionStatusClaimLostError'
+  }
+}
 import { childLogger } from '../../common/logger'
 
 const log = childLogger('fee-obligation')
@@ -157,7 +171,7 @@ export class FeeObligationService {
       ? await this.repo.claimCollectionStatusTransition(id, fromStatus, toStatus, tx)
       : await this.repo.claimCollectionStatusTransition(id, fromStatus, toStatus)
     if (affected === 0) {
-      throw new EscrowError(`FeeObligation ${id} was not in status ${fromStatus} — a concurrent transition already moved it.`)
+      throw new CollectionStatusClaimLostError(id, fromStatus)
     }
   }
 
@@ -274,7 +288,13 @@ export class FeeObligationService {
         // snapshot) — a mismatch here would mean the two computations
         // used different inputs somewhere, a real bug worth surfacing.
         const builtFeeBtc = new Prisma.Decimal(actualCollection.feeSats).dividedBy(1e8)
-        if (!waived && !builtFeeBtc.equals(computedFee)) {
+        // Break-even (CTO 38 §14): the collected amount is the nominal fee net of its own output's cost, never above it.
+        const policy = await this.policyRepo.findById(escrow.feePolicyVersionId)
+        // ...and never by more than that output can cost at the committed cap (vBytes * fMaxSatPerVb).
+        const breakEven = parseBreakEven(policy?.smallTradeRule)
+        const netOfOutputCost = !!breakEven && builtFeeBtc.lessThanOrEqualTo(computedFee)
+          && computedFee.minus(builtFeeBtc).times(1e8).lessThanOrEqualTo(breakEven.vBytes * breakEven.fMaxSatPerVb)
+        if (!waived && !builtFeeBtc.equals(computedFee) && !netOfOutputCost) {
           log.error({
             msg: 'FeeObligation computedFee disagrees with the amount actually built into the settlement transaction — recording the ACTUAL on-chain amount, not the independently recomputed one',
             escrowId: escrow.id, computedFee: computedFee.toString(), actualCollectionFeeSats: actualCollection.feeSats,
