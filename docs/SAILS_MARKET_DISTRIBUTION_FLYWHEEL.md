@@ -1,3 +1,8 @@
+---
+description: >-
+  Product and distribution model for Sails Market as a surface over the shared protocol; it adds no protocol authority or wallet connector.
+---
+
 # Sails Market Distribution & Network Flywheel (`P2P-JOURNEY-GATE-R1`, 2026-09-13)
 
 **Status:** Product/Distribution model. Institutionalizes how Sails

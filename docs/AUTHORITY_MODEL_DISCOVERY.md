@@ -1,3 +1,8 @@
+---
+description: >-
+  Evidence report mapping authority boundaries and unresolved decisions; discovery only, with no implementation or Product/Architecture Decision authorized.
+---
+
 # Authority Model Discovery — Evidence Report for CTO Gate
 
 **Mission**: Sails Authority Model Discovery & Institutionalization (discovery/institutionalization, not implementation).

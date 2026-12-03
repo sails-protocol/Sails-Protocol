@@ -1,3 +1,8 @@
+---
+description: >-
+  Institutional discovery and design evidence for separating assets, settlement rails, adapters and providers; implementation authority remains with ADR-002 and later gates.
+---
+
 # Asset / SettlementRail / Adapter / Provider — Discovery & Design Record (2026-09-12)
 
 **Status: institutional evidence record. Discovery + design only — no

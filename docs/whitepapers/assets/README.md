@@ -1,3 +1,8 @@
+---
+description: >-
+  Index of visual companions and assets for the protocol, technical and SDK papers; diagrams are explanatory, not architectural authority.
+---
+
 # Whitepaper Visual Assets
 
 These files are **visual translations of Institutional Truth**. They are not protocol, architecture, product, or implementation authority.

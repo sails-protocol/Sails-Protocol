@@ -1,3 +1,8 @@
+---
+description: >-
+  Evidence report identifying state and lifecycle findings for CTO decisions; it creates no implementation or new abstraction.
+---
+
 # State & Lifecycle Discovery — Evidence Report for CTO Gate
 
 **Mission**: Sails State & Lifecycle Discovery & Institutionalization (discovery/institutionalization, not implementation).

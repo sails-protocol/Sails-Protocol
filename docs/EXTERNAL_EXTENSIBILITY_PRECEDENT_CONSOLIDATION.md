@@ -1,3 +1,8 @@
+---
+description: >-
+  Architecture review and external-precedent study for extensibility boundaries; it does not reopen or authorize implementation of the frozen Mission 4 slice.
+---
+
 # Post-Mission-4 — External Extensibility Blind-Spot & Precedent Consolidation
 
 **Status:** Architecture review + external precedent study + institutional

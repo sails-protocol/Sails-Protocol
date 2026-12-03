@@ -1,3 +1,8 @@
+---
+description: >-
+  Preserves a historical GitHub Project #3 README passage and its integrity hashes; it is not current operational truth.
+---
+
 # Project #3 README: registro histórico preservado
 
 > **Status:** preservação documental (docs-only). Não é fonte de verdade operacional, não altera decisões, ADRs, critérios nem contadores. Formal Day 0 **3/54**; CC12–CC17 **0/6**.

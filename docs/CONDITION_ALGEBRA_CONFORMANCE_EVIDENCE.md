@@ -1,3 +1,8 @@
+---
+description: >-
+  Evidence record for ruleset-composition conformance, distinguishing test output, demonstrated properties and claims.
+---
+
 # CONDITION_ALGEBRA_CONFORMANCE_EVIDENCE.md
 
 ### Ruleset Composition Conformance Mission — Evidence Record

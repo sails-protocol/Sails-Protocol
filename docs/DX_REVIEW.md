@@ -1,3 +1,8 @@
+---
+description: >-
+  Historical developer-experience review of the first SDK integration journey; later Getting Started and Developer Journey documents address its main recommendations.
+---
+
 # DX Review — Sails P2P Trading SDK
 
 Date: 2026-07-29

@@ -1,3 +1,8 @@
+---
+description: >-
+  Institutional evidence and obligation register for Day-0 multi-operator and Partner Beta completeness; it authorizes no implementation.
+---
+
 # Day-0 Completeness Cold Sweep — Multi-Operator Network + Partner Beta
 
 **Type:** Institutional Memory / Architecture Completeness / Production Reality.

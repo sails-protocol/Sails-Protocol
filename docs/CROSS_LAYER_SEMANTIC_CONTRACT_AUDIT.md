@@ -1,3 +1,8 @@
+---
+description: >-
+  Audit of whether economic and technical meaning remains consistent across protocol, runtime, API, SDK, UI and integrators.
+---
+
 # Cross-Layer Semantic Contract Audit (`CROSS-LAYER-SEMANTIC-CONTRACT-AUDIT-1`, 2026-09-13)
 
 **Status:** audit and truth-reconciliation only. **No implementation changes.**

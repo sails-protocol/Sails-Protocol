@@ -1,3 +1,8 @@
+---
+description: >-
+  Design direction and UI demonstration for independent, customizable P2P markets; the market model and services are not implemented.
+---
+
 # Market Spaces (CTO 31): mercados P2P independentes e personalizáveis
 
 > **Implementation status (English summary):** this document is a design direction and a UI demonstration. No market model, route or service exists in the reference implementation yet. Ownership and recovery are specified in [ADR-008](../../adr/ADR-008-portable-identity-market-ownership.md) and summarized in the last section. The rest of this file is still in Portuguese; a translation pass is planned.

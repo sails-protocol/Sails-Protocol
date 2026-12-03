@@ -1,3 +1,8 @@
+---
+description: >-
+  Public-facing Sails Protocol manifesto derived from canonical material; editorial and non-canonical, not a protocol or SDK authority.
+---
+
 # Sails Protocol — Manifesto
 
 ### Derived Editorial Material

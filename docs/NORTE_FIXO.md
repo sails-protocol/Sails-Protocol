@@ -1,3 +1,8 @@
+---
+description: >-
+  Institutional map of Sails Protocol's 38 strategic macrofronts, preserving strategic scope rather than live execution status.
+---
+
 # NORTE_FIXO.md
 
 ### Sails Protocol — Strategic Macrofront Map
