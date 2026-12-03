@@ -1,3 +1,8 @@
+---
+description: >-
+  Specifies market-based arbitration, reputation-as-collateral and payment-account trust escalation, with production eligibility governed separately.
+---
+
 # RFC-021: Market-Based Arbitration — Reputation-as-Collateral, Payment-Account Trust Ramp, and Escalation
 
 ## Summary

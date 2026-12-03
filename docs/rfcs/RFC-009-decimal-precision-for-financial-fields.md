@@ -1,3 +1,8 @@
+---
+description: >-
+  Defines exact decimal representation for financial fields to avoid floating-point errors in amounts, prices and locked values.
+---
+
 # RFC-009: Decimal Precision for Financial Fields
 
 **Status:** Accepted. Originated from an external audit report (CISO/Chief

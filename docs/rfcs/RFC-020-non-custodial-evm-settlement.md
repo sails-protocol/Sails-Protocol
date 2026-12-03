@@ -1,3 +1,8 @@
+---
+description: >-
+  Specifies a non-custodial EVM escrow candidate using an ERC-4337 Safe Guard and KMS-backed arbiter co-signing; not production-activated.
+---
+
 # RFC-020: Non-Custodial EVM Settlement via ERC-4337 Safe Guard + KMS Co-Signer (RFC-019 Phase 2)
 
 ## Summary

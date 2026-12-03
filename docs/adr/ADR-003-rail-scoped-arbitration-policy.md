@@ -1,3 +1,8 @@
+---
+description: >-
+  Proposed decision for selecting arbitration policy by settlement rail and escrow context; pending its formal CTO gate.
+---
+
 # ADR-003 — Rail-Scoped Arbitration Policy and Capability
 
 - **Status:** Proposed for CTO Gate

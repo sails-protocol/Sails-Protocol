@@ -1,3 +1,8 @@
+---
+description: >-
+  Records OpenProof as an official protocol module and defines Package as a grouping of modules for business-facing capabilities.
+---
+
 # RFC-006: OpenProof as the 8th Module, and Package as the Word for Module Groupings
 
 ## Summary

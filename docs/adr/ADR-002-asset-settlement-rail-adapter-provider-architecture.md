@@ -1,3 +1,8 @@
+---
+description: >-
+  Accepted architecture decision separating Asset, SettlementRail, Adapter and Provider concepts; it freezes boundaries, not production eligibility.
+---
+
 # ADR-002: Asset / SettlementRail / Adapter / Provider Architecture
 
 **Status:** Accepted (architecture decision only — no implementation
