@@ -33,6 +33,8 @@ These exceptions are recorded **before** any implementation starts, so that no c
 | Step | Surface | Kind of change |
 |---|---|---|
 | MF-01 | New SDK exports: currency registry, pair parse and format, exact arithmetic (`HALF_UP_MINOR_V1`), payment-method taxonomy, enablement evaluator | Additive: new exports only |
+| MF-01 | The same monetary module lives in `@satsails/p2p-schemas` (`packages/sails-p2p-schemas/src/money/`), shared by the server and the SDK, and is re-exported by the SDK | Additive: new exports of `@satsails/p2p-schemas` only |
+| MF-02 | A read-only route and SDK method for the enablement state of currencies, pairs and payment methods. Enablement is written only through the operator command-line tooling, never through this API | Additive: new read-only route and method |
 | MF-02 | Offer and Trade read shapes gain optional fields (pair, quote currency, rail, `price`, payment-method descriptor, `quoteTotal`, `roundingRule`); a price-revision operation | Additive: optional fields and a new operation |
 | MF-03 | Offer envelope v2 signer and verifier (`sails-offer-envelope-v2`); v1 stays verifiable unchanged | Additive: new version next to v1 |
 | MF-04 | TradeCommitment V3 (`commitmentVersion: 3`), with its own domain and canonical form; V1 and V2 bytes unchanged | Additive: new version next to V1 and V2 |
