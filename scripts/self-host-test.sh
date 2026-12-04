@@ -308,17 +308,24 @@ pass "only 127.0.0.1:${SAILS_PORT} is published; postgres, redis and seaweedfs p
 pass "the server runs as non-root"
 ! docker image inspect "sails-server:$RUN-t2" "sails-migrate:$RUN-t2" --format '{{json .Config.Env}}{{json .Config.Cmd}}' | grep -qF -e "$PGPASS" -e "$S3PASS" || fail "a secret is baked into an image"
 pass "no secret is baked into the images"
-step "The kit's compose file keeps the structural migration gate"
-kit_compose config --format json >"$WORK/compose.json" 2>/dev/null || fail "cannot render the kit compose file"
+step "The kit's compose file keeps the migration gate where it now lives (the jobs profile, the update order and the server's own refusal)"
+# DEP-022 work B (K1): the bootstrap and migrate jobs are one-shot services in the compose profile "jobs" (so a plain `compose up` never starts a container that reads the administrator
+# credential) and the server no longer declares depends_on a job: `sails-node update` runs the jobs, waits for them, and only then starts the server (scripts/self-host-update-order-test.sh
+# proves the order), and a server started by hand on an unmigrated database refuses to boot (proved earlier in this script). Render with the jobs profile so the services exist.
+COMPOSE_PROFILES=jobs kit_compose config --format json >"$WORK/compose.json" 2>/dev/null || fail "cannot render the kit compose file"
 docker run --rm -i --entrypoint "$NODE" "sails-server:$RUN-t2" -e '
   const c = JSON.parse(require("fs").readFileSync(0, "utf8")).services
-  const gate = c.server.depends_on && c.server.depends_on.migrate && c.server.depends_on.migrate.condition
-  if (gate !== "service_completed_successfully") { console.error("server.depends_on.migrate.condition =", gate); process.exit(1) }
-  if (c.migrate.restart !== "no") { console.error("migrate.restart =", c.migrate.restart); process.exit(1) }
+  for (const job of ["migrate", "bootstrap"]) {
+    if (!c[job]) { console.error("service", job, "is missing"); process.exit(1) }
+    if (JSON.stringify(c[job].profiles) !== JSON.stringify(["jobs"])) { console.error(job, "profiles =", JSON.stringify(c[job].profiles)); process.exit(1) }
+    if (c[job].restart !== "no") { console.error(job, "restart =", c[job].restart); process.exit(1) }
+  }
+  const deps = Object.keys(c.server.depends_on || {})
+  if (deps.some((d) => d === "migrate" || d === "bootstrap")) { console.error("server depends on a job:", deps.join(",")); process.exit(1) }
   // A mounted secret FILE is unreadable by the unprivileged user of the store when it is 0600 (CI: permission denied, S3 gateway dead).
   if (c.seaweedfs && c.seaweedfs.secrets) { console.error("seaweedfs mounts a secret file:", JSON.stringify(c.seaweedfs.secrets)); process.exit(1) }
-' <"$WORK/compose.json" || fail "the kit compose file no longer gates the server on a successful migration"
-pass "server waits for service_completed_successfully of migrate; migrate never restarts itself; the store mounts no secret file"
+' <"$WORK/compose.json" || fail "the kit compose file no longer keeps the jobs profile / the server free of job dependencies"
+pass "bootstrap and migrate are one-shot services in the jobs profile and the server depends on neither; the store mounts no secret file"
 ( export COMPOSE_PROFILES=evidence-store,tls SAILS_DOMAIN=node.example.org SAILS_SERVER_IMAGE=x SAILS_MIGRATE_IMAGE=y SAILS_HOME_HOST="$(host_path "$SAILS_NODE_HOME")"
   export WSLENV="${WSLENV:+$WSLENV:}COMPOSE_PROFILES:SAILS_DOMAIN:SAILS_SERVER_IMAGE:SAILS_MIGRATE_IMAGE:SAILS_HOME_HOST"
   docker compose -f "$(host_path "$PWD/deploy/self-host/compose.yml")" config -q ) >/dev/null 2>&1 || fail "the tls profile does not render"
