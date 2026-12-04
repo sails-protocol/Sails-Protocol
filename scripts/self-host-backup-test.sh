@@ -166,6 +166,7 @@ sql "drop schema public cascade; create schema public" >/dev/null
 SAILS_RESTORE_UNVERIFIED=1 node_cmd restore-unverified 0 restore "$WORK/nosidecar.dump"; expect_in_log "continuing UNVERIFIED"
 [ "$(sql "select id from backup_sentinel")" = "7" ] || fail "the unverified restore did not restore"
 node_cmd update-after-restore 0 update "$TAG"
+pass "update after restore: exit 0"
 pass "SAILS_RESTORE_UNVERIFIED=1 restores a sidecar-less backup with a warning; only a MISSING sidecar is overridable"
 
 step "Evidence: store objects, back up, verify-evidence"

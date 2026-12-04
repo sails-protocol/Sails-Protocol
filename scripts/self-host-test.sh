@@ -240,6 +240,7 @@ node_cmd restore 0 restore "$BACKUP"
 pass "restore refuses a non-empty database, restores an empty one, and the migrations verify"
 node_cmd update-after-restore 0 update "$RUN-t2"
 server_ready || fail "the server is not ready after the restore"
+pass "update after restore: server ready"
 
 kit_compose() { # docker compose against the kit file, with the variables sails-node would set
   ( export SAILS_SERVER_IMAGE="sails-server:$RUN-t2" SAILS_MIGRATE_IMAGE="sails-migrate:$RUN-t2" SAILS_HOME_HOST="$(host_path "$SAILS_NODE_HOME")"
