@@ -76,7 +76,7 @@ jobs:
           if bash ./scripts/trivy-scan-image.sh sails-runtime-ci:local sails-migrate-audit:local trivy-report; then echo "DEP022-DIAG-D3: PASS"; else echo "DEP022-DIAG-D3: FAIL"; exit 1; fi
       - name: Upload the Trivy report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dep022-diag-trivy-report
           path: trivy-report/
