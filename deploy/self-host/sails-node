@@ -543,13 +543,23 @@ cmd_restore() {
   local tag; tag="$(state_get current)"; [ -n "$tag" ] || tag="$(default_tag)"
   with_images "$tag"
   compose up -d --wait postgres
-  local tables; tables="$(compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -Atc "select count(*) from information_schema.tables where table_schema='public'")"
+  # Empty = no table in any schema but the system ones and sails_meta. sails_meta is the privilege classification the grant step creates in every database (rebuilt by the grant step,
+  # not user data), so a database that was only emptied of its tables still counts as fresh; any other schema holding a table is data and refuses the restore.
+  local tables; tables="$(compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -Atc "select count(*) from information_schema.tables where table_schema not in ('pg_catalog', 'information_schema', 'sails_meta')")"
   [ "$tables" = "0" ] || die "the target database is not empty ($tables tables): restore only into a fresh database (docs/SELF_HOSTING.md)"
   say "restoring $file (one transaction: a failed restore leaves the database empty)"
   # --single-transaction --exit-on-error: everything is restored or nothing is. Without them a failed restore
   # leaves a partial database that then blocks every retry as "not empty".
-  compose exec -T postgres pg_restore -h 127.0.0.1 -U sails -d sails --no-owner --single-transaction --exit-on-error <"$file" >/dev/null \
+  # --exclude-schema=sails_meta: the target already has its own sails_meta (made by the grant step, owned by the migration role) and CREATE SCHEMA would fail on it; the grant step rebuilds it.
+  compose exec -T postgres pg_restore -h 127.0.0.1 -U sails -d sails --no-owner --exclude-schema=sails_meta --single-transaction --exit-on-error <"$file" >/dev/null \
     || die "pg_restore FAILED; it ran in one transaction, so the database is still empty and you can retry with a good backup"
+  # --no-owner as the administrator leaves every restored object owned by the administrator, and a SECURITY DEFINER function owned by it would run as a superuser: the role bootstrap
+  # hands the ownership of everything in schema public back to the migration role (scripts/db/bootstrap-roles.js) BEFORE the migration job applies the migrations and the grants.
+  # An installation that predates the separate roles (no admin.env) keeps the single-credential behaviour.
+  if [ -f "$SAILS_NODE_HOME/secrets/admin.env" ]; then
+    say "returning the ownership of the restored objects to the migration role"
+    run_bootstrap_job || die "the role bootstrap FAILED after the restore: do not start the server"
+  fi
   say "verifying the migrations against the restored database"
   run_migration_job || die "the restored database did not verify: do not start the server"
   say "restore verified"

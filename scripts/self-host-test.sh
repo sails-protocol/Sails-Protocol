@@ -233,7 +233,8 @@ node_cmd backup 0 backup
 BACKUP="$(ls -t "$SAILS_NODE_HOME"/backups/*.dump | head -n1)"
 node_cmd restore-nonempty nonzero restore "$BACKUP"
 docker rm -f "$SERVER" >/dev/null
-sql "drop schema public cascade; create schema public" >/dev/null
+# An EMPTY database: no table in any schema (sails_meta, the kit's own privilege classification, may stay: the restore skips it and the grant step rebuilds it).
+sql "drop schema public cascade; create schema public; drop schema selfhost_fixture cascade" >/dev/null
 node_cmd restore 0 restore "$BACKUP"
 [ "$(sql "select id from selfhost_fixture.install_sentinel")" = "42" ] || fail "the sentinel was not restored"
 pass "restore refuses a non-empty database, restores an empty one, and the migrations verify"
