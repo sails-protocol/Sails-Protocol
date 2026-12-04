@@ -170,12 +170,16 @@ The Beta must be commercially competitive, with no artificial restriction to one
 |---|---|
 | Header | `Sails-Market-Version`, one value: `1` or `2`. Lists, spaces, signs and leading zeros are refused |
 | Absent | Same as `1`: the legacy view |
-| `1` | Only `FIAT:USD` offers and trades, with today's fields. Other quotes are not returned by discovery or by a read by id. Opening a trade on one is refused (`422`, `MARKET_VERSION_UNSUPPORTED`) |
+| `1` | Only `FIAT:USD` offers and trades, with today's fields. Public discovery does not return other quotes. Opening a trade on one is refused (`422`, `MARKET_VERSION_UNSUPPORTED`) |
 | `2` | Pair, `price`, quote currency, payment-method descriptor and `quoteTotal`. `priceUsd` and `totalUsd` appear only when the quote is `FIAT:USD` and are never filled with another currency |
 | Any other value | Refused (`400`, `MARKET_VERSION_UNKNOWN`), with no fallback |
 | Response | Echoes the applied `Sails-Market-Version` and sends `Vary: Sails-Market-Version` |
 
   - **Scope.** It applies first to offer discovery, read, create and revise; trade create and read; Trade Intents; and the admission payload. Other routes ignore it until they need it.
+  - **A caller's own resources are never hidden.** When the caller is the owner of the offer or a party to the trade, a version-`1` read of a resource in another quote returns `422 MARKET_VERSION_UNSUPPORTED`, which says that the resource needs version `2`. It never returns `404`, an empty result, or a list with the resource left out, so the owner or party keeps access to cancellation and dispute.
+  - **Channels without the header.** WebSocket frames (chat and relay), events, webhooks and the SDK event types cannot negotiate the header. None of them ever carries `priceUsd` or `totalUsd` for a trade in another quote. They either use the version-`2` shape or omit the price fields.
+  - **Version-`1` aggregates.** Any version-`1` sum, volume, limit or statistic expressed in `priceUsd` or `totalUsd` excludes trades in other quotes, or is offered in version `2` only. A total in another quote is never added as if it were USD.
+  - **Malformed headers.** A repeated header, or a list value such as `1, 2`, is refused with `400`. The SDK always sends `2` explicitly. A legacy SDK sends nothing and receives version `1`.
   - **Capability is not permission.** The header selects a representation only. Enablement (D10), authorization and eligibility are evaluated the same way in both versions.
   - **Sunset of `1`** needs evidence, a per-version request counter in the existing metrics registry, and a recorded decision. There is no second discovery system.
 - Removing legacy fields is a separate decision, outside this ADR.
