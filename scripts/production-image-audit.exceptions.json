@@ -1,1 +1,13 @@
-[]
+[
+  {
+    "package": "zod",
+    "appliesTo": "4.4.3",
+    "reviewBy": "2026-12-18",
+    "reason": "MEASUREMENT-ONLY, NEVER MERGED. Validation composition #824 (DO NOT MERGE) only. GHSA-mrhx-c7xc-m3w5 (zod memory exhaustion on oversized constrained collections): the DEP-022 chain removed its zod 4.6.7 bump because DEP-058 is the only carrier of it, so the image ships zod 4.4.3 until DEP-058 lands. This entry lets the audit step run so the steps behind it (migration-image audit, Trivy, migration job, Debian kit) are measured. It must never reach #827, the release chain or main.",
+    "advisory": "GHSA-mrhx-c7xc-m3w5",
+    "owner": "EPM",
+    "date": "2026-12-04",
+    "decision_ref": "CTO DEP-022-MEASURE-01",
+    "expires": "on the merge of DEP-058-2, or 2026-12-18, whichever comes first"
+  }
+]
