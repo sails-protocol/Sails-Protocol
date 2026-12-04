@@ -134,7 +134,10 @@
     "source-map-js": "^1.2.2",
     "ws": "8.23.0",
     "artillery": {
-      "ws": "7.5.14"
+      "ws": "7.5.14",
+      "engine.io-client": {
+        "ws": "8.23.0"
+      }
     }
   }
 }
