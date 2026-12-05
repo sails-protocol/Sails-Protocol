@@ -97,16 +97,19 @@ pass "init printed the secrets/ warning"
 
 step "G6 update under a hardened migrate service: the migration job still works"
 node_cmd update 0 update "$TAG"
-CFG="$(kit_compose config --format json 2>/dev/null)" || fail "cannot render the compose file"
+# bootstrap and migrate live in the compose profile "jobs" (DEP-022 work B, K1): render with it, or the job services do not exist in the output.
+CFG="$(COMPOSE_PROFILES=jobs kit_compose config --format json 2>/dev/null)" || fail "cannot render the compose file"
 echo "$CFG" | docker run --rm -i --entrypoint "$NODE" "sails-server:$TAG" -e '
   let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
     const m = JSON.parse(s).services.migrate
-    const ok = (m.cap_drop || []).includes("ALL") && (m.security_opt || []).includes("no-new-privileges:true")
+    const b = JSON.parse(s).services.bootstrap
+    const hardened = (x) => (x.cap_drop || []).includes("ALL") && (x.security_opt || []).includes("no-new-privileges:true")
+    const ok = hardened(m) && hardened(b)
     console.log(ok ? "migrate hardened" : "migrate NOT hardened: " + JSON.stringify({ cap_drop: m.cap_drop, security_opt: m.security_opt })); process.exit(ok ? 0 : 1) })' >"$LOGS/migrate-hardening.log" 2>&1 \
   || fail "$(cat "$LOGS/migrate-hardening.log")"
-sql "create table backup_sentinel(id int); insert into backup_sentinel values (7)" >/dev/null
+sql "create schema selfhost_fixture; create table selfhost_fixture.backup_sentinel(id int); insert into selfhost_fixture.backup_sentinel values (7)" >/dev/null
 [ "$(tables)" -gt 30 ] || fail "the database was not migrated"
-pass "migrate has cap_drop ALL and no-new-privileges, and the update (which runs it) succeeded"
+pass "migrate and bootstrap have cap_drop ALL and no-new-privileges, and the update (which runs them) succeeded"
 
 step "G1 backup writes a sha256 sidecar and says that secrets/ is not inside"
 node_cmd backup 0 backup
@@ -148,7 +151,7 @@ pass "stale sidecar, flipped byte and missing sidecar are refused; a truncated d
 
 step "G2 a failed restore is atomic: nothing partial survives, and a retry with a good backup works"
 docker rm -f "$SERVER" >/dev/null
-sql "drop schema public cascade; create schema public" >/dev/null
+sql "drop schema public cascade; create schema public; drop schema if exists selfhost_fixture cascade" >/dev/null
 [ "$(tables)" = "0" ] || fail "could not empty the database"
 node_cmd restore-cut nonzero restore "$WORK/cut.dump"      # truncated with a forged sidecar: refused for its structure
 [ "$(tables)" = "0" ] || fail "a refused restore touched the database"
@@ -158,13 +161,13 @@ expect_in_log "pg_restore FAILED"
 node_cmd restore-nosidecar nonzero restore "$WORK/nosidecar.dump"; expect_in_log "sha256 is missing"
 [ "$(tables)" = "0" ] || fail "an unverifiable backup touched the database"
 node_cmd restore-good 0 restore "$DUMP"
-[ "$(sql "select id from backup_sentinel")" = "7" ] || fail "the sentinel was not restored"
+[ "$(sql "select id from selfhost_fixture.backup_sentinel")" = "7" ] || fail "the sentinel was not restored"
 pass "restore of a truncated dump was refused and of a data-damaged dump failed, both non-zero and the database stayed empty; an unverifiable backup was refused; the good backup restored the sentinel"
 
 step "G1 an old backup without a sidecar needs an explicit, loud override"
-sql "drop schema public cascade; create schema public" >/dev/null
+sql "drop schema public cascade; create schema public; drop schema if exists selfhost_fixture cascade" >/dev/null
 SAILS_RESTORE_UNVERIFIED=1 node_cmd restore-unverified 0 restore "$WORK/nosidecar.dump"; expect_in_log "continuing UNVERIFIED"
-[ "$(sql "select id from backup_sentinel")" = "7" ] || fail "the unverified restore did not restore"
+[ "$(sql "select id from selfhost_fixture.backup_sentinel")" = "7" ] || fail "the unverified restore did not restore"
 node_cmd update-after-restore 0 update "$TAG"
 pass "update after restore: exit 0"
 pass "SAILS_RESTORE_UNVERIFIED=1 restores a sidecar-less backup with a warning; only a MISSING sidecar is overridable"
@@ -256,7 +259,7 @@ cp "$WORK/data.dump" "$WORK/forged.dump"   # damaged data, readable table of con
 printf '%s  %s\n' "$(sha "$WORK/forged.dump")" forged.dump >"$WORK/forged.dump.sha256"; cp "$SD.sha256.sig" "$WORK/forged.dump.sha256.sig"
 node_cmd forged-unsigned-sha nonzero verify-backup "$WORK/forged.dump"; [ "$STATUS" -ne 0 ]   # no anchor given: signature present but no key to verify
 SAILS_BACKUP_VERIFY_KEY="$ANCHOR" node_cmd forged-old-sig nonzero verify-backup "$WORK/forged.dump"; expect_in_log "signature of forged.dump.sha256 is NOT valid"
-docker rm -f "$SERVER" >/dev/null 2>&1 || true; sql "drop schema public cascade; create schema public" >/dev/null
+docker rm -f "$SERVER" >/dev/null 2>&1 || true; sql "drop schema public cascade; create schema public; drop schema if exists selfhost_fixture cascade" >/dev/null
 SAILS_BACKUP_VERIFY_KEY="$ANCHOR" node_cmd restore-forged nonzero restore "$WORK/forged.dump"; expect_in_log "NOT valid"
 [ "$(tables)" = "0" ] || fail "a forged backup touched the database"
 # The attacker signs the forged sidecar with THEIR key.
