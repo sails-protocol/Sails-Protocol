@@ -3,7 +3,7 @@
 //   node scripts/trivy-image-gate.js \
 //        --scan server=trivy-report/trivy-server.json --image-id server=sha256:<id> --listing server=trivy-report/files-server.txt \
 //        --scan migrate=trivy-report/trivy-migrate.json --image-id migrate=sha256:<id> --listing migrate=trivy-report/files-migrate.txt \
-//        [--out trivy-report] [--mode observe|enforce] [--config security/trivy-gate.json] \
+//        [--out trivy-report] [--config security/trivy-gate.json] \
 //        [--exceptions security/trivy-exceptions.json] [--scanner security/trivy-scanner.json] [--version-file <file> ...]
 //
 // The vulnerability gate for the shipped images (CTO 31 DEP-022-TRIVY-04 D1). Input: Trivy JSON reports (OS packages AND
@@ -15,7 +15,10 @@
 //   mode "enforce" : the final server and migration images. Any CRITICAL/HIGH finding without an applicable exception
 //                    exits 1.
 //   exit 2         : in BOTH modes, the gate could not decide: malformed exceptions file, unreadable report, report
-//                    without ImageID/architecture, ImageID different from the one the job built, missing file listing.
+//                    without ImageID/architecture, report without a detected OS or an OS-package result (a vacuous
+//                    scan), ImageID different from the one the job built, missing file listing, any input for an image
+//                    other than exactly server and migrate (a partial scan).
+//   The mode comes only from security/trivy-gate.json (reviewed); there is no command-line override.
 //
 // Exceptions (security/trivy-exceptions.json, schema 2) are never implicit. One entry applies to one finding only when
 // id (case-insensitive), package, installed version, image label, architecture and ImageID (one of `digests`) are all
@@ -133,6 +136,9 @@ function scanMeta(report) {
   const arch = report?.Metadata?.ImageConfig?.architecture
   if (typeof imageId !== 'string' || !DIGEST_RE.test(imageId)) throw new Error('report has no Metadata.ImageID')
   if (typeof arch !== 'string' || arch === '') throw new Error('report has no Metadata.ImageConfig.architecture')
+  // Trivy on an undetected/unsupported OS reports no OS and no os-pkgs result, so 0 findings would mean nothing.
+  if (!nonEmpty(report.Metadata.OS?.Family)) throw new Error('report has no Metadata.OS.Family (OS not detected)')
+  if (!(report.Results ?? []).some(r => r?.Class === 'os-pkgs')) throw new Error('report has no os-pkgs result')
   return { imageId, arch }
 }
 
@@ -275,7 +281,7 @@ function parseArgs(argv) {
     else if (a === '--image-id') args.imageIds.push(argv[++i])
     else if (a === '--listing') args.listings.push(argv[++i])
     else if (a === '--version-file') args.versionFiles.push(argv[++i])
-    else if (a.startsWith('--')) args[a.slice(2)] = argv[++i]
+    else if (['--out', '--config', '--exceptions', '--scanner'].includes(a)) args[a.slice(2)] = argv[++i]
     else throw new Error(`unexpected argument ${a}`)
   }
   return args
@@ -298,7 +304,7 @@ function main(argv, env = process.env, now = new Date()) {
   const config = read(args.config ?? 'security/trivy-gate.json')
   const scanner = read(args.scanner ?? 'security/trivy-scanner.json')
   const exceptionsDoc = read(args.exceptions ?? 'security/trivy-exceptions.json')
-  const mode = args.mode ?? config.mode
+  const mode = config.mode
   if (mode !== 'observe' && mode !== 'enforce') throw new Error(`mode must be observe or enforce, got ${mode}`)
   const severities = config.severities ?? ['CRITICAL', 'HIGH']
   const reports = labelled(args.scans, '--scan')
@@ -308,6 +314,10 @@ function main(argv, env = process.env, now = new Date()) {
 
   const scans = {}
   const notRun = []
+  // Exactly server AND migrate, each with scan, ImageID and listing: a partial scan is not a pass.
+  for (const image of IMAGES) {
+    if (!reports[image]) notRun.push({ image, reason: 'no --scan given for this image' })
+  }
   for (const [image, file] of Object.entries(reports)) {
     try {
       const report = read(file)

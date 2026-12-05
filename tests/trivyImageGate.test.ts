@@ -15,7 +15,7 @@ const ID_A = `sha256:${'a'.repeat(64)}`
 const ID_B = `sha256:${'b'.repeat(64)}`
 const NOW = new Date('2026-12-05T12:00:00Z')
 const GK = 'https://github.com/sails-protocol/Sails-Protocol/pull/900#issuecomment-123456'
-const report = (os: Vuln[] = [], node: Vuln[] = [], meta: Record<string, unknown> | null = { ImageID: ID_A, ImageConfig: { architecture: 'amd64' } }) => ({
+const report = (os: Vuln[] = [], node: Vuln[] = [], meta: Record<string, unknown> | null = { ImageID: ID_A, ImageConfig: { architecture: 'amd64' }, OS: { Family: 'debian', Name: '12.12' } }) => ({
   SchemaVersion: 2,
   ArtifactName: 'img',
   ...(meta ? { Metadata: meta } : {}),
@@ -55,6 +55,11 @@ describe("trivy image gate (schema 2)", () => {
       expect(() => scanMeta(report([], [], null))).toThrow(/ImageID/)
       expect(() => scanMeta(report([], [], { ImageID: ID_A }))).toThrow(/architecture/)
       expect(() => scanMeta(report([], [], { ImageID: 'sha256:short', ImageConfig: { architecture: 'amd64' } }))).toThrow(/ImageID/)
+    })
+    it("refuses a vacuous report: no detected OS, or no OS-package result", () => {
+      expect(() => scanMeta(report([], [], { ImageID: ID_A, ImageConfig: { architecture: 'amd64' } }))).toThrow(/OS not detected/)
+      expect(() => scanMeta({ ...report(), Results: [] })).toThrow(/os-pkgs/)
+      expect(() => scanMeta({ SchemaVersion: 2, ArtifactName: 'img', Metadata: report().Metadata })).toThrow(/os-pkgs/)
     })
     it("normalizes a docker export listing and matches absent-path globs", () => {
       const l = parseListing('./\nusr/\nusr/bin/gzip\n./etc/fstab\n')
@@ -155,7 +160,8 @@ describe("trivy image gate (schema 2)", () => {
   describe("main (exit codes and verdict line)", () => {
     let dir: string
     const write = (name: string, body: unknown) => { const p = join(dir, name); writeFileSync(p, typeof body === 'string' ? body : JSON.stringify(body)); return p }
-    const scanArgs = (file: string, id = ID_A, listing = true) => ['--scan', `server=${file}`, '--image-id', `server=${id}`, ...(listing ? ['--listing', `server=${write('files.txt', LISTING)}`] : [])]
+    const migrateArgs = () => ['--scan', `migrate=${write('m.json', report())}`, '--image-id', `migrate=${ID_A}`, '--listing', `migrate=${write('files-m.txt', LISTING)}`]
+    const scanArgs = (file: string, id = ID_A, listing = true) => ['--scan', `server=${file}`, '--image-id', `server=${id}`, ...(listing ? ['--listing', `server=${write('files.txt', LISTING)}`] : []), ...migrateArgs()]
     const run = (extra: string[], config = 'gate-observe.json', exceptions = 'none.json', now = NOW) =>
       main(['--config', join(dir, config), '--scanner', join(dir, 'scanner.json'), '--exceptions', join(dir, exceptions), '--out', join(dir, 'out'), ...extra], {}, now)
     let log: jest.SpyInstance, err: jest.SpyInstance
@@ -202,7 +208,9 @@ describe("trivy image gate (schema 2)", () => {
         [scanArgs(write('nometa.json', report([], [], null))), 'none.json'],
         [scanArgs(write('s.json', report()), ID_B), 'none.json'],
         [scanArgs(write('s2.json', report()), ID_A, false), 'none.json'],
-        [['--scan', `server=${write('s3.json', report())}`, '--listing', `server=${write('f.txt', LISTING)}`], 'none.json'],
+        [['--scan', `server=${write('s3.json', report())}`, '--listing', `server=${write('f.txt', LISTING)}`, ...migrateArgs()], 'none.json'],
+        [scanArgs(write('vac.json', { ...report(), Results: [] })), 'none.json'],
+        [scanArgs(write('noos.json', report([], [], { ImageID: ID_A, ImageConfig: { architecture: 'amd64' } }))), 'none.json'],
         [scanArgs(write('s4.json', report())), 'bad.json'],
       ]
       for (const [args, exceptions] of cases) {
@@ -210,6 +218,22 @@ describe("trivy image gate (schema 2)", () => {
         expect(verdictLine()).toBe('TRIVY-GATE-VERDICT: ERROR (mode observe, exit 2)')
         expect(run(args, 'gate-enforce.json', exceptions)).toBe(2)
       }
+    })
+    it("a partial scan exits 2 in BOTH modes: server only, migrate only, or an ImageID/listing for an image without a scan", () => {
+      const server = ['--scan', `server=${write('s.json', report())}`, '--image-id', `server=${ID_A}`, '--listing', `server=${write('files.txt', LISTING)}`]
+      const cases: string[][] = [server, migrateArgs(), [...server, '--image-id', `migrate=${ID_A}`, '--listing', `migrate=${write('fm.txt', LISTING)}`]]
+      for (const args of cases) {
+        expect(run(args, 'gate-observe.json')).toBe(2)
+        expect(verdictLine()).toBe('TRIVY-GATE-VERDICT: ERROR (mode observe, exit 2)')
+        expect(run(args, 'gate-enforce.json')).toBe(2)
+      }
+      expect(run([...server, ...migrateArgs()], 'gate-enforce.json')).toBe(0)
+    })
+    it("the mode comes only from the reviewed config: --mode and unknown flags are refused", () => {
+      const args = scanArgs(write('s.json', report([zlib])))
+      expect(() => run([...args, '--mode', 'observe'], 'gate-enforce.json')).toThrow(/unexpected argument --mode/)
+      expect(() => run([...args, '--whatever', 'x'])).toThrow(/unexpected argument/)
+      expect(run(args, 'gate-enforce.json')).toBe(1)
     })
     it("an exception that expires makes enforce fail once its date is reached", () => {
       write('with.json', doc(exception()))
