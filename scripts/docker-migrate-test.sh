@@ -57,6 +57,7 @@ cleanup() {
   fi
   docker compose -p "${RUN}g" down -v --remove-orphans >/dev/null 2>&1 || true
   docker compose -p "${RUN}b" down -v --remove-orphans >/dev/null 2>&1 || true
+  docker compose -p "${RUN}r" down -v --remove-orphans >/dev/null 2>&1 || true
   docker rm -f "$DB" >/dev/null 2>&1 || true
   docker network rm "$NETWORK" >/dev/null 2>&1 || true
   docker rmi -f "$BROKEN_IMAGE" "$PARTIAL_IMAGE" "$IMAGE" >/dev/null 2>&1 || true
@@ -442,6 +443,17 @@ docker compose config --format json | docker run --rm -i --entrypoint node "$IMA
   if (c.migrate.build.target !== "migrate") { console.error("migrate.build.target =", c.migrate.build.target); process.exit(1) }
 ' || fail "docker-compose.yml no longer gates app on a successful migrate job built from the migrate target"
 pass "app waits for service_completed_successfully of the migrate target"
+
+# The real compose file, an empty volume, one `migrate deploy` for every migration: the case scripts/migrate-deploy-safe.sh exists for.
+step "The repository's compose migrate service on an empty volume: roles, every migration, runtime grants"
+docker compose -p "${RUN}r" run --rm --build migrate >"$LOGS/compose-migrate.log" 2>&1 || { tail -n 60 "$LOGS/compose-migrate.log"; fail "docker compose run migrate failed on an empty database"; }
+for line in 'sails_migrator and sails_runtime ready' 'applying the runtime privilege matrix' 'migrate: database is up to date'; do
+  grep -q "$line" "$LOGS/compose-migrate.log" || { tail -n 60 "$LOGS/compose-migrate.log"; fail "the compose migrate job did not print: $line"; }
+done
+compose_sql() { docker compose -p "${RUN}r" exec -T postgres psql -U postgres -d sails_protocol -Atc "$1"; }
+[ "$(compose_sql 'select count(*) from _prisma_migrations where finished_at is not null and rolled_back_at is null')" = "$EXPECTED_MIGRATIONS" ] || fail "the compose job did not record $EXPECTED_MIGRATIONS applied migrations"
+[ "$(compose_sql "select pg_get_userbyid(relowner) from pg_class where oid = 'public.users'::regclass")" = "sails_migrator" ] || fail "the compose job did not migrate as sails_migrator"
+pass "compose run migrate on an empty volume: $EXPECTED_MIGRATIONS migrations as sails_migrator, runtime grants applied"
 
 echo
 echo "PASS: the migration image applies, re-applies idempotently, fails closed, leaks no secret and gates the rollout (${PG_IMAGE})."
