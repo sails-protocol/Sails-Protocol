@@ -77,6 +77,10 @@ silently as a side effect of tagging a release candidate.
 ## [Unreleased]
 
 ### Added
+- `peers.connectRelay(options?)`: opens the server's blind WebSocket relay with a single-use ticket and resolves only
+  after the server's `{"type":"READY"}` frame. Rejects with `SailsTransportError`, closing the socket, on any other first
+  frame, on close or error before READY, after `timeoutMs` (default 10 s) or when `signal` aborts (#307). The server does
+  not deliver participant-to-participant messages yet. Not in any published version before this one.
 - `decodeBitcoinAddressNetwork(address)` → `'mainnet' | 'testnet' | 'regtest' | null` and the type `DecodedBitcoinNetwork`
   (STG-001-C). The network comes from a full bitcoinjs decode (checksum, bech32 HRP or base58 version), never
   from the prefix; `null` for an address that decodes on no Bitcoin network. Base58 test addresses report `'testnet'`
