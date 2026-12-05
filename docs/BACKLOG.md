@@ -6103,3 +6103,7 @@ Every merge was individually authorized by the CTO for one exact head, after an 
 **What is still missing.** The CTO's formal closure of D-a to D-o; E21 on `main`; the implementation of every item above, none of which is authorized; and the Gatekeeper's independent verification with real evidence (PostgreSQL and regtest tests, golden vectors, mutants). **Condition for homologating E26:** the commitment verified before funds on every adoption path, with the authority, the policy and the appeal bound to it, and the Gatekeeper's independent opinion. Nothing here meets it.
 
 **Does not change:** any ADR, any code, any migration, the fee policy, or the status of #580.
+
+## Pending: general Redis command timeout (2026-12-05)
+
+General Redis command timeout, in a separate PR.
