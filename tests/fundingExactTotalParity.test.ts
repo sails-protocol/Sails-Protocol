@@ -7,6 +7,7 @@ import { computeMaxProtocolFee } from '../src/modules/open-settlement/fee-reserv
 import { expectedFundingSats, satsToBtcString, type FundingEscrow } from '../packages/sails-ui/src/lib/fundingInstruction'
 
 function serverRequiredFundingSats(e: FundingEscrow): number {
+  // Since #864 the provider requires EXACTLY requiredFundingSats for every MULTISIG escrow, with or without a policy.
   const t = Math.round(parseFloat(e.lockedAmount) * 1e8) // provider expectedSats()
   const policyAware = !!e.feePolicyVersionId && e.snapshotProtocolFeeRate !== null && e.snapshotProtocolFeeRate !== undefined
   if (!policyAware || e.snapshotFeeCollectionWaivedPreFunding) return t // provider maxFeeSats(): 0
@@ -41,9 +42,9 @@ describe("deposit total parity: UI expectedFundingSats == provider requiredFundi
     expect(serverRequiredFundingSats(e)).toBe(1_000_000)
   })
 
-  it("no policy: no exact total (the rule is at least T), and the server's minimum is T", () => {
+  it("no policy (since #864): the exact total is T, same sats as the server", () => {
     const e = escrow('0.01', null)
-    expect(expectedFundingSats(e)).toBeNull()
+    expect(expectedFundingSats(e)).toBe(1_000_000n)
     expect(serverRequiredFundingSats(e)).toBe(1_000_000)
   })
 
