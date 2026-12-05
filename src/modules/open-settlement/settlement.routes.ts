@@ -30,6 +30,7 @@ import { docsOnlySchema } from '../../common/openapi'
 import { MAX_PAGE_LIMIT } from '../../common/pagination'
 import { positiveDecimalString } from '../../common/validation'
 import { evidenceDescriptorInputSchema } from './evidence-descriptor-schema'
+import { MAX_INITIAL_DISPUTE_EVIDENCE } from './dispute-limits'
 
 // CTO_DUE_DILIGENCE_REPORT.md A-SEC-05, closed 2026-08-08 — see
 // config/index.ts's own comment on `rateLimit.criticalMax` for the full
@@ -157,7 +158,9 @@ export function withoutPartialSignatures<T extends { unsignedPsbtBase64?: string
 // precedent createEscrowSchema above already establishes in this file.
 export const disputeSchema = z.object({
   reason: z.string().min(1),
-  evidence: z.array(evidenceDescriptorInputSchema).optional(),
+  // CTO 31 CP081 D1: per-request bound on the opening request's evidence (see dispute-limits.ts);
+  // more evidence is attached one per call via POST /v1/settlement/disputes/:id/evidence.
+  evidence: z.array(evidenceDescriptorInputSchema).max(MAX_INITIAL_DISPUTE_EVIDENCE).optional(),
 })
 
 const resolveSchema = z.object({

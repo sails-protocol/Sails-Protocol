@@ -32,6 +32,7 @@ import { tradeRepository } from '../open-p2p/trade-repository'
 import { isPartyOrAgent, asTrustedActor, resolvePayoutAddress } from './escrow-lifecycle'
 import { withIdempotency } from '../../common/idempotency'
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../../common/pagination'
+import { MAX_INITIAL_DISPUTE_EVIDENCE } from './dispute-limits'
 import type { AssetType } from '../../common/types'
 import type { EvidenceDescriptor, DisputeRuling } from '@satsails/p2p-schemas'
 import type { DisputeStatus, WdkTransferOperationType } from '@prisma/client'
@@ -259,6 +260,16 @@ export class DisputeService {
     reason: string,
     evidence: Pick<EvidenceDescriptor, 'type' | 'uri' | 'note' | 'evidenceReferenceId' | 'externalReference'>[] = []
   ) {
+    // CTO 31 CP081 D1 (GK-1 G0 condition): the same bound as the route schema, enforced for every caller
+    // (the route and internal callers such as initiateExpiryRecovery()), before any lookup or effect.
+    if (evidence.length > MAX_INITIAL_DISPUTE_EVIDENCE) {
+      throw new ValidationError(
+        `A dispute can be opened with at most ${MAX_INITIAL_DISPUTE_EVIDENCE} evidence descriptors; ` +
+          'attach further evidence one per call via submitEvidence().',
+        { code: 'too_big', path: ['evidence'], maximum: MAX_INITIAL_DISPUTE_EVIDENCE, received: evidence.length }
+      )
+    }
+
     const trade = await tradeRepository.findById(tradeId)
     if (!trade) throw new NotFoundError('Trade', tradeId)
     if (!trade.escrowId) throw new ValidationError(`Trade ${tradeId} has no escrow to dispute`)
