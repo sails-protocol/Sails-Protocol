@@ -63,3 +63,7 @@ Review baseline: `987e49608917a3d6e09e90308dbf4a5820cedc70`. All nine public can
 | RISK_DISCLOSURE.md | 1a561a31556f217a3454fb47e9ac082f1e0d8d88 | 6b40658639e32dca38acbc62b16c43e362578121 | d11b141b18072f1e1368082283a2964238ea8381 |
 
 Package status: **ready for initial counsel review; not publication-ready**. Outstanding facts and approvals remain listed in the counsel handoff and publication checklist. Do not convert placeholders into invented facts or deploy draft instruments as effective policies.
+
+## Site integration
+
+See [Safety Center publication handoff](SAFETY_CENTER_HANDOFF.md) for proposed localized routes, site-specific checks and release sequence. No publication authorization.
