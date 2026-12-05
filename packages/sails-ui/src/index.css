@@ -623,7 +623,8 @@ body {
      1.4.10). overflow-wrap only acts on a word wider than its line, so body text that fits is unchanged in every language. */
   h1, h2, h3, h4, h5, h6, p, li, dt, dd, label, legend, summary, figcaption { overflow-wrap: break-word; }
   /* Headings also hyphenate (browser, from <html lang> set in App.tsx): a long title word breaks at a syllable. The Badge
-     (components/ui/badge.tsx) hyphenates too, being a short one-word label. */
+     (components/ui/badge.tsx) hyphenates too, being a short one-word label, and so does the
+     StatTile label (components/charts/StatTile.tsx, #840). */
   h1, h2, h3, h4, h5, h6 { hyphens: auto; }
   :focus-visible {
     outline: 2px solid rgb(var(--color-focus));

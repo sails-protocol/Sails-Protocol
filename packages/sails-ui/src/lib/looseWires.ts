@@ -25,6 +25,7 @@ export const LOOSE_WIRES = {
   notifyChat: { get label() { return t('looseWires.notifyChat') }, icon: MessageSquare, contract: 'notification system/backend (none exists, PROJECT_CONTEXT §2E Future)' },
   notifyDisputes: { get label() { return t('looseWires.notifyDisputes') }, icon: Scale, contract: 'notification system/backend (none exists, PROJECT_CONTEXT §2E Future)' },
   displayCurrency: { get label() { return t('looseWires.displayCurrency') }, icon: Info, contract: 'FX rate source in the SDK; priceUsd is the only real price unit today' },
+  otherCurrencies: { get label() { return t('looseWires.otherCurrencies') }, icon: Info, contract: 'Multi-fiat registry in backend and SDK (CP093 D1, MF-01/V3): a currency is selectable only once the backend prices and settles it; today only USD' },
   keyBackup: { get label() { return t('looseWires.keyBackup') }, icon: KeyRound, contract: 'encrypted key export/import + recovery flow over AuthContext keypair' },
   // Frente B identidade (Principal spec 2026-11-23): demo screens only until the CTO decides R0.
   keyBackupExport: { get label() { return t('looseWires.keyBackupExport') }, icon: FileDown, contract: 'SDK R0, SAILS-BACKUP/1 export (participant key + escrow keys and their metadata, encrypted with a backup passphrase); format pending CTO decision' },
