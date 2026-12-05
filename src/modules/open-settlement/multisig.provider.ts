@@ -577,6 +577,19 @@ export class MultisigProvider implements SettlementProvider {
     return { p2ms, p2wsh, network }
   }
 
+  // The keys and the deposit address are one commitment: funding, rescans, spends and reconciliation use the script
+  // only when it pays exactly the recorded address. A missing or different address refuses; nothing is re-derived.
+  private recordedScript(escrow: MultisigEscrowInput, parties: MultisigParties = this.partiesFor(escrow)) {
+    const script = this.buildScript(parties)
+    if (!escrow.multisigAddr || script.p2wsh.address !== escrow.multisigAddr) {
+      throw new AppError(
+        `MULTISIG escrow for trade ${escrow.tradeId}: its participant keys do not derive its recorded deposit address - refusing to fund, spend or reconcile from it`,
+        409, 'ESCROW_ADDRESS_MISMATCH'
+      )
+    }
+    return script
+  }
+
   private parsePubkey(hex: string | undefined, role: 'buyer' | 'seller' | 'arbiter', tradeId: string): Buffer {
     if (!hex) {
       throw new EscrowError(
@@ -884,8 +897,7 @@ export class MultisigProvider implements SettlementProvider {
   // More than one is ambiguous (the caller refuses rather than picking by explorer order). `ambiguous` lists them.
   // With none, `divergent` lists the confirmed, unclaimed UTXOs of any other value (one explorer read for both).
   private async findFundingCandidate(escrow: MultisigEscrowInput): Promise<{ address: string; utxo: ExplorerUtxo; ambiguous?: ExplorerUtxo[] } | { address: string; utxo?: undefined; divergent: ExplorerUtxo[] }> {
-    const parties = this.partiesFor(escrow)
-    const { p2wsh } = this.buildScript(parties)
+    const { p2wsh } = this.recordedScript(escrow)
     const address = p2wsh.address!
     const utxos = await this.fetchUtxos(address)
 
@@ -993,7 +1005,7 @@ export class MultisigProvider implements SettlementProvider {
     // The recorded outpoint first: while it is still there, other UTXOs at the address say nothing about this escrow.
     let utxo: ExplorerUtxo | undefined
     if (escrow.txLockId && escrow.txLockVout !== null && escrow.txLockVout !== undefined) {
-      const { p2wsh } = this.buildScript(this.partiesFor(escrow))
+      const { p2wsh } = this.recordedScript(escrow)
       utxo = (await this.fetchUtxos(p2wsh.address!)).find((u) => u.txid === escrow.txLockId && u.vout === escrow.txLockVout && u.status.confirmed)
     }
     if (!utxo) {
@@ -1137,7 +1149,7 @@ export class MultisigProvider implements SettlementProvider {
     // The executing identity must still derive the committed arbiter key; checked here (public key only) and again
     // where the arbiter actually signs.
     this.assertArbiterMatchesScript(escrow)
-    const { p2ms, p2wsh, network } = this.buildScript(parties)
+    const { p2ms, p2wsh, network } = this.recordedScript(escrow, parties)
 
     if (!escrow.txLockId) {
       throw new EscrowError(`Escrow for trade ${escrow.tradeId} has no recorded funding txid (txLockId) — cannot spend before lockFunds() has confirmed one`)
@@ -1635,12 +1647,17 @@ export class MultisigProvider implements SettlementProvider {
       return { outcome: 'ANOMALY', detail: `Escrow for trade ${escrow.tradeId} has no recorded funding txLockId — cannot determine outpoint status.` }
     }
 
-    const parties = this.partiesFor(escrow)
-    const { p2wsh } = this.buildScript(parties)
-    if (!p2wsh.address) {
+    let address: string | undefined
+    try {
+      address = this.recordedScript(escrow).p2wsh.address
+    } catch (err) {
+      if ((err as AppError).code !== 'ESCROW_ADDRESS_MISMATCH') throw err
+      return { outcome: 'ANOMALY', detail: (err as Error).message }
+    }
+    if (!address) {
       return { outcome: 'ANOMALY', detail: `Failed to re-derive the P2WSH address for trade ${escrow.tradeId} during reconciliation.` }
     }
-    const utxos = await this.fetchUtxos(p2wsh.address)
+    const utxos = await this.fetchUtxos(address)
     const stillUnspent = escrow.txLockVout !== null && escrow.txLockVout !== undefined
       ? utxos.some((u) => u.txid === escrow.txLockId && u.vout === escrow.txLockVout)
       : utxos.some((u) => u.txid === escrow.txLockId)

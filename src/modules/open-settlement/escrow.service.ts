@@ -45,6 +45,9 @@ import { assertCircuitClosed, recordEscrowConflict } from './escrow-circuit-brea
 import { escrowFundingEvidenceService } from './escrow-funding-evidence.service'
 import * as dualApproval from './escrow-dual-approval'
 import * as pendingTx from './escrow-pending-tx'
+import { childLogger } from '../../common/logger'
+
+const log = childLogger('escrow-service')
 // Sails Core Implementation Program M3 — structurally non-authoritative
 // shadow observation only; see expiry-shadow.ts's own header. Retained
 // ONLY on the disjoint, still-unmigrated refund branch below as pure
@@ -691,6 +694,13 @@ export class EscrowService {
       const result = await provider.lockFunds({
         ...escrow, buyerId: trade.buyerId, sellerId: trade.sellerId, buyerPubkey, sellerPubkey, arbiterPubkey,
       } as unknown as EscrowRecord)
+
+      // A client-key escrow's address is written once: a lock that reports another address records nothing (the claim
+      // is reverted below). With no address recorded yet, the database rule on the address is the guard.
+      if (NON_CUSTODIAL_PROVIDERS[escrow.type] && escrow.multisigAddr && result.address !== escrow.multisigAddr) {
+        log.error({ msg: 'lock reported a deposit address different from the recorded one - claim reverted, nothing recorded', escrowId, type: escrow.type })
+        throw new AppError(`Escrow ${escrowId}: the lock reported a deposit address different from the recorded one - nothing recorded`, 409, 'ESCROW_ADDRESS_MISMATCH')
+      }
 
       const now = new Date()
       const expiresAt = new Date(now.getTime() + escrow.timelockHours * 3600 * 1000)

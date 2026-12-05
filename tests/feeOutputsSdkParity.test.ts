@@ -5,6 +5,7 @@
  * fee above the client's cap even without break-even.
  */
 export {}
+import { recordedAddress } from './helpers/recordedMultisigAddress'
 
 const ecc = require('tiny-secp256k1')
 const bitcoin = require('bitcoinjs-lib')
@@ -89,9 +90,9 @@ describe("SDK expected outputs == the PSBT the provider builds", () => {
           ]
           for (const o of outcomes) {
             fund()
-            const built = o.kind === 'RELEASE' ? await multisigProvider.buildUnsignedRelease(escrow, buyer)
-              : o.kind === 'REFUND' ? await multisigProvider.buildUnsignedRefund(escrow, seller)
-              : await multisigProvider.buildUnsignedSplit(escrow, buyer, seller, (o as any).buyerBps)
+            const built = o.kind === 'RELEASE' ? await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), buyer)
+              : o.kind === 'REFUND' ? await multisigProvider.buildUnsignedRefund(recordedAddress(escrow), seller)
+              : await multisigProvider.buildUnsignedSplit(recordedAddress(escrow), buyer, seller, (o as any).buyerBps)
             const psbt = bitcoin.Psbt.fromBase64(built.psbtBase64, { network })
             const actual = psbt.txOutputs.map((x: any) => ({ address: bitcoin.address.fromOutputScript(x.script, network), value: BigInt(x.value) }))
             const f = withBreakEven ? Math.min(market, BE.fMaxSatPerVb) : market
