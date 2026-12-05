@@ -101,13 +101,17 @@ describe('OfferEnvelope publication (real PostgreSQL)', () => {
     expect(await service.latestOfferEnvelope(m.offer.id)).toMatchObject({ envelope: { revision: 3, status: 'ACTIVE' } })
   })
 
+  // Few publishers at the edge of the cap: a wide burst only measures the connection pool (transactions that cannot
+  // start in time fail with another error), not the cap.
   it('holds the per-offer revision cap under concurrent publication', async () => {
     pg.requirePostgres('cap under concurrency')
     const m = await maker()
-    const attempts = Array.from({ length: service.MAX_ENVELOPES_PER_OFFER + 8 }, (_, i) =>
-      service.publishOfferEnvelope(m.user.id, m.offer.id, m.envelope({ revision: i })).then(() => 'ok', (e: any) => e.code))
-    const results = await Promise.all(attempts)
-    expect(results.filter((r) => r === 'ENVELOPE_LIMIT')).toHaveLength(8)
+    const publish = (revision: number) => service.publishOfferEnvelope(m.user.id, m.offer.id, m.envelope({ revision }))
+    const free = 2
+    for (let i = 0; i < service.MAX_ENVELOPES_PER_OFFER - free; i++) await publish(i)
+    const results = await Promise.all(Array.from({ length: 6 }, (_, i) =>
+      publish(100 + i).then(() => 'ok', (e: any) => String(e.code))))
+    expect(results.sort()).toEqual([...Array(6 - free).fill('ENVELOPE_LIMIT'), ...Array(free).fill('ok')])
     expect(await rows(m.offer.id)).toBe(service.MAX_ENVELOPES_PER_OFFER)
   })
 })
