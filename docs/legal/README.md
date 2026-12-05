@@ -51,3 +51,15 @@ No need to redo the comparative research from scratch; verify the cited sources 
 | Risk | [EN](RISK_DISCLOSURE.md) | [PT-BR](pt-BR/RISK_DISCLOSURE.md) | [ES](es/RISK_DISCLOSURE.md) |
 
 Translations are review candidates based on English v0.7 at commit aee676760a32dacc7e5285a21e6c7ff2f30b1560, not approved or effective instruments. All unresolved operator, deployment and counsel gates carry over. Update translations after any change to the English source; require independent linguistic and legal review before publication. Risk diagrams have translated labels; actual rendering and accessibility remain to be verified. No Safety Center deployment is authorized by this record.
+
+## Editorial cross-language readback — lot 09
+
+Review baseline: `987e49608917a3d6e09e90308dbf4a5820cedc70`. All nine public candidates were retrieved at this exact SHA. Section counts: Terms 12 each; Privacy 11 each; Risk 4 each, with seven risk categories and one Mermaid block each. Editorial corrections clarify controller responsibilities and distinguish unsupported assets/networks from demonstration environments in EN/PT-BR/ES. This is author-side editorial review, not independent linguistic certification, legal approval or visual diagram validation.
+
+| Instrument | EN blob | PT-BR blob | ES blob |
+| --- | --- | --- | --- |
+| TERMS_OF_USE.md | e1c765587dc4fa1d74aef0bf13245892312bfd09 | dd49fe2ea47566cc429e73aa19e1c1c0fd007518 | cfac0fbc0c51d4e40924e1b6676172b573f8463c |
+| PRIVACY_POLICY.md | 43e5ead2178b922151989a6ad31085cdf7c740cb | 6d384feac03df52fdd4026bf3ac8a01f014f71d2 | d34675d57f8fc332609045a6e1c0f52bace0fccf |
+| RISK_DISCLOSURE.md | 1a561a31556f217a3454fb47e9ac082f1e0d8d88 | 6b40658639e32dca38acbc62b16c43e362578121 | d11b141b18072f1e1368082283a2964238ea8381 |
+
+Package status: **ready for initial counsel review; not publication-ready**. Outstanding facts and approvals remain listed in the counsel handoff and publication checklist. Do not convert placeholders into invented facts or deploy draft instruments as effective policies.
