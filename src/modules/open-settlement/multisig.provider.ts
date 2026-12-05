@@ -553,6 +553,11 @@ export class MultisigProvider implements SettlementProvider {
     return Buffer.from(this.deriveArbiterKey(arbiterId).publicKey).toString('hex')
   }
 
+  /** The arbiter key a deposit address derived now would use. */
+  defaultArbiterPubkeyHex(): string {
+    return this.getArbiterPubkeyHex(this.defaultArbiterId())
+  }
+
   // Sorted pubkey order (lexicographic, BIP67-style) — deterministic
   // regardless of submission order, so the same 3 parties always produce
   // the same script/address. Missão 11 Fase 5.2 — no longer derives the
