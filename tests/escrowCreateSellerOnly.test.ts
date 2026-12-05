@@ -8,7 +8,7 @@ jest.mock('../src/modules/open-p2p/commitment-pair.service', () => ({ lockPairFo
 jest.mock('../src/common/database', () => ({ prisma: { $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({ marker: 'tx' }) } }))
 const mockFindById = jest.fn()
 jest.mock('../src/modules/open-p2p/trade-repository', () => ({ tradeRepository: { findById: (...a: unknown[]) => mockFindById(...a) } }))
-jest.mock('../src/modules/open-settlement/escrow-fee-snapshot.service', () => ({ escrowFeeSnapshotService: { computeSnapshotFields: jest.fn(async () => null) } }))
+jest.mock('../src/modules/open-settlement/escrow-fee-snapshot.service', () => ({ escrowFeeSnapshotService: { computeSnapshotFields: jest.fn(async () => null), computeCommittedSnapshotFields: jest.fn(async () => null) } }))
 const mockEmit = jest.fn(async () => undefined)
 jest.mock('../src/common/events/event-bus', () => ({ eventBus: { emit: (...a: unknown[]) => (mockEmit as any)(...a) } }))
 const mockConfig = {

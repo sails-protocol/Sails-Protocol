@@ -36,7 +36,7 @@ describe("D7: only the seller creates the escrow (real Postgres)", () => {
     const pairs = () => prisma.commitmentPair.findMany({ orderBy: { id: 'asc' } })
     const before = { escrows: await prisma.escrow.count(), events: await prisma.escrowEvent.count(), trade: await prisma.trade.findUniqueOrThrow({ where: { id: bound.trade.id } }), pairs: await pairs() }
     // Pass-through spies: the real snapshot and the real pair lock still run; only the calls are counted.
-    const snapshot = jest.spyOn(require('../../src/modules/open-settlement/escrow-fee-snapshot.service').escrowFeeSnapshotService, 'computeSnapshotFields')
+    const snapshot = jest.spyOn(require('../../src/modules/open-settlement/escrow-fee-snapshot.service').escrowFeeSnapshotService, 'computeCommittedSnapshotFields')
     const pairLock = jest.spyOn(require('../../src/modules/open-p2p/commitment-pair.service'), 'lockPairForEffect')
     try {
       await expect(escrowService.createEscrow(input, bound.buyer.id)).rejects.toMatchObject({ statusCode: 403, code: 'ESCROW_CREATE_SELLER_ONLY' })
