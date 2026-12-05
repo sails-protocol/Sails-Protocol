@@ -84,6 +84,7 @@ import { createHash } from 'crypto'
 import { Prisma } from '@prisma/client'
 import type { BitcoinNetwork } from '@satsails/p2p-schemas'
 import { EscrowError } from '../../common/errors'
+import { assertValidCompressedPubkey, verifyEcdsaNoThrow } from './participant-pubkey'
 import { config } from '../../config'
 import type { SettlementProvider } from './escrow.service'
 import { validateOutput, dustThresholdSats } from './bitcoin-dust-policy'
@@ -697,6 +698,9 @@ export class MultisigProvider implements SettlementProvider {
       sellerPubkey: this.parsePubkey(sellerPubkeyHex, 'seller', tradeId),
       arbiterPubkey,
     }
+    // DEP-065: a new deposit address is only ever derived from real curve points.
+    assertValidCompressedPubkey(parties.buyerPubkey, 'buyer')
+    assertValidCompressedPubkey(parties.sellerPubkey, 'seller')
     const { p2wsh } = this.buildScript(parties)
     if (!p2wsh.address) throw new EscrowError(`Failed to derive a P2WSH address for trade ${tradeId}`)
     return { address: p2wsh.address, arbiterPubkeyHex: arbiterPubkey.toString('hex'), arbiterId }
@@ -891,6 +895,11 @@ export class MultisigProvider implements SettlementProvider {
     confirmedAtHeight?: number; tipHeightAtObservation?: number
   }> {
     const required = config.multisig.requiredConfirmations
+    // DEP-065: new funding is only accepted for a script made of real curve points. Matching/recovery paths stay
+    // permissive on purpose (an invalid key never matches a signature; the other two keys can still spend).
+    const fundingParties = this.partiesFor(escrow)
+    assertValidCompressedPubkey(fundingParties.buyerPubkey, 'buyer')
+    assertValidCompressedPubkey(fundingParties.sellerPubkey, 'seller')
     const candidate = await this.findFundingCandidate(escrow)
 
     // Missão 11 Fase 3.4/4 — policy-aware escrows require EXACT,
@@ -1421,7 +1430,7 @@ export class MultisigProvider implements SettlementProvider {
     for (const signed of signedPsbtBase64List) {
       const copy = bitcoin.Psbt.fromBase64(signed, { network })
       const sameRound = Buffer.from(copy.data.globalMap.unsignedTx.toBuffer()).equals(Buffer.from(roundTx))
-      const verifies = (k: Buffer) => (copy.data.inputs[0]?.partialSig ?? []).some((p) => Buffer.from(p.pubkey).equals(k)) && copy.validateSignaturesOfInput(0, (pub, msghash, sig) => ecc.verify(msghash, pub, sig), k)
+      const verifies = (k: Buffer) => (copy.data.inputs[0]?.partialSig ?? []).some((p) => Buffer.from(p.pubkey).equals(k)) && copy.validateSignaturesOfInput(0, (pub, msghash, sig) => verifyEcdsaNoThrow(msghash, pub, sig), k)
       if (!sameRound || !keys.some(verifies)) {
         throw new SubmissionDefinitelyFailed(`MULTISIG provider: failed to combine/finalize signatures for trade ${escrow.tradeId}: a stored signature does not verify for a party key`)
       }
@@ -1622,7 +1631,7 @@ export class MultisigProvider implements SettlementProvider {
     const psbt = bitcoin.Psbt.fromBase64(unsignedPsbtBase64, { network: networkFor(config.multisig.network) })
     if (!(psbt.data.inputs[0]?.partialSig ?? []).some((p) => Buffer.from(p.pubkey).equals(arbiterPubkey))) return 'absent'
     try {
-      return psbt.validateSignaturesOfInput(0, (pub, msghash, sig) => ecc.verify(msghash, pub, sig), arbiterPubkey) ? 'valid' : 'invalid'
+      return psbt.validateSignaturesOfInput(0, (pub, msghash, sig) => verifyEcdsaNoThrow(msghash, pub, sig), arbiterPubkey) ? 'valid' : 'invalid'
     } catch {
       return 'invalid'
     }
