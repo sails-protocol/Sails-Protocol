@@ -48,6 +48,8 @@ function makeFakeTx(tag: string, signers: string[] = []) {
 
 // What the provider handed buildOffchainTx() as the checkpoint's server leaf (the `mock` prefix lets the factory read it).
 const mockOffchain: { serverUnrollScript?: unknown } = {}
+// The network the fake Ark server advertises; a test may point it elsewhere.
+const mockInfo = { network: 'mutinynet' }
 
 jest.mock('@scure/btc-signer', () => ({
   Transaction: {
@@ -96,6 +98,7 @@ jest.mock('@arkade-os/sdk', () => {
           forfeitPubkey: '02' + 'cc'.repeat(32),
           checkpointTapscript: 'server-checkpoint-tapscript',
           unilateralExitDelay: 605184n,
+          network: mockInfo.network,
         })
       }
       submitTx(_arkTxHex: string, _checkpoints: string[]) {
@@ -247,6 +250,7 @@ describe('LightningHodlProvider — Phase 2 signature collection (buildUnsignedR
     sellerPubkey: SELLER_PUBKEY,
     lockedAmount: '0.001',
     txLockId: 'a'.repeat(64),
+    multisigAddr: 'ark1qfakeaddress',
   }
 
   it('buildUnsignedRelease returns a fully unsigned bundle requiring both buyer and seller on the normal path', async () => {
@@ -344,6 +348,27 @@ describe('LightningHodlProvider — Phase 2 signature collection (buildUnsignedR
     await expect(
       lightningHodlProvider.buildUnsignedRelease({ ...baseEscrow, multisigAddr: 'ark1qfakeaddress', status: 'PAYMENT_PENDING' }, '0014' + '00'.repeat(20))
     ).resolves.toBeDefined()
+  })
+
+  it("a spend or a lock refuses an escrow with no recorded deposit address", async () => {
+    const { lightningHodlProvider } = loadProvider({ ARKADE_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+    await expect(
+      lightningHodlProvider.buildUnsignedRelease({ ...baseEscrow, multisigAddr: null, status: 'PAYMENT_PENDING' }, '0014' + '00'.repeat(20))
+    ).rejects.toThrow(/no recorded deposit address/)
+    await expect(lightningHodlProvider.buildUnsignedRefund({ ...baseEscrow, multisigAddr: undefined, status: 'FUNDS_LOCKED' })).rejects.toThrow(/no recorded deposit address/)
+    await expect(lightningHodlProvider.lockFunds({ ...baseEscrow, multisigAddr: undefined })).rejects.toThrow(/no recorded deposit address/)
+  })
+
+  it("refuses an Ark server that advertises a network other than the pinned one", async () => {
+    mockInfo.network = 'bitcoin'
+    try {
+      const { lightningHodlProvider } = loadProvider({ ARKADE_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+      await expect(
+        lightningHodlProvider.buildUnsignedRelease({ ...baseEscrow, status: 'PAYMENT_PENDING' }, '0014' + '00'.repeat(20))
+      ).rejects.toThrow(/is on 'bitcoin', not 'mutinynet'/)
+    } finally {
+      mockInfo.network = 'mutinynet'
+    }
   })
 
   it('buildUnsignedRelease throws when the escrow has no recorded funding txid yet', async () => {

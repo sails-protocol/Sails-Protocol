@@ -106,6 +106,15 @@ type ArkParties = { buyerPubkey: Uint8Array; sellerPubkey: Uint8Array; arbiterId
 /** What this provider takes from the Ark server's getInfo(); every escrow script and checkpoint depends on it. */
 type ArkServerTerms = { signerPubkey: Uint8Array; exitTimelock: RelativeTimelock; unrollScript: CSVMultisigTapscript.Type }
 
+// This provider is testnet (mutinynet) only, while the ASP URL is configurable: the server's advertised network must
+// match, so mutinynet's exit-delay floor is never applied to another network's server.
+export const ARK_NETWORK = 'mutinynet' as const
+
+/** The SDK wallet's own conversion of an advertised delay: below 512 is blocks (regtest only), otherwise seconds. */
+export function exitTimelockFor(delay: bigint): RelativeTimelock {
+  return { value: delay, type: delay < 512n ? 'blocks' : 'seconds' }
+}
+
 export type EscrowKeys = { buyerPk: Uint8Array; sellerPk: Uint8Array; arbiterPk: Uint8Array; serverPk: Uint8Array }
 
 /**
@@ -216,17 +225,18 @@ export class LightningHodlProvider implements SettlementProvider {
   private async getServerTerms(): Promise<ArkServerTerms> {
     if (this.cachedServerTerms) return this.cachedServerTerms
     const info = await this.getArkProvider().getInfo()
+    if (info.network !== ARK_NETWORK) {
+      throw new EscrowError(`LIGHTNING_HODL (Arkade) provider: the Ark server at ${config.arkade.asp} is on '${info.network}', not '${ARK_NETWORK}' — refusing`)
+    }
     // The checkpoint's server leaf: the SDK's own gate (exit-delay floor for the pinned network, key pinned to the
     // advertised forfeit key). A checkpoint never gets a party's leaf there.
     const unrollScript = assertValidServerUnrollScript(
       info.checkpointTapscript,
-      resolveCheckpointExitDelayPolicy(networks.mutinynet, { advertisedForfeitPubkey: toXOnly(Buffer.from(info.forfeitPubkey, 'hex')) })
+      resolveCheckpointExitDelayPolicy(networks[ARK_NETWORK], { advertisedForfeitPubkey: toXOnly(Buffer.from(info.forfeitPubkey, 'hex')) })
     )
-    const delay = info.unilateralExitDelay
     this.cachedServerTerms = {
       signerPubkey: toXOnly(Buffer.from(info.signerPubkey, 'hex')),
-      // Same conversion as the SDK's own wallet: below 512 is blocks (regtest only, arkd refuses it elsewhere).
-      exitTimelock: { value: delay, type: delay < 512n ? 'blocks' : 'seconds' },
+      exitTimelock: exitTimelockFor(info.unilateralExitDelay), // the SDK's getInfo() returns it as a bigint
       unrollScript,
     }
     return this.cachedServerTerms
@@ -332,9 +342,13 @@ export class LightningHodlProvider implements SettlementProvider {
   }
 
   // A script derived now that differs from the recorded deposit address (another script version, or a change in the
-  // server's advertised keys or exit delay) is refused: nothing is built or recognised against a different script.
+  // server's advertised keys or exit delay) is refused, and so is an escrow with no recorded address: nothing is built
+  // or recognised against a script the escrow did not commit to.
   private assertRecordedAddress(escrow: ArkEscrowInput, address: { encode(): string }) {
-    if (escrow.multisigAddr && escrow.multisigAddr !== address.encode()) {
+    if (!escrow.multisigAddr) {
+      throw new EscrowError(`LIGHTNING_HODL (Arkade) provider: trade ${escrow.tradeId} has no recorded deposit address — refusing`)
+    }
+    if (escrow.multisigAddr !== address.encode()) {
       throw new EscrowError(
         `LIGHTNING_HODL (Arkade) provider: the script derived for trade ${escrow.tradeId} (${address.encode()}) does not match its recorded deposit address ${escrow.multisigAddr} — refusing`
       )

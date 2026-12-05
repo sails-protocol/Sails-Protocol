@@ -3,7 +3,7 @@
  * checkpoint, apart from the server's own unroll leaf, needs two of buyer, seller and arbiter.
  */
 import { CSVMultisigTapscript, MultisigTapscript, VtxoScript, buildOffchainTx, decodeTapscript, scriptFromTapLeafScript } from '@arkade-os/sdk'
-import { escrowVtxoScript } from '../src/modules/open-settlement/lightning-hodl.provider'
+import { escrowVtxoScript, exitTimelockFor } from '../src/modules/open-settlement/lightning-hodl.provider'
 
 const xOnly = (compressedHex: string) => Buffer.from(compressedHex, 'hex').subarray(1)
 const buyerPk = xOnly('021744d7bd3cd8e7f62e7aa8f7db8292680b745d09f8f40377c4bbbc0136d4e299')
@@ -74,6 +74,12 @@ describe("Arkade escrow script — two of three parties on every path", () => {
     const serverOnly = leaves.filter((t) => partiesIn(t.params.pubkeys).length === 0)
     expect(serverOnly.map((t) => hex(t.script))).toEqual([hex(unroll.script)])
     expect(leaves.filter((t) => partiesIn(t.params.pubkeys).length >= 2)).toHaveLength(1)
+  })
+
+  it("an advertised exit delay below 512 is blocks and from 512 on is seconds, as a bigint", () => {
+    expect(exitTimelockFor(511n)).toEqual({ value: 511n, type: 'blocks' })
+    expect(exitTimelockFor(512n)).toEqual({ value: 512n, type: 'seconds' })
+    expect(exitTimelockFor(605184n)).toEqual(exitTimelock)
   })
 
   it("golden vectors: the escrow address is fixed for fixed keys and server terms, and differs from the earlier script's", () => {
