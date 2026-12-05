@@ -228,7 +228,7 @@ export const PROVIDERS: Record<string, SettlementProvider> = {
 // (out of this phase's scope — their own analogous arbiter-commitment gap
 // is disclosed, not fixed, in this mission's report), so they simply wrap
 // their existing address in `{ address }` and leave the rest undefined.
-export const NON_CUSTODIAL_PROVIDERS: Record<string, { getDepositAddress(tradeId: string, buyerPubkey: string, sellerPubkey: string): Promise<{ address: string; arbiterPubkeyHex?: string; arbiterId?: string }> }> = {
+export const NON_CUSTODIAL_PROVIDERS: Record<string, { getDepositAddress(tradeId: string, buyerPubkey: string, sellerPubkey: string): Promise<{ address: string; arbiterPubkeyHex?: string; arbiterId?: string }>; defaultArbiterPubkeyHex?(): string }> = {
   MULTISIG: multisigProvider,
   LIGHTNING_HODL: lightningHodlProvider,
   SAFE_GUARD_EVM: safeGuardEvmProvider,
