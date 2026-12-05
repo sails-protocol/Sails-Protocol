@@ -78,6 +78,9 @@ silently as a side effect of tagging a release candidate.
 
 ### Added
 
+- `signOfferEnvelope()`, `canonicalizeOfferEnvelope()`, `liquidity.publishOfferEnvelope()` and `liquidity.getOfferEnvelope()`.
+
+### Added
 - `openp2p.trade()` accepts an optional trailing `acceptedEnvelopeId` (the signed Offer envelope revision being accepted); `Trade` gains optional `tradeIntentId` and `acceptedEnvelopeId`.
 - TradeCommitmentV2 (`docs/TRADE_COMMITMENT_V2.md`): `checkCommitmentVersionPolicy`, `verifyPaymentDestination`,
   `validatePaymentInstruction`, `paymentDestinationDigestV1` and `newPaymentDestinationSalt`. V1 commitments are unchanged.

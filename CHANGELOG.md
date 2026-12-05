@@ -19,6 +19,10 @@ All notable changes to this project will be documented in this file.
 - Production EvidenceProvider durability/provenance, cross-evidence integrity, upload controls, and remaining Day-0 production owners remain active under dedicated Issues; this changelog does not round active work up to completed readiness.
 
 
+### Added
+
+- The owner of an Offer can publish its signed OfferEnvelope (`POST /v1/liquidity/offers/:id/envelopes`) and any authenticated participant can read the current one; SDK `liquidity.publishOfferEnvelope()` / `getOfferEnvelope()` and `signOfferEnvelope()`.
+
 ### Documentation
 
 - **F32 alternative A (CTO Despacho 012, P46) — read-only party-absence signals and the documented limitation.** New `GET /v1/settlement/escrow/:id/party-absence-signals` (buyer, seller or assigned arbiter) and `docs/F32_PARTY_ABSENCE_LIMITATION.md`. Derived on read from existing tables and explorer GETs; **no migration, no write, no change to signatures, authority, escrow, settlement, funding or arbitration.** The indicator uses the application clock the operator controls and **does not prove a party is unavailable**; the arbiter key belongs to the node operator.
