@@ -1,6 +1,6 @@
 # Privacy Policy — Sails-operated interfaces
 
-**Review candidate v0.7 — not effective.** Controller: [registered legal name, address, jurisdiction and privacy contact pending]. Effective date: [pending]. This notice must be reconciled with the actual deployment before publication.
+**Review candidate v0.8 — not effective.** Controller: [registered legal name, address, jurisdiction and privacy contact pending]. Effective date: [pending]. This notice must be reconciled with the actual deployment before publication.
 
 ## 1. Scope and responsibility
 This notice describes personal information processed in connection with the services operated by the identified controller. Independent wallets, nodes, arbiters and payment providers may have their own responsibilities and notices. Their role depends on their actual activities. This notice does not govern all deployments of open-source Sails software or all independently maintained blockchain records.
@@ -39,3 +39,11 @@ Eligibility and children's privacy requirements must be confirmed for the actual
 
 ## 11. Contact
 Controller, privacy request contact and effective date: [pending confirmation]. See the Terms of Use and Risk Disclosure for related service conditions.
+
+## 12. Additional transparency — review revision v0.8 (2026-12-05)
+
+The reference implementation uses public-key identity rather than requiring a traditional email registration. This does not prevent personal information from being supplied in payment instructions, chat or dispute evidence. A free-text payment field may contain a PIX key (including a tax identifier, phone or email). Authorized node operators with database access may read unencrypted messages and other readable fields. Encryption is optional and off by default in the inspected client; enabling it does not protect earlier messages retroactively. The reference browser also encrypts its client-held escrow private key locally; other wallets may differ.
+
+Retention criteria must be established separately: identity and reputation for participation and referential integrity; offers and trades for execution, reconciliation and lawful audit needs; ordinary chat for communication and relevant disputes; evidence for open disputes, appeals and lawful holds; security records for abuse investigation; sessions and rate limits for operational windows; backups for recovery. No automatic account erasure or general purge is established by the inspected source. Hash-linked event records may retain message copies and constrain deletion. Durations, legal bases and disposal procedures remain pending; public blockchain and independent copies may persist. IP addresses may be processed in request logs, abuse counters and security alerts; actual hosting retention must be confirmed.
+
+External font requests in the reference client may disclose IP and technical browser data to Google; disclose this until removal is verified. Optional third-party image hosts, network/RPC services, evidence storage and local AI depend on configuration. Local AI can process readable content if enabled; verify scope, retention, review and contest mechanisms before making claims. This notice does not identify an unformed entity as controller; confirm actual operators, purposes, recipients and a tested privacy contact. Manual rights requests must not promise automatic or complete deletion. No acceptance is requested; this revision is not effective.

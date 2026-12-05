@@ -1,6 +1,6 @@
 # Política de Privacidad — Interfaces operadas por Sails
 
-**Candidato a revisión v0.7 — no vigente.** Responsable del tratamiento: [razón social, domicilio, jurisdicción y contacto de privacidad pendientes]. Fecha de vigencia: [pendiente]. Este aviso debe conciliarse con el despliegue efectivo antes de su publicación.
+**Candidato a revisión v0.8 — no vigente.** Responsable del tratamiento: [razón social, domicilio, jurisdicción y contacto de privacidad pendientes]. Fecha de vigencia: [pendiente]. Este aviso debe conciliarse con el despliegue efectivo antes de su publicación.
 
 ## 1. Alcance y responsabilidad
 Este aviso describe la información personal tratada en relación con los servicios operados por el responsable identificado. Las billeteras, nodos, árbitros y proveedores de pago independientes pueden tener sus propias responsabilidades y avisos según sus actividades reales. Este aviso no rige todas las implementaciones del software Sails de código abierto ni todos los registros blockchain mantenidos independientemente.
@@ -39,3 +39,11 @@ Los requisitos de elegibilidad y privacidad de menores deben confirmarse para lo
 
 ## 11. Contacto
 Responsable, contacto para solicitudes de privacidad y fecha de vigencia: [confirmación pendiente]. Consulte los Términos de Uso y la Divulgación de Riesgos.
+
+## 12. Transparencia adicional — revisión v0.8 (05/12/2026)
+
+La implementación de referencia utiliza identidad por clave pública en lugar de exigir registro tradicional por correo. Esto no impide aportar datos personales en instrucciones de pago, chat o pruebas. El campo libre de pago puede contener una clave PIX (incluido identificador fiscal, teléfono o correo). Operadores autorizados con acceso a la base pueden leer mensajes no cifrados y otros campos legibles. El cifrado es opcional y está desactivado por defecto en el cliente inspeccionado; activarlo no protege mensajes anteriores. El navegador de referencia también cifra localmente su clave privada de escrow; otras carteras pueden diferir.
+
+Los criterios de conservación deben separarse: identidad y reputación para participación e integridad referencial; ofertas y operaciones para ejecución, conciliación y auditoría lícita; chat ordinario para comunicación y disputas pertinentes; pruebas para disputas abiertas, recursos y conservación legal; registros de seguridad para investigar abusos; sesiones y límites para ventanas operativas; copias de seguridad para recuperación. El código inspeccionado no acredita eliminación automática de cuenta ni purga general. Eventos encadenados por hash pueden conservar copias de mensajes y limitar su eliminación. Plazos, bases legales y descarte siguen pendientes; blockchain pública y copias independientes pueden persistir. Las IP pueden tratarse en registros, contadores y alertas de seguridad; confirmar conservación en el alojamiento efectivo.
+
+Las fuentes externas del cliente de referencia pueden revelar IP y datos técnicos del navegador a Google; declararlo hasta verificar su retirada. Imágenes externas, servicios de red/RPC, almacenamiento de pruebas e IA local opcional dependen de configuración. Si se habilita, la IA local puede tratar contenido legible; verificar alcance, conservación, revisión e impugnación. No identificar una empresa en constitución como responsable: confirmar operadores, fines, destinatarios y contacto de privacidad probado. Las solicitudes manuales de derechos no implican eliminación automática o integral. No se solicita aceptación; revisión no vigente.

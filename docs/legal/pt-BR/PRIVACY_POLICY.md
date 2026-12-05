@@ -1,6 +1,6 @@
 # Política de Privacidade — Interfaces operadas pelo Sails
 
-**Candidato à revisão v0.7 — não vigente.** Controlador: [razão social, endereço, jurisdição e contato de privacidade pendentes]. Data de vigência: [pendente]. Este aviso deve ser reconciliado com a implantação efetiva antes da publicação.
+**Candidato à revisão v0.8 — não vigente.** Controlador: [razão social, endereço, jurisdição e contato de privacidade pendentes]. Data de vigência: [pendente]. Este aviso deve ser reconciliado com a implantação efetiva antes da publicação.
 
 ## 1. Escopo e responsabilidade
 Este aviso descreve informações pessoais tratadas em conexão com os serviços operados pelo controlador identificado. Carteiras, nós, árbitros e provedores de pagamento independentes podem ter responsabilidades e avisos próprios, conforme suas atividades efetivas. Este aviso não rege todas as implementações do software Sails de código aberto nem todos os registros blockchain mantidos independentemente.
@@ -39,3 +39,11 @@ Os requisitos de elegibilidade e privacidade de crianças devem ser confirmados 
 
 ## 11. Contato
 Controlador, contato para solicitações de privacidade e data de vigência: [confirmação pendente]. Consulte os Termos de Uso e a Divulgação de Riscos.
+
+## 12. Transparência adicional — revisão v0.8 (05/12/2026)
+
+A implementação de referência utiliza identidade por chave pública em vez de exigir cadastro tradicional por e-mail. Isso não impede o fornecimento de dados pessoais em instruções de pagamento, chat ou provas. O campo livre de pagamento pode conter chave PIX (inclusive CPF, telefone ou e-mail). Operadores autorizados com acesso ao banco podem ler mensagens não cifradas e outros campos legíveis. A cifra é opcional e desativada por padrão no cliente inspecionado; ativá-la não protege mensagens anteriores. O navegador de referência também cifra localmente sua chave privada de escrow; outras carteiras podem diferir.
+
+Os critérios de retenção devem ser separados: identidade e reputação para participação e integridade referencial; ofertas e trades para execução, conciliação e auditoria lícita; chat comum para comunicação e disputas pertinentes; provas para disputas abertas, recursos e preservação legal; registros de segurança para investigar abuso; sessões e limites para janelas operacionais; backups para recuperação. O código inspecionado não comprova exclusão automática de conta nem expurgo geral. Eventos encadeados por hash podem conservar cópias de mensagens e limitar a eliminação. Prazos, bases legais e descarte permanecem pendentes; blockchain pública e cópias independentes podem persistir. IPs podem ser tratados em logs, contadores e alertas de segurança; confirmar retenção na hospedagem efetiva.
+
+Fontes externas do cliente de referência podem revelar IP e dados técnicos do navegador ao Google; declarar até comprovar a remoção. Imagens externas, serviços de rede/RPC, armazenamento de provas e IA local opcional dependem de configuração. Se habilitada, a IA local pode tratar conteúdo legível; confirmar escopo, retenção, revisão e contestação. Não identificar empresa em constituição como controladora: confirmar operadores, finalidades, destinatários e contato de privacidade testado. Pedidos manuais de direitos não implicam exclusão automática ou integral. Não se solicita aceitação; revisão não vigente.
