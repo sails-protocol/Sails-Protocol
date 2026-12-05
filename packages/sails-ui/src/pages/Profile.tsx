@@ -98,8 +98,8 @@ export function Profile() {
                 the same key: PearNode's own Ed25519 keypair IS the identity keypair (docs/ARCHITECTURE.md,
                 pear.service.ts getKeyPair()), so the explainer says so plainly. */}
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="flex items-center gap-1 text-xs text-brand-text-muted">
-                {t('profile.publicKey')}
+              <span className="flex min-w-0 items-center gap-1 text-xs text-brand-text-muted">
+                <span className="min-w-0 break-words hyphens-auto">{t('profile.publicKey')}</span>
                 <InfoTooltip text={t('profile.keyExplainer')} />
               </span>
               {/* Start and end of the key always visible (how wallets show addresses); the full key expands in
