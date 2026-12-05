@@ -32,6 +32,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Encrypted chat messages are accepted.** The UI sends chat messages as `msgType: 'ENCRYPTED_TEXT'` (`packages/sails-ui/src/pages/Trade.tsx`), but the WebSocket `SEND_MESSAGE` schema (`src/modules/open-p2p/chat.routes.ts`) only allowed `TEXT`, `IMAGE` and `FILE`, so every encrypted message was refused. `ENCRYPTED_TEXT` is now accepted. The ciphertext is stored and relayed as is (same 10000-character limit); the server never decrypts or parses it. `Message.msgType` is already a free string, so there is no migration. Any other type is still refused. Documented in `docs/API_REFERENCE.md`. Tests: `tests/routes.test.ts` ("open-p2p — chat WS message types").
 - **Despacho 064: LN_BTC and LIGHTNING_HODL (Arkade) are closed for Day 0, in every environment (Gatekeeper criteria H1-H5).**
   - **Why:** the LIGHTNING_HODL provider is under review (Despacho 064). Before this change, only a production process refused the rail (#220); elsewhere, LN_BTC routed to it, and `type: 'LIGHTNING_HODL'` was accepted for any asset without a settlement scope.
   - **Change:** one source of truth, `src/common/day0-closed-rails.ts` (no NODE_ENV, config or env var, no flag to reopen), checked before any write at offer creation, TradeIntent creation, trade admission, escrow creation (the asset before resolving, the resolved type after) and the Pear offer announcement. Refusal: HTTP 409 `RAIL_CLOSED`.
