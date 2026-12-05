@@ -82,15 +82,46 @@ export async function relayRoutes(app: FastifyInstance): Promise<void> {
     } finally {
       if (authTimer) clearTimeout(authTimer)
     }
-    socket.off('message', rejectPreAuthFrame)
-    if (preAuthFrameReceived || socket.readyState !== 1) return
+    if (preAuthFrameReceived || socket.readyState !== 1) {
+      socket.off('message', rejectPreAuthFrame)
+      return
+    }
     if (!participantId) {
+      socket.off('message', rejectPreAuthFrame)
       socket.send(JSON.stringify({ type: 'ERROR', payload: { message: 'Missing, invalid, or already-used ticket query param — call POST /v1/identity/ws-ticket first' } }))
       socket.close()
       return
     }
 
-    webSocketRelayTransportProvider.registerSocket(participantId, socket)
+    // Delivery ownership must exist before READY, so another instance can reach
+    // this participant. The subscribe connection has no timeout of its own, hence
+    // the bound here; a claim that completes late is given up by the heartbeat.
+    let ownershipToken: string | undefined
+    const claiming = webSocketRelayTransportProvider.prepareRegistration(participantId)
+    if (claiming) {
+      let claimTimer: ReturnType<typeof setTimeout> | undefined
+      try {
+        ownershipToken = await Promise.race([
+          claiming,
+          new Promise<never>((_resolve, reject) => {
+            claimTimer = setTimeout(() => reject(new Error('Relay claim timed out')), AUTH_TIMEOUT_MS)
+          }),
+        ])
+      } catch {
+        socket.off('message', rejectPreAuthFrame)
+        socket.close(1011, 'Relay unavailable')
+        return
+      } finally {
+        if (claimTimer) clearTimeout(claimTimer)
+      }
+    }
+    socket.off('message', rejectPreAuthFrame)
+    if (preAuthFrameReceived || socket.readyState !== 1) {
+      webSocketRelayTransportProvider.abandonRegistration(participantId, ownershipToken)
+      return
+    }
+
+    webSocketRelayTransportProvider.registerSocket(participantId, socket, ownershipToken)
 
     // Serialize asynchronous Redis decisions to preserve ingress dispatch order.
     // Once the socket is closed/exhausted, queued frames must never dispatch.
@@ -126,7 +157,7 @@ export async function relayRoutes(app: FastifyInstance): Promise<void> {
           return
         }
         if (!stopped && socket.readyState === 1 && webSocketRelayTransportProvider.ownsSocket(participantId, socket)) {
-          webSocketRelayTransportProvider.dispatchIncoming(participantId, frame.toString())
+          await webSocketRelayTransportProvider.dispatchIncoming(participantId, frame.toString())
         }
       }).catch(() => {
         // Unexpected asynchronous failures are also fail closed.

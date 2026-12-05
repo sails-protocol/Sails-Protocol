@@ -29,6 +29,8 @@ import { settlementRoutes } from './modules/open-settlement/settlement.routes'
 import { peerRoutes } from './infrastructure/p2p/pear.routes'
 import { relayRoutes } from './infrastructure/p2p/relay.routes'
 import { relayRedis } from './infrastructure/p2p/relay-redis'
+import { RelayRouter } from './infrastructure/p2p/relay-delivery'
+import { webSocketRelayTransportProvider } from './infrastructure/p2p/websocket-relay.service'
 import { reputationRoutes } from './modules/open-reputation/reputation.routes'
 import { capabilityRoutes } from './modules/open-agents/capability.routes'
 import { agentRoutes } from './modules/open-agents/agent.routes'
@@ -403,7 +405,19 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(identityRoutes)
   await app.register(peerRoutes)
   await app.register(relayRoutes)
-  app.addHook('onClose', async () => { relayRedis.disconnect() })
+  // Participant-to-participant delivery. Lazy: no Redis is touched until the first relay participant registers.
+  const relayRouter = new RelayRouter({
+    ...config.relay,
+    redis: relayRedis,
+    createSubscriber: () => redis.duplicate(),
+    host: webSocketRelayTransportProvider,
+    findTrade: id => prisma.trade.findUnique({ where: { id }, select: { buyerId: true, sellerId: true, status: true } }),
+  })
+  webSocketRelayTransportProvider.useRouter(relayRouter)
+  app.addHook('onClose', async () => {
+    await relayRouter.stop()
+    relayRedis.disconnect()
+  })
   await app.register(liquidityRoutes)
   await app.register(tradeRoutes)
   await app.register(chatRoutes)

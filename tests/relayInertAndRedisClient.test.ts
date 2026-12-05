@@ -1,4 +1,4 @@
-// P-3 PR A: the relay delivers nothing between participants yet, bounds only its own Redis connection, and
+// Without a router installed (app.ts installs one) the relay delivers nothing; it bounds only its own Redis connection, and
 // closes the sender when that Redis stops answering. A server that accepts TCP and never replies stands for it.
 import net from 'net'
 import Fastify from 'fastify'
@@ -89,6 +89,8 @@ describe('relay PR A', () => {
       client.disconnect()
       for (const socket of held) socket.destroy()
       silent.close()
+      // The failed ready check disconnects a second time; let ioredis' 2 s destroy timer run out inside the test.
+      await pause(2_100)
       if (previousUrl === undefined) delete process.env.REDIS_URL
       else process.env.REDIS_URL = previousUrl
     }
