@@ -157,6 +157,8 @@ Legacy equivalents (pre-namespacing): `POST /identity/create`, `GET
 | GET | `/v1/liquidity/offers/:asset/book` | Order book: bids + asks + spread for one asset |
 | GET | `/v1/liquidity/offers/mine` | *(new 2026-08-01)* The authenticated caller's own offers, including non-ACTIVE ones — never a query param, always derived from the session |
 | PATCH | `/v1/liquidity/offers/:id/status` | Pause / activate / cancel an offer |
+| POST | `/v1/liquidity/offers/:id/envelopes` | Requires auth; only the Offer's owner. Body: the OfferEnvelope signed by the owner's key (`logicalOfferId` = the Offer id, `expiresAt` at most 30 days ahead). `201 { id, contentDigest, equivocationDetected? }`. At most 32 revisions per Offer and 1000 per owner (`409 ENVELOPE_LIMIT`); 10 requests per minute per participant. A later `ACTIVE` revision replaces an earlier `CANCELLED` one. |
+| GET | `/v1/liquidity/offers/:id/envelopes/latest` | Requires auth. `{ status: 'RESOLVED', envelopeId, contentDigest, envelope }` or `{ status: 'EQUIVOCATED', revision }`; `envelopeId` is the trade's `acceptedEnvelopeId`. |
 | POST | `/v1/liquidity/match` | Find the best match for a given Intent |
 
 Legacy equivalents: `POST /offers`, `GET /offers`, `GET

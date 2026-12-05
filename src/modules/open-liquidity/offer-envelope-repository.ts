@@ -230,7 +230,7 @@ export class OfferEnvelopeRepository {
    * actual highest revision present in storage, independent of
    * insertion order.
    */
-  async ingest(envelope: SignedOfferEnvelope): Promise<IngestResult> {
+  async ingest(envelope: SignedOfferEnvelope, db: Pick<typeof prisma, 'offerEnvelope'> = prisma): Promise<IngestResult> {
     const verdict = verifyOfferEnvelope(envelope)
     if (!verdict.valid) {
       return { accepted: false, reason: verdict.reason }
@@ -247,7 +247,7 @@ export class OfferEnvelopeRepository {
     // Property S, `IngestResult`'s own doc comment above — so the
     // resulting `equivocationDetected` flag is advisory only, never
     // authoritative; `getLatest()` is.
-    const siblingsAtThisRevision = await prisma.offerEnvelope.findMany({
+    const siblingsAtThisRevision = await db.offerEnvelope.findMany({
       where: {
         ownerPublicKey: envelope.ownerPublicKey,
         logicalOfferId: envelope.logicalOfferId,
@@ -258,7 +258,7 @@ export class OfferEnvelopeRepository {
       siblingsAtThisRevision.length > 0 && !siblingsAtThisRevision.some((row) => row.contentDigest === contentDigest)
 
     try {
-      const created = await prisma.offerEnvelope.create({ data: this.toRowData(envelope, contentDigest) })
+      const created = await db.offerEnvelope.create({ data: this.toRowData(envelope, contentDigest) })
       return isNewDistinctFactAtThisRevision
         ? { accepted: true, id: created.id, equivocationDetected: true }
         : { accepted: true, id: created.id }
@@ -268,7 +268,7 @@ export class OfferEnvelopeRepository {
         // signature included per Property O) already stored this exact
         // (ownerPublicKey, logicalOfferId, revision, contentDigest) —
         // idempotent, not an error.
-        const existing = await prisma.offerEnvelope.findFirst({
+        const existing = await db.offerEnvelope.findFirst({
           where: {
             ownerPublicKey: envelope.ownerPublicKey,
             logicalOfferId: envelope.logicalOfferId,
