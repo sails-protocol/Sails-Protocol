@@ -1,0 +1,21 @@
+# Privacy Policy — Sails-operated interfaces
+
+**Draft v0.1 — not effective.** Controller identity, contact, deployment-specific data inventory and retention schedule require confirmation. This is a proposed notice, not a representation that all controls are deployed.
+
+## Scope and responsibility
+The identified operator is responsible for processing under its control. Independent nodes, wallets, arbiters, payment institutions and other services may separately determine processing purposes. Their roles must be assessed, not assumed. This notice does not describe every deployment of open-source Sails software.
+
+## Data and purposes
+Depending on the actual enabled service, data may include participant public keys and identifiers, offers, trade and escrow records, signatures, payment-account hashes, chat and dispute evidence, device/session information, security logs, support correspondence and public blockchain records. Verify actual fields and visibility before publication. Use data as necessary for service operation, transaction coordination, security, dispute handling, support and applicable legal obligations; identify lawful bases where required. Do not collect private keys or recovery phrases through support. Do not claim that every provider is non-custodial or every message is end-to-end encrypted.
+
+## Public and private boundaries
+Public keys, deterministic hashes and blockchain identifiers may be linkable to individuals. Hashing is not anonymization. Public discovery data must be distinguished from private payment instructions and evidence. Sharing with counterparties, assigned arbiters, operators and providers must be limited to applicable authorization and purpose. Blockchain and independently replicated records may not be erasable by the interface operator.
+
+## Processors, storage and transfers
+Before publication, list actual hosting, analytics, identity, storage, communications and other processors; disclose relevant countries, transfer safeguards, cookies/local storage and optional tracking controls. Do not claim no sale, sharing or tracking until verified. Pubky Passport, Ring and Backup must be described as planned or optional only where supported by verified deployment evidence. External wallet and identity providers may apply separate notices.
+
+## Retention, security and rights
+Publish retention periods or criteria by data class, including dispute evidence, logs, backups and legal holds. Apply minimization, access controls and incident response appropriate to risk. No absolute security guarantee. Explain access, correction, deletion, portability, objection, restriction and opt-out rights where applicable, verification of requests, appeals and complaint channels. Explain limits arising from legal obligations, blockchain immutability and independent controllers. Confirm children's privacy rules and age restrictions. Publish actual contact, effective date and version history.
+
+## Before publication
+Validate actual data flows against runtime, frontend, infrastructure and service-provider settings. Obtain operator and counsel approval, verify translations, publish synchronized notice and preserve previous versions. No fabricated controller, legal basis, retention duration or processor commitment.
