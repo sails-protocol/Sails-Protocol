@@ -32,3 +32,9 @@ Canonical source: the approved revision of the nine Markdown instruments under d
 6. Verify merged main deployment, live production smoke, all nine public URLs, effective version/date and locale switching; record deployment SHA and runs. Coordinate UI links after verification. Retain prior versions; if a defect is found, follow approved correction/rollback process without erasing the historical record.
 
 No site changes, merge, deploy, live route claims or UI behavior changes are made by this handoff.
+
+## Diagram adaptation and accessibility — lot 11
+
+Source review at legal HEAD `d034c195439f6fb31c003399189749be35bdc415`: the three risk diagrams have identical normalized node/edge topology after replacing quoted labels; each has a localized text alternative explicitly preserving the required settlement authorization on both disputed and non-disputed paths. This is a structural comparison, not a Mermaid parser or browser rendering test.
+
+The Safety Center at baseline 13d2529fd78d0a306b7c0c5d0f23aad4858a7874 already has [SafetyFlow](https://github.com/sails-protocol/Sails-P2P-Safety-Center/blob/13d2529fd78d0a306b7c0c5d0f23aad4858a7874/src/components/SafetyFlow.js), registered through MDXComponents. Its CSS provides responsive numbered ordered-list cards, not a branching graph engine. Reuse the visual vocabulary if helpful, but do not flatten the dispute or confirmation branches into an unconditional linear sequence. Use the approved localized text equivalent with any graphic. Check mobile/desktop, dark/light, keyboard and assistive reading order; verify both authorization and unconfirmed/recovery branches are visible. Extend existing accessibility-smoke tests to all nine routes and retain human review. No browser rendering or WCAG conformance claim is made here.
