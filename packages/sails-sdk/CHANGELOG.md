@@ -79,6 +79,7 @@ silently as a side effect of tagging a release candidate.
 ### Added
 
 - `signOfferEnvelope()`, `canonicalizeOfferEnvelope()`, `liquidity.publishOfferEnvelope()` and `liquidity.getOfferEnvelope()`.
+- `verifyOfferEnvelope()`: the taker's check of an Offer's signed envelope (offer, owner key, signature, ACTIVE, not expired), returning the content digest.
 
 ### Added
 - `openp2p.trade()` accepts an optional trailing `acceptedEnvelopeId` (the signed Offer envelope revision being accepted); `Trade` gains optional `tradeIntentId` and `acceptedEnvelopeId`.

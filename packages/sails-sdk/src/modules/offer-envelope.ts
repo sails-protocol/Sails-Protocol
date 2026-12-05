@@ -5,7 +5,7 @@
  */
 import nacl from 'tweetnacl'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
+import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js'
 import type { AssetType, PaymentMethod, TradeSide } from '../types'
 
 export interface OfferEnvelopeContent {
@@ -41,4 +41,49 @@ export function canonicalizeOfferEnvelope(c: OfferEnvelopeContent): string {
 export function signOfferEnvelope(content: OfferEnvelopeContent, secretKey: Uint8Array): SignedOfferEnvelope {
   const digest = sha256(utf8ToBytes(canonicalizeOfferEnvelope(content)))
   return { ...content, signature: bytesToHex(nacl.sign.detached(digest, secretKey)) }
+}
+
+const ED25519_L = 2n ** 252n + 27742317777372353535851937790883648493n
+const ED25519_P = 2n ** 255n - 19n
+const le = (b: Uint8Array): bigint => b.reduceRight((n, x) => (n << 8n) | BigInt(x), 0n)
+
+const DECIMAL = /^(0|[1-9]\d{0,15})\.\d{8}$/
+const isInstant = (v: string): boolean => !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v
+
+export type OfferEnvelopeVerification = { valid: true; contentDigest: string } | { valid: false; reason: string }
+
+/**
+ * The taker's check before accepting an Offer: the envelope is the one of `expected.offerId`, signed by
+ * `expected.ownerPublicKey`, untouched, ACTIVE and not expired. Same shape and encoding rules as the server's
+ * verifyOfferEnvelope(). `contentDigest` is computed here; it is what a commitment binds, never the node's copy.
+ * `expected` is only as trustworthy as where the caller got it from.
+ */
+export function verifyOfferEnvelope(
+  envelope: SignedOfferEnvelope, expected: { offerId: string; ownerPublicKey: string; now?: Date },
+): OfferEnvelopeVerification {
+  const refuse = (reason: string): OfferEnvelopeVerification => ({ valid: false, reason })
+  const e = envelope
+  const texts = [e?.logicalOfferId, e?.ownerPublicKey, e?.asset, e?.side, e?.priceUsd, e?.minAmount, e?.maxAmount,
+    e?.paymentMethod, e?.createdAt, e?.revisedAt, e?.expiresAt, e?.status]
+  // A control character could move bytes across the field separator and keep the same signed bytes.
+  // eslint-disable-next-line no-control-regex
+  if (!texts.every((t) => typeof t === 'string' && t.length > 0 && !/[\x00-\x1f\x7f]/.test(t))) return refuse('malformed field')
+  if (![e.priceUsd, e.minAmount, e.maxAmount].every((v) => DECIMAL.test(v) && v !== '0.00000000')) return refuse('malformed amount')
+  if (![e.createdAt, e.revisedAt, e.expiresAt].every(isInstant)) return refuse('malformed timestamp')
+  if (!Number.isInteger(e.revision) || e.revision < 0 || e.revision > 2147483647) return refuse('malformed revision')
+  if (!/^[0-9a-f]{64}$/.test(e.ownerPublicKey) || !/^[0-9a-f]{128}$/.test(e.signature)) return refuse('malformed key or signature')
+  if (e.logicalOfferId !== expected.offerId) return refuse('envelope is for another offer')
+  if (e.ownerPublicKey !== expected.ownerPublicKey) return refuse('envelope is signed under another owner key')
+  const signature = hexToBytes(e.signature)
+  const publicKey = hexToBytes(e.ownerPublicKey)
+  // tweetnacl accepts non-canonical encodings that the server refuses (RFC 8032 5.1.7).
+  const y = (b: Uint8Array) => le(b) & ((1n << 255n) - 1n)
+  if (le(signature.subarray(32)) >= ED25519_L || y(signature.subarray(0, 32)) >= ED25519_P || y(publicKey) >= ED25519_P) {
+    return refuse('non-canonical signature or key encoding')
+  }
+  const digest = sha256(utf8ToBytes(canonicalizeOfferEnvelope(e)))
+  if (!nacl.sign.detached.verify(digest, signature, publicKey)) return refuse('signature does not verify')
+  if (e.status !== 'ACTIVE') return refuse('offer is not active')
+  if (Date.parse(e.expiresAt) <= (expected.now ?? new Date()).getTime()) return refuse('envelope has expired')
+  return { valid: true, contentDigest: bytesToHex(digest) }
 }

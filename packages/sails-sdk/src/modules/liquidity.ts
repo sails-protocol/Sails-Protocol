@@ -180,7 +180,7 @@ export class SailsLiquidityModule {
     return this.transport.post(`/v1/liquidity/offers/${offerId}/envelopes`, envelope, true)
   }
 
-  /** Requires an active session. Verify the signature yourself before committing to the envelope. */
+  /** Requires an active session. Check it with `verifyOfferEnvelope()` before accepting it. */
   async getOfferEnvelope(offerId: string): Promise<LatestOfferEnvelope> {
     return this.transport.get<LatestOfferEnvelope>(`/v1/liquidity/offers/${offerId}/envelopes/latest`, undefined, true)
   }

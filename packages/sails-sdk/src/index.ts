@@ -46,7 +46,7 @@ export {
   type PublicOfferDetail,
   type PublicOfferSeller,
 } from './modules/liquidity'
-export { canonicalizeOfferEnvelope, signOfferEnvelope, type OfferEnvelopeContent, type SignedOfferEnvelope } from './modules/offer-envelope'
+export { canonicalizeOfferEnvelope, signOfferEnvelope, verifyOfferEnvelope, type OfferEnvelopeVerification, type OfferEnvelopeContent, type SignedOfferEnvelope } from './modules/offer-envelope'
 export type { LatestOfferEnvelope } from './modules/liquidity'
 export {
   SailsOpenP2PModule,
