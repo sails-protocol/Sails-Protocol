@@ -90,7 +90,7 @@ const CATALOG_RULES: { name: string; re: RegExp; skipKey?: RegExp }[] = [
   { name: 'misleading rail label', re: /Lightning HODL/ },
   { name: 'Nostr copy', re: /npub|nostr/i },
   // CTO 30 (2026-11-28): the default market is "Mercado Sails"; "Mercado aberto" and "sala privada" are not used.
-  { name: 'retired market names (Mercado aberto, sala privada)', re: /Mercado aberto|Open market|Mercado abierto|Marché ouvert|Offene[nrs]? Markt|sala privada|private room|sala privada|salle privée|privater Raum/ },
+  { name: 'retired market names (Mercado aberto, sala privada)', re: /[Mm]ercado aberto|Open market|[Mm]ercado abierto|[Mm]arché ouvert|Offene[nrs]? Markt|[Ss]ala privada|[Pp]rivate room|[Ss]alle privée|[Pp]rivater Raum/ },
   { name: 'cash payment copy outside legacy labels', re: /Dinheiro em espécie|Dinheiro (?:por|pelo) correio|Depósito em lotérica|\bcash\b(?! App)|efectivo|espèces|Bargeld/i, skipKey: LEGACY_KEYS },
 ]
 
