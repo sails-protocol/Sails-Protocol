@@ -16,8 +16,8 @@ const M = {
   R5: [PROV, 'this.recordedScript(escrow, parties)', 'this.buildScript(parties)'],
   // reconciliation re-derives without the check
   R6: [PROV, 'address = this.recordedScript(escrow).p2wsh.address', 'address = this.buildScript(this.partiesFor(escrow)).p2wsh.address'],
-  // the service records a different lock address
-  R7: [SVC, 'if (NON_CUSTODIAL_PROVIDERS[escrow.type] && escrow.multisigAddr && result.address !== escrow.multisigAddr) {', 'if (false) {'],
+  // the service records a different lock address (the comparison only: the prefix keeps the type narrowing)
+  R7: [SVC, 'escrow.multisigAddr && result.address !== escrow.multisigAddr) {', 'escrow.multisigAddr && result.address !== result.address) {'],
   // the sweep no longer passes the recorded address
   R8: [SWEEP, 'txLockVout: escrow.txLockVout, multisigAddr: escrow.multisigAddr,', 'txLockVout: escrow.txLockVout,'],
 }
