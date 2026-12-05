@@ -21,6 +21,7 @@ import {
   buildExpectedFeeAwareReleaseOutputs,
   verifySigningIntent,
   networkFromMultisigAddress,
+  decodeBitcoinAddressNetwork,
   btcToSats,
 } from '@satsails/p2p-trading-sdk'
 import type { SigningVerification } from './signingRequest'
@@ -74,11 +75,17 @@ export const multisigSigningHoldMessage = () => t('escrow.multisig.hold')
  * bypasses it. A build without the HOLD still refuses any address outside its one network.
  */
 export function assertMultisigSigningAllowed(escrow: Pick<Escrow, 'id' | 'multisigAddr'>): void {
-  const prefix = releaseProfile.network === 'mainnet' ? 'bc1' : 'bcrt1'
-  if (MULTISIG_SIGNING_HOLD || !escrow.multisigAddr?.startsWith(prefix)) {
+  if (MULTISIG_SIGNING_HOLD) {
     throw new MultisigSigningIntentError(
       `MULTISIG signing on HOLD (fundedAmount unit, CTO 28 Despacho 033) — escrow ${escrow.id}.`,
       multisigSigningHoldMessage()
+    )
+  }
+  // The network comes from a full decode of the address, never from its prefix.
+  if (!escrow.multisigAddr || decodeBitcoinAddressNetwork(escrow.multisigAddr) !== releaseProfile.network) {
+    throw new MultisigSigningIntentError(
+      `This build signs only on ${releaseProfile.network} — escrow ${escrow.id}.`,
+      t('escrow.multisig.network')
     )
   }
 }

@@ -23,6 +23,11 @@ describe('agreeChainReadings', () => {
     expect(pair(13.01, 10)).toBe(false)
   })
 
+  it('keeps the 3 sat/vB limit at high rates too', () => {
+    expect(check({ feeRateSatPerVb: 60 }, { feeRateSatPerVb: 63 })).toEqual({ ok: true, referenceFeeRate: 60 })
+    expect(check({ feeRateSatPerVb: 60 }, { feeRateSatPerVb: 64 }).ok).toBe(false)
+  })
+
   it.each([0, 1])('accepts an indexer %i block behind', (lag) => {
     expect(check({}, { tipHeight: 100 - lag }).ok).toBe(true)
   })
