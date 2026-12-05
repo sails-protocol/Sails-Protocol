@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - Froze the current Capability Authority and Economic Disposition Authority architecture through ADR-004 / ADR-005 and continued path-specific hardening.
 - Hardened production eligibility so protocol-representable settlement mechanisms do not silently become deployment-eligible.
 - Hardened OpenProof/evidence authorization boundaries and direct trade-evidence bundle access.
+- Participant public keys are now validated as real compressed secp256k1 curve points at registration and before a new deposit address or funding, and a key that is not a point is treated as a non-matching key (never an error) when signatures are checked.
 - `POST /v1/openp2p/trades` accepts an optional `acceptedEnvelopeId` (the signed Offer envelope revision the trade accepts); the SDK `openp2p.trade()` exposes it.
 - Established explicit distinctions between participant/economic identity, transport/communication identity, wallet funds authority, and optional external identity interoperability.
 - Institutionalized the Day-0 multi-operator/shared-market target and the distinction between open/public and private/permissioned market contexts without redefining protocol semantics.

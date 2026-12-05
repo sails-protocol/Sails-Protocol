@@ -8,6 +8,7 @@ import { config } from '../../config'
 import { eventBus } from '../../common/events/event-bus'
 import { translateLegacyAssetType } from '../../common/settlement-scope-legacy'
 import { resolveSingleStructurallyCompatibleImplementation } from '../../common/execution-candidates'
+import { assertValidCompressedPubkey } from './participant-pubkey'
 import {
   EscrowRecord,
   SettlementProvider,
@@ -528,6 +529,7 @@ export class EscrowService {
     if (!PUBKEY_HEX_PATTERN.test(pubkey)) {
       throw new EscrowError('pubkey must be a 33-byte compressed secp256k1 public key, hex-encoded (66 hex characters, starting with 02 or 03)')
     }
+    assertValidCompressedPubkey(pubkey, role)
 
     // Missão 11 Fase 9.1 §4/§5 — a garbage/unrecognized declaration is
     // rejected immediately, independent of escrow type (see
