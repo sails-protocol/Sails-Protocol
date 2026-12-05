@@ -27,3 +27,17 @@ Public package: Terms of Use, Privacy Policy and Risk Disclosure. Internal verif
 - [ ] PO publication authorization; publish synchronized versions, effective date and history; verify public routes and UI links.
 
 Do not publish incomplete placeholders or present draft material as effective legal instruments. A review-ready draft is distinct from a publication-ready package.
+
+## Counsel review handoff — v0.7 (2026-12-05)
+
+The three public documents are consolidated English review candidates, not effective instruments. Technical source evidence is retained in the inventory and prior commits; the source-level statements in the candidates are conditional on actual deployment.
+
+| Review owner | Outstanding decisions / evidence |
+| --- | --- |
+| PO / operator | Legal entity, registered address, incorporation jurisdiction, operated interfaces, working contacts, served markets, effective date |
+| CTO / operations | Enabled rails, actual key holders and signing authority, fee collection, recovery, access controls, message encryption defaults, tracking, processors, transfers, retention, rights handling and verified support |
+| Qualified counsel | Classification of actual activities in served jurisdictions, licensing/registration and sanctions obligations, consumer/privacy law, eligibility, lawful bases, contractual forum and enforceable liability provisions |
+| Independent reviewer | Exact-head review, claim/evidence consistency, diagram accuracy and governance gates |
+| Editorial / UI | EN freeze, PT-BR and ES translation review, accessible rendered diagrams, version records and route/acceptance verification |
+
+No need to redo the comparative research from scratch; verify the cited sources and jurisdiction-specific conclusions. Record confidential legal advice privately, not in the public repository. Do not interpret this handoff as a legal opinion or publication approval.
