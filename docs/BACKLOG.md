@@ -6103,3 +6103,38 @@ Every merge was individually authorized by the CTO for one exact head, after an 
 **What is still missing.** The CTO's formal closure of D-a to D-o; E21 on `main`; the implementation of every item above, none of which is authorized; and the Gatekeeper's independent verification with real evidence (PostgreSQL and regtest tests, golden vectors, mutants). **Condition for homologating E26:** the commitment verified before funds on every adoption path, with the authority, the policy and the appeal bound to it, and the Gatekeeper's independent opinion. Nothing here meets it.
 
 **Does not change:** any ADR, any code, any migration, the fee policy, or the status of #580.
+
+## P3 self-hosting: image security, integration and migration governance (2026-10-24, P3-R3)
+
+**Status: OPEN - draft PR, nothing merged, nothing deployed, self-hosting NOT approved for production.** Record of decisions,
+rejections and pending items; completion is claimed for nothing below beyond what the named evidence shows.
+Decision record: `docs/adr/ADR-006-self-host-image-security-and-migration-governance.md`. Criteria and per-line state:
+`docs/SELF_HOST_ACCEPTANCE.md`. Migration controls: `docs/MIGRATIONS.md`.
+
+> **Corrigido 2026-12-05:** the chain is now one candidate on `main` (supersedes #541, #547, #827). #521 was never merged:
+> `fastify` stays 5.12.6 and `zod` 4.4.3, and the image audit is red. `npm`/`corepack` removal (P3-R2) is included.
+
+Recorded here so they are not lost or re-proposed unseen:
+
+- **Rejected:** `npm ci --omit=optional` (removes `bare-runtime-linux-x64`, the QVAC worker runtime); relying on Prisma alone to
+  detect an edited applied migration (it does not re-check checksums); treating `npm audit` as the image verdict (time-dependent,
+  not image-aligned).
+- **MinIO replacement:** SeaweedFS is the evidence store; MinIO is archived and not to be reintroduced without a security or
+  licence event.
+- **Dependency findings:** open (image audit red, no exception registered).
+- **Limits of the earlier audits:** P3-A (`d82d805b`) GREEN for scoped technical criteria only; P3-R1 (`b6f79bcd`) YELLOW;
+  one fast-uri CI discrepancy never explained mechanically; evidence from one Windows/WSL machine plus GitHub runners.
+
+Open items:
+
+| Item | State | Owner |
+|---|---|---|
+| Trivy gate in `enforce` mode | Observe mode only; 125 blocking findings on `b6f79bcd`; **no exceptions registered** | CTO decides dispositions and the switch |
+| Debian base-image findings (will_not_fix / affected) | No disposition | CTO |
+| Integrate the single DEP-022 candidate | Not merged; image audit red | CTO |
+| SSE key custody and restore drill; evidence-store backup | Not tested | Operator/dev |
+| Install/recovery on a real VPS | Not run | Partner dev |
+| P3-B interoperability | Not started | CTO |
+| cosign + SBOM; digest pinning of external images; `sails-node update` concurrency; QVAC offline; volume cleanup | Not done; planned | Dev |
+| `sails-node rollback` aware of contract migrations (it only warns today) | Gap | Dev |
+| Mutation harness (K-series) lives outside the repository | Not reproducible by a third party | Dev |
