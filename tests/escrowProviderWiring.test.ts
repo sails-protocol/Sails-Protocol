@@ -1061,6 +1061,8 @@ describe('submitParticipantKey() — the client-held-keys write path', () => {
     expect(mockParticipantKeyCreate).toHaveBeenCalledWith({
       data: { escrowId: 'escrow-1', role: 'arbiter', participantId: 'arb-1', pubkey: 'ARBITER_PUBKEY_HEX_FIXTURE' },
     })
+    // The arbiter row exists before the address does.
+    expect(mockParticipantKeyCreate.mock.invocationCallOrder[0]).toBeLessThan(mockEscrowUpdate.mock.invocationCallOrder[0])
   })
 
   it('does NOT attempt to persist an arbiter commitment when the provider does not return one (LIGHTNING_HODL/SAFE_GUARD_EVM today)', async () => {
@@ -1110,6 +1112,7 @@ describe('submitParticipantKey() — the client-held-keys write path', () => {
 
     await escrowService.submitParticipantKey('escrow-1', 'buyer-1', BUYER_PUBKEY)
 
+    expect(mockParticipantKeyUpsert).not.toHaveBeenCalled()
     expect(mockGetDepositAddress).not.toHaveBeenCalled()
     expect(mockEscrowUpdate).not.toHaveBeenCalled()
   })

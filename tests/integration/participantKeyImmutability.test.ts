@@ -103,6 +103,25 @@ describe('Participant key set immutability (real PostgreSQL)', () => {
     await expectCoherent(e.escrow.id, e.trade.id)
   })
 
+  it('discards an address derived from a key that was replaced during the derivation', async () => {
+    pg.requirePostgres('stale derivation')
+    const e = await freshEscrow()
+    await e.submit(e.buyer, key('st-b1-' + e.escrow.id))
+    const replacement = key('st-b2-' + e.escrow.id)
+    const derive = multisigProvider.getDepositAddress.bind(multisigProvider)
+    const spy = jest.spyOn(multisigProvider, 'getDepositAddress').mockImplementationOnce(async (...args) => {
+      await prisma.escrowParticipantKey.update({ where: { escrowId_role: { escrowId: e.escrow.id, role: 'buyer' } }, data: { pubkey: replacement } })
+      return derive(...args)
+    })
+    await e.submit(e.seller, key('st-s-' + e.escrow.id))
+    spy.mockRestore()
+    expect(await addressOf(e.escrow.id)).toBeNull()
+    expect((await rows(e.escrow.id)).map((r) => r.role)).toEqual(['buyer', 'seller'])
+
+    await e.submit(e.buyer, replacement)
+    await expectCoherent(e.escrow.id, e.trade.id)
+  })
+
   it('racing submissions never leave an address derived from other keys than the persisted ones', async () => {
     pg.requirePostgres('race')
     for (let round = 0; round < 8; round++) {
