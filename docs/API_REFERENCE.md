@@ -301,6 +301,10 @@ confidentiality or economic authorization.
 { "type": "PING", "payload": {} }
 ```
 
+`msgType` is one of `TEXT` (default), `IMAGE`, `FILE` or `ENCRYPTED_TEXT`; any other value is refused. For
+`ENCRYPTED_TEXT`, `content` is the client's end-to-end ciphertext (at most 10000 characters): the server stores and
+relays it as is and never decrypts or parses it.
+
 ### WebSocket protocol (server → client)
 
 ```
