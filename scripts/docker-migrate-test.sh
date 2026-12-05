@@ -418,7 +418,10 @@ APP_LOGS=$(docker compose -p "${RUN}b" -f "$GATE/docker-compose.yml" logs app 2>
 case "$APP_LOGS" in *SERVER_STARTED*) fail "the server started although the migration failed" ;; esac
 pass "failing migration: compose exit ${GATE_STATUS}, server never started"
 write_gate_compose "$IMAGE"
-docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" up -d app >"$LOGS/gate-good.log" 2>&1 || fail "compose up failed with a good migration"
+# The migrations require the cluster-level reviewer role and never create it (M-1b): the administrator's step comes first.
+docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" up -d --wait postgres >"$LOGS/gate-good.log" 2>&1 || fail "the gate PostgreSQL did not start"
+docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" exec -T postgres psql -h 127.0.0.1 -U postgres -d sails -v ON_ERROR_STOP=1 -c 'create role sails_capacity_reviewer nologin' >>"$LOGS/gate-good.log" 2>&1 || fail "could not create the reviewer role"
+docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" up -d app >>"$LOGS/gate-good.log" 2>&1   || { docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" logs migrate; fail "compose up failed with a good migration"; }
 sleep 2
 APP_LOGS=$(docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" logs app 2>&1 || true)
 case "$APP_LOGS" in *SERVER_STARTED*) ;; *) fail "the server did not start after a successful migration" ;; esac
