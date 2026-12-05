@@ -62,6 +62,10 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
+- **DEP-022-SEC-02: `ws` 8.23.0 for GHSA-37g9-w4hg-h9qr (memory exhaustion through unbounded automatic pongs).** `ws` is pinned globally to 8.23.0 in the root `overrides`, including for any future dependency that asks for another `ws` line; `artillery` (dev load testing) keeps the 7 line at the fixed 7.5.14, and `engine.io-client` inside it stays on 8.23.0. The production copies were the hoisted `ws` 8.21.3 (used by `@fastify/websocket` for the chat and relay, `ws-electrumx-client` and `isomorphic-ws`) and the `ws` 8.21.0 pinned by `ethers` 6.17.0, which now dedupes onto 8.23.0.
+  - **Accepted risk:** `ethers` (declares `ws` 8.21.0 exactly) and `engine.io-client` (declares `~8.21.0`) now run on `ws` 8.23.0, outside their declared ranges. The coverage is the full CI, including the chat, relay and `ethers` suites.
+  - `package-lock.json` was regenerated in CI from these overrides, never edited by hand: only `ws` entries change, no downgrade, integrity equal to the registry.
+
 - **D030: `escrows.type` has no default (CTO 28 Despacho 030).** Draft, pending Gatekeeper VERIFY; no route or API change.
   - `Escrow.type` loses `@default(MOCK)`. An INSERT that omits the rail is refused by the database (NOT NULL, SQLSTATE `23502`) instead of silently becoming a MOCK escrow. Every writer in `src/` already passes `type` (`CreateEscrowData.type` is required).
   - **Migration** `20261122120000_escrow_type_drop_default`: `ALTER COLUMN type DROP DEFAULT` (catalog only, existing rows untouched), `lock_timeout` 5 s; reversal (`SET DEFAULT 'MOCK'`) in its header.
