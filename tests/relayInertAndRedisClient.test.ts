@@ -89,6 +89,8 @@ describe('relay PR A', () => {
       client.disconnect()
       for (const socket of held) socket.destroy()
       silent.close()
+      // The failed ready check disconnects a second time; let ioredis' 2 s destroy timer run out inside the test.
+      await pause(2_100)
       if (previousUrl === undefined) delete process.env.REDIS_URL
       else process.env.REDIS_URL = previousUrl
     }

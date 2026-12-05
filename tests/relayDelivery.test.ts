@@ -47,7 +47,9 @@ suite('relay delivery router (real Redis)', () => {
       sendToPeer: async (_from, to, payload) => !!sockets.get(to)?.frames.push(payload as string),
       closeIfToken: id => { sockets.delete(id) },
     }
-    const router = new RelayRouter({ redis: client(), createSubscriber: client, host, findTrade, ...options })
+    // router.stop() owns its subscriber: a second disconnect() would leave ioredis' 2 s destroy timer behind.
+    const router = new RelayRouter({ redis: client(),
+      createSubscriber: () => new Redis(url!), host, findTrade, ...options })
     routers.push(router)
     const connect = async (id: string) => {
       keys.add('relay:owner:' + id)

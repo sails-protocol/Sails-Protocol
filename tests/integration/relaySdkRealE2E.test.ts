@@ -289,10 +289,13 @@ describe('#307 SDK -> HTTP ticket -> Redis -> WebSocket relay, real end to end',
       let readyBeforeClose = false
       ws.once('open', () => ws.send('sent-on-open'))
       ws.on('message', data => { if (data.toString() === JSON.stringify({ type: 'READY' })) readyBeforeClose = true })
+      // The losing poller must stop with the race, or its timers outlive the suite.
+      let settled = false
       const outcome = await Promise.race([
         closedOf(ws).then(c => `closed ${c.code} ${c.reason}`),
-        until(async () => readyBeforeClose && await admitted(p.id) === 1, 'READY then admission').then(() => 'ready+admitted'),
+        until(async () => settled || (readyBeforeClose && await admitted(p.id) === 1), 'READY then admission').then(() => 'ready+admitted'),
       ])
+      settled = true
       // The only two legal interleavings: the frame raced ticket resolution and
       // was rejected unadmitted, or the server had already authenticated.
       if (outcome.startsWith('closed')) {
