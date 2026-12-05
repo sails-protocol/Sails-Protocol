@@ -14,3 +14,16 @@ This directory separates public-facing legal instruments from technical specific
 Proposed Safety Center routes: /terms-of-use and /privacy-policy. Confirm actual routing and translations before giving UI a production link. Canonical English drafts; Portuguese and Spanish translations after legal approval. Preserve version, effective date and previous versions. No private legal advice or personal data in this public repository.
 
 Publication gates: identify contracting entity and controller(s), contact and jurisdictions; document actual key control, arbiter powers, fee recipients, enabled rails, data inventory, processors, retention, transfers, rights and deployment configuration; obtain qualified legal review by jurisdiction, PO approval, CTO technical verification and independent review; merge under normal governance, publish synchronized pages, verify URLs, acceptance UX and version records. No implied regulatory exemption or approval.
+
+## Safety Center publication checklist
+
+Public package: Terms of Use, Privacy Policy and Risk Disclosure. Internal verification aids: regulatory references, data processing inventory and operator responsibility matrix; do not expose these as operative legal notices. Render explanatory diagrams only after checking their accuracy, accessibility and translations. Preserve existing site design and routing; verify route availability before linking from the UI.
+
+- [ ] Confirm actual operator/controller, legal name, jurisdiction, address and functioning privacy/legal contact.
+- [ ] Confirm enabled services, settlement authority, fee disclosures, territorial eligibility, processors, storage, tracking, retention and rights handling against the actual deployment.
+- [ ] Qualified counsel reviews applicable jurisdictions and final terms; PO approves the operator-specific policies; CTO confirms factual claims.
+- [ ] Freeze English source, prepare consistent PT-BR and ES translations and check diagrams and terminology.
+- [ ] Independent exact-head review and all applicable integration gates; no self-approval.
+- [ ] PO publication authorization; publish synchronized versions, effective date and history; verify public routes and UI links.
+
+Do not publish incomplete placeholders or present draft material as effective legal instruments. A review-ready draft is distinct from a publication-ready package.
