@@ -62,6 +62,7 @@ export {
   parseSafeGuardBundle,
   type ReleaseApproval,
   type ReleaseApprovalsResult,
+  type EscrowDeposits,
   MULTISIG_CAPABILITY_PROFILE_V1,
   type AuthorityDecisionOutcome,
   type AuthorityDecisionInput,

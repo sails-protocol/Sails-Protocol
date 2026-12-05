@@ -67,7 +67,7 @@ import { lockPairForEffect } from '../open-p2p/commitment-pair.service'
 import { feeObligationService } from './fee-obligation.service'
 import { escrowFeeSnapshotService } from './escrow-fee-snapshot.service'
 import { parseBreakEven, assertPayoutTypeAllowed } from './fee-break-even'
-import { networkFor } from './multisig.provider'
+import { networkFor, multisigProvider, type DepositsView } from './multisig.provider'
 import { escrowFundingEvidenceRepository } from './escrow-funding-evidence-repository'
 import { assertKnownCapabilityProfile, findCapabilityCommitBlocker } from './capability-profile'
 
@@ -1101,6 +1101,16 @@ export class EscrowService {
     const escrow = await this.repo.findByIdWithDetails(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
     return mapCustodyModelShape(mapParticipantKeysShape(mapDistributionPolicyFreezesShape(escrow)))
+  }
+
+  /** Read-only deposits view of a MULTISIG escrow (changes nothing). The caller authorizes the read first. */
+  async getDeposits(escrowId: string): Promise<DepositsView> {
+    const escrow = await this.repo.findByIdWithDetails(escrowId)
+    if (!escrow) throw new NotFoundError('Escrow', escrowId)
+    if (escrow.type !== 'MULTISIG') {
+      throw new AppError(`Deposits are only observed for MULTISIG escrows (escrow ${escrowId} is ${escrow.type})`, 409, 'DEPOSITS_NOT_SUPPORTED')
+    }
+    return multisigProvider.observeDeposits({ ...escrow } as unknown as Parameters<typeof multisigProvider.observeDeposits>[0])
   }
 
   async getEscrowByTrade(tradeId: string) {
