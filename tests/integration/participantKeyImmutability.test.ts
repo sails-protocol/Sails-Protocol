@@ -122,6 +122,22 @@ describe('Participant key set immutability (real PostgreSQL)', () => {
     await expectCoherent(e.escrow.id, e.trade.id)
   })
 
+  it('commits the address and the arbiter row together or neither', async () => {
+    pg.requirePostgres('atomic commit')
+    const e = await freshEscrow()
+    await e.submit(e.buyer, key('at-b-' + e.escrow.id))
+    const { escrowRepository } = require('../../src/modules/open-settlement/escrow-repository')
+    const write = escrowRepository.updateMultisigAddr.bind(escrowRepository)
+    const spy = jest.spyOn(escrowRepository, 'updateMultisigAddr').mockImplementationOnce(async (...args: unknown[]) => {
+      await write(...args)
+      throw new Error('failure after the address write')
+    })
+    await expect(e.submit(e.seller, key('at-s-' + e.escrow.id))).rejects.toThrow('failure after the address write')
+    spy.mockRestore()
+    expect(await addressOf(e.escrow.id)).toBeNull()
+    expect((await rows(e.escrow.id)).map((r) => r.role)).toEqual(['buyer', 'seller'])
+  })
+
   it('racing submissions never leave an address derived from other keys than the persisted ones', async () => {
     pg.requirePostgres('race')
     for (let round = 0; round < 8; round++) {
