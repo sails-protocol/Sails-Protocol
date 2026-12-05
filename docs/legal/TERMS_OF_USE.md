@@ -1,6 +1,6 @@
 # Terms of Use — Sails-operated interfaces
 
-**Draft v0.1 — not effective or binding.** Contracting entity, registered address, contact, applicable territories, effective date and dispute forum require confirmation before publication.
+**Draft v0.2 — not effective or binding.** Contracting entity, registered address, contact, applicable territories, effective date and dispute forum require confirmation before publication.
 
 ## Scope
 These proposed terms concern the website and interfaces operated by the identified service provider. Open-source protocol code is separately governed by its repository license. Independent nodes, wallets, marketplaces, payment providers and arbiters may have their own terms and legal obligations. These terms do not bind independent operators merely because they implement Sails.
@@ -22,3 +22,9 @@ Subject to mandatory law, service limitations and risk allocation must be reason
 
 ## Contact and version
 Publish the responsible entity, legal/support contacts, effective date, version history and linked Privacy Policy before activation.
+
+## Operator and participant boundaries
+These terms apply only to the identified operator's services. Use of independently operated software or wallets is governed by the applicable license and any terms of those operators. Where one entity performs several roles, its obligations must be assessed together. The [responsibility matrix](OPERATOR_RESPONSIBILITY_MATRIX.md) is a working verification aid, not a contractual allocation or a disclaimer of statutory obligations.
+
+## Complaints and service changes
+Before activation, specify the operator's accessible complaint channel, handling procedure and applicable escalation rights. Distinguish protocol trade disputes from complaints about the interface operator. Any service restriction or discontinuation must be described without suggesting that the operator can reverse blockchain transactions or override required signatures. Explain any available recovery paths and their limitations based on verified capabilities.
