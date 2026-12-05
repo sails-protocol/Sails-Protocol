@@ -44,6 +44,7 @@ import { useNodeConnection } from '../hooks/useNodeConnection'
 import type { NodeConnectionStatus } from '../lib/nodeConnection'
 import { t } from '../i18n'
 import { safetyCenterHref, safetyCenterLanguageNote } from '../components/safety/SafetyCenterLink'
+import { LEGAL_PAGE_URLS } from '../lib/safetyCenter'
 import { FAQ_ROUTE } from '../lib/faq'
 import { DOCS_URL } from '../lib/docs'
 import { FaqTextLink } from '../components/faq/FaqLink'
@@ -429,8 +430,10 @@ export function Settings() {
             {/* Footer links (PO 2026-11-29): the same as the bottom bar from 600 px, here at every width. */}
             <SettingsRow icon={BookOpen} label={t('shell.footer.docs')} description={t('shell.footer.docsDescription')} href={DOCS_URL} newTabLabel={t('shell.safetyCenter.newTab')} />
             <SettingsRow icon={LifeBuoy} label={t('shell.footer.support')} plannedLabel={t('common.soon')} />
-            <SettingsRow icon={FileText} label={t('shell.footer.terms')} plannedLabel={t('common.soon')} />
-            <SettingsRow icon={Lock} label={t('shell.footer.privacy')} plannedLabel={t('common.soon')} />
+            {/* Published by the CTO on the Safety Center; "Em breve" until LEGAL_PAGE_URLS has the tested URL. */}
+            {([['terms', FileText], ['privacy', Lock]] as const).map(([page, icon]) => (
+              <SettingsRow key={page} icon={icon} label={t(`shell.footer.${page}`)} href={LEGAL_PAGE_URLS[page] ?? undefined} newTabLabel={t('shell.safetyCenter.newTab')} plannedLabel={LEGAL_PAGE_URLS[page] ? undefined : t('common.soon')} />
+            ))}
             <Planned id="helpCenter" />
           </SettingsGroup>
         </div>
