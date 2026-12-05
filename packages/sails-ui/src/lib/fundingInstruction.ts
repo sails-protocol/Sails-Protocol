@@ -1,7 +1,7 @@
 /**
  * View-model for FundingInstructionCard and the recorded-funding rows of
- * TradeSpecs. Pure and type-only, so it can be unit-tested without the SDK
- * runtime.
+ * TradeSpecs. Pure; its only SDK runtime use is the exact sats arithmetic
+ * (btcToSats, computeProtocolFeeSatsExact).
  *
  * There is no FundingState/FundingInstruction product contract, so this
  * only restates what the MULTISIG provider itself enforces at lock time
@@ -14,13 +14,15 @@
  * - legacy escrow (no fee-policy snapshot): one confirmed output of AT
  *   LEAST lockedAmount at the address;
  * - fee-policy escrow: one confirmed output of EXACTLY lockedAmount + the
- *   maximum Protocol Fee reserve. That reserve is not in the Escrow
- *   contract, so the exact total is shown as unavailable, except when the
- *   reserve was waived before funding (reserve = 0, total = lockedAmount).
+ *   maximum Protocol Fee reserve (Fmax), which is derived from the Escrow's
+ *   own snapshot exactly as the provider's requiredFundingSats() does:
+ *   Fmax = computeProtocolFeeSatsExact(T, snapshotProtocolFeeRate), or 0 when
+ *   the reserve was waived before funding. A rate the SDK cannot parse shows
+ *   the total as unavailable (fail-closed), never a guess.
  * Either way the output must reach the server's required confirmation
  * depth, whose number the contract does not expose.
  */
-import type { Escrow } from '@satsails/p2p-trading-sdk'
+import { btcToSats, computeProtocolFeeSatsExact, type Escrow } from '@satsails/p2p-trading-sdk'
 import { t } from '../i18n'
 
 export type FundingEscrow = Pick<Escrow,
@@ -41,11 +43,35 @@ export interface FundingInstructionView {
 export type FundingAmountRule = 'atLeast' | 'exact' | 'exactUnavailable'
 
 // Same predicate as multisig.provider.ts isPolicyAware().
+function policyAware(e: FundingEscrow): boolean {
+  return !!e.feePolicyVersionId && e.snapshotProtocolFeeRate !== null && e.snapshotProtocolFeeRate !== undefined
+}
+
+/**
+ * The exact deposit a fee-policy escrow requires, in sats: T + Fmax (provider requiredFundingSats()).
+ * null for a legacy escrow (its rule is "at least T") or when the amounts cannot be read exactly.
+ */
+export function expectedFundingSats(e: FundingEscrow): bigint | null {
+  if (!policyAware(e)) return null
+  try {
+    const locked = btcToSats(e.lockedAmount)
+    const reserve = e.snapshotFeeCollectionWaivedPreFunding ? 0n : computeProtocolFeeSatsExact(locked, e.snapshotProtocolFeeRate!)
+    return locked + reserve
+  } catch {
+    return null
+  }
+}
+
+/** Sats as a plain BTC decimal string, exact (no floating point), trailing zeros trimmed. */
+export function satsToBtcString(sats: bigint): string {
+  const digits = sats.toString().padStart(9, '0')
+  const frac = digits.slice(-8).replace(/0+$/, '')
+  return frac ? `${digits.slice(0, -8)}.${frac}` : digits.slice(0, -8)
+}
+
 function amountRule(e: FundingEscrow): FundingAmountRule {
-  const policyAware = !!e.feePolicyVersionId && e.snapshotProtocolFeeRate !== null && e.snapshotProtocolFeeRate !== undefined
-  if (!policyAware) return 'atLeast'
-  const zeroRate = Number(e.snapshotProtocolFeeRate) === 0
-  return e.snapshotFeeCollectionWaivedPreFunding || zeroRate ? 'exact' : 'exactUnavailable'
+  if (!policyAware(e)) return 'atLeast'
+  return expectedFundingSats(e) === null ? 'exactUnavailable' : 'exact'
 }
 
 /** Network from the address's own bech32 prefix; null when the prefix is not a known one. */
@@ -84,17 +110,21 @@ export function deriveFundingInstruction(i: { escrow: FundingEscrow; isBuyer: bo
 
   const rule = amountRule(e)
   const amount = `${e.lockedAmount} ${i.assetLabel}`
+  const total = expectedFundingSats(e)
+  const exactAmount = total === null ? amount : `${satsToBtcString(total)} ${i.assetLabel}`
+  const reserveIncluded = total !== null && total > btcToSats(e.lockedAmount)
   const title = !e.multisigAddr ? t('escrow.funding.titleNoAddress')
     : rule === 'atLeast' ? t('escrow.funding.titleAtLeast', { amount })
-    : rule === 'exact' ? t('escrow.funding.titleExact', { amount })
+    : rule === 'exact' ? t('escrow.funding.titleExact', { amount: exactAmount })
     : t('escrow.funding.titleExactUnavailable')
   const amountFact: FundingFact = rule === 'atLeast' ? { label: t('escrow.funding.minAmount'), value: amount }
-    : rule === 'exact' ? { label: t('escrow.funding.exactAmount'), value: amount }
+    : rule === 'exact' ? { label: t('escrow.funding.exactAmount'), value: exactAmount }
     : { label: t('escrow.funding.exactAmount'), value: t('escrow.funding.unavailableHere') }
 
   const requirements = [
     t(rule === 'atLeast' ? 'escrow.funding.reqSingle' : 'escrow.funding.reqExact'),
     ...(rule === 'exactUnavailable' ? [t('escrow.funding.reqReserve', { amount })] : []),
+    ...(reserveIncluded ? [t('escrow.funding.reqReserveIncluded', { amount })] : []),
     t('escrow.funding.reqConfirmations'),
   ]
 
