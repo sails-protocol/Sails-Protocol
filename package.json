@@ -131,6 +131,9 @@
     "valibot": "^1.4.2",
     "uuid": "^11.1.1",
     "react-router": "8.5.3",
-    "source-map-js": "^1.2.2"
+    "source-map-js": "^1.2.2",
+    "@prisma/config": {
+      "effect": "3.22.5"
+    }
   }
 }
