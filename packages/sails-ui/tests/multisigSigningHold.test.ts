@@ -41,10 +41,18 @@ describe('MULTISIG signing HOLD (CTO 28 Despacho 033): one gate on every signing
     expect(gate).toBeLessThan(body.indexOf('verifyAndSignEscrowPsbt('))
   })
 
+  it('the release build config knows nothing about the rehearsal profile', () => {
+    for (const file of ['vite.config.ts', 'tsconfig.json', 'package.json']) {
+      expect(readFileSync(join(SRC, '..', file), 'utf8')).not.toMatch(/rehearsal/)
+    }
+  })
+
   it('no parameter or environment variable bypasses the HOLD', () => {
     const code = codeOnly('lib/multisigSigningIntent.ts')
-    expect(code).toMatch(/export const MULTISIG_SIGNING_HOLD = true\b/)
+    expect(code).toMatch(/export const MULTISIG_SIGNING_HOLD: boolean = releaseProfile\.signingHold\b/)
+    expect(codeOnly('lib/releaseProfile.ts')).toMatch(/signingHold: true,\s+network: 'mainnet'/)
+    expect(codeOnly('lib/releaseProfile.ts')).not.toMatch(/process\.env|import\.meta|rehearsal/)
     expect(code).not.toMatch(/process\.env|import\.meta\.env/)
-    expect(code).toMatch(/export function assertMultisigSigningAllowed\(escrow: Pick<Escrow, 'id'>\): void/)
+    expect(code).toMatch(/export function assertMultisigSigningAllowed\(escrow: Pick<Escrow, 'id' \| 'multisigAddr'>\): void/)
   })
 })

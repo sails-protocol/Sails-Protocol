@@ -25,6 +25,7 @@ import {
 } from '@satsails/p2p-trading-sdk'
 import type { SigningVerification } from './signingRequest'
 import { t } from '../i18n'
+import { releaseProfile } from './releaseProfile'
 
 /** `userMessage`: the same refusal in plain words, in the interface language, for the signing card. */
 export class MultisigSigningIntentError extends Error {
@@ -62,18 +63,19 @@ export function checkMultisigPending(escrow: Escrow, pending: EscrowPendingTrans
  */
 // CTO 28 Despacho 033 (2026-11-20): fundedAmount's unit is inconsistent on main (provider persists sats,
 // this verifier reads BTC). MULTISIG signing that depends on it is on HOLD until the backend fix gets GK VERIFY.
-// shortcut: hard-coded flag, flip to false only with that VERIFY on record.
-export const MULTISIG_SIGNING_HOLD = true
+// shortcut: hard-coded in the build's release profile, flip only with that VERIFY on record.
+export const MULTISIG_SIGNING_HOLD: boolean = releaseProfile.signingHold
 export const multisigSigningHoldMessage = () => t('escrow.multisig.hold')
 
 /**
  * The one HOLD gate (Despacho 033). Every MULTISIG signing path calls it first: checkMultisigPending() and
  * useEscrowKey's signVerifiedMultisigPending(), before any key is decrypted. The builder below stays pure, so its
  * real-crypto tests keep proving that a tampered PSBT is refused while the HOLD lasts. No parameter or env var
- * bypasses it.
+ * bypasses it. A build without the HOLD still refuses any address outside its one network.
  */
-export function assertMultisigSigningAllowed(escrow: Pick<Escrow, 'id'>): void {
-  if (MULTISIG_SIGNING_HOLD) {
+export function assertMultisigSigningAllowed(escrow: Pick<Escrow, 'id' | 'multisigAddr'>): void {
+  const prefix = releaseProfile.network === 'mainnet' ? 'bc1' : 'bcrt1'
+  if (MULTISIG_SIGNING_HOLD || !escrow.multisigAddr?.startsWith(prefix)) {
     throw new MultisigSigningIntentError(
       `MULTISIG signing on HOLD (fundedAmount unit, CTO 28 Despacho 033) — escrow ${escrow.id}.`,
       multisigSigningHoldMessage()
