@@ -18,7 +18,7 @@ Legend: EVIDENCED = a test or run exists and passed (named); PARTIAL = covered i
 | A6 | Backup and restore of the database | PARTIAL | Exercised in the script on throwaway data. Not exercised with production-sized data, nor with the evidence store |
 | A7 | Evidence store holds files with server-side encryption (SSE-S3) | PARTIAL | Works with the 32-byte key from `WEED_S3_SSE_KEK`; **custody and backup of that key are not tested**: losing it makes stored evidence unreadable |
 | A8 | No secret appears in logs or process listings | EVIDENCED (grep-based) | `scripts/self-host-test.sh`; a grep is not a proof of absence |
-| A9 | Images carry no known HIGH/CRITICAL advisory | **NOT MET** | Application-dependency advisories fixed in #521; Trivy still reports base-image findings (125 on `b6f79bcd`). Gate is in observe mode (`security/trivy-gate.json`) |
+| A9 | Images carry no known HIGH/CRITICAL advisory | **NOT MET** | Corrigido 2026-12-05: the image audit is red (`zod`, `ws`, Prisma and others; #521 was never merged) and Trivy reports CRITICAL/HIGH findings awaiting triage. Trivy gate is in observe mode (`security/trivy-gate.json`) |
 | A10 | Image provenance: signed images, SBOM published | OPEN | No cosign, no SBOM, nothing published (by design: no image publication yet) |
 | A11 | External base/service images pinned by digest | PARTIAL | Node base image is digest-pinned; compose service images (PostgreSQL, SeaweedFS and others) are to be verified and pinned |
 | A12 | Concurrent `sails-node update` runs cannot corrupt state | OPEN | Not tested |
@@ -32,8 +32,7 @@ Legend: EVIDENCED = a test or run exists and passed (named); PARTIAL = covered i
 | Item | Owner | Note |
 |---|---|---|
 | Decide the disposition of the Debian base-image findings (will_not_fix / affected): accept with expiry, change base image, or rebuild | CTO | Nothing is excepted today; exceptions need CTO authorisation per finding |
-| Switch the Trivy gate from `observe` to `enforce` | CTO | After P3-R2 lands and the previous item is decided |
-| P3-R2: remove `npm`/`corepack` from the runtime image | Peer session | Not part of this branch |
+| Switch the Trivy gate from `observe` to `enforce` | CTO | After the previous item is decided |
 | SSE key custody and restore drill (A7) | Operator/dev | Required before any real evidence is stored |
 | VPS install and recovery run (A15) | Partner dev | Needs a real host |
 | Make `sails-node rollback` aware of contract migrations | Backlog | See `docs/MIGRATIONS.md` |

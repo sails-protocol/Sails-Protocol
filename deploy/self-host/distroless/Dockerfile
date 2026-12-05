@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.6
 #
 # CANDIDATE, not the production Dockerfile and not used unless the operator sets SAILS_IMAGE_FLAVOR=distroless
-# (sails-node build). Promoted from experiments/p3-r21 (P3-R2.1, #533). Final stages only: the application tree is built
+# (sails-node build). Promoted from the P3-R2.1 spike (#533). Final stages only: the application tree is built
 # once by the production Dockerfile (targets `pruned` and `migrate-deps`) and passed as named build contexts:
 #
 #   docker build --target pruned -t sails-build-pruned:T .   &&   docker build --target migrate-deps -t sails-build-migdeps:T .

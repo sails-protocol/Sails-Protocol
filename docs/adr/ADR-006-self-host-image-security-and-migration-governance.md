@@ -5,6 +5,9 @@ Scope: how the P3 self-hosting images are scanned, how the chain #512 -> #521 is
 controlled, and which decisions were taken or rejected on the way. It does not change any protocol, escrow, settlement,
 identity or transport behaviour.
 
+> **Corrigido 2026-12-05:** D2 and every statement that #521 fixes the dependency findings are historical. #521 was not
+> merged; the chain was ported onto `main` as one candidate with `fastify 5.12.6` and `zod 4.4.3`, and its image audit is red.
+
 ## Context
 
 P3 delivers a provider-agnostic self-hosting kit (Docker Compose, `sails-node`, migration job and gate, SeaweedFS evidence

@@ -306,7 +306,8 @@ empty`, exit 1, nothing changed — which is the safe outcome. It must be
 
 1. Take a backup (section 6.2); confirm the inspection above still holds.
    Nothing below applies if the database already has a history.
-2. Prove equivalence. On the target, run `scripts/db/bootstrap-roles.js` and
+2. Prove equivalence. **This step writes to the target** (roles and grants),
+   before anything is compared. On the target, run `scripts/db/bootstrap-roles.js` and
    then `scripts/db/runtime-grants.sql` (`prisma db execute --file`, as
    `sails_migrator`). Build the **reference**: a throwaway PostgreSQL of the same
    major, with `bootstrap-roles.js` and then the migration job (section 6.0).
@@ -334,7 +335,10 @@ empty`, exit 1, nothing changed — which is the safe outcome. It must be
    `20261102120000_dispute_ruling_finalization_baseline`,
    `20261103120000_dispute_ruling_finalization_held_appealed`,
    `20261116120000_fee_collection_evidence_seq` (numbers existing rows) and
-   `20261122122000_f4_escrow_commitment_binding`. **Baselining a database that
+   `20261122122000_f4_escrow_commitment_binding`. (The list was derived by
+   stripping function bodies from every migration and searching the rest line by
+   line for statements that write rows; redo it when migrations are added.)
+   **Baselining a database that
    holds data is a STOP until the owner decides, per migration, in writing.**
 3. Mark every committed migration as applied, one `migrate resolve --applied
    <name>` per directory of `prisma/migrations/` (the script does exactly this

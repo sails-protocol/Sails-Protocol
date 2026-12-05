@@ -49,8 +49,8 @@ migration written in a function body is not. Reviewers decide; the lint makes su
    migrations it shipped. That is a reviewed commit: it is what turns "new" into "shipped" for the two controls above.
 
 What the probe does **not** prove: that the previous server's *queries* still work (it compares the schema shape, not the
-code); behaviour of data migrations on production-sized data; lock durations. These need the staged tests listed in
-`docs/P3_NEXT_PHASE_TEST_PLAN.md`.
+code); behaviour of data migrations on production-sized data; lock durations. These need staged tests, which have not
+been run.
 
 ## Expand / contract: how to change a shape safely
 

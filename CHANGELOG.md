@@ -64,7 +64,7 @@ All notable changes to this project will be documented in this file.
 
 - **R7: the runtime reads the migration bookkeeping only through `public.sails_migration_state()` (CTO 31 CP079 D3, option b).** Additive migration `20261129120000_migration_state_reader`; `scripts/db/runtime-grants.sql` revokes PUBLIC and grants `EXECUTE` to `sails_runtime` alone; direct access to `_prisma_migrations` stays forbidden (`tests/integration/runtimePrivileges.test.ts` unchanged). The production boot check verifies the function from the catalog (SECURITY DEFINER, fixed `search_path`, STABLE, exact four fields, non-elevated owner that is not the runtime, no PUBLIC execute). Not a contract migration. The consumer, the production migration gate, is in the DEP-022 chain (#827). Tests: `tests/integration/migrationStateReader.test.ts`.
 - **Initial dispute evidence bound (CTO 31 CP081 D1, 2026-11-29).** The request that opens a dispute (`POST /v1/settlement/escrow/:id/dispute`) now accepts at most 20 evidence descriptors (`MAX_INITIAL_DISPUTE_EVIDENCE`, `src/modules/open-settlement/dispute-limits.ts`). The bound is enforced in the route schema and again at the start of `DisputeService.raiseDispute()` for every caller, before any OpenProof or database lookup and before any state change; 21 or more are rejected with `400 VALIDATION_ERROR`. It bounds the opening request only: further evidence is still attached one per call through `POST /v1/settlement/disputes/:id/evidence`. Documented in `docs/API_REFERENCE.md` and RFC-021 (Specification).
-- **R7: the runtime reads the migration bookkeeping only through `public.sails_migration_state()` (CTO 31 CP079 D3, option b).** Additive migration `20261129120000_migration_state_reader`; `scripts/db/runtime-grants.sql` revokes PUBLIC and grants `EXECUTE` to `sails_runtime` alone; direct access to `_prisma_migrations` stays forbidden (`tests/integration/runtimePrivileges.test.ts` unchanged). The production boot check verifies the function from the catalog (SECURITY DEFINER, fixed `search_path`, STABLE, exact four fields, non-elevated owner that is not the runtime, no PUBLIC execute). Not a contract migration. The consumer, the production migration gate, is in the DEP-022 chain (#827). Tests: `tests/integration/migrationStateReader.test.ts`.
+- **DEP-022 chain ported onto `main` as one candidate (2026-12-05).** Supersedes #541, #547 and #827. The entries of this chain are further down. Not merged, not deployed.
 - **D030: `escrows.type` has no default (CTO 28 Despacho 030).** Draft, pending Gatekeeper VERIFY; no route or API change.
   - `Escrow.type` loses `@default(MOCK)`. An INSERT that omits the rail is refused by the database (NOT NULL, SQLSTATE `23502`) instead of silently becoming a MOCK escrow. Every writer in `src/` already passes `type` (`CreateEscrowData.type` is required).
   - **Migration** `20261122120000_escrow_type_drop_default`: `ALTER COLUMN type DROP DEFAULT` (catalog only, existing rows untouched), `lock_timeout` 5 s; reversal (`SET DEFAULT 'MOCK'`) in its header.
@@ -166,11 +166,12 @@ All notable changes to this project will be documented in this file.
   image carried `fastify 5.12.1` (authentication bypass via malformed URLs and three validation
   bypasses), `zod 4.4.3` (memory exhaustion on oversized constrained collections),
   `brace-expansion 5.0.9` and `source-map-js 1.2.1`; the migration image carried the Prisma CLI chain
-  (`prisma`/`@prisma/config` 7.10.0, `mysql2 3.15.3`, `deepmerge-ts 7.1.5`). Now `fastify 5.12.7`,
-  `zod 4.6.7`, `brace-expansion 5.0.12`, `source-map-js 1.2.2`, Prisma 7.10.1 (`mysql2 3.24.4`,
-  `deepmerge-ts 8.0.2`); the example starter moves to `next 16.4.3`/`sharp 0.35.5`.
-  `npm audit --omit=dev`: 10 findings -> 0. The CI image audit now also covers the migration image and
-  `scripts/production-image-audit.exceptions.json` is empty (no advisory is excepted).
+  (`prisma`/`@prisma/config` 7.10.0, `mysql2 3.15.3`, `deepmerge-ts 7.1.5`).
+  > **Corrigido 2026-12-05:** the upgrades first listed here belong to #521, which was never merged. This candidate has
+  > `fastify 5.12.6` and `zod 4.4.3` (unchanged from `main`), `brace-expansion 5.1.0`, `source-map-js 1.2.4` and
+  > Prisma 7.10.1 (`mysql2 3.24.4`, `deepmerge-ts 8.0.2`). The image audit is **not** clean (`zod`, `ws` and others).
+  The CI image audit now also covers the migration image and `scripts/production-image-audit.exceptions.json` is empty
+  (no advisory is excepted).
 
 - **Issue #303 - Capability Authority is a production-eligibility invariant.** A
   `NODE_ENV=production` process now refuses to boot unless
