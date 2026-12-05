@@ -562,6 +562,9 @@ export class EscrowService {
         return { multisigAddr, keys }
       }
       assertDistinctKey(keys.filter((k) => k.role !== role), pubkey)
+      // Refused before it is stored. The check on the derived address stays: the arbitrator configuration can change in between.
+      const arbiterKey = config.features.mockEscrow ? undefined : provider.defaultArbiterPubkeyHex?.()
+      if (arbiterKey) assertDistinctKey([{ pubkey: arbiterKey }], pubkey)
       const row = await tx.escrowParticipantKey.upsert({
         where: { escrowId_role: { escrowId, role } },
         update: submitted,

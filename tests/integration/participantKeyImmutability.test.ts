@@ -76,12 +76,30 @@ describe('Participant key set immutability (real PostgreSQL)', () => {
     expect(await rows(e.escrow.id)).toHaveLength(1)
 
     const arbiter = (await multisigProvider.getDepositAddress(e.trade.id, key('x'), key('y'))).arbiterPubkeyHex
-    await expect(e.submit(e.seller, arbiter)).rejects.toThrow('must use a different public key')
-    // The client key is stored (only the derivation is refused), and it can be replaced because no address exists yet.
-    expect((await rows(e.escrow.id)).map((r) => [r.role, r.pubkey])).toEqual([['buyer', key('same-' + e.escrow.id)], ['seller', arbiter]])
+    for (const same of [arbiter, arbiter.toUpperCase()]) {
+      await expect(e.submit(e.seller, same)).rejects.toThrow('must use a different public key')
+    }
+    // Never stored: only the buyer row exists, no arbiter row, no address.
+    expect((await rows(e.escrow.id)).map((r) => r.role)).toEqual(['buyer'])
     expect(await addressOf(e.escrow.id)).toBeNull()
 
     await e.submit(e.seller, key('other-' + e.escrow.id))
+    await expectCoherent(e.escrow.id, e.trade.id)
+  })
+
+  it('still refuses to derive when the arbiter key changed between the two checks', async () => {
+    pg.requirePostgres('arbiter rotation')
+    const e = await freshEscrow()
+    await e.submit(e.buyer, key('rot-b-' + e.escrow.id))
+    const arbiter = (await multisigProvider.getDepositAddress(e.trade.id, key('x'), key('y'))).arbiterPubkeyHex
+    // The first check sees another arbiter; the derivation uses the one equal to the seller key.
+    const spy = jest.spyOn(multisigProvider, 'defaultArbiterPubkeyHex').mockReturnValueOnce(key('previous-arbiter'))
+    await expect(e.submit(e.seller, arbiter)).rejects.toThrow('must use a different public key')
+    spy.mockRestore()
+    expect((await rows(e.escrow.id)).map((r) => r.role)).toEqual(['buyer', 'seller'])
+    expect(await addressOf(e.escrow.id)).toBeNull()
+
+    await e.submit(e.seller, key('rot-s-' + e.escrow.id))
     await expectCoherent(e.escrow.id, e.trade.id)
   })
 
