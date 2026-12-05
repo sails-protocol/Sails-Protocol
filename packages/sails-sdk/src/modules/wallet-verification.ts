@@ -358,6 +358,35 @@ export function computeProtocolFeeSatsExact(amountSats: bigint, protocolFeeRateD
   return (amountSats * numerator) / denominator
 }
 
+export type DecodedBitcoinNetwork = 'mainnet' | 'testnet' | 'regtest'
+
+function decodesOn(address: string, network: bitcoin.Network): boolean {
+  try {
+    bitcoin.address.toOutputScript(address, network)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The Bitcoin network an address really belongs to, by full decode (checksum, bech32 HRP or base58 version byte,
+ * program), never by string prefix. Returns null when the address decodes on no Bitcoin network (bad checksum,
+ * mixed case, empty, another coin). A caller deciding whether it may sign must treat both null and 'mainnet' as a
+ * refusal where only a test network is allowed.
+ *
+ * Regtest and testnet share their base58 version bytes, so a base58 test address (m…, n…, 2…) decodes on both;
+ * it is reported as 'testnet'. Only a bech32 `bcrt1…` address is reported as 'regtest' (it decodes on regtest and
+ * not on testnet). Where staging accepts test networks, it accepts 'regtest' and 'testnet' together.
+ */
+export function decodeBitcoinAddressNetwork(address: string): DecodedBitcoinNetwork | null {
+  const onTestnet = decodesOn(address, bitcoin.networks.testnet)
+  if (!onTestnet && decodesOn(address, bitcoin.networks.regtest)) return 'regtest'
+  if (onTestnet) return 'testnet'
+  if (decodesOn(address, bitcoin.networks.bitcoin)) return 'mainnet'
+  return null
+}
+
 // Missão 11 Fase 9.1.1 §3 — exact BTC-decimal-string -> satoshi BigInt
 // conversion, reusing parseDecimalRateExact()'s own exact parser rather
 // than the float-based `Math.round(parseFloat(x) * 1e8)` pattern used

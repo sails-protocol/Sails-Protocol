@@ -112,7 +112,11 @@ Nine items (H1-H9) found during Missão 09's real Bitcoin mainnet MULTISIG rehea
 
 **H6 — Address uniqueness (found and fixed in this mission).** An initial version of the demo's recoverable-derivation fix bound buyer/seller keys only to the client seed, not to the specific escrow — two different escrows built with the same seeds produced byte-identical pubkeys and the identical P2WSH address (confirmed directly: escrow `418d10d8...` and `67738ec6...` both derived the same address, before any funds were sent). **Fixed** by binding derivation to `escrowId` via `keyIndexFor()` — re-verified that two different escrows from the same seeds now produce two different addresses, and a real restart against the same escrowId recovers the same address (cross-checked against the real `multisigProvider.getDepositAddress()`, not a reimplementation).
 
+> **Corrected 2026-11-12 (funding binding).** The fix above is client-side only: it makes an honest wallet derive a fresh key per escrow. The server never enforced one address per escrow — `submitParticipantKey()` accepted any valid public key, and the arbiter key is derived per arbiter identity, so two escrows with the same submitted keys still derived the same address. Now enforced server-side: the partial unique index `escrows_client_key_addr_key` over every client-key escrow type (migration `20261205120000`) and a 409 `MULTISIG_ADDRESS_ALREADY_COMMITTED` from `submitParticipantKey()`. Integrators must submit a fresh key per escrow (the SDK already does).
+
 **H7 — Funding attribution (related to H3, not a duplicate).** `lockFunds()`/`verifyLock()` locate a funding UTXO by address + minimum value only, with no txid/vout cross-check against what's already recorded for other escrows. Combined with H6's now-fixed address-collision risk being closed, this is lower-severity than it was, but the underlying attribution model (match by value at an address) is still not outpoint-precise — see H3's recommendation, which resolves both together rather than as two separate fixes.
+
+> **Corrected 2026-11-12 (funding binding).** The lower severity assumed above depended on H6 being closed server-side, which it was not (see H6's correction). Funding selection and reconciliation are now outpoint-precise: `findFundingCandidate()` skips outpoints recorded by other escrows and refuses more than one eligible UTXO instead of taking the first listed; funding checks the registered outpoint first; every MULTISIG round must spend exactly the recorded outpoint, script and funded value, checked at creation and before execution (`multisig-round-input-binding.ts`).
 
 **H8 — Pre-signature human verification (added in this mission).** The demo originally signed and broadcast immediately after building the PSBT, no human checkpoint. **Fixed** — the rehearsal now decodes and prints the unsigned PSBT (input outpoint, amount, destination, fee, outputs, required signers) and stops unless `DEMO_AUTHORIZE_SIGN=true` is explicitly set in a separate invocation. Recommendation for production: a real wallet UX must show the same fields (input, outpoint, amount, destination, fee, outputs, required signers) before requesting a user's signature — this mission's gate is a demo-script stand-in for that UX requirement, not the UX itself.
 
@@ -6138,3 +6142,7 @@ Open items:
 | cosign + SBOM; digest pinning of external images; `sails-node update` concurrency; QVAC offline; volume cleanup | Not done; planned | Dev |
 | `sails-node rollback` aware of contract migrations (it only warns today) | Gap | Dev |
 | Mutation harness (K-series) lives outside the repository | Not reproducible by a third party | Dev |
+
+## Pending: general Redis command timeout (2026-12-05)
+
+General Redis command timeout, in a separate PR.

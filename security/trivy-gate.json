@@ -1,5 +1,5 @@
 {
   "mode": "observe",
   "severities": ["CRITICAL", "HIGH"],
-  "note": "mode=observe: the gate reports exactly what it WOULD fail and exits 0. mode=enforce: any CRITICAL/HIGH finding without a valid exception fails the CI step. Switching to enforce is a reviewed one-line change to this file. A scan that could not run fails the step in enforce mode and is reported loudly (exit 0) in observe mode."
+  "note": "mode=observe is for diagnostic jobs only: the gate reports exactly what it WOULD fail and exits 0. mode=enforce is for the final server and migration images: any CRITICAL/HIGH finding without an applicable schema-2 exception fails the step. In BOTH modes the gate exits 2 when it cannot decide (unreadable report, report without ImageID/architecture, ImageID not the built image, missing file listing, malformed exceptions file). Any change to this file or to the gate wiring is a gate change and needs GK-1 review."
 }
