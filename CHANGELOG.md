@@ -63,6 +63,7 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
+- **Initial dispute evidence bound (CTO 31 CP081 D1, 2026-11-29).** The request that opens a dispute (`POST /v1/settlement/escrow/:id/dispute`) now accepts at most 20 evidence descriptors (`MAX_INITIAL_DISPUTE_EVIDENCE`, `src/modules/open-settlement/dispute-limits.ts`). The bound is enforced in the route schema and again at the start of `DisputeService.raiseDispute()` for every caller, before any OpenProof or database lookup and before any state change; 21 or more are rejected with `400 VALIDATION_ERROR`. It bounds the opening request only: further evidence is still attached one per call through `POST /v1/settlement/disputes/:id/evidence`. Documented in `docs/API_REFERENCE.md` and RFC-021 (Specification).
 - **D030: `escrows.type` has no default (CTO 28 Despacho 030).** Draft, pending Gatekeeper VERIFY; no route or API change.
   - `Escrow.type` loses `@default(MOCK)`. An INSERT that omits the rail is refused by the database (NOT NULL, SQLSTATE `23502`) instead of silently becoming a MOCK escrow. Every writer in `src/` already passes `type` (`CreateEscrowData.type` is required).
   - **Migration** `20261122120000_escrow_type_drop_default`: `ALTER COLUMN type DROP DEFAULT` (catalog only, existing rows untouched), `lock_timeout` 5 s; reversal (`SET DEFAULT 'MOCK'`) in its header.
