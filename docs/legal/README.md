@@ -41,3 +41,13 @@ The three public documents are consolidated English review candidates, not effec
 | Editorial / UI | EN freeze, PT-BR and ES translation review, accessible rendered diagrams, version records and route/acceptance verification |
 
 No need to redo the comparative research from scratch; verify the cited sources and jurisdiction-specific conclusions. Record confidential legal advice privately, not in the public repository. Do not interpret this handoff as a legal opinion or publication approval.
+
+## Translation candidates — v0.7
+
+| Instrument | Canonical English | Brazilian Portuguese | Spanish |
+| --- | --- | --- | --- |
+| Terms | [EN](TERMS_OF_USE.md) | [PT-BR](pt-BR/TERMS_OF_USE.md) | [ES](es/TERMS_OF_USE.md) |
+| Privacy | [EN](PRIVACY_POLICY.md) | [PT-BR](pt-BR/PRIVACY_POLICY.md) | [ES](es/PRIVACY_POLICY.md) |
+| Risk | [EN](RISK_DISCLOSURE.md) | [PT-BR](pt-BR/RISK_DISCLOSURE.md) | [ES](es/RISK_DISCLOSURE.md) |
+
+Translations are review candidates based on English v0.7 at commit aee676760a32dacc7e5285a21e6c7ff2f30b1560, not approved or effective instruments. All unresolved operator, deployment and counsel gates carry over. Update translations after any change to the English source; require independent linguistic and legal review before publication. Risk diagrams have translated labels; actual rendering and accessibility remain to be verified. No Safety Center deployment is authorized by this record.
