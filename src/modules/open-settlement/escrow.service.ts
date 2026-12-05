@@ -1110,6 +1110,7 @@ export class EscrowService {
     if (escrow.type !== 'MULTISIG') {
       throw new AppError(`Deposits are only observed for MULTISIG escrows (escrow ${escrowId} is ${escrow.type})`, 409, 'DEPOSITS_NOT_SUPPORTED')
     }
+    // Same row spread lockFunds() passes: the provider reads only escrow columns (amount, fee snapshot, address, outpoint).
     return multisigProvider.observeDeposits({ ...escrow } as unknown as Parameters<typeof multisigProvider.observeDeposits>[0])
   }
 
