@@ -88,11 +88,8 @@ silently as a side effect of tagging a release candidate.
   (STG-001-C). The network comes from a full bitcoinjs decode (checksum, bech32 HRP or base58 version), never
   from the prefix; `null` for an address that decodes on no Bitcoin network. Base58 test addresses report `'testnet'`
   (regtest shares their version bytes); only bech32 `bcrt1…` reports `'regtest'`.
-
 - `signOfferEnvelope()`, `canonicalizeOfferEnvelope()`, `liquidity.publishOfferEnvelope()` and `liquidity.getOfferEnvelope()`.
 - `verifyOfferEnvelope()`: the taker's check of an Offer's signed envelope (offer, owner key, signature, ACTIVE, not expired), returning the content digest and the signed fields.
-
-### Added
 - `openp2p.trade()` accepts an optional trailing `acceptedEnvelopeId` (the signed Offer envelope revision being accepted); `Trade` gains optional `tradeIntentId` and `acceptedEnvelopeId`.
 - TradeCommitmentV2 (`docs/TRADE_COMMITMENT_V2.md`): `checkCommitmentVersionPolicy`, `verifyPaymentDestination`,
   `validatePaymentInstruction`, `paymentDestinationDigestV1` and `newPaymentDestinationSalt`. V1 commitments are unchanged.
