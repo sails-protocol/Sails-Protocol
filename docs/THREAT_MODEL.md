@@ -13,15 +13,15 @@
 
 | Threat | Severity | Mitigation |
 |---|---|---|
-| **Fake Liquidity** | High | QVAC (once implemented) detects offers with zero completion history. Trust limits: new peers have low trade caps until volume is proven (see `SECURITY_MODEL.md` section on trust limits). |
+| **Fake Liquidity** | High | Offer-history scoring and trust-tier limits are proposed controls; do not infer universal enforcement or genuine liquidity from a score. See `SECURITY_MODEL.md` §1.4. |
 | **Sybil Attack** | High | Volume-linked reputation and trade limits are intended to raise attack cost, but do not prove that volume is independent or economically genuine. Colluding identities may generate circular trades; resistance to capital-funded Sybil activity remains a residual risk (RFC-021). |
-| **PIX / Fiat Proof Fraud** | High | QVAC image analysis + pattern matching (future). Repeated fake receipts from the same keypair get auto-flagged. Today, this relies on the counterparty's own judgment plus dispute resolution. |
-| **Chat Phishing** | Medium | URL detection in Secretstream messages (future QVAC capability). Suspicious patterns — links, urgency, requests to pay outside the agreed method — should be flagged. |
+| **PIX / Fiat Proof Fraud** | High | Counterparty assessment and dispute resolution remain necessary. Config-gated advisory evidence assessment does not establish authentic fiat payment or automatic repeat-receipt detection. |
+| **Chat Phishing** | Medium | RFC-017 implements bounded, configuration-gated social-engineering analysis of text-bearing chat events and context. A risk warning is advisory, not proof of phishing or automatic blocking. Comprehensive URL scanning is not established. |
 | **Reputation Manipulation** | Medium | The database constraint (`@@unique([tradeId, raterId])`) limits duplicate ratings by the same rater for a trade; it does not prevent coordinated distinct identities or circular trades. QVAC-based detection of rating rings (IP/timing/circular patterns) is future work, not an active control. |
-| **Escrow Exploit** | High | Escrow is always architecturally separate from the application (see `ARCHITECTURE.md` layer-violation fix). Multisig 2-of-3 — no single entity controls funds alone. Third-party security audit required before mainnet (see `ROADMAP.md`). |
+| **Escrow Exploit** | High | Escrow isolation is an architectural requirement, not a universal implementation guarantee. Bitcoin Gen-1 P2WSH 2-of-3 requires two valid signatures; the node-held arbiter key cannot spend alone. The `WDK_USDT_EVM` server-seed reference permits unilateral server-controlled movement and is production-ineligible. See `SECURITY_MODEL.md` §§0.1, 1.1 and 2 for rail-specific boundaries. Third-party security audit required before mainnet (see `ROADMAP.md`). |
 | **API Abuse / DDoS** | Low | Rate limiting per IP is real (`@fastify/rate-limit`, resolved 2026-07-18 — see §4 below for the exact config and its still-open gaps). Per-keypair/API-key limiting and "API keys carrying their own reputation score" remain design intentions, not built. Sandbox environment kept separate from production. |
 | **Custody Creep** | High | Normative target: Sails economic coordination must remain non-custodial. Reference/provider implementations are independently classified and may violate or only partially satisfy that target until remediated; RFC-019/RFC-020 and production-eligibility gates own those distinctions. Interface conformance alone does not prove non-custody. |
-| **Malicious Arbiter Collusion** *(v7.4 — CTO review finding; updated 2026-07-29, RFC-021)* | High | An arbiter colluding with one counterparty to rule unfairly. Under `ARBITRATION_MODE=trusted-list` (default), arbiter reputation is an accountability incentive (`SECURITY_MODEL.md` §3), not a guaranteed automatic penalty: detection, attribution, publication, and score mutation depend on their respective implemented paths. Under `ARBITRATION_MODE=market` (`docs/rfcs/RFC-021-market-based-arbitration-and-payment-trust.md`), the mitigation is real, not just reputational: an appealed-and-overturned ruling can invoke `MarketArbitrationProvider.slash()` in the opt-in implementation — a collateral forfeit plus a reputation penalty, subject to the configured execution path, and the appeal panel that overturns the ruling is drawn weighted 70% toward reputation (not stake), so the same deep-capital arbiter who won first-instance selection doesn't also dominate the panel judging them. **Honestly disclosed residual risk, not closed by either mode:** capital-based Sybil collusion (an attacker funding both a colluding arbiter and the counterparty) has no closed-form solution here — RFC-021's own "Known Risks — Mitigated, Not Solved" section states this explicitly; slashing raises the real cost of collusion, it does not make it impossible. **A sharper variant — self-dealing, not collusion — found and closed 2026-08-15 (Missão 04 hardening):** under `market` mode, neither `assign()` nor `assignAppealPanel()` excluded the disputed trade's own buyer/seller from the eligible arbiter pool, so a trade party who registered enough collateral had a real chance of being assigned to arbitrate their own dispute — no collusion needed, since the arbiter and the interested party were the same identity. Fixed at the source (`eligibleFor()`'s new `excludeParticipantIds`); see RFC-021 D2's own dated note for the full writeup. Not live by default (`market` mode is opt-in), so no deployment was ever exposed. |
+| **Malicious Arbiter Collusion** *(v7.4 — CTO review finding; updated 2026-07-29, RFC-021)* | High | An arbiter colluding with one counterparty to rule unfairly. Under `ARBITRATION_MODE=trusted-list` (default), arbiter reputation is an accountability incentive (`SECURITY_MODEL.md` §3), not a guaranteed automatic penalty: detection, attribution, publication, and score mutation depend on their respective implemented paths. Under `ARBITRATION_MODE=market` (`docs/rfcs/RFC-021-market-based-arbitration-and-payment-trust.md`), the mitigation is real, not just reputational: an appealed-and-overturned ruling can invoke `MarketArbitrationProvider.slash()` in the opt-in implementation — a collateral forfeit plus a reputation penalty, subject to the configured execution path, and the appeal panel that overturns the ruling is drawn weighted 70% toward reputation (not stake), so the same deep-capital arbiter who won first-instance selection doesn't also dominate the panel judging them. **Honestly disclosed residual risk, not closed by either mode:** capital-based Sybil collusion (an attacker funding both a colluding arbiter and the counterparty) has no closed-form solution here — RFC-021's own "Known Risks — Mitigated, Not Solved" section states this explicitly; slashing raises the real cost of collusion, it does not make it impossible. **A sharper variant — self-dealing, not collusion — found and closed 2026-08-15 (Missão 04 hardening):** under `market` mode, neither `assign()` nor `assignAppealPanel()` excluded the disputed trade's own buyer/seller from the eligible arbiter pool, so a trade party who registered enough collateral had a real chance of being assigned to arbitrate their own dispute — no collusion needed, since the arbiter and the interested party were the same identity. Fixed at the source (`eligibleFor()`'s new `excludeParticipantIds`); see RFC-021 D2's own dated note for the full writeup. Market mode is opt-in; actual historical deployment exposure is not established by the default configuration. |
 | **Fabricated Dispute Evidence** *(v7.4, updated 2026-08-02 — RFC-021 D8)* | Medium | A party submits falsified `Proof` (`PROTOCOL_SPECIFICATION.md` §1.8) to win a dispute. Mitigated by requiring `Proof.verifiedBy` from an independent party where possible, and — no longer purely future — by real, config-gated QVAC evidence analysis (`assessDisputeEvidence()`, off by default, `QVAC_AUTO_RESOLUTION_ENABLED`). This does not stop fabrication itself: a low-confidence or `INCONCLUSIVE` read from QVAC changes nothing (the dispute falls straight through to its assigned human arbiter, exactly today's behavior), and QVAC's recommendation is advisory only: it never executes a settlement, either trade party can contest it within a window, and an uncontested recommendation expires back to human review, where a signed arbiter decision is still required (updated 2026-11-27; see the supersession note in RFC-021 D8). QVAC being fooled by a convincing fabrication is a real, undiscovered-until-contested residual risk, not eliminated by this mitigation — see RFC-021's own "Known Risks" §D8 entries. |
 | **Arbitration Griefing** *(v7.4)* | Low | A party opens disputes in bad faith purely to delay settlement. The `Dispute.openedBy` field supports attribution and dispute-rate analysis (`PROTOCOL_SPECIFICATION.md` §1.6), but does not by itself prove bad faith or guarantee a reputation penalty; outcome/event processing must be verified separately. |
 
@@ -164,13 +164,12 @@ production readiness evidence (Issue #105).
   (`ROADMAP.md`) allocates 20% of grant funding specifically to third-party
   audits, scoped initially to OpenP2P + OpenSettlement (the two modules with
   real code).
-- **QVAC-based fraud detection is mostly still unimplemented, with one
-  real exception (updated 2026-08-02).** Every mitigation above that
+- **QVAC-based fraud detection remains bounded (scope updated 2026-11-30).** The RFC-017 social-engineering detector also exists: it evaluates nonempty text-bearing chat events, recent context and trade/escrow state, with advisory output and configuration-dependent execution. It does not establish general fraud prevention. Every mitigation above that
   still reads "QVAC (future)" — Fake Liquidity's offer trust scoring,
   PIX/Fiat Proof Fraud's image analysis, Chat Phishing's URL detection —
   remains a design intention, not a working control; do not represent
   those as active protection in any external-facing material until they
-  exist. The one exception: **Fabricated Dispute Evidence**'s row above
+  exist. A separate implemented path: **Fabricated Dispute Evidence**'s row above
   is real, working, tested code (`qvac-agent.provider.ts`'s
   `assessDisputeEvidence()`, RFC-021 D8) — off by default
   (`QVAC_AUTO_RESOLUTION_ENABLED=false`), advisory only (it never executes a
@@ -182,7 +181,7 @@ production readiness evidence (Issue #105).
   silently corrupt state. This is resolved as of this handoff, but is a
   good example of how an architectural bug becomes a security issue in a
   multi-tenant P2P system.
-- **WebSocket auth reuses the full session token as a `?token=` query
+- **Historical finding, superseded (2026-11-30):** WebSocket auth reused the full session token as a `?token=` query
   parameter** (DX audit, 2026-08-10 — not previously written down
   anywhere, including here). `chat.routes.ts`/`relay.routes.ts` can't use
   `requireAuth`'s `Authorization` header check because a browser can't
@@ -197,13 +196,38 @@ production readiness evidence (Issue #105).
   disclosed gap is that the token reused here is full-privilege rather
   than WS-scoped and short-lived. A real fix (a separate, single-use,
   short-TTL token minted specifically for the WS handshake) is a design
-  decision, not implemented as part of this audit pass.
+  decision, not implemented as part of this historical audit pass. Current `auth.ts` issues short-lived WS tickets; `ws-auth.ts` atomically consumes them (`atomicConsume`, issue #301), and chat/relay upgrade routes use `?ticket=`. This mitigates reusable session-token exposure on those routes. Ticket theft before consumption, logging hygiene, bearer-session compromise and deployment-specific validation remain separate risks.
 
 ---
 
+### Reading mitigation and residual risk
+
+```mermaid
+flowchart TD
+    A["Threat identified"] --> B["Applicable control and scope"]
+    B --> C{"Implementation and deployment evidence?"}
+    C -->|Sufficient for scoped claim| D["Bounded mitigation"]
+    C -->|Missing or insufficient| E["Unvalidated control"]
+    D --> F["Assess residual risk"]
+    E --> F
+    F --> G["Applicable security and production gates"]
+```
+
+A code-level control or historical fix is not proof of universal mitigation, current deployment effectiveness or production homologation.
+
+### WebSocket credential boundary
+
+```mermaid
+flowchart TD
+    A["Authenticated HTTP session"] --> B["Issue short-lived WS ticket"]
+    B --> C["Chat or relay upgrade"]
+    C --> D["Atomic ticket consumption"]
+    D -->|Valid unused ticket| E["Authenticated socket"]
+    D -->|Invalid or already consumed| F["Reject upgrade"]
+```
+
+This explanatory view covers the current ticket mechanism, not elimination of all credential theft or logging risks.
+
 ## 5. Reporting and Response
 
-No formal security disclosure process exists yet for this project. Until one
-is established, treat any discovered vulnerability as High severity by
-default and do not deploy affected code to any environment handling real
-value.
+Follow the repository's current [Security Policy](../SECURITY.md) for private vulnerability reporting. It identifies the reporting channel and does not publish a fixed response SLA. Do not publish sensitive reproduction material in public issues. Assess severity against §3 and the affected deployment; do not deploy affected code to environments handling real value before applicable security gates are satisfied.
