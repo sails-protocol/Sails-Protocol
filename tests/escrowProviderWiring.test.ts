@@ -1047,7 +1047,7 @@ describe('submitParticipantKey() — the client-held-keys write path', () => {
     })
     mockEscrowUpdate.mockResolvedValue({ id: 'escrow-1', multisigAddr: 'tb1qexampleaddressxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' })
 
-    const result = await escrowService.submitParticipantKey('escrow-1', 'seller-1', SELLER_PUBKEY)
+    const result = await escrowService.submitParticipantKey('escrow-1', 'seller-1', SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
 
     expect(mockGetDepositAddress).toHaveBeenCalledWith('trade-1', BUYER_PUBKEY, SELLER_PUBKEY)
     expect(mockEscrowUpdate).toHaveBeenCalledWith({
@@ -1073,7 +1073,7 @@ describe('submitParticipantKey() — the client-held-keys write path', () => {
     mockGetDepositAddress.mockResolvedValue({ address: 'tb1qexampleaddressxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' })
     mockEscrowUpdate.mockResolvedValue({ id: 'escrow-1', multisigAddr: 'tb1qexampleaddressxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' })
 
-    await escrowService.submitParticipantKey('escrow-1', 'seller-1', SELLER_PUBKEY)
+    await escrowService.submitParticipantKey('escrow-1', 'seller-1', SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
 
     expect(mockParticipantKeyCreate).not.toHaveBeenCalled()
   })
