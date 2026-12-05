@@ -255,7 +255,7 @@ verified against the real code before implementing, not assumed:
 computed anywhere in `escrow.service.ts`. Real fee collection needed to
 be built first (**Phase 0**, resolving that stub) before this floor
 could be anything but a formula — `config.settlement.protocolFeeRate`
-(code default `0` for safety — no production env should ever charge a
+(**Corrected/Implemented 2026-11-27:** this setting and Phase 0's `FeeDistribution` split were retired; the current mechanism is a published `FeePolicyVersion` (versioned locally on each node today; a signed global economic authority is the approved direction and is still being implemented) -> `FeeObligation` -> a frozen `DistributionPolicyVersion` -> `EntitlementLedgerEntry`, which is accounting attribution and not a payment, and none of it is economically activated. Original text follows) (code default `0` for safety — no production env should ever charge a
 fee by silent fallback; see the 2026-08-11 note below for what the real
 production value is), `Escrow.feeCharged`, and a `FeeDistribution` row
 recording the same Node Operator/Treasury/Wallet Rebate/Arbitrator
@@ -795,6 +795,15 @@ Bitcoin's own well-known theoretical attacks have.
 
 ## Specification
 
+> **Implemented 2026-11-29 (CTO 31 CP081 D1): initial dispute evidence bound.** The request that opens a
+> dispute (`POST /v1/settlement/escrow/:id/dispute` → `DisputeService.raiseDispute()`) accepts at most
+> **20** evidence descriptors (`MAX_INITIAL_DISPUTE_EVIDENCE`,
+> `src/modules/open-settlement/dispute-limits.ts`). The bound is enforced in the route schema and again at the
+> start of `raiseDispute()` for every caller, before any OpenProof or database lookup and before any state
+> change. It is a per-request bound, not a cap on a dispute's total evidence: D8's evidence intake
+> (`POST /v1/settlement/disputes/:id/evidence`, `submitEvidence()`) still attaches further descriptors, one
+> per call. No other part of this RFC changes.
+
 `ArbitrationProvider` (RFC-007 D4) keeps its existing shape —
 `arbitrators: string[]`, `assign(disputeId, tradeId): Promise<string>`
 — as the interface `DisputeService` depends on
@@ -882,7 +891,7 @@ status per this repo's convention (`docs/DEVELOPER_JOURNEY.md`) so the
 history of what was proposed vs. what shipped stays visible, not
 overwritten.
 
-0. ✅ Real Protocol Fee collection — resolved `policy-engine.ts`'s
+0. ✅ (**Corrected/Implemented 2026-11-27:** superseded, see the note in the Phase 0 text above; this line records history, not the current mechanism) Real Protocol Fee collection — resolved `policy-engine.ts`'s
    disclosed `FeePolicy` stub (a genuine prerequisite this RFC
    surfaced, not originally one of D1-D7): `config.settlement.protocolFeeRate`
    (code default `0`, production expected to set `0.004`), `Escrow.feeCharged`,

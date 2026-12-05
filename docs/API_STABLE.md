@@ -26,6 +26,26 @@ those are additive, not breaking. If a real design mistake is found
 before v1 that genuinely requires a breaking change, it will be called
 out explicitly as an exception here, not made silently.
 
+### Recorded freeze exceptions: Multi-Fiat plan (registered 2026-11-29, before implementation)
+
+These exceptions are recorded **before** any implementation starts, so that no change can arrive silently. The scope is ADR-007 (`docs/adr/ADR-007-market-pair-quote-currency-and-price-semantics.md`), and each change below follows the rules of this section.
+
+| Step | Surface | Kind of change |
+|---|---|---|
+| MF-01 | New SDK exports: currency registry, pair parse and format, exact arithmetic (`HALF_UP_MINOR_V1`), payment-method taxonomy, enablement evaluator | Additive: new exports only |
+| MF-01 | The same monetary module lives in `@satsails/p2p-schemas` (`packages/sails-p2p-schemas/src/money/`), shared by the server and the SDK, and is re-exported by the SDK | Additive: new exports of `@satsails/p2p-schemas` only |
+| MF-02 | A read-only route and SDK method for the enablement state of currencies, pairs and payment methods. Enablement is written only through the operator command-line tooling, never through this API | Additive: new read-only route and method |
+| MF-02 | Offer and Trade read shapes gain optional fields (pair, quote currency, rail, `price`, payment-method descriptor, `quoteTotal`, `roundingRule`); a price-revision operation | Additive: optional fields and a new operation |
+| MF-03 | Offer envelope v2 signer and verifier (`sails-offer-envelope-v2`); v1 stays verifiable unchanged | Additive: new version next to v1 |
+| MF-04 | TradeCommitment V3 (`commitmentVersion: 3`), with its own domain and canonical form; V1 and V2 bytes unchanged | Additive: new version next to V1 and V2 |
+| MF-06 | SDK sends `Sails-Market-Version: 2` and reads the multi-quote fields; legacy behavior is selected by `1` or by an absent header | Additive: new request header, legacy view preserved |
+| E21 (PR #771) | `openp2p.trade()` gains an optional trailing `acceptedEnvelopeId` parameter; `Trade` gains optional `tradeIntentId` and `acceptedEnvelopeId` | Additive: optional parameter and fields |
+| STG-001-C | New export `decodeBitcoinAddressNetwork(address)` and type `DecodedBitcoinNetwork`: the network of an address by full decode, `null` when it decodes on no Bitcoin network | Additive: new export only |
+
+No existing field changes meaning in any of these steps:
+- `priceUsd` and `totalUsd` keep their USD meaning, and they are never filled with another currency.
+- Removing a legacy field is not covered by any of these exceptions. It would need its own entry here.
+
 **Tier legend (Missão 07.4)** — every method below is tagged with one of:
 - 🔒 **FROZEN** — the freeze commitment above applies in full; a
   parameter/return shape change here is a breaking change.
@@ -199,7 +219,7 @@ converse with a counterparty, or hold state across calls.
 - `vouchFor(voucheeId)` → `Vouch` *(requires session; RFC-021 D7 peer vouching — caller must have real trade history, own reputation is slashed if the vouchee's first payment account is later abused)*
 
 ### `peers`
-- `start(secretKeyBase64)` → `{ peerId }`
+- `start()` → `{ peerId }` *(no argument: the server generates its own ephemeral per-session transport identity, which is not the participant's signing key. Corrected/Implemented 2026-11-27: an earlier version of this line listed `secretKeyBase64`.)*
 - `stop()` → `void`
 - `status()` → `PeerStatus`
 - `joinTopic(topic)` → `void`
@@ -301,12 +321,14 @@ as `proposeTrade` was when it first shipped); expected to stabilize
 alongside it.
 
 ### Errors added without a type change
-➕ **ADDITIVE (Despacho 064, 2026-11-21)**: `RAIL_CLOSED` (HTTP 409). LN_BTC and the LIGHTNING_HODL (Arkade) escrow are
+➕ **ADDITIVE (the Day-0 rail closure decision, 2026-11-21; see Issue #147 and PR #759)**: `RAIL_CLOSED` (HTTP 409). LN_BTC and the LIGHTNING_HODL (Arkade) escrow are
 closed for Day 0 in every environment. The calls behind `POST /v1/liquidity/offers`, `POST /v1/intents`,
 `POST /v1/openp2p/trades` and `POST /v1/settlement/escrow` (asset LN_BTC, or `type: 'LIGHTNING_HODL'` with any asset)
 refuse with a `SailsError` whose
 `code` is `RAIL_CLOSED`; nothing is written. No SDK type changes: `AssetType` and `EscrowType` keep both values, and
 existing escrows keep their current dispatch, refund and recovery rules.
+
+**Types versus operational support (Corrected/Implemented 2026-11-27).** `AssetType` and `EscrowType` list what the protocol can represent, not what a node can operate. A value being present does not mean that a provider is registered, enabled for economic use or eligible for production. Operational status is per provider and per asset (`GETTING_STARTED.md`, "Settlement providers"): for example `LIQUID_BTC`, `USDT_LIQUID` and `USDT_TRC20` map to rails with no registered provider, `LIQUID_COVENANT` has no implementation and is rejected at escrow creation, and `LN_BTC` and `LIGHTNING_HODL` are closed for Day 0 (`RAIL_CLOSED`).
 
 ### Escape hatch
 `setSessionToken(token)` / `getSessionToken()` — direct session control,

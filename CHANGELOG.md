@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - Froze the current Capability Authority and Economic Disposition Authority architecture through ADR-004 / ADR-005 and continued path-specific hardening.
 - Hardened production eligibility so protocol-representable settlement mechanisms do not silently become deployment-eligible.
 - Hardened OpenProof/evidence authorization boundaries and direct trade-evidence bundle access.
+- `POST /v1/openp2p/trades` accepts an optional `acceptedEnvelopeId` (the signed Offer envelope revision the trade accepts); the SDK `openp2p.trade()` exposes it.
 - Established explicit distinctions between participant/economic identity, transport/communication identity, wallet funds authority, and optional external identity interoperability.
 - Institutionalized the Day-0 multi-operator/shared-market target and the distinction between open/public and private/permissioned market contexts without redefining protocol semantics.
 - Completed repository current-truth reconciliation across primary and specialized documentation.
@@ -32,6 +33,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Encrypted chat messages are accepted.** The UI sends chat messages as `msgType: 'ENCRYPTED_TEXT'` (`packages/sails-ui/src/pages/Trade.tsx`), but the WebSocket `SEND_MESSAGE` schema (`src/modules/open-p2p/chat.routes.ts`) only allowed `TEXT`, `IMAGE` and `FILE`, so every encrypted message was refused. `ENCRYPTED_TEXT` is now accepted. The ciphertext is stored and relayed as is (same 10000-character limit); the server never decrypts or parses it. `Message.msgType` is already a free string, so there is no migration. Any other type is still refused. Documented in `docs/API_REFERENCE.md`. Tests: `tests/routes.test.ts` ("open-p2p — chat WS message types").
 - **Despacho 064: LN_BTC and LIGHTNING_HODL (Arkade) are closed for Day 0, in every environment (Gatekeeper criteria H1-H5).**
   - **Why:** the LIGHTNING_HODL provider is under review (Despacho 064). Before this change, only a production process refused the rail (#220); elsewhere, LN_BTC routed to it, and `type: 'LIGHTNING_HODL'` was accepted for any asset without a settlement scope.
   - **Change:** one source of truth, `src/common/day0-closed-rails.ts` (no NODE_ENV, config or env var, no flag to reopen), checked before any write at offer creation, TradeIntent creation, trade admission, escrow creation (the asset before resolving, the resolved type after) and the Pear offer announcement. Refusal: HTTP 409 `RAIL_CLOSED`.
@@ -62,6 +64,8 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
+- **R7: the runtime reads the migration bookkeeping only through `public.sails_migration_state()` (CTO 31 CP079 D3, option b).** Additive migration `20261129120000_migration_state_reader`; `scripts/db/runtime-grants.sql` revokes PUBLIC and grants `EXECUTE` to `sails_runtime` alone; direct access to `_prisma_migrations` stays forbidden (`tests/integration/runtimePrivileges.test.ts` unchanged). The production boot check verifies the function from the catalog (SECURITY DEFINER, fixed `search_path`, STABLE, exact four fields, non-elevated owner that is not the runtime, no PUBLIC execute). Not a contract migration. The consumer, the production migration gate, is in the DEP-022 chain (#827). Tests: `tests/integration/migrationStateReader.test.ts`.
+- **Initial dispute evidence bound (CTO 31 CP081 D1, 2026-11-29).** The request that opens a dispute (`POST /v1/settlement/escrow/:id/dispute`) now accepts at most 20 evidence descriptors (`MAX_INITIAL_DISPUTE_EVIDENCE`, `src/modules/open-settlement/dispute-limits.ts`). The bound is enforced in the route schema and again at the start of `DisputeService.raiseDispute()` for every caller, before any OpenProof or database lookup and before any state change; 21 or more are rejected with `400 VALIDATION_ERROR`. It bounds the opening request only: further evidence is still attached one per call through `POST /v1/settlement/disputes/:id/evidence`. Documented in `docs/API_REFERENCE.md` and RFC-021 (Specification).
 - **D030: `escrows.type` has no default (CTO 28 Despacho 030).** Draft, pending Gatekeeper VERIFY; no route or API change.
   - `Escrow.type` loses `@default(MOCK)`. An INSERT that omits the rail is refused by the database (NOT NULL, SQLSTATE `23502`) instead of silently becoming a MOCK escrow. Every writer in `src/` already passes `type` (`CreateEscrowData.type` is required).
   - **Migration** `20261122120000_escrow_type_drop_default`: `ALTER COLUMN type DROP DEFAULT` (catalog only, existing rows untouched), `lock_timeout` 5 s; reversal (`SET DEFAULT 'MOCK'`) in its header.

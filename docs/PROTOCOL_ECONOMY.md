@@ -40,6 +40,8 @@
 > - **Break-even BTC MULTISIG (perfil Day 0, parâmetros iniciais, não ativos):** fMax = 25 sat/vB como parâmetro inicial do perfil; endereços de devolução P2WPKH/P2WSH/P2TR (Dmax 330 sats); a saída de coleta absorve o próprio custo marginal; quando a taxa não é cobrada, a reserva volta ao vendedor (descontado apenas o custo de rede da própria saída de devolução, quando ela for necessária), e o comprador nunca paga pela taxa; a cobrança só ocorre quando viável (acima do dust e do custo marginal); acima do limite de taxa de rede não se promete confirmação imediata. **Esse cálculo vale apenas para BTC MULTISIG e não deve ser extrapolado para outros rails.**
 > - **Cobrabilidade e custos de rede:** valores pequenos podem não ser cobráveis (dust, custo de rede). Nos demais rails (por exemplo EVM) o gas é custo próprio do rail, tratado na homologação de cada rail; o break-even BTC não se aplica.
 >
+> **Atualização de implementação (2026-11-28, PR #794):** os fundamentos da política assinada V2 (G3+G4, O3 refinado) foram integrados: digest com destino, rede e vigência; verificação 2-de-3 Ed25519; documento persistível e verificação de PSBT no SDK. A autoridade fixada no nó ainda tem lista de chaves vazia, que recusa a verificação. A imposição obrigatória da política assinada e a ativação econômica permanecem bloqueadas. A taxa de referência e as demais decisões acima não mudam. Ver [registro de merge e obrigações pré-ativação](https://github.com/sails-protocol/Sails-Protocol/pull/794#issuecomment-7247765522).
+>
 > Nada neste bloco ativa taxas, descontos, distribuição ou pagamentos.
 ---
 
@@ -138,7 +140,7 @@ fiat — never a protocol-native token:
 
 | Mechanism | Description | Who pays |
 |---|---|---|
-| **Protocol Fee** | A small, configurable fee on successful settlement (trade, future loan/swap) | Split between the two counterparties |
+| **Protocol Fee** | A fee on successful settlement (trade, future loan/swap), defined by the protocol's economic authority and not by the node operator or an individual integrator (approved direction; the signed global authority is still being implemented, and the policy implemented today is versioned locally on each node); percentages and economic activation are not decided, and no fee is active | Split between the two counterparties |
 | **API / SDK Usage Tiers** | Free sandbox + low-volume tier; paid tier for high-volume integrators needing SLA | Integrators above the free tier |
 | **Enterprise Licensing** | White-label protocol access with dedicated support for OTCs, fintechs, exchanges | Enterprise licensees |
 | **Premium Reputation Services** | Optional advanced verification, analytics, badges for high-volume participants | Opt-in participants |
@@ -780,12 +782,7 @@ Four concrete mechanisms:
    10-12), changes to the fee rate or the bucket-split percentages require
    the multi-stakeholder governance process, not a unilateral decision by
    whichever company happens to run the most-used reference implementation.
-4. **The fee is optional per integrator, not mandatory.** Any wallet or
-   fintech integrating the SDK can configure a 0% Protocol Fee for their
-   own users if their business model doesn't need it — see the "Protocol
-   Fee is OFF (0%)" bootstrap-phase default in section 3. This prevents the
-   protocol itself from becoming a mandatory rent-extraction layer that
-   integrators have no way to opt out of.
+4. **The fee is not mandatory rent extraction.** The original design here said each integrator could configure a 0% Protocol Fee for its own users. **Corrected/Implemented 2026-11-27:** this point is superseded (see the note below): there is no per-integrator fee setting, the percentages are not decided, and a Merchant discount at collection is only a proposed direction; no fee or discount is approved. The principle that the protocol must not become a mandatory rent-extraction layer stays, and is protected by the governance process in the previous point.
 
    > **SUPERADO (Decisão CTO 38, 2026-11-22):** o ponto 4 (integrador escolher 0% para seus usuários) conflita com a direção econômica vigente: a taxa do protocolo deve ser global, definida pela autoridade econômica do Sails (direção vigente; a imposição técnica está em implementação), e nem o operador de nó nem o integrador a definem unilateralmente. O texto acima é mantido como registro histórico, sem reescrita. Ver o bloco "Decisão CTO 36" no topo e a Decisão CTO 38 sobre a autoridade econômica.
 
@@ -793,7 +790,7 @@ Four concrete mechanisms:
 
 > Nota (Decisão CTO 36 (2026-11-22)): a cadeia FeeCollectionEvidence(CONFIRMED) → FeeObligation → DistributionPolicyVersion → EntitlementLedgerEntry é a autoridade econômica; pagar os direitos registrados exige execução e validação próprias. Ver o bloco no topo.
 
-> Nota (Decisão CTO 38 (2026-11-22)): distinguir **(a) política hoje implementada** — versionada localmente por nó (`FeePolicyVersion`/`DistributionPolicyVersion` no próprio nó) — de **(b) a nova autoridade global**, uma política assinada pela autoridade econômica do protocolo, que os nós reconhecem e validam. (b) é **direção ainda dependente de integração**; não está ativa e não altera as entidades descritas abaixo.
+> Nota (Decisão CTO 38 (2026-11-22)): distinguir **(a) política hoje implementada** — versionada localmente por nó (`FeePolicyVersion`/`DistributionPolicyVersion` no próprio nó) — de **(b) a nova autoridade global**, uma política assinada pela autoridade econômica do protocolo, que os nós reconhecem e validam. (b) era **direção ainda dependente de integração** na data dessa decisão. **Atualização 2026-11-28 (#794):** fundamentos V2 integrados, incluindo `FeePolicyVersion.signedDocument` (nullable, write-once na migration); publicação obrigatoriamente assinada, imposição para novas operações, autoridade SDK e ativação ainda pendentes. A migration não foi autorizada para ambiente persistente; não há autorização de cobrança, distribuição ou homologação. Ver atualização no topo.
 
 Three distinct real, implemented entities govern economics today — easy to
 conflate by name alone, so spelled out explicitly:

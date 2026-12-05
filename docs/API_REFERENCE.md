@@ -120,7 +120,7 @@ a Module.
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/v1/intents` | `{ type: 'TradeIntent', payload, agentId? }`. Requires auth — `participantId` is derived from the session (`requireAuth`), never accepted from the body. Runs the full `CREATED → VALIDATED → COORDINATED` lifecycle (RFC-012) before returning. |
+| POST | `/v1/intents` | `{ type: 'TradeIntent', payload, agentId? }`. A `TradeIntent` for asset `LN_BTC` is refused with `409` and `code: 'RAIL_CLOSED'`. Requires auth — `participantId` is derived from the session (`requireAuth`), never accepted from the body. Runs the full `CREATED → VALIDATED → COORDINATED` lifecycle (RFC-012) before returning. |
 | DELETE | `/v1/intents/:id` | Requires auth. Unknown Intent `404 NOT_FOUND`. Only the Intent's own `participantId` may cancel it — `403 FORBIDDEN` otherwise, checked before anything else. **Additive, 2026-11-15 (E21 slice 1, PR #651):** an Intent that an Offer or a Trade references (an Offer's Intent, or a trade's own `tradeIntentId`) answers `409 INTENT_BOUND` and is not changed; it moves only with its Offer (`PATCH /v1/liquidity/offers/:id/status`) or its trade (`PATCH /v1/openp2p/trades/:id/status`). |
 
 Not documented here until a gap audit found `POST`/`DELETE` had no auth
@@ -152,7 +152,7 @@ Legacy equivalents (pre-namespacing): `POST /identity/create`, `GET
 | Method | Path | Description |
 |---|---|---|
 | GET | `/v1/liquidity/offers` | List offers, filterable by asset/side/paymentMethod/price range |
-| POST | `/v1/liquidity/offers` | Publish a new offer |
+| POST | `/v1/liquidity/offers` | Publish a new offer. Refused with `409` and `code: 'RAIL_CLOSED'` for asset `LN_BTC` (closed for Day 0 in every environment); nothing is created. |
 | GET | `/v1/liquidity/offers/id/:id` | Single offer, including the seller's public profile fields |
 | GET | `/v1/liquidity/offers/:asset/book` | Order book: bids + asks + spread for one asset |
 | GET | `/v1/liquidity/offers/mine` | *(new 2026-08-01)* The authenticated caller's own offers, including non-ACTIVE ones — never a query param, always derived from the session |
@@ -192,7 +192,7 @@ environment. See `rfcs/RFC-020-non-custodial-evm-settlement.md` and
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/v1/settlement/escrow` | Create an escrow for a trade |
+| POST | `/v1/settlement/escrow` | Create an escrow for a trade. Refused with `409` and `code: 'RAIL_CLOSED'` for asset `LN_BTC` or `type: 'LIGHTNING_HODL'` (closed for Day 0 in every environment); nothing is created, and existing `LIGHTNING_HODL` escrows keep their dispatch, refund and recovery paths. |
 | GET | `/v1/settlement/escrow/:id` | Escrow detail + event history. `data.disputes` (added 2026-08-03) — at most one entry in practice (`Dispute.@@unique([tradeId])`), the only way for a trade party who didn't open a dispute to ever learn its `disputeId` (previously only the opener's own `POST .../dispute` response carried it). `data.distributionPolicyFreezes[]` (added 2026-08-23, Missão 11 Fase 7.2) — one entry per confirmed fee-collection generation this escrow's `FeeObligation` has ever had (normally one; more than one only after a reorg + reconfirmation), each carrying the `DistributionPolicyVersion` (`id`, `label`, `publishedAt`, `recipients[]`: `recipientId`/`class`/`label`/`weightPct`) that was independently frozen for THAT generation at the moment it was confirmed — `null` `distributionPolicy` is a real, permanent outcome when zero policy was published at confirmation time, never backfilled. This is the historical-verification surface: it proves what governed a *specific past* generation, immune to a later policy rotation, unlike a "current live policy" lookup. No internal accounting data (`EntitlementLedgerEntry`) or `createdBy`/internal metadata is exposed. `data.custodyModel` (added 2026-08-24, Missão 11 Fase 9.1 §10) — this escrow type's own disclosed custody model, a real, distinctly-worded string per `SettlementProvider` implementation (e.g. `client-held-buyer-seller-keys-server-held-arbiter` for MULTISIG/LIGHTNING_HODL, `client-held-buyer-seller-keys-server-held-kms-arbiter` for SAFE_GUARD_EVM, `server-custodial-reference-implementation` for WDK_USDT_EVM) — `null` for MOCK and any provider that hasn't stated one; never a fabricated or marketing-only label. **Scope, not a completeness claim (2026-09-06):** `custodyModel` discloses key-custody topology only — MULTISIG and LIGHTNING_HODL sharing this exact string does not mean they share equivalent guard maturity. MULTISIG additionally has fail-closed capability-profile enforcement (`capability-profile.ts`) that LIGHTNING_HODL does not; see `docs/PROVIDER_SUBSTITUTION_INVARIANCE_EVIDENCE.md` for the current per-rail guard disclosure. |
 | POST | `/v1/settlement/escrow/:id/submit-key` | `MULTISIG`/`LIGHTNING_HODL` only (2026-07-27 client-held-keys pass). Buyer or seller submits only their own public key (generated client-side, `@satsails/p2p-trading-sdk`'s `generateEscrowKeypair()`) — `403` if the caller isn't a counterparty. Once both have submitted, the real deposit address is derived and persisted onto `Escrow.multisigAddr` (null until then). Idempotent per role. `SAFE_GUARD_EVM` reuses this same route/mechanism for its own buyer/seller keys (the compressed secp256k1 pubkey is decompressed and turned into a real Ethereum address, see `safe-guard-evm.provider.ts`'s `ethereumAddressFromCompressedHex()`) — but `Escrow.multisigAddr` is never actually populated for it, since deploying the real Safe needs live EVM RPC infrastructure this environment doesn't have. |
 | POST | `/v1/settlement/escrow/:id/lock` | `CREATED → FUNDS_LOCKED` |
@@ -206,7 +206,7 @@ environment. See `rfcs/RFC-020-non-custodial-evm-settlement.md` and
 | POST | `/v1/settlement/escrow/:id/cancel-pending-transaction` | Issue #239, `MULTISIG` only (`LIGHTNING_HODL`/`SAFE_GUARD_EVM` are refused). Body: `{ pendingTransactionId }`, the exact round (`EscrowPendingTransaction.id`). Only the trade's **seller** may call it, only while the escrow is neither `DISPUTED` nor terminal, and only for a cooperative round that is not fully signed, has no execution evidence and whose funding outpoint is provably unspent (a spent or unreadable outpoint is refused). Response `{ outcome: 'CANCELLED', retirementId, note }` or `{ outcome: 'GONE' }` (the round no longer exists). **Retired, not revoked:** Sails stops collecting and executing the round and records it append-only, but signatures already handed out stay valid for that exact transaction until the funding outpoint is spent by another one; if that transaction is broadcast anyway, reconciliation reports it for manual review. In a dispute, only a valid ruling replaces a cooperative round. |
 | POST | `/v1/settlement/escrow/:id/approve-release` | RFC-015 two-person control. Records the caller as having approved this escrow's release — only `Trade.buyerId`/`sellerId` may call it, `403` otherwise. Idempotent (calling twice is a no-op). Response includes `readyToRelease` (`true` once both counterparties have approved). Has no effect unless `REQUIRE_DUAL_APPROVAL_RELEASE=true`. |
 | GET | `/v1/settlement/escrow/:id/release-approvals` | Lists recorded approvals for an escrow plus `readyToRelease`. |
-| POST | `/v1/settlement/escrow/:id/dispute` | `→ DISPUTED`. Delegates to `dispute.service.ts`'s `raiseDispute()` (persists a `Dispute` row + assigns an arbiter), not `escrow.service.ts`'s `openDispute()` directly — that's the lower-level transition `raiseDispute()` calls as its first step. |
+| POST | `/v1/settlement/escrow/:id/dispute` | `→ DISPUTED`. Delegates to `dispute.service.ts`'s `raiseDispute()` (persists a `Dispute` row + assigns an arbiter), not `escrow.service.ts`'s `openDispute()` directly — that's the lower-level transition `raiseDispute()` calls as its first step. Body: `{ reason, evidence? }`. **`evidence` accepts at most 20 descriptors per request** (`MAX_INITIAL_DISPUTE_EVIDENCE`, added 2026-11-29): 21 or more are rejected with `400 VALIDATION_ERROR` (`too_big` on `evidence`) before any lookup or state change. This bounds the opening request only, not the dispute's total evidence; attach more with `POST /v1/settlement/disputes/:id/evidence`, one descriptor per call. |
 | POST | `/v1/settlement/escrow/:id/refund` | `→ REFUNDED`. Same `MULTISIG`/`LIGHTNING_HODL`/`SAFE_GUARD_EVM`-rejects/use-`initiate-refund`-instead note as `release` above. |
 | GET | `/v1/settlement/disputes` | UI-audit gap, closed 2026-08-03 — every dispute action below was already real and callable, but nothing let an arbiter discover which disputes are actually assigned to them. Requires auth; always scoped to the caller's own `arbiterId` (never a client-supplied filter — same "scoped to whoever is authenticated" rule `GET /v1/openp2p/trades`/`GET /v1/liquidity/offers/mine` already follow). Query: `limit`/`offset` (same 1-50/default-10 pagination convention). |
 | GET | `/v1/settlement/disputes/:id` | Requires authentication and is scoped to the trade parties or assigned arbiter. `404` for an unknown id. |
@@ -235,13 +235,18 @@ wrapping `escrow.service.ts`'s class methods (`createEscrow`, `lockFunds`,
 `resolveDispute()` directly — this was previously the gap `TODO.md`
 tracked; see that file's "Resolved Items" section.
 
+**Client-side helper, no route (STG-001-C):** `decodeBitcoinAddressNetwork(address)` in the SDK returns the network
+an address really belongs to (`'mainnet'`, `'testnet'`, `'regtest'`) by full decode, or `null` when it decodes on no
+Bitcoin network. A wallet that may sign only on a test network treats both `null` and `'mainnet'` as a refusal. Base58
+test addresses report `'testnet'`; only bech32 `bcrt1…` reports `'regtest'`.
+
 ---
 
 ## 5. Sails OpenP2P — `/v1/openp2p/`
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/v1/openp2p/trades` | Start a trade from an offer |
+| POST | `/v1/openp2p/trades` | Start a trade from an offer. Refused with `409` and `code: 'RAIL_CLOSED'` when the offer's asset is `LN_BTC`; nothing is created. Optional `acceptedEnvelopeId` (the signed Offer envelope revision accepted): refused with `400` when it is not an acceptable revision of that Offer. |
 | GET | `/v1/openp2p/trades/:id` | Trade detail with escrow + messages + originating offer |
 | GET | `/v1/openp2p/trades/by-intent/:intentId` | Resolve an `intentId` to the Trade it produced (RFC-018) — new, backs `@satsails/p2p-trading-sdk`'s `dispute()`, `releaseAsset()` and `openp2p.getTradeByIntent()`. Requires auth. **Caller-scoped, 2026-11-15 (E21 slice 1, PR #651):** a trade's own Intent (`tradeIntentId`) resolves to that trade for its buyer and seller; an Offer's Intent resolves to the caller's only trade on that Offer. Several of the caller's trades on it: `409 AMBIGUOUS_INTENT`, `details: { tradeIds }` (the caller's own trades only; before, one was picked arbitrarily). A non-party and an unknown Intent both get the same `404 NOT_FOUND` (a non-party got `403` before). |
 | PATCH | `/v1/openp2p/trades/:id/status` | Update trade status (ACTIVE/DISPUTED/CANCELLED) |
@@ -301,6 +306,10 @@ confidentiality or economic authorization.
 { "type": "PING", "payload": {} }
 ```
 
+`msgType` is one of `TEXT` (default), `IMAGE`, `FILE` or `ENCRYPTED_TEXT`; any other value is refused. For
+`ENCRYPTED_TEXT`, `content` is the client's end-to-end ciphertext (at most 10000 characters): the server stores and
+relays it as is and never decrypts or parses it.
+
 ### WebSocket protocol (server → client)
 
 ```
@@ -322,7 +331,7 @@ ERROR
 | Method | Path | Description |
 |---|---|---|
 | GET | `/v1/reputation/:participantId` | Full score breakdown |
-| GET | `/v1/reputation/peer/:peerId` | Same score breakdown, looked up by portable Pears identity (RFC-013) instead of internal `participantId` |
+| GET | `/v1/reputation/peer/:peerId` | Same score breakdown, looked up by the participant's current transport `peerId` (RFC-013) instead of internal `participantId` |
 | GET | `/v1/reputation/leaderboard` | Top participants by score |
 | POST | `/v1/reputation/rate` | Rate a completed trade (score 1-5) |
 | POST | `/v1/reputation/vouch` | RFC-021 D7, added 2026-08-02. Body: `{ voucheeId }`. Not a KYC/identity check — a real protocol-native attestation with the caller's own reputation on the line. `400` if the caller doesn't meet the eligibility bar (`>= 3` completed trades, positive reputation) or has already vouched for this vouchee. Pre-signs the vouchee's first `PaymentAccount` once they register one. |
@@ -339,9 +348,8 @@ counterparty's score, regardless of any `rate()` call made against it.
 
 **RFC-013 note:** `GET /v1/reputation/peer/:peerId` resolves
 `User.peerId` → `participantId`, then returns the exact same
-`ReputationScore` shape — no new scoring logic. `peerId` (Pears' real
-contribution — a portable Ed25519 public key) is the identity substrate;
-the score itself remains exclusively computed and stored by this module.
+`ReputationScore` shape — no new scoring logic. `peerId` is the Pears/HyperDHT transport key of the participant's node session.
+**Corrected/Implemented 2026-11-27:** it is generated by the node (`PearNode.start()` takes no caller key) and is ephemeral per session, so it is a lookup key into this node's own records, not a portable economic identity. The link from `peerId` to the participant is mediated by this node (`User.peerId`), not a cryptographic binding. The score is computed and stored by this module on this node only: Today the score is computed and held by each node (reputation.service.ts); it is not independently verifiable evidence for other operators, and cross-operator portability is an objective that is not demonstrated.
 
 ---
 
@@ -370,7 +378,7 @@ in a single server process.
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/v1/capabilities/register` | Self-issued `CapabilityGrant` — the caller declares and grants themselves scope over their own capabilities |
+| POST | `/v1/capabilities/register` | Self-issued `CapabilityGrant` — the caller declares and grants themselves scope over their own capabilities. A `capabilityName` or scope entry over 100 characters, or more scopes than the largest canonical set (3), is refused with 400 before the registry runs |
 | GET | `/v1/capabilities/:participantId` | List active (non-revoked) grants |
 | POST | `/v1/capabilities/:grantId/revoke` | Revoke a grant |
 
@@ -403,7 +411,7 @@ rather than leaving the new routes documented next to nothing.
 | GET | `/v1/proof/claims/:id/bundle` | Per-claim evidence bundle (claim + its proofs + their verifications). |
 | POST | `/v1/proof/proofs/:id/evidence` | *(new, 2026-08-04, RFC-007 D2)* `{ mediaBase64, mimeType, signatureHex }` — stores real media bytes via `EvidenceProvider` (local filesystem by default) and persists an `EvidenceReference`. `signatureHex` must verify (Ed25519) against the authenticated caller's own registered `User.publicKey`, over the media's own sha256 digest — a caller cannot attach evidence "as" someone else. |
 | POST | `/v1/proof/evidence/:id/anchor` | *(new, 2026-08-04, RFC-008 D1)* Submits the `EvidenceReference`'s hash to a real, live OpenTimestamps calendar server, persisting the resulting `AnchorProof`. A genuine network call/cost — not automatic on every `evidence` submission above; a caller (or a future real Policy Engine hook) decides when it's warranted. |
-| GET | `/v1/proof/trades/:tradeId/bundle` | *(new, 2026-08-04, RFC-007 D6)* Public read, no session required. The real per-trade `EvidenceBundle` — every Claim/Proof/Verification/EvidenceReference for a trade, plus its real hash-chained Timeline (RFC-008 D2). Distinct from `GET /v1/proof/claims/:id/bundle` above (per-claim, already has its own real SDK/React-hook surface — kept unchanged). |
+| GET | `/v1/proof/trades/:tradeId/bundle` | *(new, 2026-08-04, RFC-007 D6; corrected 2026-11-28)* Requires an authenticated trade participant. Earlier wording described public read with no session; the route requires authentication and the service enforces trade participation (Issue #264). The real per-trade `EvidenceBundle` — every Claim/Proof/Verification/EvidenceReference for a trade, plus its real hash-chained Timeline (RFC-008 D2). Distinct from `GET /v1/proof/claims/:id/bundle` above (per-claim, already has its own real SDK/React-hook surface — kept unchanged). |
 
 ---
 
