@@ -35,13 +35,21 @@ describe('funding instruction derivation (CTO 437 step 3)', () => {
     expect(allText(b)).not.toMatch(/Deposite/)
   })
 
-  it('states the provider amount rule: at least for legacy, exact for fee-policy escrows', () => {
+  it('states the provider amount rule: at least for legacy, exact T + Fmax for fee-policy escrows', () => {
     expect(seller()?.title).toBe('Deposite pelo menos 0.01 BTC neste endereço')
     expect(seller({ ...policy, snapshotFeeCollectionWaivedPreFunding: true })?.title).toBe('Deposite exatamente 0.01 BTC neste endereço')
-    // T + Fmax is not in the contract: never show lockedAmount as the exact total.
-    const unknown = seller(policy)
-    expect(unknown?.facts.find((f) => f.label === 'Valor exato')?.value).toBe('Não disponível nesta tela')
-    expect(unknown?.title).not.toMatch(/0\.01/)
+    // T = 1 000 000 sats, rate 0.005 -> Fmax = 5 000 sats, total 1 005 000 sats.
+    const withReserve = seller(policy)
+    expect(withReserve?.title).toBe('Deposite exatamente 0.01005 BTC neste endereço')
+    expect(withReserve?.facts.find((f) => f.label === 'Valor exato')?.value).toBe('0.01005 BTC')
+    expect(withReserve?.requirements).toContain('O total já inclui 0.01 BTC do trade mais a reserva máxima da taxa do protocolo.')
+    expect(seller({ ...policy, snapshotFeeCollectionWaivedPreFunding: true })?.requirements.join(' ')).not.toMatch(/reserva máxima/)
+  })
+
+  it('shows the total as unavailable when the snapshot rate cannot be read exactly (fail-closed)', () => {
+    const bad = seller({ ...policy, snapshotProtocolFeeRate: 'abc' })
+    expect(bad?.facts.find((f) => f.label === 'Valor exato')?.value).toBe('Não disponível nesta tela')
+    expect(bad?.title).not.toMatch(/0\.01/)
   })
 
   it('never claims a deposit was seen or confirmed, in any variant', () => {
