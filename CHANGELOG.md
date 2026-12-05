@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - Hardened production eligibility so protocol-representable settlement mechanisms do not silently become deployment-eligible.
 - Hardened OpenProof/evidence authorization boundaries and direct trade-evidence bundle access.
 - Participant public keys are now validated as real compressed secp256k1 curve points at registration and before a new deposit address or funding, and a key that is not a point is treated as a non-matching key (never an error) when signatures are checked.
+- `POST /v1/openp2p/trades` accepts an optional `acceptedEnvelopeId` (the signed Offer envelope revision the trade accepts); the SDK `openp2p.trade()` exposes it.
 - Established explicit distinctions between participant/economic identity, transport/communication identity, wallet funds authority, and optional external identity interoperability.
 - Institutionalized the Day-0 multi-operator/shared-market target and the distinction between open/public and private/permissioned market contexts without redefining protocol semantics.
 - Completed repository current-truth reconciliation across primary and specialized documentation.
@@ -33,6 +34,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Encrypted chat messages are accepted.** The UI sends chat messages as `msgType: 'ENCRYPTED_TEXT'` (`packages/sails-ui/src/pages/Trade.tsx`), but the WebSocket `SEND_MESSAGE` schema (`src/modules/open-p2p/chat.routes.ts`) only allowed `TEXT`, `IMAGE` and `FILE`, so every encrypted message was refused. `ENCRYPTED_TEXT` is now accepted. The ciphertext is stored and relayed as is (same 10000-character limit); the server never decrypts or parses it. `Message.msgType` is already a free string, so there is no migration. Any other type is still refused. Documented in `docs/API_REFERENCE.md`. Tests: `tests/routes.test.ts` ("open-p2p — chat WS message types").
 - **Despacho 064: LN_BTC and LIGHTNING_HODL (Arkade) are closed for Day 0, in every environment (Gatekeeper criteria H1-H5).**
   - **Why:** the LIGHTNING_HODL provider is under review (Despacho 064). Before this change, only a production process refused the rail (#220); elsewhere, LN_BTC routed to it, and `type: 'LIGHTNING_HODL'` was accepted for any asset without a settlement scope.
   - **Change:** one source of truth, `src/common/day0-closed-rails.ts` (no NODE_ENV, config or env var, no flag to reopen), checked before any write at offer creation, TradeIntent creation, trade admission, escrow creation (the asset before resolving, the resolved type after) and the Pear offer announcement. Refusal: HTTP 409 `RAIL_CLOSED`.

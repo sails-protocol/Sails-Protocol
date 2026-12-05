@@ -24,25 +24,19 @@ export const FIAT_CURRENCIES: { code: FiatCurrency; label: string; locale: strin
   { code: 'EGP', label: 'Libra Egípcia', locale: 'ar-EG' },
 ]
 
-// Quick-select trade-amount presets, roughly equivalent purchasing
-// power per currency — mocked/illustrative, not sourced from a live FX
-// rate. A real implementation would derive these from a live rate feed
-// (OpenLiquidity doesn't have one today — BACKLOG.md).
-export const AMOUNT_PRESETS: Record<FiatCurrency, number[]> = {
-  BRL: [50, 200, 500, 700, 2000],
+// Quick amounts for the Market amount filter, which compares in USD (the only real price unit). Other currencies
+// have none: they are not tradable yet (CP093 D1), so the UI shows no amounts in them.
+export const AMOUNT_PRESETS: Partial<Record<FiatCurrency, number[]>> = {
   USD: [10, 50, 100, 150, 500],
-  EUR: [10, 45, 90, 130, 450],
-  GBP: [10, 40, 80, 110, 400],
-  ARS: [5000, 20000, 50000, 70000, 200000],
-  MXN: [200, 900, 1800, 2500, 9000],
-  NGN: [8000, 32000, 80000, 110000, 320000],
-  INR: [800, 3300, 6600, 9200, 33000],
-  VES: [2000, 10000, 20000, 30000, 100000],
-  COP: [40000, 200000, 400000, 600000, 2000000],
-  PEN: [40, 200, 400, 600, 1900],
-  BOB: [70, 350, 700, 1000, 3500],
-  EGP: [500, 2500, 5000, 7500, 25000],
 }
+
+/**
+ * Currencies the UI lets people publish and filter by: only those the backend demonstrably prices (CTO 31 CP093 D1;
+ * today USD, publicationPrice.ts / CTO 118). Every other listed currency is shown as "Em breve". A currency joins this
+ * set only when the backend supports it (multi-fiat registry, MF-01/V3), never ahead of it.
+ */
+export const TRADABLE_CURRENCIES: ReadonlySet<FiatCurrency> = new Set<FiatCurrency>(['USD'])
+export const isTradableCurrency = (c: FiatCurrency): boolean => TRADABLE_CURRENCIES.has(c)
 
 export function formatByCurrency(value: number, currency: FiatCurrency): string {
   const meta = FIAT_CURRENCIES.find((c) => c.code === currency) ?? FIAT_CURRENCIES[0]

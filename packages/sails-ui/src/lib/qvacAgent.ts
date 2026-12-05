@@ -36,6 +36,8 @@ export interface AgentGeneratedIntent {
   minValue: string
   maxValue: string
   currency: FiatCurrency
+  /** The model's currency was not one the UI knows, so `currency` is the USD fallback (shown to the user). */
+  currencyGuessed?: boolean
   fiatMethod: PaymentMethod
 }
 
@@ -81,7 +83,10 @@ export async function generateIntentWithQvac(goal: string, side: TradeSide): Pro
     side,
     minValue: generated.minValue,
     maxValue: generated.maxValue,
-    currency: KNOWN_CURRENCIES.has(generated.currency as FiatCurrency) ? (generated.currency as FiatCurrency) : 'BRL',
+    // Unknown currency: USD, the only tradable one today (CP093 D1), and the panel says so; never a guessed BRL.
+    ...(KNOWN_CURRENCIES.has(generated.currency as FiatCurrency)
+      ? { currency: generated.currency as FiatCurrency }
+      : { currency: 'USD' as FiatCurrency, currencyGuessed: true }),
     fiatMethod: isKnownPaymentMethod(generated.fiatMethod) ? generated.fiatMethod : 'PIX',
   }
 }

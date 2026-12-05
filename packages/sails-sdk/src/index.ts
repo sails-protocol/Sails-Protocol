@@ -143,6 +143,8 @@ export {
   combineAndFinalizeEscrowPsbt,
   networkFromMultisigAddress,
   btcToSats,
+  decodeBitcoinAddressNetwork,
+  type DecodedBitcoinNetwork,
   SigningIntentVerificationError,
   type EscrowOperation,
   type ExpectedSigningIntent,
