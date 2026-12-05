@@ -1,6 +1,6 @@
 # Terms of Use — Sails-operated interfaces
 
-**Draft v0.3 — not effective or binding.** Contracting entity, registered address, contact, applicable territories, effective date and dispute forum require confirmation before publication.
+**Draft v0.4 — not effective or binding.** Contracting entity, registered address, contact, applicable territories, effective date and dispute forum require confirmation before publication.
 
 ## Scope
 These proposed terms concern the website and interfaces operated by the identified service provider. Open-source protocol code is separately governed by its repository license. Independent nodes, wallets, marketplaces, payment providers and arbiters may have their own terms and legal obligations. These terms do not bind independent operators merely because they implement Sails.
@@ -31,3 +31,6 @@ These terms apply only to the identified operator's services. Use of independent
 
 ## Complaints and service changes
 Before activation, specify the operator's accessible complaint channel, handling procedure and applicable escalation rights. Distinguish protocol trade disputes from complaints about the interface operator. Any service restriction or discontinuation must be described without suggesting that the operator can reverse blockchain transactions or override required signatures. Explain any available recovery paths and their limitations based on verified capabilities.
+
+## Bitcoin arbitration and signing boundary
+In the inspected reference Bitcoin multisig implementation, the escrow script commits to three public keys and requires two signatures. An arbiter cannot satisfy that script alone. New disputed settlement rounds obtain the arbiter signature at execution rather than distributing it in advance; historical records may differ. This source-level description is not a guarantee against collusion, compromised keys, software defects or operational failures. Disclose actual deployed key holders and recovery conditions before making these terms effective. A ruling does not itself establish broadcast or confirmed settlement.
