@@ -20,6 +20,9 @@ export {}
 
 const ORIGINAL_ENV = process.env
 
+// lockFunds() asks the database which outpoints other escrows already recorded; none here.
+jest.mock('../src/common/database', () => ({ prisma: { escrow: { findMany: async () => [] } } }))
+
 const BUYER_PUBKEY = '021744d7bd3cd8e7f62e7aa8f7db8292680b745d09f8f40377c4bbbc0136d4e299'
 const SELLER_PUBKEY = '038e41e2cb09677fd4bde9f232871533925c4b628c25efdb9d572546293850ddd4'
 
@@ -73,7 +76,7 @@ describe('MultisigProvider.lockFunds — now returns vout alongside txid', () =>
     // unset -> testnet), so a single confirmation is exactly sufficient.
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ confirmed: true, block_height: 100 }) })
     fetchMock.mockResolvedValueOnce({ ok: true, text: async () => '100' })
-    const result = await multisigProvider.lockFunds({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.0005' })
+    const result = await multisigProvider.lockFunds({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' })
     expect(result.txId).toBe('a'.repeat(64))
     expect(result.vout).toBe(3)
   })
