@@ -77,8 +77,12 @@ describe('Participant key set immutability (real PostgreSQL)', () => {
 
     const arbiter = (await multisigProvider.getDepositAddress(e.trade.id, key('x'), key('y'))).arbiterPubkeyHex
     await expect(e.submit(e.seller, arbiter)).rejects.toThrow('must use a different public key')
+    // The client key is stored (only the derivation is refused), and it can be replaced because no address exists yet.
+    expect((await rows(e.escrow.id)).map((r) => [r.role, r.pubkey])).toEqual([['buyer', key('same-' + e.escrow.id)], ['seller', arbiter]])
     expect(await addressOf(e.escrow.id)).toBeNull()
-    expect((await rows(e.escrow.id)).map((r) => r.role)).not.toContain('arbiter')
+
+    await e.submit(e.seller, key('other-' + e.escrow.id))
+    await expectCoherent(e.escrow.id, e.trade.id)
   })
 
   it('racing submissions never leave an address derived from other keys than the persisted ones', async () => {
