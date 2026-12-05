@@ -26,16 +26,16 @@ The reference browser interface protects locally persisted identity keys with pa
 Information may be disclosed to counterparties, assigned arbiters, infrastructure and service providers, or competent authorities where necessary and lawful. Public discovery and blockchain records may be visible to others and independently replicated. Payment instructions and dispute evidence require appropriate access restrictions. Service providers and independent controllers must be identified according to their actual functions. The controller must confirm advertising, sale and sharing practices before making any categorical promise.
 
 ## 7. Retention and deletion
-Keep information only for the period necessary for the relevant purpose, applicable legal obligations and legitimate dispute or security needs. Actual retention periods or criteria by data category, including backups, logs and evidence, must be confirmed before effectiveness. Deletion of operator-controlled data does not necessarily remove public blockchain records or independently held copies.
+The controller should keep information only for the period necessary for the relevant purpose, applicable legal obligations and legitimate dispute or security needs. Actual retention periods or criteria by data category, including backups, logs and evidence, must be confirmed before effectiveness. Deletion of operator-controlled data does not necessarily remove public blockchain records or independently held copies.
 
 ## 8. International processing and safeguards
-Actual hosting regions, recipients, cross-border transfers and applicable safeguards must be confirmed and disclosed. Use appropriate organizational and technical protections; reference logging controls redact selected credential fields but do not guarantee that all sensitive information is excluded. No security measure eliminates all risk.
+Actual hosting regions, recipients, cross-border transfers and applicable safeguards must be confirmed and disclosed. The controller should use appropriate organizational and technical protections; reference logging controls redact selected credential fields but do not guarantee that all sensitive information is excluded. No security measure eliminates all risk.
 
 ## 9. Your rights
 Depending on applicable law, you may request access, correction, deletion, portability, restriction, objection, withdrawal of consent or opt-out of specified processing, and lodge a complaint with a competent authority. Requests may require proportionate identity verification and are subject to lawful exceptions. The controller must publish a functioning request channel and applicable response and appeal procedures. Public or independently controlled records may be outside its deletion authority.
 
 ## 10. Children and changes
-Eligibility and children's privacy requirements must be confirmed for the actual markets served. Do not knowingly collect children's information contrary to applicable law. Material changes will be communicated as required; previous versions and effective dates will be retained.
+Eligibility and children's privacy requirements must be confirmed for the actual markets served. The controller must not knowingly collect children's information contrary to applicable law. Material changes will be communicated as required; previous versions and effective dates will be retained.
 
 ## 11. Contact
 Controller, privacy request contact and effective date: [pending confirmation]. See the Terms of Use and Risk Disclosure for related service conditions.
