@@ -23,7 +23,7 @@ function assertion(name, value, ok, expected) {
   if (!ok) failed = true
 }
 const status = fs.readFileSync('/proc/self/status', 'utf8')
-const field = (k) => (status.match(new RegExp(`^${k}:\s*(.*)$`, 'm')) || [, 'MISSING'])[1].trim()
+const field = (k) => (status.match(new RegExp(`^${k}:\\s*(.*)$`, 'm')) || [, 'MISSING'])[1].trim()
 
 // uid: not root
 const uid = process.getuid()
