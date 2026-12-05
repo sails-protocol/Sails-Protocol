@@ -52,6 +52,8 @@ export function verifyAndSignWithinNetworkConditions(
   const inputSats = BigInt(psbt.data.inputs[0].witnessUtxo!.value)
   const scripts = psbt.txOutputs
   const feeSats = inputSats - scripts.reduce((sum, o) => sum + BigInt(o.value), 0n)
+  // Outputs above the input are an invalid transaction, not a fee to wait out.
+  if (feeSats < 0n) throw new SigningIntentVerificationError(mismatches)
 
   let rate = Math.max(2 * referenceFeeRate, 5)
   if (expected.operation !== 'REFUND' && committedMaxFeeRate !== undefined) rate = Math.min(rate, committedMaxFeeRate)

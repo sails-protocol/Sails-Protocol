@@ -660,4 +660,7 @@ describe('verifyAndSignWithinNetworkConditions — operational miner fee ceiling
     expect(() => verifyAndSignWithinNetworkConditions(psbt, expected, signers, buyer.privateKey, { referenceFeeRate: 2 }))
       .toThrow(SigningIntentVerificationError)
   })
+  it('refuses outputs above the input instead of waiting for them', () => {
+    expect(() => run(0, { referenceFeeRate: 2 }, { fee: -1n })).toThrow(SigningIntentVerificationError)
+  })
 })
