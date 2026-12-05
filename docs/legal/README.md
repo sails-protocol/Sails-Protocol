@@ -6,6 +6,7 @@ This directory separates public-facing legal instruments from technical specific
 
 - [Terms of use](TERMS_OF_USE.md)
 - [Privacy notice](PRIVACY_POLICY.md)
+- [Risk disclosure](RISK_DISCLOSURE.md)
 - [Public-source benchmark and regulatory research](REGULATORY_REFERENCES.md)
 - [Operator responsibility matrix and conceptual diagrams](OPERATOR_RESPONSIBILITY_MATRIX.md)
 - [Data processing verification inventory](DATA_PROCESSING_INVENTORY.md)
