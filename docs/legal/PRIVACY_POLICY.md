@@ -1,6 +1,6 @@
 # Privacy Policy — Sails-operated interfaces
 
-**Draft v0.3 — not effective.** Controller identity, contact, deployment-specific data inventory and retention schedule require confirmation. This is a proposed notice, not a representation that all controls are deployed.
+**Draft v0.4 — not effective.** Controller identity, contact, deployment-specific data inventory and retention schedule require confirmation. This is a proposed notice, not a representation that all controls are deployed.
 
 ## Scope and responsibility
 The identified operator is responsible for processing under its control. Independent nodes, wallets, arbiters, payment institutions and other services may separately determine processing purposes. Their roles must be assessed, not assumed. This notice does not describe every deployment of open-source Sails software.
@@ -28,3 +28,6 @@ The final notice must distinguish information provided by participants, informat
 
 ## Requests and changes
 Before activation, specify the verified controller contact and applicable request procedure, identity verification safeguards, statutory response periods and complaint or appeal channels. Distinguish deletion of operator-controlled records from public blockchain records and independently controlled copies. Material notice changes must be communicated as required by applicable law; a privacy notice is not blanket consent to all processing.
+
+## Negotiation communications (deployment confirmation required)
+The inspected reference service stores trade messages with trade and sender identifiers, content, message type and associated timestamps. Its message-history route requires authentication and trade participation. The SDK supports client-side encryption for text messages, but the reference service also accepts other message types. Encryption of a message's content does not conceal its associated identifiers or timestamps. Do not assume every message, attachment, client or historical record is end-to-end encrypted. The final notice must identify actual message handling, authorized recipients, operator access, retention and deletion limits for the deployed interface. Avoid sharing unnecessary personal information in negotiation messages or dispute evidence.
