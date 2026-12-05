@@ -182,5 +182,8 @@ BEGIN
   EXECUTE format('GRANT SELECT ON sails_meta.runtime_table_class, sails_meta.runtime_column_update TO %I', runtime_role);
   -- M-1b (GK B8): EXECUTE of the SECURITY DEFINER functions is revoked from PUBLIC by migration 20261122134000; the runtime gets exactly these two.
   EXECUTE format('GRANT EXECUTE ON FUNCTION offer_capacity_try_release(text), offer_capacity_request_unblock(text, jsonb, text) TO %I', runtime_role);
+  -- R7 (CTO 31 CP079 D3): the runtime reads the migration bookkeeping ONLY through this function (migration 20261129120000); SELECT on _prisma_migrations stays ungranted.
+  EXECUTE format('REVOKE ALL ON FUNCTION public.sails_migration_state() FROM PUBLIC');
+  EXECUTE format('GRANT EXECUTE ON FUNCTION public.sails_migration_state() TO %I', runtime_role);
 END
 $grants$;

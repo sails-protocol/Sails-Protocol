@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Merge queue: the required check `build` must also report on the queue's merge_group run.
+  merge_group:
+    types: [checks_requested]
 
 # CTO 403 - cancel only the OBSOLETE runs of the same pull request. A pull_request run belongs to the group "<workflow>-pr-<number>":
 # a newer run of the same PR replaces an older one still queued or running. Every other event (push to main, schedule, manual

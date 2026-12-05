@@ -1,8 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table'
 import { cn } from '../../lib/utils'
+import { MIN_PLOT_W, nextPadRight } from './chartPad'
 
 /** Fixed categorical slots (index.css --color-chart-N): colour follows the entity, never its rank. */
 export type SeriesSlot = 1 | 2 | 3
@@ -58,6 +59,11 @@ export function LineAreaChart({ labels, series, formatValue, formatTick, summary
   const [width, setWidth] = useState(640)
   const [active, setActive] = useState<number | null>(null)
   const [tableOpen, setTableOpen] = useState(false)
+  // Room for the series names at the line ends: grows when a name is wider than M.right (de/fr at 200% text), up to a
+  // cap that keeps the plot at least MIN_PLOT_W wide (chartPad.ts), so it always settles.
+  // shortcut: it only grows, so a language switch to shorter names keeps the extra room until the next mount.
+  const [padRight, setPadRight] = useState(M.right)
+  const endsRef = useRef<SVGGElement>(null)
   const id = useId()
 
   useEffect(() => {
@@ -69,7 +75,16 @@ export function LineAreaChart({ labels, series, formatValue, formatTick, summary
   }, [])
 
   const n = labels.length
-  const plotW = Math.max(40, width - M.left - M.right)
+  const plotW = Math.max(MIN_PLOT_W, width - M.left - padRight)
+
+  // Layout effect: measured and corrected before paint, so the overflowing first frame is never shown (on a phone it
+  // widened the page for good).
+  useLayoutEffect(() => {
+    const box = endsRef.current?.getBBox?.()
+    if (!box) return
+    const next = nextPadRight(padRight, box.x + box.width - width, width, M.left)
+    if (next !== padRight) setPadRight(next)
+  })
   const plotH = H - M.top - M.bottom
   const max = Math.max(0, ...series.flatMap((s) => s.values))
   const step = niceStep(max)
@@ -151,12 +166,14 @@ export function LineAreaChart({ labels, series, formatValue, formatTick, summary
               </g>
             )
           })}
+          <g ref={endsRef}>
           {ends.map((e) => (
             <g key={e.s.key}>
               {Math.abs(e.y - e.y0) > 2 && <line x1={x(n - 1) + 5} y1={e.y0} x2={x(n - 1) + 10} y2={e.y} stroke="rgb(var(--color-border))" strokeWidth={1} />}
               <text x={x(n - 1) + 12} y={e.y} dy="0.32em" className="fill-brand-text-secondary text-caption">{e.s.name}</text>
             </g>
           ))}
+          </g>
           {active !== null && (
             <g>
               <line x1={x(active)} x2={x(active)} y1={M.top} y2={M.top + plotH} stroke="rgb(var(--color-border))" strokeWidth={1} />
