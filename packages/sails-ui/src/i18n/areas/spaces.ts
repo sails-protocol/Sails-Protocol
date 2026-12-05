@@ -1,6 +1,6 @@
 import { defineArea } from '../define'
 
-/** Market Spaces (Comunidades, Mercados privados, market page, wizard additions). Keys: `spaces.*`. */
+/** Market Spaces (Mercados públicos, Mercados privados, market page, wizard additions). Keys: `spaces.*`. */
 export default defineArea(
   {
     'spaces.category.all': 'Todas',
