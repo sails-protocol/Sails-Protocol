@@ -337,27 +337,49 @@ To reverse the index (not applied automatically):
 `DROP INDEX "escrows_client_key_addr_key";`. This is documented in the
 migration's header.
 
-#### 6.1.1.1 Refused: funded MULTISIG escrows
+#### 6.1.1.1 Cutover for exact MULTISIG funding (required for this release)
 
-The same migration first checks that no `MULTISIG` escrow holds funds
-(`FUNDS_LOCKED`, `PAYMENT_PENDING`, `DISPUTED` or `EXPIRED`). Before this
-release, `fundedAmount` was left `NULL` (no fee policy) or written in sats
-into the BTC column (fee policy). Every round now requires the exact
-recorded value in BTC, so such an escrow could not settle. The migration
-aborts, before any change, with:
+Before this release, `fundedAmount` was left `NULL` (no fee policy) or
+written in sats into the BTC column (fee policy), and a deposit of at least
+`lockedAmount` was accepted. Every round now requires the exact recorded
+value in BTC, and a lock takes only an exact deposit. This release is
+promoted only when no MULTISIG money exists under the old rules: no funded
+escrow, no pending round, and no deposit at the address of an escrow
+without a recorded lock.
 
-```
-escrow_client_key_addr_unique: MULTISIG escrows hold funds recorded before exact fundedAmount: <id> <status> fundedAmount=<value>, ...
-```
+**Cutover, in this order:**
 
-**Procedure:** settle every listed escrow (release, refund or ruling) on
-the previous release, then run the query below. It must return no rows.
-Then follow steps 4 to 6 above.
+1. Settle every funded MULTISIG escrow and every pending MULTISIG round on
+   the previous release (release, refund or ruling). Ask the parties of
+   every unfunded MULTISIG escrow not to deposit until the new release is
+   live.
+2. Stop the application (every API and worker instance). With no instance
+   running, no lock, round or escrow can start under the old rules. On-chain
+   deposits can still arrive; after step 5 they are handled by the new
+   rules, like any later deposit.
+3. Run the pre-deploy check with the administrator connection and the
+   explorer of the deployment's network:
+   ```bash
+   ADMIN_DATABASE_URL=postgresql://... MULTISIG_EXPLORER_API_URL=https://.../api \
+     node scripts/db/predeploy-multisig-funds-check.js
+   ```
+   It must print `PREDEPLOY MULTISIG FUNDS CHECK: PASS` and exit 0. It
+   fails when another client is connected to the database (the application
+   is not stopped), when a MULTISIG escrow is funded or has a pending
+   round, when the explorer lists any UTXO at the address of a MULTISIG
+   escrow without a recorded lock, and when any explorer request fails. A
+   failure has no override: resolve what it lists and run it again.
+4. `npx prisma migrate deploy`. The migration repeats the database part of
+   the check before any change and aborts with:
+   ```
+   escrow_client_key_addr_unique: MULTISIG escrows hold funds recorded before exact fundedAmount: <id> <status> fundedAmount=<value>, ... / pending rounds: <escrowId> <kind>, ...
+   ```
+   If it aborts, follow steps 4 to 6 of 6.1.1 after resolving what it lists.
+5. Start the new release.
 
-```sql
-SELECT "id", "status", "fundedAmount" FROM "escrows"
-WHERE "type" = 'MULTISIG' AND "status" IN ('FUNDS_LOCKED', 'PAYMENT_PENDING', 'DISPUTED', 'EXPIRED');
-```
+A deposit the check finds at an unfunded escrow's address cannot be locked
+under the new rules unless it is exact. Its return is the refused-deposit
+return path, not this check: the check only stops the promotion.
 
 Never write `fundedAmount` by hand to pass the check. A value that is not
 the verified on-chain value of the recorded outpoint makes every round of
