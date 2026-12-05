@@ -77,6 +77,9 @@ silently as a side effect of tagging a release candidate.
 ## [Unreleased]
 
 ### Added
+- `settlement.getDeposits(escrowId)` → `EscrowDeposits`: the read-only deposits view of a MULTISIG escrow
+  (`GET /v1/settlement/escrow/:id/deposits`, session required, trade parties and the assigned arbiter). `expectedSats`
+  comes from the server; `source.available: false` means the explorer could not be read, never "no deposits".
 - `decodeBitcoinAddressNetwork(address)` → `'mainnet' | 'testnet' | 'regtest' | null` and the type `DecodedBitcoinNetwork`
   (STG-001-C). The network comes from a full bitcoinjs decode (checksum, bech32 HRP or base58 version), never
   from the prefix; `null` for an address that decodes on no Bitcoin network. Base58 test addresses report `'testnet'`
