@@ -45,11 +45,11 @@ describe('BTC regtest: miner fee under network conditions', () => {
     await waitFor('the deposit in the mempool', async () =>
       (JSON.parse(await esplora(`/address/${address}/utxo`)) as { txid: string }[]).some((u) => u.txid === txid) ? true : undefined)
     await mine(1)
-    const locked = await multisigProvider.lockFunds({ tradeId, lockedAmount: (sats / 1e8).toFixed(8), buyerPubkey, sellerPubkey, arbiterPubkey: arbiterPubkeyHex })
+    const locked = await multisigProvider.lockFunds({ tradeId, lockedAmount: (sats / 1e8).toFixed(8), buyerPubkey, sellerPubkey, arbiterPubkey: arbiterPubkeyHex, multisigAddr: address })
     const destination = bitcoin.payments.p2wpkh({ pubkey: Buffer.from(seller.publicKey), network }).address!
     const escrow = {
       tradeId, buyerPubkey, sellerPubkey, arbiterPubkey: arbiterPubkeyHex, buyerId: 'buyer-id', sellerId: 'seller-id',
-      txLockId: locked.txId, txLockVout: locked.vout,
+      txLockId: locked.txId, txLockVout: locked.vout, multisigAddr: address,
     }
 
     const { verifyAndSignWithinNetworkConditions } = require('../../packages/sails-sdk/src/modules/operational-fee')
