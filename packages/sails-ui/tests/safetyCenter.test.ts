@@ -1,4 +1,4 @@
-import { LEGAL_PAGE_URLS, SAFETY_CENTER_BASE_URL as B, SAFETY_CENTER_PAGES, safetyCenterInEnglish, safetyCenterUrl, type SafetyCenterPage } from '../src/lib/safetyCenter'
+import { SAFETY_CENTER_BASE_URL as B, SAFETY_CENTER_PAGES, safetyCenterInEnglish, safetyCenterUrl, type SafetyCenterPage } from '../src/lib/safetyCenter'
 
 describe('safetyCenterUrl', () => {
   const pages = Object.keys(SAFETY_CENTER_PAGES) as SafetyCenterPage[]
@@ -29,13 +29,11 @@ describe('safetyCenterUrl', () => {
   })
 })
 
-describe("LEGAL_PAGE_URLS", () => {
-  it("has no provisional link: each page is unset or the CTO-published Safety Center route", () => {
-    const route = { terms: 'terms-of-use', privacy: 'privacy-policy' } as const
-    for (const [page, url] of Object.entries(LEGAL_PAGE_URLS) as [keyof typeof route, string | null][]) {
-      if (url === null) continue
-      expect(url.startsWith(B)).toBe(true)
-      expect(new URL(url).pathname.replace(/\/$/, '').endsWith(`/${route[page]}`)).toBe(true)
-    }
+describe("legal pages", () => {
+  it("terms, privacy and risk disclosure open the published Safety Center routes in the user's language", () => {
+    expect(safetyCenterUrl('pt-BR', 'terms')).toBe(`${B}pt-BR/terms-of-use`)
+    expect(safetyCenterUrl('es', 'privacy')).toBe(`${B}es/privacy-policy`)
+    expect(safetyCenterUrl('en', 'riskDisclosure')).toBe(`${B}risk-disclosure`)
+    expect(safetyCenterUrl('de', 'terms')).toBe(`${B}terms-of-use`)
   })
 })

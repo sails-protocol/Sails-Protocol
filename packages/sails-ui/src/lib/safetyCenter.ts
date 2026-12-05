@@ -13,17 +13,14 @@ export const SAFETY_CENTER_PAGES = {
   escrowLimits: 'guides/negociacoes/limites-do-escrow',
   evidence: 'guides/disputas/preservar-evidencias',
   arbitration: 'guides/seguranca-arbitragem',
+  // Legal pages, published on the Safety Center (PO, 2026-12-05). The UI writes no legal text, only links here.
+  terms: 'terms-of-use',
+  privacy: 'privacy-policy',
+  riskDisclosure: 'risk-disclosure',
 } as const
 export type SafetyCenterPage = keyof typeof SAFETY_CENTER_PAGES
 
 const SITE_PREFIX: Record<string, string> = { 'pt-BR': 'pt-BR/', es: 'es/', en: '' }
-
-/**
- * Terms of Use and Privacy Policy are published by the CTO on the Safety Center (target routes /terms-of-use and
- * /privacy-policy, CTO 31, 2026-12-05). The UI writes no legal text and shows no provisional link: null keeps the
- * "Em breve" label. shortcut: set each value only to the full URL the CTO sends after testing it, not before.
- */
-export const LEGAL_PAGE_URLS: Record<'terms' | 'privacy', string | null> = { terms: null, privacy: null }
 
 /** True when the locale has no Safety Center version and the link opens the English site. */
 export const safetyCenterInEnglish = (locale: string): boolean => !(locale in SITE_PREFIX)

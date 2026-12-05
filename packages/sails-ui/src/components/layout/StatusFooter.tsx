@@ -3,7 +3,6 @@ import type { NodeConnectionStatus } from '../../lib/nodeConnection'
 import { isDemoMode } from '../../lib/demoMarkers'
 import { DOCS_URL } from '../../lib/docs'
 import { SAFETY_CENTER_LINK_PROPS, SafetyCenterNewTab, safetyCenterHref } from '../safety/SafetyCenterLink'
-import { LEGAL_PAGE_URLS } from '../../lib/safetyCenter'
 import { cn } from '../../lib/utils'
 import { getLocale, t } from '../../i18n'
 
@@ -16,7 +15,7 @@ const DOT: Record<NodeConnectionStatus, string> = {
 /**
  * Bottom bar from 600 px (PO 2026-11-29; the common trading-app status bar): the real connection to the Sails node on the left
  * (the same status as Configurações → Rede; the demo has no node and says so), links on the right. Support doesn't
- * exist yet, and Terms and Privacy stay "Em breve" until the CTO publishes them (LEGAL_PAGE_URLS; no fake page). Below 600 px the bottom nav takes this
+ * exist yet ("Em breve", no fake page); Terms, Privacy and Risk disclosure open the Safety Center in the user's language. Below 600 px the bottom nav takes this
  * place; the same links live in Configurações → Ajuda e Sobre. Pinned to the bottom only from 1024 px: on a tablet
  * it wraps to 2 lines (and more at 200% text), so there it sits at the end of the page instead of covering it.
  */
@@ -29,14 +28,6 @@ export function StatusFooter() {
       {label} ({t('common.soon')})
     </span>
   )
-  const legal = (label: string, url: string | null) =>
-    url ? (
-      <a href={url} {...SAFETY_CENTER_LINK_PROPS} className={link}>
-        {label}<SafetyCenterNewTab />
-      </a>
-    ) : (
-      soon(label)
-    )
   return (
     <footer
       aria-label={t('shell.footer.label')}
@@ -54,8 +45,11 @@ export function StatusFooter() {
           {t('shell.safetyCenter.label')}<SafetyCenterNewTab />
         </a>
         {soon(t('shell.footer.support'))}
-        {legal(t('shell.footer.terms'), LEGAL_PAGE_URLS.terms)}
-        {legal(t('shell.footer.privacy'), LEGAL_PAGE_URLS.privacy)}
+        {(['terms', 'privacy', 'riskDisclosure'] as const).map((page) => (
+          <a key={page} href={safetyCenterHref(page)} {...SAFETY_CENTER_LINK_PROPS} className={link}>
+            {t(`shell.footer.${page}`)}<SafetyCenterNewTab />
+          </a>
+        ))}
       </div>
     </footer>
   )
