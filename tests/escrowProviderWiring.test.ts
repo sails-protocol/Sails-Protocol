@@ -175,6 +175,7 @@ const mockTransaction = jest.fn(async (callback: (tx: any) => Promise<unknown>) 
     escrow: {
       updateMany: (...args: unknown[]) => mockEscrowUpdateMany(...args),
       findUnique: (...args: unknown[]) => mockEscrowFindUnique(...args),
+      findUniqueOrThrow: (...args: unknown[]) => mockEscrowFindUnique(...args),
       update: (...args: unknown[]) => mockEscrowUpdate(...args),
       // F4 A1: createEscrow() inserts inside the transaction that takes the pair lock first.
       create: (...args: unknown[]) => mockEscrowCreate(...args),
@@ -188,7 +189,13 @@ const mockTransaction = jest.fn(async (callback: (tx: any) => Promise<unknown>) 
     },
     escrowTransactionSignature: { upsert: (...args: unknown[]) => mockTxSignatureUpsert(...args), findMany: (arg: unknown) => require('../src/common/database').prisma.escrowTransactionSignature.findMany(arg) },
       // Issue #239 - the signature set and the signer's registered key are read under the same escrow lock.
-      escrowParticipantKey: { findFirst: async () => ({ pubkey: 'test-signer-pubkey' }) },
+      escrowParticipantKey: {
+        findFirst: async () => ({ pubkey: 'test-signer-pubkey' }),
+        // submitParticipantKey() reads and writes the key set under the escrow lock.
+        findMany: async (arg: unknown) => (await mockParticipantKeyFindMany(arg)) ?? [],
+        upsert: async (arg: any) => (await mockParticipantKeyUpsert(arg)) ?? arg.create,
+        create: (arg: unknown) => mockParticipantKeyCreate(arg),
+      },
     escrowFundingEvidence: {
       findMany: (...args: unknown[]) => mockEscrowFundingEvidenceFindMany(...args),
     },
@@ -1069,6 +1076,28 @@ describe('submitParticipantKey() — the client-held-keys write path', () => {
     await escrowService.submitParticipantKey('escrow-1', 'seller-1', SELLER_PUBKEY)
 
     expect(mockParticipantKeyCreate).not.toHaveBeenCalled()
+  })
+
+  it('refuses any change to the key set once the address exists, writing nothing', async () => {
+    mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'MULTISIG', multisigAddr: 'tb1qalreadyset' })
+    mockTradeFindUnique.mockResolvedValue({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1' })
+    mockParticipantKeyFindMany.mockResolvedValue([{ escrowId: 'escrow-1', role: 'buyer', participantId: 'buyer-1', pubkey: BUYER_PUBKEY, capabilityProfile: null }])
+
+    for (const [who, key, profile] of [['buyer-1', SELLER_PUBKEY], ['buyer-1', BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1], ['seller-1', SELLER_PUBKEY]] as const) {
+      await expect(escrowService.submitParticipantKey('escrow-1', who, key, profile)).rejects.toThrow('can no longer change')
+    }
+    expect(mockParticipantKeyUpsert).not.toHaveBeenCalled()
+    expect(mockEscrowUpdate).not.toHaveBeenCalled()
+  })
+
+  it("refuses the counterparty's key, in any hex case, without persisting it", async () => {
+    mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'MULTISIG', multisigAddr: null })
+    mockTradeFindUnique.mockResolvedValue({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1' })
+    mockParticipantKeyFindMany.mockResolvedValue([{ escrowId: 'escrow-1', role: 'buyer', participantId: 'buyer-1', pubkey: BUYER_PUBKEY }])
+
+    const sameKey = BUYER_PUBKEY.slice(0, 2) + BUYER_PUBKEY.slice(2).toUpperCase()
+    await expect(escrowService.submitParticipantKey('escrow-1', 'seller-1', sameKey)).rejects.toThrow('must use a different public key')
+    expect(mockParticipantKeyUpsert).not.toHaveBeenCalled()
   })
 
   it('does not re-derive an address that already exists (idempotent re-submission)', async () => {
