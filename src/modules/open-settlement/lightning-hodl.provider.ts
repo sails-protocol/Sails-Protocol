@@ -15,10 +15,17 @@
  * `@arkade-os/sdk` package and Ark Labs' own public mutinynet ASP
  * (`https://mutinynet.arkade.sh`, confirmed reachable — real `getInfo()`
  * response, real signer pubkey): deterministic key derivation via
- * `SeedIdentity`, 3-leaf `VtxoScript` construction (buyer+seller,
- * buyer+arbiter, seller+arbiter `MultisigTapscript` pairs, plus a
- * `CSVMultisigTapscript` unilateral-exit leaf), and a real Arkade address
- * produced from a live server pubkey — all confirmed working, not assumed.
+ * `SeedIdentity`, `VtxoScript` construction and a real Arkade address
+ * produced from a live server pubkey.
+ *
+ * Escrow script (see `escrowVtxoScript()`): every path needs two of the three
+ * parties (buyer, seller, arbiter). The collaborative leaves are each pair plus
+ * the Ark server's signer key (arkd refuses an offchain spend whose
+ * collaborative leaf lacks it), the unilateral-exit leaves are the same three
+ * pairs behind the server's advertised exit delay, and a checkpoint's server
+ * leaf is the server's own validated `checkpointTapscript`. So a checkpoint, a
+ * unilateral exit and a recovery after the batch expires all still need two
+ * parties.
  *
  * Custody model — updated 2026-07-27 (client-held keys pass, same change
  * `multisig.provider.ts` got): the buyer and seller each generate their
@@ -29,7 +36,7 @@
  * server-derived. The submitted pubkey is the same 33-byte compressed
  * secp256k1 format `MultisigProvider` uses (one client key genuinely
  * serves both providers — verified experimentally that
- * `compressed[1:] === x-only`, same normalization `getServerPubKey()`
+ * `compressed[1:] === x-only`, same normalization `getServerTerms()`
  * below already does for the ASP's own pubkey); this file strips the
  * leading byte to get the 32-byte x-only form `MultisigTapscript` wants.
  *
@@ -81,7 +88,11 @@ import {
   buildOffchainTx,
   combineTapscriptSigs,
   verifyTapscriptSignatures,
+  assertValidServerUnrollScript,
+  resolveCheckpointExitDelayPolicy,
+  networks,
   type ArkTxInput,
+  type RelativeTimelock,
 } from '@arkade-os/sdk'
 import { Transaction } from '@scure/btc-signer'
 import { createHash } from 'crypto'
@@ -91,6 +102,27 @@ import type { SettlementProvider } from './escrow.service'
 import { ensureFinalizationAttempt, priorFinalizationAttempt, recordFinalizationOutcome } from './signature-collection-finalization-truth'
 
 type ArkParties = { buyerPubkey: Uint8Array; sellerPubkey: Uint8Array; arbiterId: string }
+
+/** What this provider takes from the Ark server's getInfo(); every escrow script and checkpoint depends on it. */
+type ArkServerTerms = { signerPubkey: Uint8Array; exitTimelock: RelativeTimelock; unrollScript: CSVMultisigTapscript.Type }
+
+export type EscrowKeys = { buyerPk: Uint8Array; sellerPk: Uint8Array; arbiterPk: Uint8Array; serverPk: Uint8Array }
+
+/**
+ * The escrow's VtxoScript. Every leaf needs two of buyer, seller and arbiter:
+ * - collaborative (offchain) leaves: each pair plus the server's signer key, which arkd requires in every such leaf;
+ * - unilateral-exit leaves: the same three pairs behind the server's exit delay, so leaving the Ark keeps the 2-of-3.
+ */
+export function escrowVtxoScript(k: EscrowKeys, exitTimelock: RelativeTimelock) {
+  const buyerSeller = MultisigTapscript.encode({ pubkeys: [k.buyerPk, k.sellerPk, k.serverPk] })
+  const buyerArbiter = MultisigTapscript.encode({ pubkeys: [k.buyerPk, k.arbiterPk, k.serverPk] })
+  const sellerArbiter = MultisigTapscript.encode({ pubkeys: [k.sellerPk, k.arbiterPk, k.serverPk] })
+  const exits = [[k.buyerPk, k.sellerPk], [k.buyerPk, k.arbiterPk], [k.sellerPk, k.arbiterPk]].map(
+    (pubkeys) => CSVMultisigTapscript.encode({ timelock: exitTimelock, pubkeys }).script
+  )
+  const vtxoScript = new VtxoScript([buyerSeller.script, buyerArbiter.script, sellerArbiter.script, ...exits])
+  return { vtxoScript, buyerSeller, buyerArbiter, sellerArbiter }
+}
 
 export type ArkEscrowInput = {
   // Issue #240 - optional/additive: the real Escrow row escrow-pending-tx.ts's submitTransactionSignature()
@@ -109,6 +141,8 @@ export type ArkEscrowInput = {
   buyerId?: string
   sellerId?: string
   txLockId?: string | null
+  // The deposit address recorded when both keys were submitted; a spend refuses unless the script derived now matches it.
+  multisigAddr?: string | null
   status?: string
   triggeredBy?: string
 }
@@ -137,7 +171,7 @@ export function seedFor(role: 'buyer' | 'seller' | 'arbiter', id: string): Uint8
 // 33-byte compressed -> 32-byte x-only — same point, different
 // serialization (verified experimentally: compressed[1:] === schnorr
 // x-only pubkey for the same private key). Shared by parsePubkey() below
-// and getServerPubKey()'s identical normalization of the ASP's own key.
+// and getServerTerms()'s identical normalization of the ASP's own keys.
 function toXOnly(compressed: Buffer): Buffer {
   return compressed.length === 33 ? compressed.subarray(1) : compressed
 }
@@ -148,7 +182,7 @@ export class LightningHodlProvider implements SettlementProvider {
 
   private ark: RestArkProvider | null = null
   private indexer: RestIndexerProvider | null = null
-  private cachedServerPubKey: Uint8Array | null = null
+  private cachedServerTerms: ArkServerTerms | null = null
 
   private requireSeed(): string {
     if (!config.arkade.seed) {
@@ -179,11 +213,23 @@ export class LightningHodlProvider implements SettlementProvider {
     return this.indexer
   }
 
-  private async getServerPubKey(): Promise<Uint8Array> {
-    if (this.cachedServerPubKey) return this.cachedServerPubKey
+  private async getServerTerms(): Promise<ArkServerTerms> {
+    if (this.cachedServerTerms) return this.cachedServerTerms
     const info = await this.getArkProvider().getInfo()
-    this.cachedServerPubKey = toXOnly(Buffer.from(info.signerPubkey, 'hex'))
-    return this.cachedServerPubKey
+    // The checkpoint's server leaf: the SDK's own gate (exit-delay floor for the pinned network, key pinned to the
+    // advertised forfeit key). A checkpoint never gets a party's leaf there.
+    const unrollScript = assertValidServerUnrollScript(
+      info.checkpointTapscript,
+      resolveCheckpointExitDelayPolicy(networks.mutinynet, { advertisedForfeitPubkey: toXOnly(Buffer.from(info.forfeitPubkey, 'hex')) })
+    )
+    const delay = info.unilateralExitDelay
+    this.cachedServerTerms = {
+      signerPubkey: toXOnly(Buffer.from(info.signerPubkey, 'hex')),
+      // Same conversion as the SDK's own wallet: below 512 is blocks (regtest only, arkd refuses it elsewhere).
+      exitTimelock: { value: delay, type: delay < 512n ? 'blocks' : 'seconds' },
+      unrollScript,
+    }
+    return this.cachedServerTerms
   }
 
   // Arbiter is the only role this provider still derives itself — buyer
@@ -253,25 +299,12 @@ export class LightningHodlProvider implements SettlementProvider {
   private async buildScript(parties: ArkParties) {
     const arbiterIdentity = this.deriveArbiterKey(parties.arbiterId)
     const arbiterPk = await arbiterIdentity.xOnlyPublicKey()
-    const buyerPk = parties.buyerPubkey
-    const sellerPk = parties.sellerPubkey
+    const server = await this.getServerTerms()
+    const keys = { buyerPk: parties.buyerPubkey, sellerPk: parties.sellerPubkey, arbiterPk, serverPk: server.signerPubkey }
+    const { vtxoScript, buyerSeller, buyerArbiter, sellerArbiter } = escrowVtxoScript(keys, server.exitTimelock)
+    const address = vtxoScript.address(undefined, server.signerPubkey)
 
-    // OR-of-AND-pairs — same technique multisig.provider.ts uses for real
-    // Bitcoin P2WSH, here building a real Ark Taproot VtxoScript instead.
-    const buyerSeller = MultisigTapscript.encode({ pubkeys: [buyerPk, sellerPk] })
-    const buyerArbiter = MultisigTapscript.encode({ pubkeys: [buyerPk, arbiterPk] })
-    const sellerArbiter = MultisigTapscript.encode({ pubkeys: [sellerPk, arbiterPk] })
-    // Unilateral buyer exit after ~24h of blocks (144 blocks/day) — so the
-    // buyer can always recover funds even with zero cooperation, per
-    // VtxoScript.exitPaths()'s documented convention. Confirmed
-    // experimentally that this leaf is picked up by exitPaths().
-    const buyerExit = CSVMultisigTapscript.encode({ timelock: { type: 'blocks', value: 144n }, pubkeys: [buyerPk] })
-
-    const vtxoScript = new VtxoScript([buyerSeller.script, buyerArbiter.script, sellerArbiter.script, buyerExit.script])
-    const serverPubKey = await this.getServerPubKey()
-    const address = vtxoScript.address(undefined, serverPubKey)
-
-    return { vtxoScript, address, arbiterIdentity, buyerSeller, buyerArbiter, sellerArbiter, buyerExit }
+    return { vtxoScript, address, arbiterIdentity, buyerSeller, buyerArbiter, sellerArbiter, unrollScript: server.unrollScript }
   }
 
   // Not part of SettlementProvider — called by escrow.service.ts's
@@ -298,9 +331,20 @@ export class LightningHodlProvider implements SettlementProvider {
     return Math.round(parseFloat(lockedAmount) * 1e8)
   }
 
+  // A script derived now that differs from the recorded deposit address (another script version, or a change in the
+  // server's advertised keys or exit delay) is refused: nothing is built or recognised against a different script.
+  private assertRecordedAddress(escrow: ArkEscrowInput, address: { encode(): string }) {
+    if (escrow.multisigAddr && escrow.multisigAddr !== address.encode()) {
+      throw new EscrowError(
+        `LIGHTNING_HODL (Arkade) provider: the script derived for trade ${escrow.tradeId} (${address.encode()}) does not match its recorded deposit address ${escrow.multisigAddr} — refusing`
+      )
+    }
+  }
+
   async lockFunds(escrow: ArkEscrowInput): Promise<{ txId: string; address: string }> {
     const parties = this.partiesFor(escrow)
     const { vtxoScript, address } = await this.buildScript(parties)
+    this.assertRecordedAddress(escrow, address)
     const expected = this.expectedSats(escrow.lockedAmount)
 
     const scriptHex = Buffer.from(vtxoScript.pkScript).toString('hex')
@@ -325,7 +369,8 @@ export class LightningHodlProvider implements SettlementProvider {
     toScriptHex: string
   ): Promise<{ arkTx: Transaction; checkpoints: Transaction[] }> {
     this.assertArbiterMatchesScript(escrow)
-    const { vtxoScript, buyerExit } = await this.buildScript(parties)
+    const { vtxoScript, address, unrollScript } = await this.buildScript(parties)
+    this.assertRecordedAddress(escrow, address)
 
     if (!escrow.txLockId) {
       throw new EscrowError(`Escrow for trade ${escrow.tradeId} has no recorded funding txid (txLockId) — cannot spend before lockFunds() has confirmed one`)
@@ -346,7 +391,7 @@ export class LightningHodlProvider implements SettlementProvider {
       value: vtxo.value,
     }
     const toScript = Buffer.from(toScriptHex, 'hex')
-    return buildOffchainTx([input], [{ script: toScript, amount: BigInt(vtxo.value) }], buyerExit)
+    return buildOffchainTx([input], [{ script: toScript, amount: BigInt(vtxo.value) }], unrollScript)
   }
 
   // Real Phase 2 (2026-07-27) — see this file's header comment for the
@@ -403,7 +448,7 @@ export class LightningHodlProvider implements SettlementProvider {
   async buildUnsignedRefund(escrow: ArkEscrowInput): Promise<{ psbtBase64: string; requiredSigners: string[]; toAddress: string }> {
     const parties = this.partiesFor(escrow)
     const { buyerSeller, sellerArbiter } = await this.buildScript(parties)
-    const serverPubKey = await this.getServerPubKey()
+    const serverPubKey = (await this.getServerTerms()).signerPubkey
     const sellerScript = new VtxoScript([
       CSVMultisigTapscript.encode({ timelock: { type: 'blocks', value: 1n }, pubkeys: [parties.sellerPubkey] }).script,
     ])
@@ -436,8 +481,8 @@ export class LightningHodlProvider implements SettlementProvider {
   // specific to this provider (found by reading buildScript() below, not
   // assumed from the EscrowType's name): unlike MULTISIG's flexible 2-of-3
   // P2MS script (any 2 of the 3 keys validate a spend regardless of its
-  // output structure), this VtxoScript has exactly THREE FIXED 2-of-2
-  // leaves — buyerSeller, buyerArbiter, sellerArbiter — and a spend must
+  // output structure), this VtxoScript has exactly THREE FIXED pair
+  // leaves (each pair plus the Ark server's key) — buyerSeller, buyerArbiter, sellerArbiter — and a spend must
   // pick one leaf and provide exactly that leaf's two signatures; a
   // buyer's signature is not even checkable under the sellerArbiter leaf.
   // A disputed SPLIT needs the arbiter's signature to be enforceable
@@ -453,7 +498,7 @@ export class LightningHodlProvider implements SettlementProvider {
   async buildUnsignedSplit(escrow: ArkEscrowInput, _buyerToScriptHex: string, _sellerToScriptHex: string, _buyerBps: number): Promise<{ psbtBase64: string; requiredSigners: string[] }> {
     throw new EscrowError(
       `LIGHTNING_HODL (Arkade) provider: SPLIT is not supported for trade ${escrow.tradeId} — this provider's VtxoScript only has ` +
-      'fixed 2-of-2 leaves (buyer+seller, buyer+arbiter, seller+arbiter), none of which let the arbiter co-sign a payout to both ' +
+      'fixed pair leaves (buyer+seller, buyer+arbiter, seller+arbiter, each with the Ark server), none of which let the arbiter co-sign a payout to both ' +
       'parties at once. See this method\'s own comment for the full reasoning. Use RELEASE or REFUND instead.',
       'UNSUPPORTED' // CROSS-LAYER-SEMANTIC-CORRECTIVE-1 (item 39) — a real, structural rail limitation, not a config/policy/maturity gap
     )

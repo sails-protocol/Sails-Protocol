@@ -46,6 +46,9 @@ function makeFakeTx(tag: string, signers: string[] = []) {
   }
 }
 
+// What the provider handed buildOffchainTx() as the checkpoint's server leaf (the `mock` prefix lets the factory read it).
+const mockOffchain: { serverUnrollScript?: unknown } = {}
+
 jest.mock('@scure/btc-signer', () => ({
   Transaction: {
     fromPSBT: (bytes: Uint8Array) => {
@@ -88,7 +91,12 @@ jest.mock('@arkade-os/sdk', () => {
     },
     RestArkProvider: class FakeRestArkProvider {
       getInfo() {
-        return Promise.resolve({ signerPubkey: '02' + 'bb'.repeat(32) })
+        return Promise.resolve({
+          signerPubkey: '02' + 'bb'.repeat(32),
+          forfeitPubkey: '02' + 'cc'.repeat(32),
+          checkpointTapscript: 'server-checkpoint-tapscript',
+          unilateralExitDelay: 605184n,
+        })
       }
       submitTx(_arkTxHex: string, _checkpoints: string[]) {
         return Promise.resolve({ arkTxid: 'submitted-ark-txid', signedCheckpointTxs: ['cp-hex'] })
@@ -102,9 +110,15 @@ jest.mock('@arkade-os/sdk', () => {
         return Promise.resolve({ vtxos: [{ txid: 'a'.repeat(64), vout: 0, value: 100_000 }] })
       }
     },
-    buildOffchainTx: (_inputs: unknown[], _outputs: unknown[], _exitLeaf: unknown) => ({
-      arkTx: makeFakeTx('ark'),
-      checkpoints: [makeFakeTx('cp0')],
+    buildOffchainTx: (_inputs: unknown[], _outputs: unknown[], serverUnrollScript: unknown) => {
+      mockOffchain.serverUnrollScript = serverUnrollScript
+      return { arkTx: makeFakeTx('ark'), checkpoints: [makeFakeTx('cp0')] }
+    },
+    networks: { mutinynet: { name: 'mutinynet' } },
+    resolveCheckpointExitDelayPolicy: (network: unknown, overrides: Record<string, unknown>) => ({ network, ...overrides }),
+    assertValidServerUnrollScript: (checkpointTapscript: string, policy: { advertisedForfeitPubkey: Uint8Array }) => ({
+      validated: checkpointTapscript,
+      forfeitKey: Buffer.from(policy.advertisedForfeitPubkey).toString('hex'),
     }),
     combineTapscriptSigs: (a: ReturnType<typeof makeFakeTx>, b: ReturnType<typeof makeFakeTx>) =>
       makeFakeTx(a.__tag, [...new Set([...a.__signers, ...b.__signers])]),
@@ -203,11 +217,11 @@ describe('LightningHodlProvider — releaseFunds()/refundFunds() are not directl
 })
 
 // RFC-021 D9 (2026-08-02) — a real structural limitation, not a missing
-// wire-up: this provider's VtxoScript only has fixed 2-of-2 leaves
+// wire-up: this provider's VtxoScript only has fixed pair leaves
 // (buyer+seller, buyer+arbiter, seller+arbiter), none of which let the
 // arbiter co-sign a payout to both parties at once. See
 // lightning-hodl.provider.ts's own buildUnsignedSplit() comment.
-describe('LightningHodlProvider — buildUnsignedSplit() is not supported (fixed 2-of-2 leaf structure)', () => {
+describe('LightningHodlProvider — buildUnsignedSplit() is not supported (fixed pair leaf structure)', () => {
   it('throws a clear, specific error rather than attempting an unenforceable split', async () => {
     const { lightningHodlProvider } = loadProvider({ ARKADE_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
     await expect(
@@ -313,6 +327,23 @@ describe('LightningHodlProvider — Phase 2 signature collection (buildUnsignedR
     await expect(
       lightningHodlProvider.buildUnsignedRelease({ ...baseEscrow, status: 'DISPUTED', triggeredBy: 'not-the-arbiter' }, '0014' + '00'.repeat(20))
     ).rejects.toThrow('does not match')
+  })
+
+  it("the checkpoint gets the server's validated unroll script, pinned to its forfeit key, never a party leaf", async () => {
+    const { lightningHodlProvider } = loadProvider({ ARKADE_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+    await lightningHodlProvider.buildUnsignedRelease({ ...baseEscrow, status: 'PAYMENT_PENDING' }, '0014' + '00'.repeat(20))
+    expect(mockOffchain.serverUnrollScript).toEqual({ validated: 'server-checkpoint-tapscript', forfeitKey: 'cc'.repeat(32) })
+  })
+
+  it("a spend refuses when the derived script does not match the recorded deposit address", async () => {
+    const { lightningHodlProvider } = loadProvider({ ARKADE_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+    await expect(
+      lightningHodlProvider.buildUnsignedRelease({ ...baseEscrow, multisigAddr: 'ark1qotheraddress', status: 'PAYMENT_PENDING' }, '0014' + '00'.repeat(20))
+    ).rejects.toThrow(/does not match its recorded deposit address/)
+    await expect(lightningHodlProvider.lockFunds({ ...baseEscrow, multisigAddr: 'ark1qotheraddress' })).rejects.toThrow(/does not match its recorded deposit address/)
+    await expect(
+      lightningHodlProvider.buildUnsignedRelease({ ...baseEscrow, multisigAddr: 'ark1qfakeaddress', status: 'PAYMENT_PENDING' }, '0014' + '00'.repeat(20))
+    ).resolves.toBeDefined()
   })
 
   it('buildUnsignedRelease throws when the escrow has no recorded funding txid yet', async () => {
