@@ -1,5 +1,7 @@
 # Sails Engineering — Institutional Memory
 
+> **Execution strategy:** [Sails Native Execution Architecture](SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
+
 This directory preserves the engineering philosophy, methodology, principles and intellectual references that emerged during the construction of Sails Protocol.
 
 These documents exist because important engineering knowledge must survive the conversation, person or AI session that produced it.

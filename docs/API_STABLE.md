@@ -26,6 +26,26 @@ those are additive, not breaking. If a real design mistake is found
 before v1 that genuinely requires a breaking change, it will be called
 out explicitly as an exception here, not made silently.
 
+### Recorded freeze exceptions: Multi-Fiat plan (registered 2026-11-29, before implementation)
+
+These exceptions are recorded **before** any implementation starts, so that no change can arrive silently. The scope is ADR-007 (`docs/adr/ADR-007-market-pair-quote-currency-and-price-semantics.md`), and each change below follows the rules of this section.
+
+| Step | Surface | Kind of change |
+|---|---|---|
+| MF-01 | New SDK exports: currency registry, pair parse and format, exact arithmetic (`HALF_UP_MINOR_V1`), payment-method taxonomy, enablement evaluator | Additive: new exports only |
+| MF-01 | The same monetary module lives in `@satsails/p2p-schemas` (`packages/sails-p2p-schemas/src/money/`), shared by the server and the SDK, and is re-exported by the SDK | Additive: new exports of `@satsails/p2p-schemas` only |
+| MF-02 | A read-only route and SDK method for the enablement state of currencies, pairs and payment methods. Enablement is written only through the operator command-line tooling, never through this API | Additive: new read-only route and method |
+| MF-02 | Offer and Trade read shapes gain optional fields (pair, quote currency, rail, `price`, payment-method descriptor, `quoteTotal`, `roundingRule`); a price-revision operation | Additive: optional fields and a new operation |
+| MF-03 | Offer envelope v2 signer and verifier (`sails-offer-envelope-v2`); v1 stays verifiable unchanged | Additive: new version next to v1 |
+| MF-04 | TradeCommitment V3 (`commitmentVersion: 3`), with its own domain and canonical form; V1 and V2 bytes unchanged | Additive: new version next to V1 and V2 |
+| MF-06 | SDK sends `Sails-Market-Version: 2` and reads the multi-quote fields; legacy behavior is selected by `1` or by an absent header | Additive: new request header, legacy view preserved |
+| E21 (PR #771) | `openp2p.trade()` gains an optional trailing `acceptedEnvelopeId` parameter; `Trade` gains optional `tradeIntentId` and `acceptedEnvelopeId` | Additive: optional parameter and fields |
+| STG-001-C | New export `decodeBitcoinAddressNetwork(address)` and type `DecodedBitcoinNetwork`: the network of an address by full decode, `null` when it decodes on no Bitcoin network | Additive: new export only |
+
+No existing field changes meaning in any of these steps:
+- `priceUsd` and `totalUsd` keep their USD meaning, and they are never filled with another currency.
+- Removing a legacy field is not covered by any of these exceptions. It would need its own entry here.
+
 **Tier legend (Missão 07.4)** — every method below is tagged with one of:
 - 🔒 **FROZEN** — the freeze commitment above applies in full; a
   parameter/return shape change here is a breaking change.
@@ -150,14 +170,15 @@ would just be a synonym, not a real accessibility gain.
 - `submitTransactionSignature(escrowId, signedPsbtBase64)` → `{ complete }` *(requires session)*
 - `getPendingTransaction(escrowId)` → `EscrowPendingTransaction` *(requires session + trade party/assigned arbiter — corrected 2026-09-13, P3-F01/Pre-M3 Reality Gate: this line previously carried no auth annotation at all, describing the method as if it took none, while the server route had independently required `requireAuth` + party/arbiter scoping since "Missão 07.6" — the SDK method itself did not send the session token until this same correction, so every real caller 401'd unconditionally until now. Throws `SailsNotFoundError` if no signing round is in flight for this escrow — a genuine absence, not an error.)*
 - `getReleaseApprovals(escrowId)` → `ReleaseApprovalsResult` (`{ approvals: ReleaseApproval[], readyToRelease: boolean }`) *(requires session + trade party/assigned arbiter — undocumented on this line until 2026-09-13, P3-F02/Pre-M3 Reality Gate: same class of gap as `getPendingTransaction()` above, same fix, same date)*
+- `getDeposits(escrowId)` → `EscrowDeposits` (`{ source, expectedSats, requiredConfirmations, deposits }`) *(requires session + trade party/assigned arbiter; MULTISIG only, other types 409 `DEPOSITS_NOT_SUPPORTED`; read-only; `source.available: false` means the explorer could not be read, never "no deposits"; added 2026-12-05)*
 - `approveRelease(escrowId)` → `{ approval: ReleaseApproval, readyToRelease: boolean }` *(requires session; RFC-015 two-person control — records the caller's own approval for a MULTISIG release; undocumented on this line until 2026-09-13, Pre-M3 Reality Gate documentation sweep — the method itself already sent auth correctly, only this doc's own coverage was missing)*
 - `listDisputes(pagination?)` → `PaginatedDisputes` *(requires session; UI-audit gap closed 2026-08-03 — always scoped to the caller's own arbiterId, never a client-supplied filter)*
 - `getDispute(disputeId)` → `Dispute` *(requires session + trade party/assigned arbiter — was a public read until Missão 06.8; this line was stale until Missão 07.4, same as `get()` above)*
 - `resolveDispute(disputeId, ruling, releaseToAddress?, refundToAddress?, splitBuyerBps?, authoritySignature?, authorityIssuedAt?)` → `Dispute` *(requires session + assigned arbiter; `releaseToAddress`/`refundToAddress`/`splitBuyerBps` — both required together, only for `ruling: 'SPLIT'`, RFC-021 D9. Missão 13 Fase 2 (INV-12, 2026-08-29) added the two trailing params, additive per this doc's own freeze commitment: the server now independently verifies a signed authority decision before executing any ruling, so these two are effectively required in practice — omitting them throws a clear client-side `SailsValidationError` rather than sending a request the server would reject anyway. Most callers should use `resolveDisputeWithWallet()` below instead of constructing the signature by hand.)*
 - `resolveDisputeWithWallet(disputeId, ruling, wallet, releaseToAddress?, refundToAddress?, splitBuyerBps?)` → `Dispute` *(requires session + assigned arbiter; Missão 13 Fase 2, new method — fetches the dispute, builds the canonical authority decision (`canonicalizeAuthorityDecision()`/`hashAuthorityDecision()`, also exported), and asks `wallet.signMessage()` to sign it before calling `resolveDispute()`. The caller's private key never leaves their own `WalletAdapter`, same shape as `proof.attachEvidence()`.)*
 - `appealDispute(disputeId)` → `{ dispute, appealFeeRequired }` *(requires session + trade party; RFC-021 D6, market arbitration mode only)*
-- `submitDisputeEvidence(disputeId, descriptor)` → `Dispute` *(requires session + trade party; RFC-021 D8, may trigger a QVAC auto-resolution attempt server-side)*
-- `contestAutoResolution(disputeId)` → `Dispute` *(requires session + trade party; RFC-021 D8, rejects a proposed automated ruling)*
+- `submitDisputeEvidence(disputeId, descriptor)` → `Dispute` *(requires session + trade party; RFC-021 D8, may trigger a QVAC advisory recommendation server-side; it never executes a settlement)*
+- `contestAutoResolution(disputeId)` → `Dispute` *(requires session + trade party; RFC-021 D8, rejects a proposed QVAC recommendation (advisory only))*
 - `parseSafeGuardBundle(unsignedPsbtBase64)` → `SafeGuardBundle` *(pure parsing helper, no transport call; SAFE_GUARD_EVM only — decodes the Safe Guard deployment info a `create()`/`initiateRelease()` response carries for that escrow type)*
 - `signEscrowSafeUserOp(unsignedPsbtBase64, privateKey)` → `string` *(top-level SDK export, not a `settlement` method — same client-held-key pattern as `signEscrowPsbt()`/`signEscrowArkTx()`; produces a `0x`-prefixed 65-byte ECDSA signature over the bundle's `userOpHash`, ready for `submitTransactionSignature()`; UI-audit gap closed 2026-08-03 — SAFE_GUARD_EVM disputes were previously stuck forever with no way to actually produce this signature client-side)*
 - `setPayoutAddress({ asset, address })` → `PayoutAddress` *(requires session; missing from this line until Missão 07.4 — real since the "Participant payout address" gap closed)*
@@ -199,7 +220,7 @@ converse with a counterparty, or hold state across calls.
 - `vouchFor(voucheeId)` → `Vouch` *(requires session; RFC-021 D7 peer vouching — caller must have real trade history, own reputation is slashed if the vouchee's first payment account is later abused)*
 
 ### `peers`
-- `start(secretKeyBase64)` → `{ peerId }`
+- `start()` → `{ peerId }` *(no argument: the server generates its own ephemeral per-session transport identity, which is not the participant's signing key. Corrected/Implemented 2026-11-27: an earlier version of this line listed `secretKeyBase64`.)*
 - `stop()` → `void`
 - `status()` → `PeerStatus`
 - `joinTopic(topic)` → `void`
@@ -301,12 +322,14 @@ as `proposeTrade` was when it first shipped); expected to stabilize
 alongside it.
 
 ### Errors added without a type change
-➕ **ADDITIVE (Despacho 064, 2026-11-21)**: `RAIL_CLOSED` (HTTP 409). LN_BTC and the LIGHTNING_HODL (Arkade) escrow are
+➕ **ADDITIVE (the Day-0 rail closure decision, 2026-11-21; see Issue #147 and PR #759)**: `RAIL_CLOSED` (HTTP 409). LN_BTC and the LIGHTNING_HODL (Arkade) escrow are
 closed for Day 0 in every environment. The calls behind `POST /v1/liquidity/offers`, `POST /v1/intents`,
 `POST /v1/openp2p/trades` and `POST /v1/settlement/escrow` (asset LN_BTC, or `type: 'LIGHTNING_HODL'` with any asset)
 refuse with a `SailsError` whose
 `code` is `RAIL_CLOSED`; nothing is written. No SDK type changes: `AssetType` and `EscrowType` keep both values, and
 existing escrows keep their current dispatch, refund and recovery rules.
+
+**Types versus operational support (Corrected/Implemented 2026-11-27).** `AssetType` and `EscrowType` list what the protocol can represent, not what a node can operate. A value being present does not mean that a provider is registered, enabled for economic use or eligible for production. Operational status is per provider and per asset (`GETTING_STARTED.md`, "Settlement providers"): for example `LIQUID_BTC`, `USDT_LIQUID` and `USDT_TRC20` map to rails with no registered provider, `LIQUID_COVENANT` has no implementation and is rejected at escrow creation, and `LN_BTC` and `LIGHTNING_HODL` are closed for Day 0 (`RAIL_CLOSED`).
 
 ### Escape hatch
 `setSessionToken(token)` / `getSessionToken()` — direct session control,

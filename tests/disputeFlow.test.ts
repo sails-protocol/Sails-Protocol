@@ -1188,3 +1188,67 @@ describe('DisputeService — getDispute() / listForArbiter() (UI-audit gap, 2026
     expect(result.hasMore).toBe(true)
   })
 })
+
+// CTO 31 CP081 D1 — the initial-evidence bound is enforced in raiseDispute() itself (GK-1 G0 condition), so it
+// holds for every caller, not only the HTTP route: no lookup, no state change and no event on rejection.
+describe("DisputeService — raiseDispute() initial evidence bound (MAX_INITIAL_DISPUTE_EVIDENCE)", () => {
+  const { MAX_INITIAL_DISPUTE_EVIDENCE } = require('../src/modules/open-settlement/dispute-limits')
+  const service = new DisputeService(new TrustedArbitratorProvider(['arbiter-1']))
+  const descriptors = (n: number) => Array.from({ length: n }, (_, i) => ({ type: 'note', note: `evidence ${i + 1}` }))
+
+  // Only this block's own spy is restored; the module-level jest.fn() implementations above must survive.
+  let resolve: jest.SpyInstance | undefined
+  beforeEach(() => jest.clearAllMocks())
+  afterEach(() => {
+    resolve?.mockRestore()
+    resolve = undefined
+  })
+
+  it("is 20, per opening request", () => {
+    expect(MAX_INITIAL_DISPUTE_EVIDENCE).toBe(20)
+  })
+
+  it("accepts exactly 20 descriptors: each is resolved and all 20 are persisted with the dispute", async () => {
+    mockTradeFindUnique.mockResolvedValue({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', escrowId: 'escrow-1' })
+    mockDisputeCreate.mockResolvedValue({ id: 'dispute-1', arbiterId: null })
+    mockDisputeUpdateMany.mockResolvedValueOnce({ count: 1 })
+    mockDisputeFindUnique.mockResolvedValueOnce({ id: 'dispute-1', arbiterId: 'arbiter-1' })
+    resolve = jest.spyOn(service as any, 'resolveEvidenceDescriptor')
+
+    await service.raiseDispute('trade-1', 'buyer-1', 'reason', descriptors(MAX_INITIAL_DISPUTE_EVIDENCE))
+
+    expect(resolve).toHaveBeenCalledTimes(20)
+    expect(mockOpenDispute).toHaveBeenCalledTimes(1)
+    expect(mockDisputeCreate.mock.calls[0][0].data.evidence).toHaveLength(20)
+  })
+
+  it("rejects 21 descriptors with a stable validation error before any lookup, state change or event", async () => {
+    mockTradeFindUnique.mockResolvedValue({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', escrowId: 'escrow-1' })
+    resolve = jest.spyOn(service as any, 'resolveEvidenceDescriptor')
+
+    const attempt = service.raiseDispute('trade-1', 'buyer-1', 'reason', descriptors(MAX_INITIAL_DISPUTE_EVIDENCE + 1))
+
+    await expect(attempt).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      details: { code: 'too_big', path: ['evidence'], maximum: 20, received: 21 },
+    })
+    expect(resolve).not.toHaveBeenCalled() // no OpenProof/database lookup per descriptor
+    expect(mockTradeFindUnique).not.toHaveBeenCalled() // not even the trade read
+    expect(mockOpenDispute).not.toHaveBeenCalled() // escrow not frozen
+    expect(mockDisputeCreate).not.toHaveBeenCalled() // no partial Dispute row
+    expect(mockEmit).not.toHaveBeenCalled() // no event
+  })
+
+  it("does not cap later evidence: submitEvidence() still appends to a dispute that already holds 20 descriptors", async () => {
+    mockDisputeFindUnique.mockResolvedValue({
+      id: 'dispute-1', tradeId: 'trade-1', escrowId: 'escrow-1', status: 'EVIDENCE_SUBMITTED', evidence: descriptors(20),
+    })
+    mockTradeFindUnique.mockResolvedValue({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1' })
+    answerEvidenceWrite((values) => [{ evidence: [...descriptors(20), JSON.parse(String(values[0]))], status: 'EVIDENCE_SUBMITTED', updatedAt: new Date() }])
+
+    await service.submitEvidence('dispute-1', 'buyer-1', { type: 'payment_receipt', note: 'twenty-first, attached later' })
+
+    expect(evidenceWrites()).toHaveLength(1)
+  })
+})

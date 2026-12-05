@@ -12,6 +12,7 @@ import { createPostgresIntegrationHarness } from './postgresTestHarness'
 import { registerTestParticipant, registerTestParticipantWithKey, closeTestRedis, preserveTestRedis } from './identityTestHelpers'
 import { commitTradePair, acceptedEnvelopeFor } from './helpers/committedPairFixture'
 import { MULTISIG_CAPABILITY_PROFILE_V1 } from '@satsails/p2p-schemas'
+import { participantKeys } from './pendingRoundLifecycleHarness'
 
 describe('Escrow funding uncertainty — real Postgres (Missão 11 Fase 9.1)', () => {
   jest.setTimeout(30_000)
@@ -29,8 +30,6 @@ describe('Escrow funding uncertainty — real Postgres (Missão 11 Fase 9.1)', (
   let getDisputeService: typeof import('../../src/modules/open-settlement/dispute.service').getDisputeService
   let escrowFundingEvidenceRepository: typeof import('../../src/modules/open-settlement/escrow-funding-evidence-repository').escrowFundingEvidenceRepository
 
-  const BUYER_PUBKEY = '021744d7bd3cd8e7f62e7aa8f7db8292680b745d09f8f40377c4bbbc0136d4e299'
-  const SELLER_PUBKEY = '038e41e2cb09677fd4bde9f232871533925c4b628c25efdb9d572546293850ddd4'
   const RUN_ID = Date.now().toString(36)
 
   let realFetch: typeof fetch
@@ -47,7 +46,7 @@ describe('Escrow funding uncertainty — real Postgres (Missão 11 Fase 9.1)', (
     process.env.MOCK_ESCROW = 'false'
     process.env.MULTISIG_SEED = process.env.MULTISIG_SEED || 'funding-uncertainty-test-seed'
     process.env.TRUSTED_ARBITRATORS = process.env.TRUSTED_ARBITRATORS || 'funding-uncertainty-test-arbiter'
-    process.env.MULTISIG_EXPLORER_API_URL = process.env.MULTISIG_EXPLORER_API_URL || 'https://mempool.space/api'
+    process.env.MULTISIG_EXPLORER_API_URL = process.env.MULTISIG_EXPLORER_API_URL || 'http://127.0.0.1:1'
     process.env.MULTISIG_FUNDING_REQUIRED_CONFIRMATIONS = process.env.MULTISIG_FUNDING_REQUIRED_CONFIRMATIONS || '1'
 
     await pg.probe()
@@ -93,8 +92,9 @@ describe('Escrow funding uncertainty — real Postgres (Missão 11 Fase 9.1)', (
     const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' }, seller.id)
     // Missão 11 Fase 9.1.1 — fail-closed capability declaration is now
     // required for a real MULTISIG commit (no more grandfathered omission).
-    await escrowService.submitParticipantKey(escrow.id, buyer.id, BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
-    await escrowService.submitParticipantKey(escrow.id, seller.id, SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
+    const keys = participantKeys() // one MULTISIG address per escrow
+    await escrowService.submitParticipantKey(escrow.id, buyer.id, keys.BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
+    await escrowService.submitParticipantKey(escrow.id, seller.id, keys.SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
 
     const txid = `fund${RUN_ID}${suffix}`.padEnd(64, 'f')
     mockExplorerForUtxo(txid, 0, 100_000)

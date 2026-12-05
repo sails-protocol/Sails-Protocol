@@ -348,6 +348,7 @@ async function reconcileUnclaimedFullySignedPending(report: ReconciliationReport
         buyerId: trade.buyerId, sellerId: trade.sellerId,
         buyerPubkey, sellerPubkey, arbiterPubkey,
         txLockId: escrow.txLockId, txLockVout: escrow.txLockVout,
+        id: escrow.id, multisigAddr: escrow.multisigAddr, fundedAmount: escrow.fundedAmount,
         status: escrow.status,
         triggeredBy: pending.rulingArbiterId ?? pending.triggeredBy,
       }
@@ -526,6 +527,7 @@ async function reconcileTxReleaseId(escrow: NonNullable<Awaited<ReturnType<typeo
     buyerId: trade.buyerId, sellerId: trade.sellerId,
     buyerPubkey, sellerPubkey, arbiterPubkey,
     txLockId: escrow.txLockId, txLockVout: escrow.txLockVout,
+    id: escrow.id, multisigAddr: escrow.multisigAddr, fundedAmount: escrow.fundedAmount,
     status: escrow.status,
     triggeredBy: pending.rulingArbiterId ?? pending.triggeredBy,
   }
@@ -632,11 +634,11 @@ async function reconcileWdkTerminalTransfer(escrow: NonNullable<Awaited<ReturnTy
 
   // The expected destination is independently re-derived, never trusted blindly from the attempt row
   // itself (Case D) - REFUND always pays the treasury account (index 0), fully deterministic. RELEASE
-  // pays the buyer's own registered PayoutAddress in the ordinary cooperative case; an arbitrated
-  // release may instead carry an arbiter-supplied explicit destination that this reconciler has no
-  // durable way to re-derive (a disclosed, pre-existing residual - see escrow-lifecycle.ts's own
-  // resolvePayoutAddress() "AUTHORITY BOUNDARY" comment) - such a mismatch is surfaced as manual
-  // review rather than either silently trusted or treated as proven corruption.
+  // pays the buyer's registered PayoutAddress, on the cooperative path and, since M8-R2 (dispute.service.ts
+  // applyRuling()), on the disputed path too: an arbiter-supplied destination is no longer accepted. This
+  // reconciler resolves that address at recovery time, so if the buyer rotated their PayoutAddress after the
+  // release was executed the receipt check reports a mismatch; that is surfaced as manual review rather than
+  // either silently trusted or treated as proven corruption.
   let expectedDestination: string
   try {
     expectedDestination = operationType === 'REFUND'
@@ -718,8 +720,9 @@ async function reconcileWdkSplitTransfer(escrow: NonNullable<Awaited<ReturnType<
   let sellerDestination: string
   try {
     // Same "explicit trusted-internal-caller only" resolution the live splitFunds() call itself uses
-    // for the cooperative (non-arbitrated) case - see reconcileWdkTerminalTransfer()'s own comment on
-    // this same disclosed, pre-existing residual for an arbitrated destination override.
+    // for the cooperative case and, since M8-R2, for a disputed split as well (an arbiter-supplied destination
+    // is no longer accepted). As in reconcileWdkTerminalTransfer(), the addresses are resolved at recovery time,
+    // so a later rotation of either PayoutAddress surfaces as a mismatch and goes to manual review.
     buyerDestination = await resolvePayoutAddress(undefined, trade.buyerId, escrow.asset)
     sellerDestination = await resolvePayoutAddress(undefined, trade.sellerId, escrow.asset)
   } catch (err) {
@@ -945,10 +948,18 @@ async function reconcileMissingCompletionEffects(escrow: NonNullable<Awaited<Ret
                 buyerId: trade.buyerId, sellerId: trade.sellerId,
                 buyerPubkey, sellerPubkey, arbiterPubkey,
                 txLockId: escrow.txLockId, txLockVout: escrow.txLockVout,
+                id: escrow.id, multisigAddr: escrow.multisigAddr, fundedAmount: escrow.fundedAmount,
                 status: escrow.status,
               },
               pendingForCorrespondence.unsignedPsbtBase64, signedList
             )
+            if (reconciled.outcome === 'ANOMALY' && reconciled.code === 'ROUND_INPUT_MISMATCH') {
+              // Funding binding - the persisted round does not spend this escrow's recorded funding: no
+              // correspondence, fee recording or completion effects from it, and the round and signatures stay as evidence.
+              log.error({ msg: 'Completion-effects catch-up: persisted round does not bind to the recorded funding - manual review, nothing recorded', escrowId: escrow.id, detail: reconciled.detail })
+              report.requiresManualReview.push({ escrowId: escrow.id, reason: reconciled.detail })
+              return
+            }
             if (reconciled.outcome !== 'ANOMALY') rawTxHex = reconciled.rawTxHex
           }
         } catch (err) {

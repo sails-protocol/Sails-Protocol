@@ -28,6 +28,7 @@ import { chatRoutes } from './modules/open-p2p/chat.routes'
 import { settlementRoutes } from './modules/open-settlement/settlement.routes'
 import { peerRoutes } from './infrastructure/p2p/pear.routes'
 import { relayRoutes } from './infrastructure/p2p/relay.routes'
+import { relayRedis } from './infrastructure/p2p/relay-redis'
 import { reputationRoutes } from './modules/open-reputation/reputation.routes'
 import { capabilityRoutes } from './modules/open-agents/capability.routes'
 import { agentRoutes } from './modules/open-agents/agent.routes'
@@ -52,6 +53,9 @@ import packageJson from '../package.json'
 // stale (package.json is 0.1.1). Reading it from the one real source
 // means this can't silently drift again.
 const API_VERSION = packageJson.version
+// Pinned rather than inherited: Fastify's own default is also 1 MiB (v5.12.6 lib/config-validator.js), so a
+// dependency upgrade can never widen it silently.
+export const HTTP_BODY_LIMIT_BYTES = 1024 * 1024
 
 export interface BuildAppOptions {
   // Technical Debt #57 bounded remediation (2026-09-10). @fastify/swagger
@@ -90,9 +94,14 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   // Issue #255 — same "loud startup validation failure" mandate as the check above, closing a
   // different concern: market-mode collateral is caller-declared bookkeeping, not economically backed
   // (see arbitration-policy.ts's own comment on this function for the full trace/evidence).
-  assertMarketArbitrationCollateralProductionEligible(config.settlement.arbitrationMode, config.isProduction)
+  assertMarketArbitrationCollateralProductionEligible(
+    config.settlement.arbitrationMode,
+    config.isProduction,
+    config.settlement.arbitrationPolicyByEscrowType,
+  )
 
   const app = Fastify({
+    bodyLimit: HTTP_BODY_LIMIT_BYTES,
     logger: {
       level: config.app.logLevel,
       transport:
@@ -394,6 +403,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(identityRoutes)
   await app.register(peerRoutes)
   await app.register(relayRoutes)
+  app.addHook('onClose', async () => { relayRedis.disconnect() })
   await app.register(liquidityRoutes)
   await app.register(tradeRoutes)
   await app.register(chatRoutes)

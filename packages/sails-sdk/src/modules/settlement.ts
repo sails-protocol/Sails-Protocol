@@ -192,6 +192,27 @@ export interface PublicPayoutAddress {
   address: string;
 }
 
+/**
+ * GET /v1/settlement/escrow/:id/deposits — the deposits seen at a MULTISIG escrow's address, classified against the
+ * server's own expected value (`expectedSats`, never recalculated by the client). Read-only. `source.available: false`
+ * means the explorer could not be read, never "no deposits". Only the escrow status FUNDS_LOCKED means funded.
+ */
+export interface EscrowDeposits {
+  source: { available: boolean; checkedAt: string };
+  expectedSats: number;
+  requiredConfirmations: number;
+  deposits: Array<{
+    txid: string;
+    vout: number;
+    sats: number;
+    confirmations: number;
+    classification: "BOUND" | "EXACT_CANDIDATE" | "AMOUNT_MISMATCH" | "CLAIMED_BY_OTHER_ESCROW";
+    returnable: "NOT_APPLICABLE" | "KEY_CONTROL_PROOF_REQUIRED" | "RESOLUTION_ONLY";
+    returnRequest: null;
+    review: null;
+  }>;
+}
+
 export interface ReleaseApproval {
   id: string;
   escrowId: string;
@@ -333,6 +354,15 @@ export class SailsSettlementModule {
   async get(escrowId: string): Promise<Escrow> {
     return this.transport.get<Escrow>(
       `/v1/settlement/escrow/${escrowId}`,
+      undefined,
+      true,
+    );
+  }
+
+  /** The deposits seen at a MULTISIG escrow's address (read-only; same readers as get()). */
+  async getDeposits(escrowId: string): Promise<EscrowDeposits> {
+    return this.transport.get<EscrowDeposits>(
+      `/v1/settlement/escrow/${escrowId}/deposits`,
       undefined,
       true,
     );

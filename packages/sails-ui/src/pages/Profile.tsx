@@ -28,6 +28,8 @@ import { TRADES_ROUTES } from '../components/layout/navMatch'
 import { MyOffersSection } from './MyOffers'
 import { MarketsCallToAction } from './markets/MarketsEntry'
 import { marketsValueLine } from './markets/shared'
+import { MerchantProgramSection } from './markets/MerchantProgram'
+import { MyStatsSection } from './stats/MyStats'
 import { t } from '../i18n'
 
 export function Profile() {
@@ -96,17 +98,17 @@ export function Profile() {
                 the same key: PearNode's own Ed25519 keypair IS the identity keypair (docs/ARCHITECTURE.md,
                 pear.service.ts getKeyPair()), so the explainer says so plainly. */}
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="flex items-center gap-1 text-xs text-brand-text-muted">
-                {t('profile.publicKey')}
+              <span className="flex min-w-0 items-center gap-1 text-xs text-brand-text-muted">
+                <span className="min-w-0 break-words hyphens-auto">{t('profile.publicKey')}</span>
                 <InfoTooltip text={t('profile.keyExplainer')} />
               </span>
               {/* Start and end of the key always visible (how wallets show addresses); the full key expands in
                   place on any pointer, touch included. Collapsed, screen readers still get the whole key. */}
-              <span id="profile-public-key" translate="no" className={cn('mono-id text-body-sm text-brand-text-secondary', keyOpen ? 'basis-full break-all order-last' : 'whitespace-nowrap')}>
+              <span id="profile-public-key" translate="no" className={cn('mono-id text-body-sm text-brand-text-secondary', keyOpen ? 'basis-full break-all order-last' : 'break-all')}>
                 {keyOpen || user.publicKey.length <= 20 ? user.publicKey : <><span aria-hidden="true">{user.publicKey.slice(0, 10)}…{user.publicKey.slice(-8)}</span><span className="sr-only">{user.publicKey}</span></>}
               </span>
               {user.publicKey.length > 20 && (
-                <Button variant="ghost" size="sm" aria-expanded={keyOpen} aria-controls="profile-public-key" onClick={() => setKeyOpen((v) => !v)} className="min-h-9 touch:min-h-11 px-2">
+                <Button variant="ghost" size="sm" aria-expanded={keyOpen} aria-controls="profile-public-key" onClick={() => setKeyOpen((v) => !v)} className="min-h-9 touch:min-h-11 px-2 whitespace-normal text-left">
                   {t(keyOpen ? 'profile.key.collapse' : 'profile.key.showFull')}
                 </Button>
               )}
@@ -178,6 +180,11 @@ export function Profile() {
         <p className="mt-1 text-body-sm text-brand-text-secondary">{marketsValueLine()}</p>
         <MarketsCallToAction className="mt-2 -ml-3 justify-start" />
       </section>
+
+      {/* "Minhas estatísticas" sits above the Merchant program (PO 2026-11-23); "Seu caminho" links here. */}
+      <MyStatsSection user={user} className="mt-8" />
+
+      <MerchantProgramSection user={user} className="mt-8" />
 
     </Page>
   )

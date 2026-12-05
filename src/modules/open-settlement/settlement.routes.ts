@@ -30,6 +30,7 @@ import { docsOnlySchema } from '../../common/openapi'
 import { MAX_PAGE_LIMIT } from '../../common/pagination'
 import { positiveDecimalString } from '../../common/validation'
 import { evidenceDescriptorInputSchema } from './evidence-descriptor-schema'
+import { MAX_INITIAL_DISPUTE_EVIDENCE } from './dispute-limits'
 
 // CTO_DUE_DILIGENCE_REPORT.md A-SEC-05, closed 2026-08-08 — see
 // config/index.ts's own comment on `rateLimit.criticalMax` for the full
@@ -157,7 +158,9 @@ export function withoutPartialSignatures<T extends { unsignedPsbtBase64?: string
 // precedent createEscrowSchema above already establishes in this file.
 export const disputeSchema = z.object({
   reason: z.string().min(1),
-  evidence: z.array(evidenceDescriptorInputSchema).optional(),
+  // CTO 31 CP081 D1: per-request bound on the opening request's evidence (see dispute-limits.ts);
+  // more evidence is attached one per call via POST /v1/settlement/disputes/:id/evidence.
+  evidence: z.array(evidenceDescriptorInputSchema).max(MAX_INITIAL_DISPUTE_EVIDENCE).optional(),
 })
 
 const resolveSchema = z.object({
@@ -305,20 +308,32 @@ export async function settlementRoutes(app: FastifyInstance): Promise<void> {
   // escrow's own already-loaded `disputes` array (no extra query) for
   // the assigned-arbiter case, so an arbiter reviewing a disputed escrow
   // they're assigned to isn't locked out.
-  app.get('/v1/settlement/escrow/:id', {
-    preHandler: requireAuth,
-    ...docsOnlySchema({ tags: ['open-settlement'], params: idParam }),
-  }, async (request, reply) => {
-    const { id } = idParam.parse(request.params)
-    const callerId = participantId(request)
-    const escrow = await escrowService.getEscrow(id)
+  const readableEscrow = async (id: string, callerId: string) => {
+    const escrow = await escrowService.getEscrow(id) // 404 when it does not exist
     const trade = await tradeService.getTrade(escrow.tradeId)
     const isParty = callerId === trade.buyerId || callerId === trade.sellerId
     const isAssignedArbiter = escrow.disputes.some((d: { arbiterId: string | null }) => d.arbiterId === callerId)
     if (!isParty && !isAssignedArbiter) {
       throw new ForbiddenError(`${callerId} is not authorized to view escrow ${id}`)
     }
-    return reply.code(200).send(success(escrow))
+    return escrow
+  }
+  app.get('/v1/settlement/escrow/:id', {
+    preHandler: requireAuth,
+    ...docsOnlySchema({ tags: ['open-settlement'], params: idParam }),
+  }, async (request, reply) => {
+    const { id } = idParam.parse(request.params)
+    return reply.code(200).send(success(await readableEscrow(id, participantId(request))))
+  })
+
+  // Read-only: the deposits seen at a MULTISIG escrow's address, for the same readers as the escrow itself.
+  app.get('/v1/settlement/escrow/:id/deposits', {
+    preHandler: requireAuth,
+    ...docsOnlySchema({ tags: ['open-settlement'], params: idParam }),
+  }, async (request, reply) => {
+    const { id } = idParam.parse(request.params)
+    await readableEscrow(id, participantId(request))
+    return reply.code(200).send(success(await escrowService.getDeposits(id)))
   })
 
   app.post('/v1/settlement/escrow/:id/lock', {

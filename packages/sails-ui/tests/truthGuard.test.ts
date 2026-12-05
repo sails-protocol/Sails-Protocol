@@ -89,6 +89,8 @@ const CATALOG_RULES: { name: string; re: RegExp; skipKey?: RegExp }[] = [
   { name: 'invented reputation metric', re: /%\s*(?:positiv|positive|positivo|positif)|Power Trader|Alta reputação|High reputation|Alta reputación|Haute réputation|Hohe Reputation/i },
   { name: 'misleading rail label', re: /Lightning HODL/ },
   { name: 'Nostr copy', re: /npub|nostr/i },
+  // CTO 30 (2026-11-28): the default market is "Mercado Sails"; "Mercado aberto" and "sala privada" are not used.
+  { name: 'retired market names (Mercado aberto, sala privada)', re: /[Mm]ercado aberto|Open market|[Mm]ercado abierto|[Mm]arché ouvert|[Oo]ffene[nrs]? Markt|[Ss]ala privada|[Pp]rivate room|[Ss]alle privée|[Pp]rivater Raum/ },
   { name: 'cash payment copy outside legacy labels', re: /Dinheiro em espécie|Dinheiro (?:por|pelo) correio|Depósito em lotérica|\bcash\b(?! App)|efectivo|espèces|Bargeld/i, skipKey: LEGACY_KEYS },
 ]
 
@@ -108,7 +110,7 @@ describe('truth guard: forbidden copy in every language', () => {
   // Glossary (DESIGN_SYSTEM.md 7.3): when the pt-BR source says it, every translation says it the same way.
   const GLOSSARY: { pt: RegExp; en: RegExp; es: RegExp; fr: RegExp; de: RegExp }[] = [
     { pt: /nó Sails|nós Sails/i, en: /Sails nodes?/i, es: /nodos? Sails/i, fr: /nœuds? Sails/i, de: /Sails-Knoten/i },
-    { pt: /Mercado aberto/i, en: /Open market/i, es: /Mercado abierto/i, fr: /Marché ouvert/i, de: /Offene[nrs]? Markt/i },
+    { pt: /Mercado Sails/, en: /Sails Public Market/, es: /Mercado Sails/, fr: /Marché Sails/, de: /Sails-Markt/ },
     { pt: /marcad[oa]s? como enviad/i, en: /marked as sent/i, es: /marc(?:ad[oa]s?|ó|ara|a) como enviad/i, fr: /marqu[ée]e?s? comme envoy/i, de: /als (?:gesendet|versendet) markiert/i },
     { pt: /marcado como concluído/i, en: /marked as completed/i, es: /marcado como completado/i, fr: /marqué comme terminé/i, de: /als abgeschlossen markiert/i },
   ]
@@ -174,7 +176,7 @@ describe('structure guard: one home for each decision', () => {
   it('demo-only fields are filled by the demoMarkers guards and read only by their single readers', () => {
     // Writers: the demo backend and lib/demoMarkers.ts. Readers: offerPaymentMethods() and lib/ratings.ts.
     const HOMES = new Set(['lib/demoMarkers.ts', 'lib/paymentMethods.ts', 'lib/ratings.ts'])
-    const readers = SOURCES.filter((f) => !HOMES.has(f.path) && !f.path.startsWith('demo/') && /\.demo(?:PaymentMethods|Ratings|MemberSince|AppealView)\b/.test(f.code)).map((f) => f.path)
+    const readers = SOURCES.filter((f) => !HOMES.has(f.path) && !f.path.startsWith('demo/') && /\.demo(?:PaymentMethods|Ratings|MemberSince|AppealView|FeeBreakdown)\b/.test(f.code)).map((f) => f.path)
     expect(readers).toEqual([])
   })
 })
@@ -189,6 +191,28 @@ describe('nodes and private markets guard', () => {
     for (const id of ['disputeAppealView', 'nodeCatalog', 'nodeStateSync', 'marketInvite', 'marketInviteQr', 'marketMembership', 'marketPortability', 'createMarket', 'marketDiscovery', 'marketBranding'] as const) {
       expect(LOOSE_WIRES[id].contract.length).toBeGreaterThan(20)
     }
+  })
+})
+
+describe('identity and recovery guard (Frente B, CTO R1 GO with adjustments, GK C1-C4)', () => {
+  const ALL_TEXT = (Object.keys(CATALOGS) as (keyof typeof CATALOGS)[]).flatMap((l) =>
+    (Object.entries(CATALOGS[l]) as [string, Message][]).flatMap(([key, m]) => (typeof m === 'string' ? [m] : Object.values(m).filter((v): v is string => typeof v === 'string')).map((text) => ({ l, key, text }))))
+  it('automatic recovery is only ever mentioned as not existing', () => {
+    const hits = ALL_TEXT.filter((e) => /recupera[çc][ãa]o autom[áa]tica|automatic recovery|recuperación automática|récupération automatique|automatische Wiederherstellung/i.test(e.text))
+      .filter((e) => !/n[ãa]o existe|n[ãa]o é|no automatic|not automatic|todavía no existe|no es|n’existe pas|n’est pas|gibt es noch nicht|keine automatische/i.test(e.text))
+      .map((e) => `${e.l} ${e.key}`)
+    expect(hits).toEqual([])
+  })
+  it('no seed or recovery words are shown to the user', () => {
+    const hits = ALL_TEXT.filter((e) => /seed|mnemonic|BIP-?39|frase de recupera|palavras de recupera|recovery phrase|(?:12|24) (?:palavras|words|palabras|mots|Wörter)/i.test(e.text)).map((e) => `${e.l} ${e.key}`)
+    expect(hits).toEqual([])
+  })
+  it('the planned backup format is never named in user copy', () => {
+    expect(ALL_TEXT.filter((e) => /SAILS-BACKUP/i.test(e.text)).map((e) => `${e.l} ${e.key}`)).toEqual([])
+  })
+  it('the demo backup screens read, write and derive nothing', () => {
+    const code = SOURCES.find((f) => f.path === 'components/settings/BackupDemo.tsx')!.code
+    expect(code).not.toMatch(/FileReader|\.text\(\)|arrayBuffer|localStorage|sessionStorage|crypto\.|createObjectURL|download=|keyEncryption|AuthContext/)
   })
 })
 

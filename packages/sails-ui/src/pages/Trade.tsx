@@ -8,6 +8,7 @@ import { useAuth, WrongPassphraseError } from '../context/AuthContext'
 import { useEscrowKey } from '../hooks/useEscrowKey'
 import { classifySigningWatchError, classifyPendingTransactionError } from '../lib/escrowErrorClassification'
 import { checkMultisigPending, MultisigSigningIntentError } from '../lib/multisigSigningIntent'
+import { assertOwnDestination } from '../lib/signingDestination'
 import { deriveSigningRequest, roundSnapshotChanged, signingActionLabel, unknownSignerLabel, type RoundSnapshot, type SigningVerification } from '../lib/signingRequest'
 import { sailsClient } from '../lib/sailsClient'
 import { toUiMessage, toUiMessageFromEvent } from '../lib/tradeMessages'
@@ -22,12 +23,13 @@ import { PaymentInstructions } from '../components/trade/PaymentInstructions'
 import { PayoutAddressForm } from '../components/trade/PayoutAddressForm'
 import { FundingInstructionCard } from '../components/trade/FundingInstructionCard'
 import { deriveFundingInstruction, deriveFundingRecordRows, lockRefusalMessage } from '../lib/fundingInstruction'
-import { batonLabel, custodyModelLabel, deriveTradeState, ESCROW_STATE_LABEL, payoutTxLabel } from '../lib/tradeState'
+import { batonLabel, canCancelTrade, custodyModelLabel, deriveTradeState, ESCROW_STATE_LABEL, payoutTxLabel } from '../lib/tradeState'
 import { TradeParties } from '../components/trade/TradeParties'
 import { TradeDisputePanel } from '../components/trade/TradeDisputePanel'
 import type { DisputeNotice } from '../components/trade/DisputeAppealBlock'
 import { deriveAppealBlock, parseAppealView, submitFailure, type AppealViewState } from '../lib/disputeAppeal'
-import { demoAppealViewOf, isDemoMode } from '../lib/demoMarkers'
+import { demoAppealViewOf, demoFeeBreakdownOf, isDemoMode } from '../lib/demoMarkers'
+import { demoTradePaymentMethodOf } from '../lib/demoHooks'
 import { ChatWindow } from '../components/chat/ChatWindow'
 import { AgentRiskCard } from '../components/agent/AgentRiskCard'
 import { RateCounterpartyCard, type RateCounterpartyCopy } from '../components/trade/RateCounterpartyCard'
@@ -46,8 +48,14 @@ const qty = (v: number | string) => (Number.isFinite(Number(v)) ? formatAmount(N
 import { detectRiskLocally } from '../lib/socialEngineering'
 import { ASSET_LABELS, ASSET_SHORT_LABELS, DISPUTE_RULING_LABEL, ESCROW_TYPE_LABEL, PAYMENT_METHOD_LABELS } from '../lib/labels'
 import { AssetNetworkLabel } from '../components/ui/AssetIcon'
-import { t } from '../i18n'
+import { getLocale, t } from '../i18n'
+import { FaqLink } from '../components/faq/FaqLink'
+import { protocolFeeRateLabel } from '../lib/faq'
+import { FeeBreakdown } from '../components/ui/FeeBreakdown'
+import { SimulatedBadge } from '../components/ui/SimulatedBadge'
+import { EscrowBackupPrompt } from '../components/settings/BackupDemo'
 import { AsideResizer, useTradeAsideWidth } from '../components/trade/AsideResizer'
+import { SafetyCenterLink } from '../components/safety/SafetyCenterLink'
 
 // Sails Core Implementation Program M8-R2 (Destination Authority
 // Conformance, 2026-09-11, docs/DESTINATION_AUTHORITY_ARCHITECTURE.md) —
@@ -223,7 +231,9 @@ export function Trade() {
   const [acting, setActing] = useState(false)
   const [confirmRelease, setConfirmRelease] = useState(false)
   // The other one-way steps with a confirmation (release has its own flag above).
-  const [confirmStep, setConfirmStep] = useState<'markPaid' | 'contest' | 'appeal' | null>(null)
+  const [confirmStep, setConfirmStep] = useState<'markPaid' | 'contest' | 'appeal' | 'cancelTrade' | 'refund' | null>(null)
+  // What the contest/appeal dialog shows, frozen when it opens: the dispute changes under it once the step is sent.
+  const [disputeSummary, setDisputeSummary] = useState<{ label: string; value: string }[]>([])
   const [pending, setPending] = useState<PendingState>({ status: 'none' })
   const [roundDialog, setRoundDialog] = useState<RoundDialog | null>(null)
   const [showDisputeForm, setShowDisputeForm] = useState(false)
@@ -315,6 +325,8 @@ export function Trade() {
     setLoading(true)
     setLoadError(null)
     setPending({ status: 'none' })
+    // Another trade's escrow must never show on this one (in-app navigation reuses this page).
+    setEscrow(null)
     lastEscrowStatusRef.current = undefined
     ;(async () => {
       let t: SdkTrade
@@ -435,14 +447,20 @@ export function Trade() {
   const pendingTx = pending.status === 'ready' ? pending.tx : null
   // MULTISIG: verified against the trade terms before any sign button is
   // shown. Other client-signing types have no verification -> never signable here.
+  const viewerRole = isBuyer ? 'buyer' : isSeller ? 'seller' : 'other'
   const verification = useMemo<SigningVerification>(() => {
     if (!pendingTx || !escrow || escrow.type !== 'MULTISIG') return { status: 'unsupported' }
     try {
-      return checkMultisigPending(escrow, pendingTx)
-    } catch {
+      const checked = checkMultisigPending(escrow, pendingTx)
+      if (checked.status !== 'verified') return checked
+      // B2 on top of the SDK check: a verified round still refuses if it pays the viewer somewhere else.
+      assertOwnDestination(pendingTx, { role: viewerRole, ownPayoutAddress: payoutAddress === null ? null : payoutAddress?.address })
+      return checked
+    } catch (err) {
+      if (err instanceof MultisigSigningIntentError) return { status: 'cannotVerify', reason: err.userMessage }
       return { status: 'cannotVerify', reason: t('trade.sign.cannotRead') }
     }
-  }, [escrow, pendingTx])
+  }, [escrow, pendingTx, viewerRole, payoutAddress])
   const signingView = useMemo(() => pendingTx && trade && escrow ? deriveSigningRequest({
     pending: pendingTx,
     viewerId: user?.id,
@@ -514,14 +532,15 @@ export function Trade() {
     })
   }
 
-  // M8-R2 — only the buyer needs to see/manage this (they're the
-  // beneficiary of a release for this trade); re-checked whenever the
-  // trade's asset or the logged-in user changes. A 404 (no PayoutAddress
-  // registered for this participant/asset yet) is the normal, expected
-  // "not registered" state, not an error to surface. Any other failure
-  // leaves it unknown and is reported with a retry.
+  // M8-R2 — only the buyer sees/manages this (they're the beneficiary of a
+  // release); the seller's is read too, because a refund pays it and the
+  // seller signs a refund only against it (STG-001-C B2). Re-checked
+  // whenever the trade's asset or the logged-in user changes. A 404 (no
+  // PayoutAddress registered for this participant/asset yet) is the normal,
+  // expected "not registered" state, not an error to surface. Any other
+  // failure leaves it unknown and is reported with a retry.
   useEffect(() => {
-    if (!isBuyer || !user || !trade) return
+    if (!(isBuyer || isSeller) || !user || !trade) return
     let cancelled = false
     setPayoutCheckFailed(false)
     sailsClient.settlement.getPayoutAddress(user.id, trade.asset)
@@ -536,7 +555,7 @@ export function Trade() {
         }
       })
     return () => { cancelled = true }
-  }, [isBuyer, user, trade?.id, trade?.asset, payoutCheckRun])
+  }, [isBuyer, isSeller, user, trade?.id, trade?.asset, payoutCheckRun])
 
   const handleSetPayoutAddress = async () => {
     if (!trade || !payoutAddressInput.trim()) return
@@ -558,7 +577,7 @@ export function Trade() {
     try {
       await fn()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('trade.toast.actionFailed'))
+      toast.error(errorMessage(err, t('trade.toast.actionFailed')))
     } finally {
       setActing(false)
     }
@@ -584,6 +603,12 @@ export function Trade() {
     toast.info(t('trade.toast.escrowLocked'), { icon: <Lock aria-hidden="true" className="size-icon shrink-0 text-brand-inverse-info" /> })
   })
 
+  // Before any escrow only (canCancelTrade); the returned trade carries CANCELLED, so the page shows its cancelled state.
+  const handleCancelTrade = () => trade && withGuard(async () => {
+    const updated = await sailsClient.openp2p.updateTradeStatus(trade.id, 'CANCELLED')
+    setTrade((prev) => ({ ...prev, ...updated }))
+  })
+
   const handleMarkPaymentSent = () => escrow && withGuard(async () => {
     // The confirmation may be stale: mark only if the escrow still records the funds as locked and this viewer is the buyer.
     const fresh = await sailsClient.settlement.get(escrow.id)
@@ -604,7 +629,11 @@ export function Trade() {
       toast.error(t('trade.sign.keyLocked'))
       return
     }
-    const [freshEscrow, fresh] = await Promise.all([sailsClient.settlement.get(escrow.id), readPending(escrow)])
+    // B2: the payout address is re-read too; null = none registered, undefined = could not be read (both refuse).
+    const freshPayout = trade
+      ? sailsClient.settlement.getPayoutAddress(user.id, trade.asset).then((v) => v.address, (err) => (err instanceof SailsNotFoundError ? null : undefined))
+      : Promise.resolve(undefined)
+    const [freshEscrow, fresh, ownPayoutAddress] = await Promise.all([sailsClient.settlement.get(escrow.id), readPending(escrow), freshPayout])
     const freshTx = fresh.status === 'ready' ? fresh.tx : null
     // Compared against the round the user reviewed (the snapshot), never the live state.
     const changed = !freshTx || roundSnapshotChanged(snap.round, freshTx) || freshEscrow.status !== snap.escrowStatus
@@ -619,7 +648,7 @@ export function Trade() {
     }
     let signedOk = false
     try {
-      await signVerifiedMultisigPending(freshEscrow, freshTx)
+      await signVerifiedMultisigPending(freshEscrow, freshTx, { role: viewerRole, ownPayoutAddress })
       signedOk = true
     } catch (err) {
       toast.error(signingErrorMessage(err))
@@ -660,7 +689,7 @@ export function Trade() {
     toast.info(t(result.outcome === 'CANCELLED' ? 'trade.toast.roundCancelled' : 'trade.toast.roundGone'))
   })
 
-  const handleReleaseFunds = () => escrow && withGuard(async () => {
+  const handleReleaseFunds = () => escrow && trade && withGuard(async () => {
     // The confirmation dialog may be stale: re-read the escrow and release
     // only if it is still PAYMENT_PENDING and this viewer is still the seller.
     const fresh = await sailsClient.settlement.get(escrow.id)
@@ -704,7 +733,25 @@ export function Trade() {
     }
     const e = await sailsClient.settlement.release(escrow.id)
     setEscrow(e)
+    // Like the buyer's frame refetch: the trade record carries COMPLETED, so the rating card shows on this page.
+    const freshTrade = await sailsClient.openp2p.getTrade(trade.id).catch(() => null)
+    if (freshTrade) setTrade(freshTrade)
     toast.info(t(e.status === 'COMPLETED' ? 'trade.toast.escrowCompleted' : 'trade.toast.releaseRequested'))
+  })
+
+  // "Cancelar e devolver" (MULTISIG, seller, funds locked): only starts the refund round; this page never signs it.
+  const handleStartRefund = () => escrow && trade && withGuard(async () => {
+    const fresh = await sailsClient.settlement.get(escrow.id)
+    if (fresh.status !== 'FUNDS_LOCKED' || !user || user.id !== trade.sellerId) {
+      setEscrow(fresh)
+      toast.error(t('trade.toast.stateChanged'))
+      return
+    }
+    await sailsClient.settlement.initiateRefund(escrow.id)
+    const e = await sailsClient.settlement.get(escrow.id)
+    setEscrow(e)
+    await refreshPending(e)
+    toast.info(t('trade.toast.refundStarted'))
   })
 
   // Cancel returns focus to the "Abrir disputa" trigger (re-mounted with the action card).
@@ -923,7 +970,9 @@ export function Trade() {
   })
 
   const short = ASSET_SHORT_LABELS[trade.asset]
-  const methodLabel = trade.offer ? PAYMENT_METHOD_LABELS[trade.offer.paymentMethod] : null
+  // Demo: the method picked before the trade (demoHooks); real trades carry only the offer's one method.
+  const tradeMethod = demoTradePaymentMethodOf(trade) ?? trade.offer?.paymentMethod
+  const methodLabel = tradeMethod ? PAYMENT_METHOD_LABELS[tradeMethod] : null
   const fallbackName = t('trade.header.counterpartyFallback')
   const title = isBuyer ? t('trade.header.buying', { amount: trade.amount, asset: short, name: seller.displayName ?? fallbackName })
     : isSeller ? t('trade.header.selling', { amount: trade.amount, asset: short, name: buyer.displayName ?? fallbackName })
@@ -937,6 +986,24 @@ export function Trade() {
   const custodyRow: SpecRow[] = escrow && escrow.custodyModel !== undefined
     ? [{ label: t('trade.record.custodyModel'), value: custodyModelLabel(escrow.custodyModel) }]
     : []
+  // The protocol fee frozen on this escrow by the global fee policy (CTO 38), only when the backend gives a rate > 0.
+  const feeRate = escrow ? protocolFeeRateLabel(escrow.snapshotProtocolFeeRate, getLocale()) : null
+  const protocolFeeRow: SpecRow[] = escrow && feeRate ? [{
+    label: t('trade.record.protocolFee'),
+    value: <>{feeRate}<FaqLink slug="taxas" className="ml-0.5 align-middle" /></>,
+  }] : []
+  // Base fee · Merchant benefit · effective fee: gated. No backend field proves a benefit yet, so real mode never shows
+  // it; the one marked demo trade shows the labels with "—" and the approval note (CTO 38 complement 1).
+  const feeBreakdownRow: SpecRow[] = escrow && demoFeeBreakdownOf(escrow) ? [{
+    label: t('trade.fee.breakdown'),
+    value: (
+      <FeeBreakdown
+        items={(['trade.fee.base', 'trade.fee.merchantBenefit', 'trade.fee.effective'] as const).map((key) => ({ label: t(key), value: '—' }))}
+        badge={<SimulatedBadge label={t('spaces.simulated')} />}
+        note={t('trade.fee.pendingApproval')}
+      />
+    ),
+  }] : []
   // Registro: the recorded details grouped by the stage that produced them (rail = index, Registro = full values).
   const registro: SpecGroup[] = [
     { title: t('trade.record.groupTrade'), rows: [
@@ -950,8 +1017,10 @@ export function Trade() {
     ] },
     { title: t('trade.record.groupEscrow'), rows: escrow ? [
       { label: t('trade.record.escrowId'), value: escrow.id, mono: true, copy: escrow.id },
-      { label: t('trade.record.escrowType'), value: ESCROW_TYPE_LABEL[escrow.type] ?? escrow.type },
+      { label: t('trade.record.escrowType'), value: <>{ESCROW_TYPE_LABEL[escrow.type] ?? escrow.type}<FaqLink slug="escrow" className="ml-0.5 align-middle" /></> },
       ...custodyRow,
+      ...protocolFeeRow,
+      ...feeBreakdownRow,
       { label: t('trade.record.escrowState'), value: ESCROW_STATE_LABEL[escrowStatus] ?? escrow.status },
       ...(escrow.lockedAt ? [{ label: t('trade.record.lockedAt'), value: formatDateTime(escrow.lockedAt) }] : []),
       { label: t('trade.record.escrowUpdatedAt'), value: formatDateTime(escrow.updatedAt) },
@@ -984,7 +1053,9 @@ export function Trade() {
   )
   const priceItem = { label: t('trade.amounts.price'), value: `${formatUsdExact(trade.priceUsd)} / ${short}`, sub: t('trade.amounts.unitPrice') }
   const actionCardShown = !(escrowStatus === 'DISPUTED' && dispute) && !showDisputeForm
-  const paymentInstructions = (isBuyer || isSeller) && trade.offer ? (
+  // Finished (completed, cancelled, refunded or split): nothing left to pay, so no "Como pagar" or "Copiar dados".
+  const finished = trade.status === 'COMPLETED' || trade.status === 'CANCELLED' || TERMINAL_ESCROW_STATUSES.has(escrowStatus)
+  const paymentInstructions = (isBuyer || isSeller) && trade.offer && !finished ? (
     // paymentMethod/paymentDetails come from the originating Offer
     // (getTrade() includes it so a buyer mid-trade can still see them).
     // They are the seller's receiving details only when the seller
@@ -993,7 +1064,7 @@ export function Trade() {
       embedded={actionCardShown && state.instructions === 'active'}
       viewer={isBuyer ? 'buyer' : 'seller'}
       visibility={state.instructions}
-      methodLabel={PAYMENT_METHOD_LABELS[trade.offer.paymentMethod]}
+      methodLabel={methodLabel ?? PAYMENT_METHOD_LABELS[trade.offer.paymentMethod]}
       details={trade.offer.userId === trade.sellerId ? trade.offer.paymentDetails : null}
     />
   ) : null
@@ -1102,6 +1173,8 @@ export function Trade() {
       {/* The aside width is the viewer's, set with the divider (AsideResizer); 400 px by default. */}
       <div ref={aside.gridRef} style={aside.style} className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_var(--trade-aside-w)] lg:grid-rows-[auto_auto_1fr] lg:items-start">
         <div className="flex min-w-0 flex-col gap-4 lg:col-start-1 lg:row-start-1">
+          {/* CTO 29, demo: R0 is asked only once an escrow is open (one prompt per page load). */}
+          {isDemoMode() && escrow && <EscrowBackupPrompt />}
           {/* An open dispute is the current state: its panel below replaces the action card instead of repeating it. */}
           {escrowStatus === 'DISPUTED' && dispute ? null : actionCardShown ? (
             <CurrentActionCard
@@ -1110,6 +1183,10 @@ export function Trade() {
               onAction={(a) => ({ createEscrow: handleCreateEscrow, lock: handleLockFunds, markPaymentSent: () => setConfirmStep('markPaid'), release: () => setConfirmRelease(true) })[a]()}
               onOpenDispute={() => setShowDisputeForm(true)}
               disputeTriggerRef={disputeTriggerRef}
+              // Any escrow (the trade's record or one just created here) hides it, whatever its status.
+              onCancelTrade={canCancelTrade({ tradeStatus: trade.status, hasEscrow: !!trade.escrowId || !!escrow, isBuyer, isSeller }) ? () => setConfirmStep('cancelTrade') : undefined}
+              // The seller's exit with funds locked: a MULTISIG refund round, never offered while any round exists.
+              onRefund={isSeller && escrow?.type === 'MULTISIG' && escrowStatus === 'FUNDS_LOCKED' && pending.status === 'none' ? () => setConfirmStep('refund') : undefined}
             >
               {countdown}
               {fundingView && <FundingInstructionCard view={fundingView} />}
@@ -1153,6 +1230,7 @@ export function Trade() {
                 className="mt-1 w-full"
                 rows={3}
               />
+              <SafetyCenterLink page="incident" className="mt-1 text-sm">{t('shell.safetyCenter.ifSomethingWrong')}</SafetyCenterLink>
               <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                 <Button variant="destructive" onClick={handleOpenDispute} loading={acting} className="min-h-11 text-sm">{t('trade.disputeForm.confirm')}</Button>
                 <Button variant="outline" onClick={cancelDisputeForm} className="min-h-11 text-sm">{t('common.cancel')}</Button>
@@ -1173,8 +1251,20 @@ export function Trade() {
               partyLabel={partyLabel}
               onEvidenceNoteChange={setEvidenceNote}
               onSubmitEvidence={handleSubmitEvidence}
-              onContestAutoResolution={() => setConfirmStep('contest')}
-              onAppeal={() => setConfirmStep('appeal')}
+              onContestAutoResolution={() => {
+                setDisputeSummary([
+                  ...(dispute.autoResolutionRecommendation ? [{ label: t('trade.confirm.contest.suggestion'), value: DISPUTE_RULING_LABEL[dispute.autoResolutionRecommendation] }] : []),
+                  ...(dispute.autoResolutionDeadline ? [{ label: t('trade.dispute.contestDeadline'), value: formatDateTime(dispute.autoResolutionDeadline) }] : []),
+                ])
+                setConfirmStep('contest')
+              }}
+              onAppeal={() => {
+                setDisputeSummary([
+                  { label: t('trade.confirm.appeal.ruling'), value: dispute.ruling ? (DISPUTE_RULING_LABEL[dispute.ruling] ?? dispute.ruling) : t('trade.confirm.appeal.rulingMissing') },
+                  { label: t('trade.confirm.appeal.round'), value: String(dispute.appealRound + 1) },
+                ])
+                setConfirmStep('appeal')
+              }}
               appealView={appealView}
               demo={isDemoMode()}
               notice={disputeNotice}
@@ -1212,7 +1302,7 @@ export function Trade() {
               onClick={() => setChatOpen((o) => !o)}
               aria-expanded={chatOpen}
               aria-controls="trade-chat"
-              className="mt-1 w-full lg:hidden"
+              className="mt-1 w-full h-auto min-h-10 whitespace-normal lg:hidden"
             >
               <MessageSquare className="size-icon-sm" aria-hidden="true" />
               {chatOpen ? t('trade.chat.toggleHide') : t('trade.chat.toggleOpen', { count: messages.length })}
@@ -1303,15 +1393,47 @@ export function Trade() {
         }}
       />
 
+      <ConfirmActionDialog
+        open={confirmStep === 'cancelTrade'}
+        onOpenChange={(open) => { if (!open) setConfirmStep(null) }}
+        title={t('trade.confirm.cancelTrade.title')}
+        consequence={t('trade.confirm.cancelTrade.consequence')}
+        confirmLabel={t('trade.action.cancelTrade')}
+        cancelLabel={t('trade.confirm.cancelRound.back')}
+        tone="danger"
+        busy={acting}
+        onConfirm={async () => {
+          await handleCancelTrade()
+          setConfirmStep(null)
+        }}
+      />
+
+      <ConfirmActionDialog
+        open={confirmStep === 'refund'}
+        onOpenChange={(open) => { if (!open) setConfirmStep(null) }}
+        title={t('trade.confirm.refund.title')}
+        summary={[
+          { label: t('trade.confirm.release.amount'), value: `${qty(trade.amount)} ${short} — ${ASSET_LABELS[trade.asset]}` },
+          { label: t('trade.parties.buyer'), value: buyer.displayName ?? t('trade.confirm.nameMissing') },
+          { label: t('trade.confirm.currentState'), value: ESCROW_STATE_LABEL[escrowStatus] },
+        ]}
+        consequence={t('trade.confirm.refund.consequence')}
+        confirmLabel={t('trade.action.cancelAndRefund')}
+        cancelLabel={t('trade.confirm.cancelRound.back')}
+        tone="danger"
+        busy={acting}
+        onConfirm={async () => {
+          await handleStartRefund()
+          setConfirmStep(null)
+        }}
+      />
+
       {dispute && (
         <ConfirmActionDialog
           open={confirmStep === 'contest'}
           onOpenChange={(open) => { if (!open) setConfirmStep(null) }}
           title={t('trade.confirm.contest.title')}
-          summary={[
-            ...(dispute.autoResolutionRecommendation ? [{ label: t('trade.confirm.contest.suggestion'), value: DISPUTE_RULING_LABEL[dispute.autoResolutionRecommendation] }] : []),
-            ...(dispute.autoResolutionDeadline ? [{ label: t('trade.dispute.contestDeadline'), value: formatDateTime(dispute.autoResolutionDeadline) }] : []),
-          ]}
+          summary={disputeSummary}
           consequence={t('trade.confirm.contest.consequence')}
           confirmLabel={t('trade.dispute.contest')}
           busy={acting}
@@ -1327,10 +1449,7 @@ export function Trade() {
           open={confirmStep === 'appeal'}
           onOpenChange={(open) => { if (!open) setConfirmStep(null) }}
           title={t('trade.confirm.appeal.title')}
-          summary={[
-            { label: t('trade.confirm.appeal.ruling'), value: dispute.ruling ? (DISPUTE_RULING_LABEL[dispute.ruling] ?? dispute.ruling) : t('trade.confirm.appeal.rulingMissing') },
-            { label: t('trade.confirm.appeal.round'), value: String(dispute.appealRound + 1) },
-          ]}
+          summary={disputeSummary}
           warnings={[t('trade.confirm.appeal.warnRefuse')]}
           consequence={t('trade.confirm.appeal.consequence')}
           confirmLabel={t('trade.dispute.appealAction')}

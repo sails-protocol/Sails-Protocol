@@ -157,7 +157,7 @@ export interface EscrowRepository {
   findDisputeByTradeAndArbiter(tradeId: string, arbiterId: string): Promise<DisputeRow | null>
 
   /** submitParticipantKey()'s own write, once both buyer/seller keys exist. */
-  updateMultisigAddr(escrowId: string, multisigAddr: string): Promise<EscrowRow>
+  updateMultisigAddr(escrowId: string, multisigAddr: string, db?: Prisma.TransactionClient): Promise<EscrowRow>
 
   /** lockFunds()'s own write. txLockVout is null for providers with no
    *  Bitcoin-style outpoint (everything but MULTISIG) — the DB's
@@ -166,7 +166,7 @@ export interface EscrowRepository {
    *  fundedAmount (Missão 11 Fase 4) is purely observational — undefined
    *  for legacy escrows and any provider that doesn't report it, keeping
    *  the column NULL exactly as it already is for every existing row. */
-  updateLockResult(escrowId: string, data: { txLockId: string; txLockVout: number | null; multisigAddr: string; lockedAt: Date; expiresAt: Date; fundedAmount?: number }): Promise<EscrowRow>
+  updateLockResult(escrowId: string, data: { txLockId: string; txLockVout: number | null; multisigAddr: string; lockedAt: Date; expiresAt: Date; fundedAmount?: Prisma.Decimal }): Promise<EscrowRow>
 
   /** Atomic conditional update — returns the affected-row count (0 = a concurrent caller already transitioned this Escrow).
    *  Optional tx (Missão 11 Fase 9.3) — lets markPaymentSent() run this
@@ -322,11 +322,11 @@ class PrismaEscrowRepository implements EscrowRepository {
     return prisma.dispute.findFirst({ where: { tradeId, arbiterId } })
   }
 
-  async updateMultisigAddr(escrowId: string, multisigAddr: string) {
-    return prisma.escrow.update({ where: { id: escrowId }, data: { multisigAddr } })
+  async updateMultisigAddr(escrowId: string, multisigAddr: string, db: Prisma.TransactionClient = prisma) {
+    return db.escrow.update({ where: { id: escrowId }, data: { multisigAddr } })
   }
 
-  async updateLockResult(escrowId: string, data: { txLockId: string; txLockVout: number | null; multisigAddr: string; lockedAt: Date; expiresAt: Date; fundedAmount?: number }) {
+  async updateLockResult(escrowId: string, data: { txLockId: string; txLockVout: number | null; multisigAddr: string; lockedAt: Date; expiresAt: Date; fundedAmount?: Prisma.Decimal }) {
     try {
       return await prisma.escrow.update({ where: { id: escrowId }, data })
     } catch (err: any) {

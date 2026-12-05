@@ -61,6 +61,7 @@ const mockEscrowEventCreate = jest.fn().mockResolvedValue({ id: 'transition-1' }
 const mockEscrowEventFindFirst = jest.fn().mockResolvedValue(null)
 const mockMessageFindMany = jest.fn()
 const mockMessageCount = jest.fn().mockResolvedValue(0)
+const mockMessageCreate = jest.fn().mockResolvedValue({ id: 'msg-1', createdAt: new Date() })
 const mockDisputeCreate = jest.fn()
 const mockDisputeUpdate = jest.fn()
 // Issue #261 — assertClaimEconomicScopeAccess() (proof.service.ts)
@@ -229,7 +230,7 @@ jest.mock('../src/common/database', () => ({
     message: {
       findMany: (...args: unknown[]) => mockMessageFindMany(...args),
       count: (...args: unknown[]) => mockMessageCount(...args),
-      create: jest.fn().mockResolvedValue({ id: 'msg-1', createdAt: new Date() }),
+      create: (...args: unknown[]) => mockMessageCreate(...args),
     },
     dispute: {
       create: (...args: unknown[]) => mockDisputeCreate(...args),
@@ -402,7 +403,11 @@ jest.mock('@qvac/sdk', () => ({
 // Imported after the mocks above so every route file picks up the mocked
 // dependencies, not the real Prisma/Redis/eventBus/pearNodeRegistry.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { buildApp } = require('../src/app')
+const { buildApp, HTTP_BODY_LIMIT_BYTES } = require('../src/app')
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { MAX_CANONICAL_SCOPE_COUNT } = require('../src/modules/open-agents/capability.routes')
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { CANONICAL_CAPABILITY_SCOPES } = require('../src/core/capability-registry')
 // Issue #302 — real, unmocked module (only redis.ts above is mocked, not
 // auth.ts itself): reused as the single source of truth for the
 // registration signed-message construction, so these tests sign exactly
@@ -605,6 +610,30 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
       expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.body)
       expect(body.data.challenge).toEqual(expect.any(String))
+    })
+
+    it("rejects a JSON body above the pinned 1 MiB limit before the handler runs", async () => {
+      // A reviewed 1 MiB, pinned here rather than derived only from the exported constant.
+      expect(HTTP_BODY_LIMIT_BYTES).toBe(1024 * 1024)
+      const redisSet = redis.set as jest.Mock
+      const baseBody = JSON.stringify({ publicKey: TEST_PUBLIC_KEY, padding: '' })
+      const bodyAtLimit = JSON.stringify({ publicKey: TEST_PUBLIC_KEY, padding: 'x'.repeat(HTTP_BODY_LIMIT_BYTES - baseBody.length) })
+      expect(Buffer.byteLength(bodyAtLimit)).toBe(HTTP_BODY_LIMIT_BYTES)
+      redisSet.mockClear()
+      const accepted = await app.inject({ method: 'POST', url: '/v1/identity/challenge', headers: { 'content-type': 'application/json' }, payload: bodyAtLimit })
+      expect(accepted.statusCode).toBe(200)
+      expect(redisSet).toHaveBeenCalled()
+
+      redisSet.mockClear()
+      const rejected = await app.inject({ method: 'POST', url: '/v1/identity/challenge', headers: { 'content-type': 'application/json' }, payload: `${bodyAtLimit} ` })
+      expect(rejected.statusCode).toBe(413)
+      expect(redisSet).not.toHaveBeenCalled()
+    })
+
+    it("rejects malformed JSON with a controlled client error", async () => {
+      const res = await app.inject({ method: 'POST', url: '/v1/identity/challenge', headers: { 'content-type': 'application/json' }, payload: '{"publicKey":' })
+      expect(res.statusCode).toBe(400)
+      expect(JSON.parse(res.body).success).toBe(false)
     })
 
     it('rejects authenticate with no challenge previously issued', async () => {
@@ -992,6 +1021,47 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
       expect(res.statusCode).toBe(404)
     })
 
+    it('forwards an accepted envelope revision to the admission (E21)', async () => {
+      const token = await authedSession('buyer-1')
+      mockOfferFindUnique.mockResolvedValueOnce({
+        id: 'offer-1', userId: 'seller-1', status: 'ACTIVE', side: 'SELL',
+        asset: 'BTC', priceUsd: '65000', network: null,
+      })
+      mockTradeCreate.mockResolvedValueOnce({
+        id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'PENDING',
+        asset: 'BTC', amount: '0.01', priceUsd: '65000', acceptedEnvelopeId: 'env-1',
+      })
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/openp2p/trades',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { offerId: 'offer-1', amount: '0.01', acceptedEnvelopeId: 'env-1' },
+      })
+
+      expect(res.statusCode).toBe(201)
+      expect(mockTradeCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ acceptedEnvelopeId: 'env-1' }) }))
+    })
+
+    it('refuses an envelope revision the database rejects (400), not a 500', async () => {
+      const token = await authedSession('buyer-1')
+      mockOfferFindUnique.mockResolvedValueOnce({
+        id: 'offer-1', userId: 'seller-1', status: 'ACTIVE', side: 'SELL',
+        asset: 'BTC', priceUsd: '65000', network: null,
+      })
+      mockTradeCreate.mockRejectedValueOnce(new Error('trades: acceptedEnvelopeId must be the latest ACTIVE revision of the offer'))
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/openp2p/trades',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { offerId: 'offer-1', amount: '0.01', acceptedEnvelopeId: 'env-stale' },
+      })
+
+      expect(res.statusCode).toBe(400)
+      expect(res.body).toContain('is not an acceptable revision')
+    })
+
     it('starts a trade from an active offer and opens negotiation', async () => {
       const token = await authedSession('buyer-1')
       mockOfferFindUnique.mockResolvedValueOnce({
@@ -1260,6 +1330,36 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
         hasMore: false,
         nextOffset: null,
       })
+    })
+  })
+
+  describe("open-p2p — chat WS message types", () => {
+    const sendAndWait = async (payload: Record<string, unknown>) => {
+      const token = await authedSession('buyer-1')
+      const ticket = await wsTicketFor(app, token)
+      mockTradeFindUnique.mockResolvedValueOnce({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1' })
+      const ws = await app.injectWS(`/v1/openp2p/chat?ticket=${ticket}`)
+      const frames: string[] = []
+      ws.on('message', (raw: Buffer) => frames.push(raw.toString()))
+      ws.send(JSON.stringify({ type: 'SEND_MESSAGE', payload }))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      ws.terminate()
+      return frames
+    }
+
+    it("accepts ENCRYPTED_TEXT and stores the ciphertext untouched", async () => {
+      const ciphertext = JSON.stringify({ v: 1, nonce: 'bm9uY2U=', ciphertext: 'Y2lwaGVy' })
+      const frames = await sendAndWait({ tradeId: 'trade-1', content: ciphertext, msgType: 'ENCRYPTED_TEXT' })
+      expect(mockMessageCreate).toHaveBeenCalledWith({
+        data: { tradeId: 'trade-1', senderId: 'buyer-1', content: ciphertext, msgType: 'ENCRYPTED_TEXT' },
+      })
+      expect(frames.filter((f) => JSON.parse(f).type === 'ERROR')).toEqual([])
+    })
+
+    it("still refuses an unknown message type and stores nothing", async () => {
+      const frames = await sendAndWait({ tradeId: 'trade-1', content: 'x', msgType: 'PAYMENT_PROOF' })
+      expect(mockMessageCreate).not.toHaveBeenCalled()
+      expect(frames.some((f) => JSON.parse(f).type === 'ERROR')).toBe(true)
     })
   })
 
@@ -2280,6 +2380,53 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
         })
         expect(res.statusCode).toBe(400)
         expect(JSON.parse(res.body).error).toBe('VALIDATION_ERROR')
+      }
+      expect(mockCapabilityGrantCreate).not.toHaveBeenCalled()
+    })
+
+    it("the scope bound equals the largest canonical scope set", () => {
+      const largest = Math.max(...Object.values(CANONICAL_CAPABILITY_SCOPES as Record<string, string[]>).map((s) => s.length))
+      expect(MAX_CANONICAL_SCOPE_COUNT).toBe(largest)
+      expect(MAX_CANONICAL_SCOPE_COUNT).toBe(3)
+    })
+
+    it("rejects an oversized collection of repeated canonical scopes before capability persistence", async () => {
+      const token = await authedSession('buyer-1')
+      // Every entry is canonical and the registry accepts repeats, so only the schema's count bound can refuse this.
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/capabilities/register',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { capabilityName: 'trade-coordination', scope: ['intent.created', 'intent.discovering', 'intent.created', 'intent.discovering'] },
+      })
+      expect(res.statusCode).toBe(400)
+      expect(JSON.parse(res.body).error).toBe('VALIDATION_ERROR')
+      expect(mockCapabilityGrantCreate).not.toHaveBeenCalled()
+    })
+
+    it("accepts the canonical settlement grant with its three scopes", async () => {
+      const token = await authedSession('buyer-1')
+      const scope = ['settlement.escrow.released', 'settlement.escrow.refunded', 'settlement.escrow.split']
+      mockCapabilityGrantCreate.mockResolvedValueOnce({ id: 'grant-settlement-1', grantedTo: 'buyer-1', capabilityName: 'settlement', scope, constraints: null, issuedBy: 'buyer-1' })
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/capabilities/register',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { capabilityName: 'settlement', scope },
+      })
+      expect(res.statusCode).toBe(201)
+    })
+
+    it("rejects a capabilityName or a scope entry over 100 characters before capability persistence", async () => {
+      const token = await authedSession('buyer-1')
+      for (const payload of [
+        { capabilityName: 'x'.repeat(101), scope: ['intent.created'] },
+        { capabilityName: 'trade-coordination', scope: ['x'.repeat(101)] },
+      ]) {
+        const res = await app.inject({ method: 'POST', url: '/v1/capabilities/register', headers: { authorization: `Bearer ${token}` }, payload })
+        expect(res.statusCode).toBe(400)
+        // The schema refuses it, so the registry never echoes the oversized value back.
+        expect(res.body).not.toContain('x'.repeat(101))
       }
       expect(mockCapabilityGrantCreate).not.toHaveBeenCalled()
     })
