@@ -1,6 +1,6 @@
 # Privacy Policy — Sails-operated interfaces
 
-**Draft v0.5 — not effective.** Controller identity, contact, deployment-specific data inventory and retention schedule require confirmation. This is a proposed notice, not a representation that all controls are deployed.
+**Draft v0.6 — not effective.** Controller identity, contact, deployment-specific data inventory and retention schedule require confirmation. This is a proposed notice, not a representation that all controls are deployed.
 
 ## Scope and responsibility
 The identified operator is responsible for processing under its control. Independent nodes, wallets, arbiters, payment institutions and other services may separately determine processing purposes. Their roles must be assessed, not assumed. This notice does not describe every deployment of open-source Sails software.
@@ -37,3 +37,6 @@ The inspected reference chat service stores message content (which may be cipher
 
 ## Browser storage and demonstration features
 The inspected reference interface encrypts its locally stored identity keypair before persistence and holds unlocked key material in memory during a session. Encryption at rest does not guarantee protection against malicious scripts or a compromised device during an unlocked session. The inspected reference Trade component defaults to unencrypted messaging and uses encrypted text only when the optional control is enabled and necessary keys are present. Actual deployed behavior must be confirmed. The reference browser key protection uses a passphrase-derived AES-GCM key and a locally stored salt; these protections do not establish anonymity or comprehensive device security. Demonstration market chats and portable identity screens are not evidence of live messaging, identity backup or recovery services. Before effectiveness, identify actual browser storage, cookies, tracking, session lifetimes, recovery options and deployed identity integrations. Never enter real financial or sensitive personal data in demonstration environments.
+
+## Authentication sessions
+The inspected SDK transport holds a session token in memory and supplies it as a Bearer credential for authenticated requests. Other interfaces may handle sessions differently. Before publication, confirm session lifetime, revocation, browser persistence, authentication logs and actual deployment practices. Users should protect session credentials and avoid disclosing them to third parties.
