@@ -237,6 +237,11 @@ wrapping `escrow.service.ts`'s class methods (`createEscrow`, `lockFunds`,
 `resolveDispute()` directly — this was previously the gap `TODO.md`
 tracked; see that file's "Resolved Items" section.
 
+**Client-side helper, no route (STG-001-C):** `decodeBitcoinAddressNetwork(address)` in the SDK returns the network
+an address really belongs to (`'mainnet'`, `'testnet'`, `'regtest'`) by full decode, or `null` when it decodes on no
+Bitcoin network. A wallet that may sign only on a test network treats both `null` and `'mainnet'` as a refusal. Base58
+test addresses report `'testnet'`; only bech32 `bcrt1…` reports `'regtest'`.
+
 ---
 
 ## 5. Sails OpenP2P — `/v1/openp2p/`
@@ -302,6 +307,10 @@ confidentiality or economic authorization.
 { "type": "LEAVE_TRADE", "payload": { "tradeId": "..." } }
 { "type": "PING", "payload": {} }
 ```
+
+`msgType` is one of `TEXT` (default), `IMAGE`, `FILE` or `ENCRYPTED_TEXT`; any other value is refused. For
+`ENCRYPTED_TEXT`, `content` is the client's end-to-end ciphertext (at most 10000 characters): the server stores and
+relays it as is and never decrypts or parses it.
 
 ### WebSocket protocol (server → client)
 

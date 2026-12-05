@@ -8,6 +8,7 @@ import { config } from '../../config'
 import { eventBus } from '../../common/events/event-bus'
 import { translateLegacyAssetType } from '../../common/settlement-scope-legacy'
 import { resolveSingleStructurallyCompatibleImplementation } from '../../common/execution-candidates'
+import { assertValidCompressedPubkey } from './participant-pubkey'
 import {
   EscrowRecord,
   SettlementProvider,
@@ -66,7 +67,7 @@ import { lockPairForEffect } from '../open-p2p/commitment-pair.service'
 import { feeObligationService } from './fee-obligation.service'
 import { escrowFeeSnapshotService } from './escrow-fee-snapshot.service'
 import { parseBreakEven, assertPayoutTypeAllowed } from './fee-break-even'
-import { networkFor } from './multisig.provider'
+import { networkFor, multisigProvider, type DepositsView } from './multisig.provider'
 import { escrowFundingEvidenceRepository } from './escrow-funding-evidence-repository'
 import { assertKnownCapabilityProfile, findCapabilityCommitBlocker } from './capability-profile'
 
@@ -375,6 +376,16 @@ async function revertClaimUnlessPotentiallySent(escrowId: string, claimedStatus:
   throw err
 }
 
+// Hex case does not make two keys different.
+const samePubkey = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+
+// The keys of a deposit script (buyer, seller, arbiter) must be pairwise different.
+function assertDistinctKey(others: Array<{ pubkey: string }>, pubkey: string): void {
+  if (others.some((k) => samePubkey(k.pubkey, pubkey))) {
+    throw new EscrowError('each participant of an escrow must use a different public key')
+  }
+}
+
 export class EscrowService {
   constructor(private readonly repo: EscrowRepository = escrowRepository) {}
 
@@ -528,6 +539,7 @@ export class EscrowService {
     if (!PUBKEY_HEX_PATTERN.test(pubkey)) {
       throw new EscrowError('pubkey must be a 33-byte compressed secp256k1 public key, hex-encoded (66 hex characters, starting with 02 or 03)')
     }
+    assertValidCompressedPubkey(pubkey, role)
 
     // Missão 11 Fase 9.1 §4/§5 — a garbage/unrecognized declaration is
     // rejected immediately, independent of escrow type (see
@@ -535,18 +547,37 @@ export class EscrowService {
     // the backward-compatibility decision an omitted declaration gets).
     assertKnownCapabilityProfile(capabilityProfile)
 
-    await prisma.escrowParticipantKey.upsert({
-      where: { escrowId_role: { escrowId, role } },
-      update: { participantId, pubkey, capabilityProfile: capabilityProfile ?? null },
-      create: { escrowId, role, participantId, pubkey, capabilityProfile: capabilityProfile ?? null },
+    // The key set that derives the deposit address and the address itself are one commitment. Everything that reads or
+    // writes them runs under the escrow lock; the derivation runs outside it, because a provider may need the network.
+    const submitted = { participantId, pubkey, capabilityProfile: capabilityProfile ?? null }
+    const first = await withEscrowFundingLock(escrowId, async (tx) => {
+      const { multisigAddr } = await tx.escrow.findUniqueOrThrow({ where: { id: escrowId }, select: { multisigAddr: true } })
+      const keys = await tx.escrowParticipantKey.findMany({ where: { escrowId } })
+      const own = keys.find((k) => k.role === role)
+      if (multisigAddr) {
+        // Once the address exists nothing in the key set changes: an identical resubmission writes nothing.
+        if (!own || own.participantId !== participantId || !samePubkey(own.pubkey, pubkey) || (own.capabilityProfile ?? null) !== submitted.capabilityProfile) {
+          throw new EscrowError(`Escrow ${escrowId} already has a deposit address: its participant keys can no longer change`)
+        }
+        return { multisigAddr, keys }
+      }
+      assertDistinctKey(keys.filter((k) => k.role !== role), pubkey)
+      // Refused before it is stored. The check on the derived address stays: the arbitrator configuration can change in between.
+      const arbiterKey = config.features.mockEscrow ? undefined : provider.defaultArbiterPubkeyHex?.()
+      if (arbiterKey) assertDistinctKey([{ pubkey: arbiterKey }], pubkey)
+      const row = await tx.escrowParticipantKey.upsert({
+        where: { escrowId_role: { escrowId, role } },
+        update: submitted,
+        create: { escrowId, role, ...submitted },
+      })
+      return { multisigAddr, keys: [...keys.filter((k) => k.role !== role), row] }
     })
 
-    const keys = await prisma.escrowParticipantKey.findMany({ where: { escrowId } })
-    const buyerKey = keys.find((k: { role: string }) => k.role === 'buyer')
-    const sellerKey = keys.find((k: { role: string }) => k.role === 'seller')
+    const buyerKey = first.keys.find((k) => k.role === 'buyer')
+    const sellerKey = first.keys.find((k) => k.role === 'seller')
 
-    let updatedEscrow = escrow
-    if (buyerKey && sellerKey && !escrow.multisigAddr && !config.features.mockEscrow) {
+    let updatedEscrow = first.multisigAddr ? { ...escrow, multisigAddr: first.multisigAddr } : escrow
+    if (buyerKey && sellerKey && !first.multisigAddr && !config.features.mockEscrow) {
       // Missão 11 Fase 9.1 §4, fail-closed per Fase 9.1.1 CTO decision —
       // "a trade must not commit to [this escrow type] unless every
       // required participant has a compatible profile," checked right
@@ -570,25 +601,50 @@ export class EscrowService {
       }
 
       const { address, arbiterPubkeyHex, arbiterId } = await provider.getDepositAddress(trade.id, buyerKey.pubkey, sellerKey.pubkey)
-      updatedEscrow = await this.repo.updateMultisigAddr(escrowId, address)
 
-      // Missão 11 Fase 5.2 §2/§3 — persist the escrow-specific, immutable
-      // arbiter public-key commitment, using the EXACT bytes
-      // getDepositAddress() just used to build the script (never a second,
-      // independent derivation). Only MULTISIG populates arbiterPubkeyHex/
-      // arbiterId today (LIGHTNING_HODL/SAFE_GUARD_EVM leave them
-      // undefined — a disclosed, out-of-scope analogous gap, not fixed
-      // this phase). create() (not upsert) — this row is meant to be
-      // write-once; the DB trigger (escrow_participant_keys_arbiter_
-      // immutability_guard) is the defense-in-depth backstop if this
-      // branch is ever reached twice for the same escrow, which the
-      // `!escrow.multisigAddr` guard above should already make impossible
-      // in the normal flow.
-      if (arbiterPubkeyHex && arbiterId) {
-        await prisma.escrowParticipantKey.create({
-          data: { escrowId, role: 'arbiter', participantId: arbiterId, pubkey: arbiterPubkeyHex },
-        })
-      }
+      const committed = await withEscrowFundingLock(escrowId, async (tx) => {
+        const { multisigAddr } = await tx.escrow.findUniqueOrThrow({ where: { id: escrowId }, select: { multisigAddr: true } })
+        if (multisigAddr) return null
+        const current = await tx.escrowParticipantKey.findMany({ where: { escrowId } })
+        // A key replaced while the address was being derived: this address is stale. The call that replaced it derives its own.
+        const unchanged = [buyerKey, sellerKey].every((used) => current.some((k) =>
+          k.role === used.role && samePubkey(k.pubkey, used.pubkey) && k.capabilityProfile === used.capabilityProfile))
+        if (!unchanged) return null
+
+        // Missão 11 Fase 5.2 §2/§3 — persist the escrow-specific, immutable
+        // arbiter public-key commitment, using the EXACT bytes
+        // getDepositAddress() just used to build the script (never a second,
+        // independent derivation). Only MULTISIG populates arbiterPubkeyHex/
+        // arbiterId today (LIGHTNING_HODL/SAFE_GUARD_EVM leave them
+        // undefined — a disclosed, out-of-scope analogous gap, not fixed
+        // this phase). create() (not upsert) — this row is write-once; the DB
+        // trigger (escrow_participant_keys_arbiter_immutability_guard) is the
+        // defense-in-depth backstop. Written BEFORE the address, in the same
+        // transaction.
+        if (arbiterPubkeyHex && arbiterId) {
+          assertDistinctKey([buyerKey, sellerKey], arbiterPubkeyHex)
+          await tx.escrowParticipantKey.create({
+            data: { escrowId, role: 'arbiter', participantId: arbiterId, pubkey: arbiterPubkeyHex },
+          })
+        }
+        // One MULTISIG address per escrow: two escrows with the same participant keys (and arbiter) would share one
+        // P2WSH address, and no UTXO there could be attributed to either of them. First commit wins; the partial unique
+        // index escrows_client_key_addr_key settles a race. Throwing here rolls back the arbiter row too; the submitted
+        // keys stay recorded and a fresh key retries the commit.
+        try {
+          return await this.repo.updateMultisigAddr(escrowId, address, tx)
+        } catch (err: any) {
+          if (err?.code === 'P2002') {
+            throw new AppError(
+              `MULTISIG address ${address} is already committed to another escrow: these participant keys were used before. ` +
+              'Submit a fresh key for this escrow (one key per escrow).',
+              409, 'MULTISIG_ADDRESS_ALREADY_COMMITTED'
+            )
+          }
+          throw err
+        }
+      })
+      if (committed) updatedEscrow = committed
     }
 
     return { escrow: updatedEscrow, buyerKeySubmitted: !!buyerKey, sellerKeySubmitted: !!sellerKey }
@@ -652,7 +708,8 @@ export class EscrowService {
       // legacy escrow or a provider that doesn't report it.
       const updated = await this.repo.updateLockResult(escrowId, {
         txLockId: result.txId, txLockVout: result.vout ?? null, multisigAddr: result.address, lockedAt: now, expiresAt,
-        ...(result.fundedAmount !== undefined ? { fundedAmount: result.fundedAmount } : {}),
+        // The provider reports sats; the column (and the SDK/UI reading it) is BTC.
+        ...(result.fundedAmount !== undefined ? { fundedAmount: new Prisma.Decimal(result.fundedAmount).div(1e8) } : {}),
       })
 
       // Missão 11 Fase 9.1 §1 — the durable historical record of "funding
@@ -1084,6 +1141,17 @@ export class EscrowService {
     const escrow = await this.repo.findByIdWithDetails(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
     return mapCustodyModelShape(mapParticipantKeysShape(mapDistributionPolicyFreezesShape(escrow)))
+  }
+
+  /** Read-only deposits view of a MULTISIG escrow (changes nothing). The caller authorizes the read first. */
+  async getDeposits(escrowId: string): Promise<DepositsView> {
+    const escrow = await this.repo.findByIdWithDetails(escrowId)
+    if (!escrow) throw new NotFoundError('Escrow', escrowId)
+    if (escrow.type !== 'MULTISIG') {
+      throw new AppError(`Deposits are only observed for MULTISIG escrows (escrow ${escrowId} is ${escrow.type})`, 409, 'DEPOSITS_NOT_SUPPORTED')
+    }
+    // Same row spread lockFunds() passes: the provider reads only escrow columns (amount, fee snapshot, address, outpoint).
+    return multisigProvider.observeDeposits({ ...escrow } as unknown as Parameters<typeof multisigProvider.observeDeposits>[0])
   }
 
   async getEscrowByTrade(tradeId: string) {
