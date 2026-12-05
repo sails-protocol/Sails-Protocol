@@ -302,20 +302,32 @@ export async function settlementRoutes(app: FastifyInstance): Promise<void> {
   // escrow's own already-loaded `disputes` array (no extra query) for
   // the assigned-arbiter case, so an arbiter reviewing a disputed escrow
   // they're assigned to isn't locked out.
-  app.get('/v1/settlement/escrow/:id', {
-    preHandler: requireAuth,
-    ...docsOnlySchema({ tags: ['open-settlement'], params: idParam }),
-  }, async (request, reply) => {
-    const { id } = idParam.parse(request.params)
-    const callerId = participantId(request)
-    const escrow = await escrowService.getEscrow(id)
+  const readableEscrow = async (id: string, callerId: string) => {
+    const escrow = await escrowService.getEscrow(id) // 404 when it does not exist
     const trade = await tradeService.getTrade(escrow.tradeId)
     const isParty = callerId === trade.buyerId || callerId === trade.sellerId
     const isAssignedArbiter = escrow.disputes.some((d: { arbiterId: string | null }) => d.arbiterId === callerId)
     if (!isParty && !isAssignedArbiter) {
       throw new ForbiddenError(`${callerId} is not authorized to view escrow ${id}`)
     }
-    return reply.code(200).send(success(escrow))
+    return escrow
+  }
+  app.get('/v1/settlement/escrow/:id', {
+    preHandler: requireAuth,
+    ...docsOnlySchema({ tags: ['open-settlement'], params: idParam }),
+  }, async (request, reply) => {
+    const { id } = idParam.parse(request.params)
+    return reply.code(200).send(success(await readableEscrow(id, participantId(request))))
+  })
+
+  // Read-only: the deposits seen at a MULTISIG escrow's address, for the same readers as the escrow itself.
+  app.get('/v1/settlement/escrow/:id/deposits', {
+    preHandler: requireAuth,
+    ...docsOnlySchema({ tags: ['open-settlement'], params: idParam }),
+  }, async (request, reply) => {
+    const { id } = idParam.parse(request.params)
+    await readableEscrow(id, participantId(request))
+    return reply.code(200).send(success(await escrowService.getDeposits(id)))
   })
 
   app.post('/v1/settlement/escrow/:id/lock', {

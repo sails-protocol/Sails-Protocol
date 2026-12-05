@@ -20,6 +20,15 @@ All notable changes to this project will be documented in this file.
 - Production EvidenceProvider durability/provenance, cross-evidence integrity, upload controls, and remaining Day-0 production owners remain active under dedicated Issues; this changelog does not round active work up to completed readiness.
 
 
+### Added
+
+- **Read-only deposits view of a MULTISIG escrow.** New `GET /v1/settlement/escrow/:id/deposits`, for the same readers as `GET /v1/settlement/escrow/:id` (the two parties and the assigned arbiter; others 403, unknown escrow 404); other escrow types answer 409 `DEPOSITS_NOT_SUPPORTED`. It changes nothing.
+  - Lists every UTXO at the escrow's stored deposit address in `txid:vout` order, with `sats`, `confirmations` (0 = mempool) and a `classification`: `BOUND` (the recorded outpoint), `EXACT_CANDIDATE`, `AMOUNT_MISMATCH` or `CLAIMED_BY_OTHER_ESCROW` (no data of the other escrow is returned).
+  - `expectedSats` is the value `lockFunds()` itself requires (trade amount plus the maximum Protocol Fee reserve), so clients never recalculate it. Only the escrow status `FUNDS_LOCKED` means funded.
+  - An explorer failure, a non-list reply or a confirmed UTXO without its block height answers `source.available: false` with no deposits, never "no deposits".
+  - `returnable` is `NOT_APPLICABLE` for the recorded outpoint, another escrow's outpoint and the sole exact candidate of a `CREATED` escrow; otherwise `RESOLUTION_ONLY` until an automatic deposit return exists.
+  - SDK: `settlement.getDeposits(escrowId)` and the type `EscrowDeposits`.
+
 ### Documentation
 
 - **F32 alternative A (CTO Despacho 012, P46) — read-only party-absence signals and the documented limitation.** New `GET /v1/settlement/escrow/:id/party-absence-signals` (buyer, seller or assigned arbiter) and `docs/F32_PARTY_ABSENCE_LIMITATION.md`. Derived on read from existing tables and explorer GETs; **no migration, no write, no change to signatures, authority, escrow, settlement, funding or arbitration.** The indicator uses the application clock the operator controls and **does not prove a party is unavailable**; the arbiter key belongs to the node operator.

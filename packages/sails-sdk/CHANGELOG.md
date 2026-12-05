@@ -81,6 +81,9 @@ silently as a side effect of tagging a release candidate.
   after the server's `{"type":"READY"}` frame. Rejects with `SailsTransportError`, closing the socket, on any other first
   frame, on close or error before READY, after `timeoutMs` (default 10 s) or when `signal` aborts (#307). The server does
   not deliver participant-to-participant messages yet. Not in any published version before this one.
+- `settlement.getDeposits(escrowId)` → `EscrowDeposits`: the read-only deposits view of a MULTISIG escrow
+  (`GET /v1/settlement/escrow/:id/deposits`, session required, trade parties and the assigned arbiter). `expectedSats`
+  comes from the server; `source.available: false` means the explorer could not be read, never "no deposits".
 - `decodeBitcoinAddressNetwork(address)` → `'mainnet' | 'testnet' | 'regtest' | null` and the type `DecodedBitcoinNetwork`
   (STG-001-C). The network comes from a full bitcoinjs decode (checksum, bech32 HRP or base58 version), never
   from the prefix; `null` for an address that decodes on no Bitcoin network. Base58 test addresses report `'testnet'`
