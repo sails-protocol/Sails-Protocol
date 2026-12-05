@@ -283,17 +283,21 @@ empty`, exit 1, nothing changed — which is the safe outcome. It must be
    - `migrate status` — with no history it lists *every* migration as unapplied and
      exits 1 (it cannot tell "no history" from "all pending", hence the query above);
      with a history it exits 0 only when everything is applied.
-   - `migrate diff --from-config-datasource --to-schema prisma/schema.prisma
-     --exit-code` — exit 0 ("No difference detected") means the live schema equals
-     what the migrations produce.
+   - whether the schema is what the migrations produce is decided only by
+     `scripts/db/schema-equivalence.sh` (below), never by `migrate diff`.
+
+   > **Corrigido 2026-12-04 (CTO DEP-022-D1-03):** this section used to accept
+   > `migrate diff ... --exit-code` = 0 as proof of equivalence. It never was:
+   > Prisma does not see functions, triggers, CHECK constraints or partial
+   > indexes. And on today's migrations that command is not empty, because some
+   > objects exist on purpose only as SQL.
 
    | what you see | meaning | next |
    |---|---|---|
    | history table present, `status` exit 0 | fully migrated | nothing to baseline; the job is a no-op |
    | history table present, some pending | partially migrated | run the job (it applies the rest) |
    | history table present, a failed migration (P3009) | interrupted | section 6.1 |
-   | **no history**, `diff` exit 0 | provisioned with `db push`, schema as expected | baseline, steps 1-4 |
-   | **no history**, `diff` not 0 | drifted | **STOP and escalate** |
+   | **no history** | provisioned with `db push` | steps 1-4; any STOP of the equivalence script ends them |
 
    **Steps 1-4 below modify a real database (`migrate resolve`, then the job). They
    require explicit written authorization from the owner/CTO, a verified backup, and
@@ -302,17 +306,44 @@ empty`, exit 1, nothing changed — which is the safe outcome. It must be
 
 1. Take a backup (section 6.2); confirm the inspection above still holds.
    Nothing below applies if the database already has a history.
-2. Prove the live schema equals what the migrations produce: the same `migrate
-   diff ... --exit-code`. Exit 0 is required. **Any other result means the
-   database drifted from the migrations: STOP and escalate — baselining would
-   record migrations as applied that were never applied.**
+2. Prove equivalence. On the target, run `scripts/db/bootstrap-roles.js` and
+   then `scripts/db/runtime-grants.sql` (`prisma db execute --file`, as
+   `sails_migrator`). Build the **reference**: a throwaway PostgreSQL of the same
+   major, with `bootstrap-roles.js` and then the migration job (section 6.0).
+   Then:
+
+   ```
+   prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma \
+     --script > prisma-drift.sql            # DATABASE_URL = the REFERENCE
+   bash scripts/db/schema-equivalence.sh <reference container> \
+     <reference conninfo> <target conninfo> prisma-drift.sql   # password in PGPASSWORD
+   ```
+
+   Only `SCHEMA-EQUIVALENCE: EQUIVALENT` with exit 0 lets the procedure continue.
+   It compares (A) the full `public` schema dump, privileges included, of target
+   and reference; (B) the Prisma drift of the reference with the reviewed list
+   `scripts/db/expected-prisma-drift.sql` (**Tier 3: any change needs GK-1**);
+   (C) that no `SECURITY DEFINER` function is executable by `PUBLIC`.
+   **Anything else: STOP and escalate.** `sails_meta` is not compared: the
+   migration job rewrites it every run.
+
+   **What this does not prove: data.** Some migrations write or backfill rows,
+   and `migrate resolve --applied` does not run them:
+   `20260919170000_wdk_active_generation_ownership`,
+   `20261031110000_projection_claims_source_transition`,
+   `20261102120000_dispute_ruling_finalization_baseline`,
+   `20261103120000_dispute_ruling_finalization_held_appealed`,
+   `20261116120000_fee_collection_evidence_seq` (numbers existing rows) and
+   `20261122122000_f4_escrow_commitment_binding`. **Baselining a database that
+   holds data is a STOP until the owner decides, per migration, in writing.**
 3. Mark every committed migration as applied, one `migrate resolve --applied
    <name>` per directory of `prisma/migrations/` (the script does exactly this
    loop, see `push-baseline` in `docker-migrate-test.sh`).
 4. Run the migration job normally; it must report "No pending migrations".
 
-`docker-migrate-test.sh` runs steps 2-4 (refusal, empty diff, baseline, no-op)
-against a throwaway database; the read-only inspection was verified separately
+`docker-migrate-test.sh` runs the refusal, the equivalence check with its
+mutants, the baseline and the no-op against throwaway databases; the read-only
+inspection was verified separately
 (PG16, with write controls). Neither has been run against the real RDS instance,
 whose current state is unknown to this repository.
 

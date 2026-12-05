@@ -57,6 +57,7 @@ cleanup() {
   fi
   docker compose -p "${RUN}g" down -v --remove-orphans >/dev/null 2>&1 || true
   docker compose -p "${RUN}b" down -v --remove-orphans >/dev/null 2>&1 || true
+  docker compose -p "${RUN}r" down -v --remove-orphans >/dev/null 2>&1 || true
   docker rm -f "$DB" >/dev/null 2>&1 || true
   docker network rm "$NETWORK" >/dev/null 2>&1 || true
   docker rmi -f "$BROKEN_IMAGE" "$PARTIAL_IMAGE" "$IMAGE" >/dev/null 2>&1 || true
@@ -285,9 +286,18 @@ run_migrate part-2 0 -e "DATABASE_URL=$PART_URL" "$IMAGE"
 pass "from ${KEEP} applied to ${EXPECTED_MIGRATIONS}; the sentinel row survived"
 
 step "A schema with no migration history (what db push leaves) is refused, then baselined"
-newdb sails_push
+# Both databases below get the same sequence a production database gets: bootstrap-roles.js, the migrations as sails_migrator, runtime-grants.sql.
+segregated_db() { # <database>
+  newdb "$1"
+  docker run --rm --network "$NETWORK" --entrypoint node \
+    -e "ADMIN_DATABASE_URL=$(url_db "$1")" -e "SAILS_MIGRATOR_PASSWORD=$MIGRATOR_PASSWORD" -e "SAILS_RUNTIME_PASSWORD=$RUNTIME_PASSWORD" \
+    "$IMAGE" scripts/db/bootstrap-roles.js >"$LOGS/bootstrap-$1.log" 2>&1 || { cat "$LOGS/bootstrap-$1.log"; fail "role bootstrap of $1 failed"; }
+  run_migrate "seed-$1" 0 -e "DATABASE_URL=postgresql://sails_runtime:${RUNTIME_PASSWORD}@${DB}:5432/$1" \
+    -e "MIGRATION_DATABASE_URL=postgresql://sails_migrator:${MIGRATOR_PASSWORD}@${DB}:5432/$1" "$IMAGE"
+}
+segregated_db sails_ref
+segregated_db sails_push
 PUSH_URL=$(url_db sails_push)
-run_migrate push-seed 0 -e "DATABASE_URL=$PUSH_URL" "$IMAGE"
 psql_db sails_push "create schema migrate_sentinel; create table migrate_sentinel.t(id int); insert into migrate_sentinel.t values (1); drop table _prisma_migrations" >/dev/null
 TABLES_BEFORE=$(psql_db sails_push "select count(*) from information_schema.tables where table_schema='public'")
 run_migrate push-refused nonzero -e "DATABASE_URL=$PUSH_URL" "$IMAGE"
@@ -298,28 +308,76 @@ grep -q 'database is up to date' "$LOGS/push-refused.log" && fail "a schema with
 pass "schema without history -> exit ${STATUS} (P3005), database untouched"
 # Inspecting a database of unknown state must be read-only (docs/DEPLOYMENT.md 6.0.1 step 0):
 # with default_transaction_read_only the CLI reads (status lists everything as unapplied, the
-# diff is empty) and a WRITE is refused, so it cannot create the history table or baseline.
+# diff runs) and a WRITE is refused, so it cannot create the history table or baseline.
 RO_URL="${PUSH_URL}?options=-c%20default_transaction_read_only%3Don"
 FIRST_MIGRATION=$(ls prisma/migrations | grep -v '\.toml$' | sort | head -n 1)
 run_migrate push-ro-status nonzero -e "DATABASE_URL=$RO_URL" --entrypoint node "$IMAGE" "$PRISMA_CLI" migrate status
 grep -q "$FIRST_MIGRATION" "$LOGS/push-ro-status.log" || fail "read-only status did not list the unapplied migrations"
-run_migrate push-ro-diff 0 -e "DATABASE_URL=$RO_URL" --entrypoint node "$IMAGE" "$PRISMA_CLI" migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+run_migrate push-ro-diff 0 -e "DATABASE_URL=$RO_URL" --entrypoint node "$IMAGE" "$PRISMA_CLI" migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script
 run_migrate push-ro-write nonzero -e "DATABASE_URL=$RO_URL" --entrypoint node "$IMAGE" "$PRISMA_CLI" migrate resolve --applied "$FIRST_MIGRATION"
 [ "$(psql_db sails_push "select to_regclass('public._prisma_migrations') is null")" = "t" ] \
   && [ "$(psql_db sails_push "select count(*) from information_schema.tables where table_schema='public'")" = "$TABLES_BEFORE" ] \
   || fail "the read-only inspection changed the database"
 pass "read-only inspection: status and diff read, a write is refused, nothing changed"
 # (The sentinel lives in its own schema: prisma diffs only `public`, and a stray table there would be drift.)
-# The procedure of docs/DEPLOYMENT.md 6.0.1: the live schema must equal schema.prisma (empty diff,
-# otherwise STOP), then every committed migration is marked applied, then the job runs normally.
-run_migrate push-diff 0 -e "DATABASE_URL=$PUSH_URL" --entrypoint node "$IMAGE" "$PRISMA_CLI" migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+# The procedure of docs/DEPLOYMENT.md 6.0.1 (DEP-022-D1-03): schema equivalence, otherwise STOP; then every committed migration is marked
+# applied, then the job runs normally. `prisma migrate diff` alone proves nothing: it does not see functions, triggers, CHECKs or partial indexes.
+step "Schema equivalence: the normalisers remove only decoration"
+norm_in=$'\\restrict abc\n--\n-- Name: t; Type: TABLE\n\nCREATE TABLE public.t (\n    a text DEFAULT \'--x\'\n    -- body comment\n);\n\\unrestrict abc'
+[ "$(printf '%s\n' "$norm_in" | bash scripts/db/schema-equivalence.sh --normalize-dump)" = $'CREATE TABLE public.t (\n    a text DEFAULT \'--x\'\n    -- body comment\n);' ] \
+  || fail "the dump normaliser removed a statement line or kept decoration"
+drift_in=$'/*\n  Warnings:\n*/\n-- DropTable\nDROP TABLE "t";\n\n-- not a header: kept'
+[ "$(printf '%s\n' "$drift_in" | bash scripts/db/schema-equivalence.sh --normalize-drift)" = $'DROP TABLE "t";\n-- not a header: kept' ] \
+  || fail "the drift normaliser removed a statement line or kept decoration"
+pass "both normalisers keep every statement"
+
+step "Schema equivalence: target vs the migrations, Prisma drift vs the reviewed list"
+# stdout only: it is the SQL; the CLI's own messages go to the log.
+timeout 180 docker run --rm --network "$NETWORK" -e "DATABASE_URL=$(url_db sails_ref)" --entrypoint node "$IMAGE" "$PRISMA_CLI" \
+  migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script >"$LOGS/prisma-drift.sql" 2>"$LOGS/prisma-drift.log" \
+  || fail "prisma migrate diff of the reference failed"
+equivalence() { # <name> <target database> -> $LOGS/eq-<name>.log, sets EQ
+  EQ=0
+  bash scripts/db/schema-equivalence.sh "$DB" "postgresql://postgres@127.0.0.1:5432/sails_ref" "postgresql://postgres@127.0.0.1:5432/$2" \
+    "$LOGS/prisma-drift.sql" >"$LOGS/eq-$1.log" 2>&1 || EQ=$?
+}
+equivalence push sails_push
+[ "$EQ" -eq 0 ] && grep -q '^SCHEMA-EQUIVALENCE: EQUIVALENT$' "$LOGS/eq-push.log" || { cat "$LOGS/eq-push.log"; fail "the db-push-like database is not equivalent"; }
+pass "database without history is equivalent to the migrations; Prisma drift is exactly the reviewed list"
+
+# Every mutant is a copy of the reference with ONE change, and must STOP for the named reason.
+mutant() { # <name> <reason A|C> <sql>
+  psql_db postgres "create database sails_mut_$1 template sails_ref" >/dev/null
+  [ -z "$3" ] || psql_db "sails_mut_$1" "$3" >/dev/null
+  equivalence "$1" "sails_mut_$1"
+  [ "$EQ" -ne 0 ] && grep -q "^SCHEMA-EQUIVALENCE: STOP $2:" "$LOGS/eq-$1.log" || { cat "$LOGS/eq-$1.log"; fail "mutant $1 was not stopped by $2"; }
+  pass "mutant $1 -> STOP $2"
+}
+psql_db postgres "create database sails_copy template sails_ref" >/dev/null
+equivalence copy sails_copy
+[ "$EQ" -eq 0 ] || { cat "$LOGS/eq-copy.log"; fail "the positive control (a faithful copy) was refused"; }
+pass "positive control: a faithful copy is equivalent"
+mutant trigger_removed A 'DROP TRIGGER offer_capacity_blocks_guard ON offer_capacity_blocks'
+mutant function_body A "CREATE OR REPLACE FUNCTION offer_capacity_blocks_guard() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'"
+mutant extra_table A 'CREATE TABLE mutant_extra (id integer)'
+mutant public_execute A 'GRANT EXECUTE ON FUNCTION offer_capacity_try_release(text) TO PUBLIC'
+grep -q '^SCHEMA-EQUIVALENCE: STOP C:' "$LOGS/eq-public_execute.log" || fail "the PUBLIC EXECUTE check did not fire on its own"
+pass "mutant public_execute -> STOP C as well"
+mutant partial_index A 'DROP INDEX offer_capacity_blocks_open_idx; CREATE INDEX offer_capacity_blocks_open_idx ON offer_capacity_blocks ("ownerPublicKey", "logicalOfferId") WHERE "clearedAt" IS NOT NULL'
+# One reviewed statement removed from the expected list: B must refuse.
+sed -E '0,/^[^-]/{/^[^-]/d}' scripts/db/expected-prisma-drift.sql >"$LOGS/expected-short.sql"
+cmp -s scripts/db/expected-prisma-drift.sql "$LOGS/expected-short.sql" && fail "the expected drift list has no statement to remove"
+EXPECTED_DRIFT="$LOGS/expected-short.sql" equivalence short_list sails_copy
+[ "$EQ" -ne 0 ] && grep -q '^SCHEMA-EQUIVALENCE: STOP B:' "$LOGS/eq-short_list.log" || { cat "$LOGS/eq-short_list.log"; fail "a statement missing from the expected list was accepted"; }
+pass "a statement missing from the expected list -> STOP B"
+
 run_migrate push-baseline 0 -e "DATABASE_URL=$PUSH_URL" --entrypoint sh "$IMAGE" -c \
   "for m in \$(ls prisma/migrations | grep -v '\\.toml\$' | sort); do node $PRISMA_CLI migrate resolve --applied \"\$m\" || exit 1; done"
 run_migrate push-after-baseline 0 -e "DATABASE_URL=$PUSH_URL" "$IMAGE"
 grep -q 'No pending migrations to apply' "$LOGS/push-after-baseline.log" || fail "after the baseline the job should have nothing to apply"
 [ "$(psql_db sails_push "select count(*) from _prisma_migrations where finished_at is not null and rolled_back_at is null")" = "$EXPECTED_MIGRATIONS" ] \
   && [ "$(psql_db sails_push "select count(*) from migrate_sentinel.t")" = "1" ] || fail "baseline did not leave ${EXPECTED_MIGRATIONS} applied migrations with the data intact"
-pass "empty schema diff -> baseline -> the job is a no-op; ${EXPECTED_MIGRATIONS} recorded, data intact"
+pass "schema equivalence -> baseline -> the job is a no-op; ${EXPECTED_MIGRATIONS} recorded, data intact"
 
 step "No secret in any log"
 if grep -rqF -- "$PASSWORD" "$LOGS"/*.log; then
@@ -339,7 +397,7 @@ services:
     healthcheck: { test: ["CMD-SHELL", "psql -h 127.0.0.1 -U postgres -d sails -c 'select 1'"], interval: 2s, retries: 30 }
   migrate:
     image: $1
-    environment: { DATABASE_URL: "postgresql://postgres:gate@postgres:5432/sails" }
+    environment: { DATABASE_URL: "postgresql://sails_runtime:${RUNTIME_PASSWORD}@postgres:5432/sails", MIGRATION_DATABASE_URL: "postgresql://sails_migrator:${MIGRATOR_PASSWORD}@postgres:5432/sails" }
     depends_on: { postgres: { condition: service_healthy } }
     restart: "no"
   app:
@@ -348,8 +406,15 @@ services:
     depends_on: { migrate: { condition: service_completed_successfully } }
 EOF
 }
+# The same administrator step every database gets (bootstrap-roles.js) comes before the migrations: without it the job fails on the missing
+# roles, and the "failing migration" case would pass for the wrong reason.
+gate_roles() { # <project> <log>
+  docker compose -p "$1" -f "$GATE/docker-compose.yml" up -d --wait postgres >"$2" 2>&1 || { cat "$2"; fail "the gate PostgreSQL did not start"; }
+  docker compose -p "$1" -f "$GATE/docker-compose.yml" run --rm --no-deps -T --entrypoint node     -e "ADMIN_DATABASE_URL=postgresql://postgres:gate@postgres:5432/sails" -e "SAILS_MIGRATOR_PASSWORD=$MIGRATOR_PASSWORD" -e "SAILS_RUNTIME_PASSWORD=$RUNTIME_PASSWORD"     migrate scripts/db/bootstrap-roles.js >>"$2" 2>&1 || { cat "$2"; fail "the gate role bootstrap failed"; }
+}
 write_gate_compose "$BROKEN_IMAGE"
 docker compose -f "$GATE/docker-compose.yml" config -q || fail "the generated gate compose file is invalid"
+gate_roles "${RUN}b" "$LOGS/gate-bad-roles.log"
 GATE_STATUS=0
 docker compose -p "${RUN}b" -f "$GATE/docker-compose.yml" up -d app >"$LOGS/gate-bad.log" 2>&1 || GATE_STATUS=$?
 [ "$GATE_STATUS" -ne 0 ] || fail "compose up succeeded although the migration failed"
@@ -357,11 +422,14 @@ docker compose -p "${RUN}b" -f "$GATE/docker-compose.yml" up -d app >"$LOGS/gate
 # that the migrate container itself ran and failed.
 MIGRATE_STATE=$(docker compose -p "${RUN}b" -f "$GATE/docker-compose.yml" ps -a --format "{{.Service}}={{.State}}:{{.ExitCode}}" 2>&1 || true)
 case "$MIGRATE_STATE" in *migrate=exited:1*) ;; *) fail "the migrate container did not run and fail (got: $MIGRATE_STATE)" ;; esac
+docker compose -p "${RUN}b" -f "$GATE/docker-compose.yml" logs migrate >"$LOGS/gate-bad-migrate.log" 2>&1 || true
+grep -q 'a_table_that_does_not_exist' "$LOGS/gate-bad-migrate.log" || { cat "$LOGS/gate-bad-migrate.log"; fail "the migrate job failed, but not on the broken migration"; }
 APP_LOGS=$(docker compose -p "${RUN}b" -f "$GATE/docker-compose.yml" logs app 2>&1 || true)
 case "$APP_LOGS" in *SERVER_STARTED*) fail "the server started although the migration failed" ;; esac
 pass "failing migration: compose exit ${GATE_STATUS}, server never started"
 write_gate_compose "$IMAGE"
-docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" up -d app >"$LOGS/gate-good.log" 2>&1 || fail "compose up failed with a good migration"
+gate_roles "${RUN}g" "$LOGS/gate-good.log"
+docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" up -d app >>"$LOGS/gate-good.log" 2>&1   || { docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" logs migrate; fail "compose up failed with a good migration"; }
 sleep 2
 APP_LOGS=$(docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" logs app 2>&1 || true)
 case "$APP_LOGS" in *SERVER_STARTED*) ;; *) fail "the server did not start after a successful migration" ;; esac
@@ -375,6 +443,17 @@ docker compose config --format json | docker run --rm -i --entrypoint node "$IMA
   if (c.migrate.build.target !== "migrate") { console.error("migrate.build.target =", c.migrate.build.target); process.exit(1) }
 ' || fail "docker-compose.yml no longer gates app on a successful migrate job built from the migrate target"
 pass "app waits for service_completed_successfully of the migrate target"
+
+# The real compose file, an empty volume, one `migrate deploy` for every migration: the case scripts/migrate-deploy-safe.sh exists for.
+step "The repository's compose migrate service on an empty volume: roles, every migration, runtime grants"
+docker compose -p "${RUN}r" run --rm --build migrate >"$LOGS/compose-migrate.log" 2>&1 || { tail -n 60 "$LOGS/compose-migrate.log"; fail "docker compose run migrate failed on an empty database"; }
+for line in 'sails_migrator and sails_runtime ready' 'applying the runtime privilege matrix' 'migrate: database is up to date'; do
+  grep -q "$line" "$LOGS/compose-migrate.log" || { tail -n 60 "$LOGS/compose-migrate.log"; fail "the compose migrate job did not print: $line"; }
+done
+compose_sql() { docker compose -p "${RUN}r" exec -T postgres psql -U postgres -d sails_protocol -Atc "$1"; }
+[ "$(compose_sql 'select count(*) from _prisma_migrations where finished_at is not null and rolled_back_at is null')" = "$EXPECTED_MIGRATIONS" ] || fail "the compose job did not record $EXPECTED_MIGRATIONS applied migrations"
+[ "$(compose_sql "select pg_get_userbyid(relowner) from pg_class where oid = 'public.users'::regclass")" = "sails_migrator" ] || fail "the compose job did not migrate as sails_migrator"
+pass "compose run migrate on an empty volume: $EXPECTED_MIGRATIONS migrations as sails_migrator, runtime grants applied"
 
 echo
 echo "PASS: the migration image applies, re-applies idempotently, fails closed, leaks no secret and gates the rollout (${PG_IMAGE})."
