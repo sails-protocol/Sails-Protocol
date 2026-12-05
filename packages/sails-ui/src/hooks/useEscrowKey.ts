@@ -30,6 +30,7 @@ import { sailsClient } from '../lib/sailsClient'
 import { encryptBytes, decryptBytes } from '../lib/keyEncryption'
 import { WrongPassphraseError } from '../context/AuthContext'
 import { buildMultisigSigningIntent, assertMultisigSigningAllowed } from '../lib/multisigSigningIntent'
+import { assertOwnDestination, type SigningViewer } from '../lib/signingDestination'
 import { t } from '../i18n'
 
 const ESCROW_KEY_STORAGE_KEY = 'sails_ui_escrow_keypair'
@@ -138,10 +139,11 @@ export function useEscrowKey(encryptionKey: CryptoKey | null) {
   // reviewed one. LIGHTNING_HODL/SAFE_GUARD_EVM have no verify-then-sign SDK
   // primitive yet, so this hook has no signing path for them at all (the
   // former speculative auto-sign, which raw-signed both, was removed).
-  const signVerifiedMultisigPending = async (escrow: Escrow, pending: EscrowPendingTransaction) => {
+  const signVerifiedMultisigPending = async (escrow: Escrow, pending: EscrowPendingTransaction, viewer: SigningViewer) => {
     if (escrow.type !== 'MULTISIG') throw new Error('Only MULTISIG pending transactions can be signed from this interface')
     // Despacho 033 HOLD: refuse before the escrow key is decrypted.
     assertMultisigSigningAllowed(escrow)
+    assertOwnDestination(pending, viewer)
     if (!encryptionKey) throw new Error('No encryption key available — user is not authenticated')
     const { privateKeyHex } = await loadOrCreateEscrowKeypair(encryptionKey)
     const expected = buildMultisigSigningIntent(escrow, pending)
