@@ -1,6 +1,6 @@
 # Privacy Policy — Sails-operated interfaces
 
-**Draft v0.4 — not effective.** Controller identity, contact, deployment-specific data inventory and retention schedule require confirmation. This is a proposed notice, not a representation that all controls are deployed.
+**Draft v0.5 — not effective.** Controller identity, contact, deployment-specific data inventory and retention schedule require confirmation. This is a proposed notice, not a representation that all controls are deployed.
 
 ## Scope and responsibility
 The identified operator is responsible for processing under its control. Independent nodes, wallets, arbiters, payment institutions and other services may separately determine processing purposes. Their roles must be assessed, not assumed. This notice does not describe every deployment of open-source Sails software.
@@ -34,3 +34,6 @@ The inspected reference service stores trade messages with trade and sender iden
 
 ## Communications and dispute information
 The inspected reference chat service stores message content (which may be ciphertext), sender and trade identifiers, message type and timestamps; it also emits message events and may relay content through peer transport. Its history endpoint checks authentication and trade participation. The SDK supports client-side encrypted text, but the protocol also accepts other message types; do not assume every message or attachment is end-to-end encrypted. Coordination metadata may remain observable. The inspected dispute-detail endpoint restricts access to trade parties and the assigned arbiter. Evidence may include personal or financial information; participants should submit only what is necessary and redact unrelated third-party data where feasible. Actual storage, recipients, retention and deletion procedures require operator confirmation before this notice becomes effective.
+
+## Browser storage and demonstration features
+The inspected reference interface encrypts its locally stored identity keypair before persistence and holds unlocked key material in memory during a session. Encryption at rest does not guarantee protection against malicious scripts or a compromised device during an unlocked session. The interface exposes an optional trade-chat encryption control; actual availability and defaults must be confirmed. Demonstration market chats and portable identity screens are not evidence of live messaging, identity backup or recovery services. Before effectiveness, identify actual browser storage, cookies, tracking, session lifetimes, recovery options and deployed identity integrations. Never enter real financial or sensitive personal data in demonstration environments.
