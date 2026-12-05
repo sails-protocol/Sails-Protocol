@@ -18,3 +18,17 @@
 For each verified entry record interface and deployment, controller, purpose, legal basis where applicable, actual fields, recipients, storage region, retention, deletion constraints, security controls, evidence link and exact SHA or dated configuration. Mark unknowns explicitly. Never include actual user records, secrets or private legal advice.
 
 Publication requires operator confirmation, CTO factual review and qualified counsel review. Proposed Pubky capabilities and other roadmap items are not current processing practices absent deployment evidence.
+
+## Source inspection checkpoint — 2026-12-05
+
+Baseline: `7e3b6fe3cf99674473e4ea48be38921d6981e5a7`. These observations establish source behavior or documented design only, not deployed configuration, legal compliance or production eligibility.
+
+| Class | Source observation | Remaining verification |
+| --- | --- | --- |
+| Identity | Public projection returns id, publicKey, displayName, peerId and verified; [source](https://github.com/sails-protocol/Sails-Protocol/blob/7e3b6fe3cf99674473e4ea48be38921d6981e5a7/src/modules/open-identity/identity.service.ts#L127-L137) | Actual enabled endpoints, UI disclosure, retention and identity providers |
+| Payment account | Deterministic SHA-256 over method and raw identifier; public projection includes hash, method, attestation state/timestamps, completed trades, chargebacks and trade limit; [source](https://github.com/sails-protocol/Sails-Protocol/blob/7e3b6fe3cf99674473e4ea48be38921d6981e5a7/src/modules/open-settlement/payment-account.service.ts#L67-L74), [source](https://github.com/sails-protocol/Sails-Protocol/blob/7e3b6fe3cf99674473e4ea48be38921d6981e5a7/src/modules/open-settlement/payment-account.service.ts#L201-L215) | Raw identifier handling across clients/routes, actual access, legal basis and retention |
+| Logging | Configured field-name redaction and error serializer; [source](https://github.com/sails-protocol/Sails-Protocol/blob/7e3b6fe3cf99674473e4ea48be38921d6981e5a7/src/common/logger.ts#L69-L92) | Actual deployed logging configuration, sinks, IP handling, retention and redaction coverage |
+| Dispute | Service documents persistence through PostgreSQL and EventStore; WDK ruling finalization distinguishes confirmation from pending attempts; [source](https://github.com/sails-protocol/Sails-Protocol/blob/7e3b6fe3cf99674473e4ea48be38921d6981e5a7/src/modules/open-settlement/dispute.service.ts#L1-L18), [source](https://github.com/sails-protocol/Sails-Protocol/blob/7e3b6fe3cf99674473e4ea48be38921d6981e5a7/src/modules/open-settlement/dispute.service.ts#L100-L112) | Actual evidence access, external storage, deletion and deployed arbitration |
+| Settlement | BTC provider describes client-held participant keys and server-derived arbiter key; WDK provider documents a single-seed model and production ineligibility; [source](https://github.com/sails-protocol/Sails-Protocol/blob/7e3b6fe3cf99674473e4ea48be38921d6981e5a7/src/modules/open-settlement/multisig.provider.ts#L11-L48), [source](https://github.com/sails-protocol/Sails-Protocol/blob/7e3b6fe3cf99674473e4ea48be38921d6981e5a7/src/modules/open-settlement/wdk-settlement.provider.ts#L13-L38) | Current executable key-control paths, configuration, enabled rails, legal operator and independent validation |
+
+No retention period, controller identity, processor, hosting region, legal basis or production availability has been established by this source inspection. Chat, cookies, support and deployed identity integrations remain unverified.
