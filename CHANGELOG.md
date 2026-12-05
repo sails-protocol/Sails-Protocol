@@ -63,6 +63,7 @@ All notable changes to this project will be documented in this file.
 ### Security
 
 - **Initial dispute evidence bound (CTO 31 CP081 D1, 2026-11-29).** The request that opens a dispute (`POST /v1/settlement/escrow/:id/dispute`) now accepts at most 20 evidence descriptors (`MAX_INITIAL_DISPUTE_EVIDENCE`, `src/modules/open-settlement/dispute-limits.ts`). The bound is enforced in the route schema and again at the start of `DisputeService.raiseDispute()` for every caller, before any OpenProof or database lookup and before any state change; 21 or more are rejected with `400 VALIDATION_ERROR`. It bounds the opening request only: further evidence is still attached one per call through `POST /v1/settlement/disputes/:id/evidence`. Documented in `docs/API_REFERENCE.md` and RFC-021 (Specification).
+- **R7: the runtime reads the migration bookkeeping only through `public.sails_migration_state()` (CTO 31 CP079 D3, option b).** Additive migration `20261129120000_migration_state_reader`; `scripts/db/runtime-grants.sql` revokes PUBLIC and grants `EXECUTE` to `sails_runtime` alone; direct access to `_prisma_migrations` stays forbidden (`tests/integration/runtimePrivileges.test.ts` unchanged). The production boot check verifies the function from the catalog (SECURITY DEFINER, fixed `search_path`, STABLE, exact four fields, non-elevated owner that is not the runtime, no PUBLIC execute). Not a contract migration. The consumer, the production migration gate, is in the DEP-022 chain (#827). Tests: `tests/integration/migrationStateReader.test.ts`.
 - **D030: `escrows.type` has no default (CTO 28 Despacho 030).** Draft, pending Gatekeeper VERIFY; no route or API change.
   - `Escrow.type` loses `@default(MOCK)`. An INSERT that omits the rail is refused by the database (NOT NULL, SQLSTATE `23502`) instead of silently becoming a MOCK escrow. Every writer in `src/` already passes `type` (`CreateEscrowData.type` is required).
   - **Migration** `20261122120000_escrow_type_drop_default`: `ALTER COLUMN type DROP DEFAULT` (catalog only, existing rows untouched), `lock_timeout` 5 s; reversal (`SET DEFAULT 'MOCK'`) in its header.
@@ -121,6 +122,54 @@ All notable changes to this project will be documented in this file.
   transitions are CAS-guarded); downstream event effects are idempotent per
   `(eventId, projectionKey, subjectId)` (`event_projection_claims`), with recovery of claimed-but-
   unprojected transitions (PASS 3). Two migrations. See `PROTOCOL_INVARIANTS.md` INV-OP-12.
+- **Role bootstrap for the migration image, DEP-022 work B part 1 (CTO 31 amendment 05, 2026-11-29).** The migration image (root Dockerfile stages `migrate-deps`/`migrate` and the distroless `migrate`)
+  now also carries main's `scripts/db/bootstrap-roles.js`, `scripts/db/runtime-grants.sql` and the `pg` driver; the base image, its digest, the Node version and the serving image are untouched.
+  Both migration entrypoints (`scripts/migrate-deploy.sh`, `deploy/self-host/distroless/migrate-deploy.mjs`) apply the runtime privilege matrix after the migrations when `MIGRATION_DATABASE_URL`
+  is set (without it nothing changes). `scripts/docker-migrate-test.sh` bootstraps the roles first (idempotent) and migrates as `sails_migrator`; `scripts/docker-runtime-test.sh` boots the production
+  image as `sails_runtime` and keeps a regression case that the same image still refuses a superuser connection. The kit itself (credentials, update flow, rollback) follows in part 2.
+- **Migration lint reconciled with main and hardened, DEP-022 work A (CTO 31 amendments 04/05, 2026-11-29).** The chain's baseline predates 25 migrations of `main`; they are reconciled by a
+  reviewed extension (`scripts/migration-lint.extension-20261129.json`: exact SHA-256 from `main` b323fb2a, mechanical class and an individual review each) instead of annotating applied
+  SQL, which would change its checksum. The one historical duplicate timestamp is tolerated only as the identified pair bound to names and hashes; any other collision is blocked. The lint no
+  longer lets an apostrophe in a `--` comment hide SQL, looks inside `DO` blocks and CTEs, and the compatibility probe still tests every reconciled migration. See `docs/MIGRATIONS.md`.
+- **Distroless candidate gates, DEP-022 / CTO 31 (2026-11-29, draft chain, nothing promoted).** The distroless candidate chain now carries
+  `.github/workflows/distroless-native-validation.yml`, with `scripts/qvac-model-completion-check.mjs` and `scripts/image-fs-scan.js` (first proven
+  in the validation PR #554): a **native** amd64 and arm64 build (no QEMU), a real QVAC model load + chat completion + unload with the model
+  size and SHA-256 verified before use, sandbox assertions that print the values they read (uid, capabilities, `NoNewPrivs`, read-only root
+  filesystem, no network), and a scan for setuid/setgid files, shells and package managers that exits non-zero on any finding. A skipped, cancelled or
+  never-started job (for example no arm64 runner) is **not** a pass. This does not make distroless the default image and does not authorize production use.
+  The distroless workflows also run on every PR that touches their paths, whatever its base (the chain PRs are stacked), one run per PR; the amd64 image
+  is built by both workflows (accepted cost). The Node version expected of the distroless image no longer comes from the root Dockerfile: it is
+  pinned next to the base digest in `deploy/self-host/distroless/node-base.pin`, checked fail-closed by `scripts/distroless-expected-node.sh`
+  (pin matches the Dockerfile base, the tested image is built on that exact base pulled by digest, and the pin equals the version the base declares in
+  its metadata when it declares one), and compared EXACTLY with `process.version` by `runtime-image-checks.js`. The root Dockerfile and the production
+  image version policy are unchanged.
+  The production-image tests (`scripts/docker-runtime-test.sh`, `scripts/docker-migrate-test.sh`) no longer require the root Dockerfile to pin an exact `X.Y.Z`:
+  each stage is validated against ITS OWN base digest through `security/node-base-attestation.list` and `scripts/production-expected-node.sh` (same
+  fail-closed checks, and the base MUST declare a matching `NODE_VERSION`), and the version the container really runs is still compared EXACTLY.
+  The attestation is never updated automatically. The two bases differ today (main production `dc26…` = 24.22.3, chain/migrate/distroless `55fb…`
+  = 24.22.1); aligning them is DEP-032 and is NOT done here.
+- **Image hardening, P3-R2 (2026-10-24).** `npm` and `corepack` (shipped by the Node base image, with HIGH
+  advisories in their vendored `brace-expansion`, `undici` and `http-cache-semantics`) are removed from the final
+  `runtime` and `migrate` stages; `scripts/runtime-image-checks.js` no longer needs `npm ls` (it walks the
+  manifests from `/app`, fails on a missing or out-of-range dependency, and asserts npm/corepack are gone).
+  `fast-uri` 3.1.8 -> 3.1.9 (two copies) and 4.1.5 -> 4.2.3 (four moderate/low advisories). Debian OS findings
+  are not remediated by this change; see `docs/SELF_HOSTING.md`.
+- **Continuous image security and migration controls (2026-10-24, P3-R3, draft).** Trivy now scans the server and migration
+  images in CI (scanner pinned by digest, OS and Node packages, report uploaded as an artifact, plus a weekly independent
+  re-scan). The gate starts in **observe** mode: it reports exactly what would fail (125 blocking findings on the #521 images)
+  and exits 0; **no exception is registered** for any current finding. Prisma migrations are now linted and frozen by SHA-256,
+  require a reasoned annotation when not additive, and are probed for compatibility with the previous server version on a
+  throwaway database (`docs/MIGRATIONS.md`). Decision record: `docs/adr/ADR-006-self-host-image-security-and-migration-governance.md`;
+  open items: `docs/SELF_HOST_ACCEPTANCE.md`. Self-hosting is still not approved for production.
+- **Known HIGH/critical advisories removed from the shipped images (2026-10-23).** The server
+  image carried `fastify 5.12.1` (authentication bypass via malformed URLs and three validation
+  bypasses), `zod 4.4.3` (memory exhaustion on oversized constrained collections),
+  `brace-expansion 5.0.9` and `source-map-js 1.2.1`; the migration image carried the Prisma CLI chain
+  (`prisma`/`@prisma/config` 7.10.0, `mysql2 3.15.3`, `deepmerge-ts 7.1.5`). Now `fastify 5.12.7`,
+  `zod 4.6.7`, `brace-expansion 5.0.12`, `source-map-js 1.2.2`, Prisma 7.10.1 (`mysql2 3.24.4`,
+  `deepmerge-ts 8.0.2`); the example starter moves to `next 16.4.3`/`sharp 0.35.5`.
+  `npm audit --omit=dev`: 10 findings -> 0. The CI image audit now also covers the migration image and
+  `scripts/production-image-audit.exceptions.json` is empty (no advisory is excepted).
 
 - **Issue #303 - Capability Authority is a production-eligibility invariant.** A
   `NODE_ENV=production` process now refuses to boot unless

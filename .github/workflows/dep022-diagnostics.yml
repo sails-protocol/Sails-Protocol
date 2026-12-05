@@ -1,0 +1,104 @@
+name: DEP-022 diagnostics (not a gate)
+
+# DEP-022 (CTO despacho DEP-022-SEC-02). This file exists ONLY on the validation composition branch (#824, DO NOT MERGE): never in #827, the release chain or main.
+#
+# The official `build` job stops at its image-audit step, which is red (open advisories), so the steps behind it were never reached. These jobs measure them in isolation:
+# the official audit, its report, ci.yml, ci-tests.yml and the `test` aggregator are untouched and stay exactly as red as they are. Nothing here is a gate, waives an
+# advisory or hides one: no exception entry, no continue-on-error, no `needs` on the build and nothing depends on these jobs.
+#
+# No external effect: read-only token, no secrets, no registry login, no push or tag; images are built on the runner and thrown away; every database is disposable.
+# Runs in parallel with the official CI of the same push (EPM decision). Each job prints DEP022-DIAG-<ID>: PASS|FAIL and fails without a PASS.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dep022-diag-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  d1-migration-job:
+    name: diag D1 migration job on a throwaway PostgreSQL (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Migration job against a throwaway PostgreSQL
+        run: |
+          set -o pipefail
+          if bash ./scripts/docker-migrate-test.sh; then echo "DEP022-DIAG-D1: PASS"; else echo "DEP022-DIAG-D1: FAIL"; exit 1; fi
+
+  d2-kit-debian:
+    name: diag D2 self-hosting kit, debian flavor (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Self-hosting kit (install, update, failed update, rollback, restore, process contract, POSIX secret modes)
+        run: |
+          set -o pipefail
+          uname -m
+          if bash ./scripts/self-host-test.sh; then echo "DEP022-DIAG-D2-INSTALL-${{ matrix.arch }}: PASS"; else echo "DEP022-DIAG-D2-INSTALL-${{ matrix.arch }}: FAIL"; exit 1; fi
+      - name: Self-hosting kit (backup integrity, atomic restore, evidence key rotation)
+        run: |
+          set -o pipefail
+          if bash ./scripts/self-host-backup-test.sh; then echo "DEP022-DIAG-D2-BACKUP-${{ matrix.arch }}: PASS"; else echo "DEP022-DIAG-D2-BACKUP-${{ matrix.arch }}: FAIL"; exit 1; fi
+
+  d3-trivy:
+    name: diag D3 Trivy on the server and migration images (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci --ignore-scripts
+      - name: Build the two images (local only, never pushed)
+        run: |
+          docker build --target runtime -t sails-runtime-ci:local .
+          docker build --target migrate -t sails-migrate-audit:local .
+      - name: Trivy scan with the repository policy unchanged (security/trivy-gate.json)
+        run: |
+          set -o pipefail
+          if bash ./scripts/trivy-scan-image.sh sails-runtime-ci:local sails-migrate-audit:local trivy-report; then echo "DEP022-DIAG-D3: PASS"; else echo "DEP022-DIAG-D3: FAIL"; exit 1; fi
+      - name: Upload the Trivy report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dep022-diag-trivy-report
+          path: trivy-report/
+          if-no-files-found: warn
+
+  d4-migration-image-audit:
+    name: diag D4 migration-image audit, no exceptions (diagnostic, not a gate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci --ignore-scripts
+      - name: Build the migration image (local only, never pushed)
+        run: docker build --target migrate -t sails-migrate-audit:local .
+      - name: Audit the packages shipped in the migration image, against an EMPTY exception list created here (never the repository file)
+        run: |
+          set -o pipefail
+          printf '[]\n' > "$RUNNER_TEMP/empty-exceptions.json"
+          docker run --rm -i --entrypoint node sails-migrate-audit:local - < scripts/image-package-inventory.js > migrate-inventory.tsv
+          npm audit --omit=dev --json > npm-audit.json || true
+          if node scripts/production-image-audit.js npm-audit.json migrate-inventory.tsv "$RUNNER_TEMP/empty-exceptions.json"; then echo "DEP022-DIAG-D4: PASS"; else echo "DEP022-DIAG-D4: FAIL"; exit 1; fi
