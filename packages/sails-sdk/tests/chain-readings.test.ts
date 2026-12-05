@@ -50,6 +50,10 @@ describe('agreeChainReadings', () => {
     expect(check({}, { feeRateSatPerVb: v }).ok).toBe(false)
   })
 
+  it('refuses two sources that both say zero', () => {
+    expect(check({ feeRateSatPerVb: 0 }, { feeRateSatPerVb: 0 })).toEqual({ ok: false, reason: 'no usable fee estimate' })
+  })
+
   it('refuses a missing tip height', () => {
     expect(check({ tipHeight: Number.NaN }).ok).toBe(false)
     expect(check({}, { tipHeight: undefined as unknown as number }).ok).toBe(false)
