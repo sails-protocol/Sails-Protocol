@@ -693,7 +693,8 @@ export class EscrowService {
       // legacy escrow or a provider that doesn't report it.
       const updated = await this.repo.updateLockResult(escrowId, {
         txLockId: result.txId, txLockVout: result.vout ?? null, multisigAddr: result.address, lockedAt: now, expiresAt,
-        ...(result.fundedAmount !== undefined ? { fundedAmount: result.fundedAmount } : {}),
+        // The provider reports sats; the column (and the SDK/UI reading it) is BTC.
+        ...(result.fundedAmount !== undefined ? { fundedAmount: new Prisma.Decimal(result.fundedAmount).div(1e8) } : {}),
       })
 
       // Missão 11 Fase 9.1 §1 — the durable historical record of "funding

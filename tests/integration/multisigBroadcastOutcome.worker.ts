@@ -21,9 +21,8 @@ async function main(): Promise<unknown> {
         fs.writeFileSync(process.env.ACCEPTED_FILE as string, JSON.stringify({ txid, hex: init.body }))
         process.exit(137)
       }
-      const txid = bitcoin.Transaction.fromHex(init.body as string).getId()
-      chain.mempool.add(txid)
-      chain.broadcasts.push(txid)
+      // The shared explorer below records the POST in chain.broadcasts; recorded once, so a re-send is visible as such.
+      chain.mempool.add(bitcoin.Transaction.fromHex(init.body as string).getId())
     }
     return base(input as string, init as RequestInit)
   }) as typeof fetch
@@ -45,6 +44,7 @@ async function main(): Promise<unknown> {
     return {
       recovered: report.recovered.filter((x: { escrowId: string }) => x.escrowId === id).map(({ txId, outcome }: { txId: string; outcome: string }) => ({ txId, outcome })),
       failed: report.failed.filter((x: { escrowId: string }) => x.escrowId === id),
+      broadcasts: chain.broadcasts, // every transaction the network holds after the restart, the parent's included
     }
   }
   throw new Error(`unknown OP ${process.env.OP}`)
