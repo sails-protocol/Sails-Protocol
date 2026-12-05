@@ -1,0 +1,25 @@
+name: Scratch recorded-address mutants
+on:
+  push:
+    branches: ['scratch/g65-dep086-mut-*']
+permissions:
+  contents: read
+jobs:
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      REDISMS_DISABLE_POSTINSTALL: true
+      TRUSTED_ARBITRATORS: k6-test-arbiter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build -w @sails/core -w @satsails/p2p-schemas -w @satsails/p2p-trading-sdk
+      - run: npm run db:generate
+      - run: bash scratch-dep086-mut/run.sh
