@@ -179,7 +179,9 @@ jobs:
 
       # The migration image is shipped too and carries the Prisma CLI chain the server image does not
       # (mysql2, deepmerge-ts, ...). Same audit, same exceptions file, against the image's own inventory.
+      # The steps from here also run after a red image audit, so their evidence exists on the SHA. The job stays red.
       - name: Audit the packages shipped in the migration image
+        if: ${{ !cancelled() }}
         run: |
           docker build --target migrate -t sails-migrate-audit:local .
           docker run --rm -i --entrypoint node sails-migrate-audit:local - < scripts/image-package-inventory.js > migrate-inventory.tsv
@@ -191,6 +193,7 @@ jobs:
       # CRITICAL/HIGH without a formal, expiring exception in security/trivy-exceptions.json fail the
       # step). The report is uploaded even when the step fails.
       - name: Trivy scan of the server and migration images
+        if: ${{ !cancelled() }}
         run: bash ./scripts/trivy-scan-image.sh sails-runtime-ci:local sails-migrate-audit:local trivy-report
 
       - name: Upload the Trivy report
@@ -209,6 +212,7 @@ jobs:
       # logs, and a failing migration keeps the server container from starting.
       # Never touches any real database.
       - name: Migration job against a throwaway PostgreSQL
+        if: ${{ !cancelled() }}
         run: bash ./scripts/docker-migrate-test.sh
 
       # The provider-agnostic self-hosting kit (deploy/self-host, docs/SELF_HOSTING.md) on a
@@ -217,9 +221,11 @@ jobs:
       # unmigrated database (refuses to boot), rollback, backup/restore, no secret in the logs.
       # No cloud, no registry, no real database.
       - name: Self-hosting kit (install, update, failed update, rollback, restore)
+        if: ${{ !cancelled() }}
         run: bash ./scripts/self-host-test.sh
 
       # Adversarial backup/recovery of the same kit: sha256 sidecars, truncated/forged/tampered backups,
       # atomic restore, evidence verification, key rotation, hardened migrate service. Throwaway project.
       - name: Self-hosting kit (backup integrity, atomic restore, evidence key rotation)
+        if: ${{ !cancelled() }}
         run: bash ./scripts/self-host-backup-test.sh
