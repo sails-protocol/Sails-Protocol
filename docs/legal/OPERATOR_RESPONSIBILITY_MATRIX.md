@@ -49,3 +49,17 @@ This is an illustrative review map, not a verified runtime data-flow diagram. Pr
 For every enabled interface and rail, record actual role/entity, data fields, purpose, legal basis where applicable, access rules, recipients, storage location, retention and deletion criteria, and the source evidence with exact SHA or dated configuration record. Distinguish public chain records from operator-controlled records and independently replicated records.
 
 No blanket claim of non-custody, anonymity, exemption, regulatory approval or universal deletion. Qualified counsel, PO approval, CTO factual verification and independent review remain required. This matrix is a working companion to the terms and privacy drafts; it is not itself a binding public policy.
+
+## Negotiation communication flow — source-level view
+
+```mermaid
+flowchart LR
+    A["Participant client"] -->|"Content and trade metadata"| S["Coordination service"]
+    S -->|"Message record"| DB["Message storage"]
+    S -->|"Message event"| E["Event processing"]
+    S -->|"Trade-authorized history / relay"| B["Counterparty client"]
+    A -. "Optional client encryption" .-> A
+    B -. "Encrypted-text decryption" .-> B
+```
+
+Source baseline: [chat routes](https://github.com/sails-protocol/Sails-Protocol/blob/b21f3cf72084682dd8b5696ee60d6e58c266c31d/src/modules/open-p2p/chat.routes.ts#L185-L208), [history route](https://github.com/sails-protocol/Sails-Protocol/blob/b21f3cf72084682dd8b5696ee60d6e58c266c31d/src/modules/open-p2p/chat.routes.ts#L257-L288), and [UI message decoding](https://github.com/sails-protocol/Sails-Protocol/blob/b21f3cf72084682dd8b5696ee60d6e58c266c31d/packages/sails-ui/src/lib/tradeMessages.ts#L18-L36). This depicts the inspected reference paths, not all transports or production configuration. Metadata remains distinct from encrypted content; retention and administrator access require separate evidence.
