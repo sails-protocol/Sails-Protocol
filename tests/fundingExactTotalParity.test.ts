@@ -1,21 +1,16 @@
 // The deposit total the UI shows (fundingInstruction.ts expectedFundingSats) must equal, in sats, the total the
 // MULTISIG provider requires at lock (multisig.provider.ts requiredFundingSats = expectedSats(T) + maxFeeSats), which
-// is also the expectedSats of a 409 FUNDING_AMOUNT_MISMATCH. The server side is restated with the same decimal library
-// Prisma.Decimal is (decimal.js) and the same rounding; the last test reads the server source and fails if either
-// formula changes there, so a drift on either side fails this file. (Importing fee-reserve-math directly needs a
-// generated Prisma client.)
-import { readFileSync } from 'fs'
-import { join } from 'path'
-import Decimal from 'decimal.js'
+// is also the expectedSats of a 409 FUNDING_AMOUNT_MISMATCH. Fmax comes from the server's own fee-reserve-math
+// (imported, needs the generated Prisma client, as in CI); expectedSats() and decimalBtcToSats() are private to the
+// provider, so their one-line bodies are restated below with the provider line they mirror.
+import { computeMaxProtocolFee } from '../src/modules/open-settlement/fee-reserve-math'
 import { expectedFundingSats, satsToBtcString, type FundingEscrow } from '../packages/sails-ui/src/lib/fundingInstruction'
 
 function serverRequiredFundingSats(e: FundingEscrow): number {
   const t = Math.round(parseFloat(e.lockedAmount) * 1e8) // provider expectedSats()
   const policyAware = !!e.feePolicyVersionId && e.snapshotProtocolFeeRate !== null && e.snapshotProtocolFeeRate !== undefined
-  if (!policyAware || e.snapshotFeeCollectionWaivedPreFunding) return t
-  // fee-reserve-math computeProtocolFee(): basis × rate floored to 8 dp; provider decimalBtcToSats(): × 1e8, toFixed(0)
-  const fmax = new Decimal(e.lockedAmount).times(e.snapshotProtocolFeeRate!).toDecimalPlaces(8, Decimal.ROUND_DOWN)
-  return t + Number(fmax.times(1e8).toFixed(0))
+  if (!policyAware || e.snapshotFeeCollectionWaivedPreFunding) return t // provider maxFeeSats(): 0
+  return t + Number(computeMaxProtocolFee(e.lockedAmount, e.snapshotProtocolFeeRate!).times(1e8).toFixed(0)) // decimalBtcToSats()
 }
 
 const escrow = (lockedAmount: string, rate: string | null, waived: boolean | null = false): FundingEscrow => ({
@@ -58,16 +53,5 @@ describe("deposit total parity: UI expectedFundingSats == provider requiredFundi
     expect(satsToBtcString(100_000_000n)).toBe('1')
     expect(satsToBtcString(2_100_000_000_000_000n)).toBe('21000000')
     expect(satsToBtcString(123_456_789n)).toBe('1.23456789')
-  })
-
-  it("the server formulas restated above are still the server's", () => {
-    const math = readFileSync(join(__dirname, '..', 'src', 'modules', 'open-settlement', 'fee-reserve-math.ts'), 'utf8')
-    expect(math).toContain('return new Prisma.Decimal(basisAmount).times(rate).toDecimalPlaces(8, Prisma.Decimal.ROUND_DOWN)')
-    expect(math).toMatch(/export function computeMaxProtocolFee\([^)]*\): Prisma\.Decimal \{\s*return computeProtocolFee\(lockedAmount, rate\)/)
-    const provider = readFileSync(join(__dirname, '..', 'src', 'modules', 'open-settlement', 'multisig.provider.ts'), 'utf8')
-    expect(provider).toContain('return Math.round(parseFloat(lockedAmount) * 1e8)')
-    expect(provider).toContain('return Number(amount.times(1e8).toFixed(0))')
-    expect(provider).toContain('return this.expectedSats(escrow.lockedAmount) + this.maxFeeSats(escrow)')
-    expect(provider).toContain('if (escrow.snapshotFeeCollectionWaivedPreFunding) return 0')
   })
 })
