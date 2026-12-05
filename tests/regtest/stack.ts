@@ -76,6 +76,8 @@ const FORWARDED = /^(GET \/(tx\/[0-9a-f]{64}(\/(hex|status|outspend\/\d+))?|bloc
  * in the integrated rehearsal is an open decision: HARNESS_FEE_SHIM=off removes it entirely.
  */
 export const SHIM_FEE_SATS_PER_VBYTE = 2
+/** What the node's market estimate says; a test may raise it to simulate a fee peak. */
+export const market = { feeRate: SHIM_FEE_SATS_PER_VBYTE }
 export async function startExplorer(): Promise<{ url: string; close: () => Promise<void> }> {
   if (process.env.HARNESS_FEE_SHIM === 'off') {
     console.log('[harness] FEE SHIM OFF: the product talks to Esplora directly')
@@ -85,7 +87,7 @@ export async function startExplorer(): Promise<{ url: string; close: () => Promi
     void (async () => {
       if (req.method === 'GET' && req.url === '/v1/fees/recommended') {
         res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ fastestFee: SHIM_FEE_SATS_PER_VBYTE, halfHourFee: SHIM_FEE_SATS_PER_VBYTE }))
+        res.end(JSON.stringify({ fastestFee: market.feeRate, halfHourFee: market.feeRate }))
         return
       }
       if (!FORWARDED.test(`${req.method} ${req.url}`)) {
