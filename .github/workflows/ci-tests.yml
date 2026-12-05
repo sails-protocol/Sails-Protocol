@@ -328,14 +328,16 @@ jobs:
 
   # The required check. if: always() so that it reports even when a needed job failed, was cancelled or was skipped;
   # it then fails explicitly. Without this, a skipped required job would be reported as a passing check.
+  # CTO 31 CP087 (ENF-V05 / DEP-063): the contracts job is part of the required check.
   test:
     if: always()
-    needs: [unit, pg, restricted]
+    needs: [unit, pg, restricted, contracts]
     runs-on: ubuntu-latest
     steps:
       - name: Require every test job to succeed
         run: |
-          echo "unit=${{ needs.unit.result }} pg=${{ needs.pg.result }} restricted=${{ needs.restricted.result }}"
+          echo "unit=${{ needs.unit.result }} pg=${{ needs.pg.result }} restricted=${{ needs.restricted.result }} contracts=${{ needs.contracts.result }}"
           test "${{ needs.unit.result }}" = success
           test "${{ needs.pg.result }}" = success
           test "${{ needs.restricted.result }}" = success
+          test "${{ needs.contracts.result }}" = success
