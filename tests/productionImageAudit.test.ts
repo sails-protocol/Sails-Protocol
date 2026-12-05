@@ -46,6 +46,16 @@ describe('production image audit', () => {
     expect(statusOf(evaluate({ audit: other, inventory: inventory('fastify@5.12.1', 'fastify@6.0.0'), exceptions, today }), 'fastify')).toBe('FAIL')
   })
 
+  it("names the advisory IDs of each finding, its own and the ones inherited through a dependency", () => {
+    const url = (id: string) => `https://github.com/advisories/${id}`
+    const vulnerabilities = {
+      ws: { severity: "high", range: "<8.23.0", via: [{ url: url("GHSA-aaaa-bbbb-cccc") }] },
+      ethers: { severity: "high", range: "<=6.17.0", via: ["ws", "ethers"] },
+    }
+    const r = evaluate({ audit: audit(vulnerabilities), inventory: inventory("ws@8.21.0", "ethers@6.17.0"), today })
+    expect(r.findings.map((f: { name: string; ids: string[] }) => [f.name, f.ids])).toEqual([["ws", ["GHSA-aaaa-bbbb-cccc"]], ["ethers", ["GHSA-aaaa-bbbb-cccc"]]])
+  })
+
   it('treats an audit that did not run, or an empty inventory, as an error and not as a pass', () => {
     expect(() => evaluate({ audit: { error: { code: 'ENOTFOUND' } }, inventory: inventory('a@1.0.0'), today })).toThrow(/not usable/)
     expect(() => evaluate({ audit: undefined, inventory: inventory('a@1.0.0'), today })).toThrow(/not usable/)

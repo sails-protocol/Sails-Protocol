@@ -31,6 +31,14 @@ function parseInventory(text) {
   return inventory
 }
 
+// npm lists a package's own advisories as objects in `via` and an inherited one as the dependency's name. Printed only: no matching depends on it.
+function advisoryIds(vulnerabilities, name, seen = new Set()) {
+  if (seen.has(name)) return []
+  seen.add(name)
+  const ids = (vulnerabilities[name]?.via ?? []).flatMap(v => typeof v === 'string' ? advisoryIds(vulnerabilities, v, seen) : [String(v.url ?? v.source).split('/').pop()])
+  return [...new Set(ids)].sort()
+}
+
 function evaluate({ audit, inventory, exceptions = [], today = new Date() }) {
   if (!audit || audit.error || !audit.vulnerabilities || !audit.metadata) {
     throw new Error(`npm audit output is not usable (${audit && audit.error ? JSON.stringify(audit.error).slice(0, 200) : 'no vulnerabilities/metadata'})`)
@@ -51,7 +59,7 @@ function evaluate({ audit, inventory, exceptions = [], today = new Date() }) {
       exception = exceptions.find(e => e.package === name && affected.every(version => semver.satisfies(version, e.appliesTo ?? '*', { includePrerelease: true })))
       if (exception) status = new Date(exception.reviewBy) >= today ? 'excepted' : 'FAIL-exception-expired'
     }
-    findings.push({ name, severity: vuln.severity, status, installed: affected, exception })
+    findings.push({ name, severity: vuln.severity, status, installed: affected, exception, ids: advisoryIds(audit.vulnerabilities, name) })
   }
   return { findings, failed: findings.filter(f => f.status.startsWith('FAIL')) }
 }
@@ -75,6 +83,7 @@ function main(argv) {
   const order = { FAIL: 0, 'FAIL-exception-expired': 0, excepted: 1, reported: 2, 'outside-range': 3, 'not-in-image': 4 }
   for (const f of result.findings.sort((a, b) => order[a.status] - order[b.status] || a.name.localeCompare(b.name))) {
     console.log(`${f.status.padEnd(22)} ${f.severity.padEnd(9)} ${f.name.padEnd(28)} installed: ${f.installed.join(', ') || '-'}`)
+    if (f.ids) console.log(`${' '.repeat(22)} advisories: ${f.ids.join(', ') || 'NONE NAMED BY npm audit'}`)
     if (f.exception) console.log(`${' '.repeat(22)} exception until ${f.exception.reviewBy}: ${f.exception.reason}`)
   }
   if (result.failed.length > 0) {
