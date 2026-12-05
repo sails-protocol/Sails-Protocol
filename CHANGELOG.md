@@ -41,6 +41,10 @@ All notable changes to this project will be documented in this file.
   - **Limits kept open:** 10 or more workers unproven; the unreachable PostgreSQL/Redis explanation unproven; four suites do not mock Redis; the CI worker count is inferred from runner documentation; real PostgreSQL/Redis unavailability is outside A2.
   - **Evidence date:** commit `1e8b52d1`, before the #654 merge; the cold-cache battery was not re-run afterwards.
 
+### Tests
+
+- BTC regtest harness (`tests/regtest/`, workflow "Regtest harness", not a required check): bitcoind regtest and Esplora pinned by digest, a depositor wallet outside the product, and a smoke test in which the real MULTISIG provider reads and locks on that deposit.
+
 ### Fixed
 
 - **Encrypted chat messages are accepted.** The UI sends chat messages as `msgType: 'ENCRYPTED_TEXT'` (`packages/sails-ui/src/pages/Trade.tsx`), but the WebSocket `SEND_MESSAGE` schema (`src/modules/open-p2p/chat.routes.ts`) only allowed `TEXT`, `IMAGE` and `FILE`, so every encrypted message was refused. `ENCRYPTED_TEXT` is now accepted. The ciphertext is stored and relayed as is (same 10000-character limit); the server never decrypts or parses it. `Message.msgType` is already a free string, so there is no migration. Any other type is still refused. Documented in `docs/API_REFERENCE.md`. Tests: `tests/routes.test.ts` ("open-p2p — chat WS message types").
