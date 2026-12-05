@@ -16,7 +16,6 @@ import { LOOSE_WIRES, type LooseWireId } from '../../lib/looseWires'
 import { WIRE_META } from '../../lib/wiringMap'
 import { simulatedToast } from '../../pages/markets/shared'
 import { BackupDemoRow } from './BackupDemo'
-import { RadioCard, RadioGroup } from '../ui/radio-group'
 import { faqPath } from '../../lib/faq'
 import { useCloseOnRouteChange } from './useCloseOnRouteChange'
 import { t } from '../../i18n'
@@ -28,9 +27,6 @@ const DEMO_HELP = [
   { key: 'spaces.sim.help2', to: faqPath('mercados') },
   { key: 'spaces.sim.help3', body: 'settings.help.publishArticle' },
 ] as const
-// Display fiat for prices (demo): a saved preference only; prices stay in USD, the only real unit (DECISIONS).
-const CURRENCIES = ['USD', 'BRL', 'EUR'] as const
-const CURRENCY_KEY = 'sails_ui_display_currency'
 const read = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
 const write = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* stays for this view */ } }
 
@@ -87,38 +83,19 @@ function Help() {
   )
 }
 
-function DisplayCurrency({ description }: { description?: string }) {
-  const wire = LOOSE_WIRES.displayCurrency
-  const [value, setValue] = useState(() => read(CURRENCY_KEY) ?? 'USD')
-  const pick = (c: string) => { setValue(c); write(CURRENCY_KEY, c); simulatedToast(t('spaces.sim.currency')) }
-  return (
-    <li className="px-4 py-3">
-      <RadioGroup
-        legend={<span className="inline-flex flex-wrap items-center gap-2">{wire.label}<SimulatedBadge label={t('spaces.simulated')} /></span>}
-        description={`${description ? `${description} ` : ''}${t('settings.sim.currencyNote')}`}
-        listClassName="flex flex-wrap gap-2"
-      >
-        {CURRENCIES.map((c) => (
-          <RadioCard key={c} name="display-currency" value={c} checked={value === c} onChange={() => pick(c)} className="py-1.5">
-            <span translate="no">{c}</span>
-          </RadioCard>
-        ))}
-      </RadioGroup>
-    </li>
-  )
-}
-
 /** The demo version of a planned Settings row; null when the wire is not simulated (the caller keeps its own row). */
 export function SimulatedSettingRow({ id, description }: { id: LooseWireId; description?: string }) {
   const meta = WIRE_META[id]
   const wire = LOOSE_WIRES[id]
+  // Display currency: not simulated, even in the demo. It needs a real quote with a source, and there is no rate feed
+  // yet (EPM 2026-11-29, CP093); the caller keeps its plain "Em breve" row.
+  if (id === 'displayCurrency') return null
   if (meta.status === 'notice') {
     return <SettingsRow icon={wire.icon} label={wire.label} description={t('spaces.sim.notSimulatedReason')} plannedLabel={t('spaces.sim.notSimulated')} />
   }
   if (!meta.simulatedInDemo) return null
   if (TOGGLES.has(id)) return <Toggle id={id} description={description} />
   if (id === 'helpCenter') return <Help />
-  if (id === 'displayCurrency') return <DisplayCurrency description={description} />
   if (id === 'keyBackupExport' || id === 'keyBackupImport') return <BackupDemoRow kind={id === 'keyBackupExport' ? 'export' : 'import'} />
   const result = id === 'connectionDiagnostics' ? t('spaces.sim.diagnostics') : undefined
   return (
