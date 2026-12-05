@@ -129,7 +129,6 @@ jobs:
           exit "$rc"
 
       - name: Self-hosting kit on the distroless images (install, update, failed update, rollback, restore, process contract, POSIX secret modes)
-        if: matrix.arch == 'arm64'
         run: bash ./scripts/self-host-test.sh
 
       - name: Upload the evidence of this architecture
