@@ -3,8 +3,18 @@
  * Opt-in: RELAY_REDIS_INTEGRATION_URL must point at a disposable Redis instance.
  * Never FLUSHDB: keys are uniquely namespaced and removed in finally.
  */
-import Redis from 'ioredis'
+import Redis, { type RedisOptions } from 'ioredis'
 import { randomUUID } from 'crypto'
+import { fork } from 'child_process'
+import { join } from 'path'
+import Fastify from 'fastify'
+import websocket from '@fastify/websocket'
+import WebSocket from 'ws'
+import { redis } from '../src/common/redis'
+import { identityRoutes } from '../src/modules/open-identity/identity.routes'
+import { relayRoutes } from '../src/infrastructure/p2p/relay.routes'
+import { webSocketRelayTransportProvider } from '../src/infrastructure/p2p/websocket-relay.service'
+import { consumeSharedRelayBudget } from '../src/infrastructure/p2p/relay-shared-budget'
 import { RELAY_BUDGET_SCRIPT } from '../src/infrastructure/p2p/relay-shared-budget'
 import { ATOMIC_CONSUME_SCRIPT, atomicConsume } from '../src/common/redis/atomic-consume'
 import { resolveParticipantFromTicket } from '../src/common/middleware/ws-auth'
@@ -18,8 +28,17 @@ jest.mock('../src/infrastructure/p2p/relay-redis', () => ({
 const url = process.env.RELAY_REDIS_INTEGRATION_URL
 const suite = url ? describe : describe.skip
 
-// Real TCP, Redis and child processes, plus first-use compilation: more than Jest's 5 s.
-jest.setTimeout(20_000)
+// A test that times out never reaches its own `finally`, and one open server keeps Jest from exiting:
+// whatever a test opens is also closed after it, newest first.
+const opened: Array<() => unknown> = []
+const track = <T>(resource: T, close: (r: T) => unknown): T => {
+  opened.push(() => close(resource))
+  return resource
+}
+const newApp = () => track(Fastify({ logger: false }), app => app.close())
+const newSocket = (endpoint: string) => track(new WebSocket(endpoint), socket => socket.terminate())
+const newRedis = (options: RedisOptions) => track(new Redis(url!, options), client => client.disconnect())
+const newWorker = (...args: Parameters<typeof fork>) => track(fork(...args), worker => worker.kill())
 
 suite('relay shared budget — real Redis concurrent instances', () => {
   let a: Redis
@@ -28,6 +47,10 @@ suite('relay shared budget — real Redis concurrent instances', () => {
   beforeAll(() => {
     a = new Redis(url!, { maxRetriesPerRequest: 1 })
     b = new Redis(url!, { maxRetriesPerRequest: 1 })
+  })
+  afterEach(async () => {
+    for (const close of opened.splice(0).reverse()) await close()
+    jest.restoreAllMocks()
   })
   afterAll(async () => {
     await Promise.all([a?.quit(), b?.quit()])
@@ -45,7 +68,6 @@ suite('relay shared budget — real Redis concurrent instances', () => {
   })
 
   it('fails closed when the production ticket Redis evaluation is unavailable', async () => {
-    const { redis } = await import('../src/common/redis')
     const evalSpy = jest.spyOn(redis, 'eval').mockRejectedValue(new Error('redis unavailable'))
     try {
       await expect(resolveParticipantFromTicket('unavailable-' + randomUUID())).rejects.toThrow('redis unavailable')
@@ -56,15 +78,9 @@ suite('relay shared budget — real Redis concurrent instances', () => {
   })
 
   it('accepts exactly one of two live TCP WebSocket upgrades using a real Redis ticket', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const { redis } = await import('../src/common/redis')
-    const { relayRoutes } = await import('../src/infrastructure/p2p/relay.routes')
-    const { webSocketRelayTransportProvider } = await import('../src/infrastructure/p2p/websocket-relay.service')
     const ticket = 'tcp-integration-' + randomUUID()
     const key = 'auth:ws-ticket:' + ticket
-    const app = Fastify({ logger: false })
+    const app = newApp()
     const clients: InstanceType<typeof WebSocket>[] = []
     const evalSpy = jest.spyOn(redis, 'eval').mockImplementation(
       ((...args: unknown[]) => (a.eval as (...params: unknown[]) => Promise<unknown>)(...args)) as typeof redis.eval,
@@ -79,7 +95,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
       if (!address || typeof address === 'string') throw new Error('Expected TCP server address')
       const endpoint = `ws://127.0.0.1:${address.port}/ws/relay?ticket=${ticket}`
       const results = await Promise.all([0, 1].map(async () => {
-        const client = new WebSocket(endpoint)
+        const client = newSocket(endpoint)
         clients.push(client)
         const messages: string[] = []
         client.on('message', data => messages.push(data.toString()))
@@ -112,19 +128,13 @@ suite('relay shared budget — real Redis concurrent instances', () => {
   })
 
   it('delivers through the real provider between two live TCP clients authenticated with real Redis tickets', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const { redis } = await import('../src/common/redis')
-    const { relayRoutes } = await import('../src/infrastructure/p2p/relay.routes')
-    const { webSocketRelayTransportProvider: relay } = await import('../src/infrastructure/p2p/websocket-relay.service')
     const suffix = randomUUID()
     const aliceId = 'redis-alice-' + suffix
     const bobId = 'redis-bob-' + suffix
     const aliceTicket = 'redis-alice-ticket-' + suffix
     const bobTicket = 'redis-bob-ticket-' + suffix
     const keys = ['auth:ws-ticket:' + aliceTicket, 'auth:ws-ticket:' + bobTicket]
-    const app = Fastify({ logger: false })
+    const app = newApp()
     const clients: InstanceType<typeof WebSocket>[] = []
     const evalSpy = jest.spyOn(redis, 'eval').mockImplementation(
       ((...args: unknown[]) => (a.eval as (...params: unknown[]) => Promise<unknown>)(...args)) as typeof redis.eval,
@@ -138,23 +148,23 @@ suite('relay shared budget — real Redis concurrent instances', () => {
       const address = app.server.address()
       if (!address || typeof address === 'string') throw new Error('Expected TCP server address')
       const connect = (ticket: string) => new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
-        const client = new WebSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=${ticket}`)
+        const client = newSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=${ticket}`)
         clients.push(client)
         client.once('message', () => resolve(client)) // READY: registered, and consumed before the payload is awaited
         client.once('error', reject)
       })
       const [alice, bob] = await Promise.all([connect(aliceTicket), connect(bobTicket)])
-      for (let i = 0; i < 200 && !(relay.isConnected(aliceId) && relay.isConnected(bobId)); i++) {
+      for (let i = 0; i < 200 && !(webSocketRelayTransportProvider.isConnected(aliceId) && webSocketRelayTransportProvider.isConnected(bobId)); i++) {
         await new Promise(resolve => setTimeout(resolve, 10))
       }
-      expect(relay.isConnected(aliceId)).toBe(true)
-      expect(relay.isConnected(bobId)).toBe(true)
+      expect(webSocketRelayTransportProvider.isConnected(aliceId)).toBe(true)
+      expect(webSocketRelayTransportProvider.isConnected(bobId)).toBe(true)
       const payload = 'opaque-redis-provider-' + suffix
       const delivered = new Promise<string>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('Real Redis relay delivery timed out')), 3000)
         bob.once('message', data => { clearTimeout(timer); resolve(data.toString()) })
       })
-      expect(await relay.sendToPeer(aliceId, bobId, payload)).toBe(true)
+      expect(await webSocketRelayTransportProvider.sendToPeer(aliceId, bobId, payload)).toBe(true)
       expect(await delivered).toBe(payload)
       expect(await a.exists(...keys)).toBe(0)
       expect(alice.readyState).toBe(WebSocket.OPEN)
@@ -163,19 +173,12 @@ suite('relay shared budget — real Redis concurrent instances', () => {
       evalSpy.mockRestore()
       await app.close()
       await a.del(...keys)
-      relay.unregisterSocket(aliceId)
-      relay.unregisterSocket(bobId)
+      webSocketRelayTransportProvider.unregisterSocket(aliceId)
+      webSocketRelayTransportProvider.unregisterSocket(bobId)
     }
   })
 
   it('issues an HTTP ticket with production auth and consumes it on a real TCP relay', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const { redis } = await import('../src/common/redis')
-    const { identityRoutes } = await import('../src/modules/open-identity/identity.routes')
-    const { relayRoutes } = await import('../src/infrastructure/p2p/relay.routes')
-    const { webSocketRelayTransportProvider: relay } = await import('../src/infrastructure/p2p/websocket-relay.service')
     const suffix = randomUUID()
     const participantId = 'http-ticket-' + suffix
     const bobId = 'http-bob-' + suffix
@@ -183,7 +186,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
     const bobSession = 'http-bob-session-' + suffix
     const sessionKey = 'auth:session:' + session
     const bobSessionKey = 'auth:session:' + bobSession
-    const app = Fastify({ logger: false })
+    const app = newApp()
     const clients: InstanceType<typeof WebSocket>[] = []
     const ticketKeys: string[] = []
     const evalSpy = jest.spyOn(redis, 'eval').mockImplementation(
@@ -218,23 +221,23 @@ suite('relay shared budget — real Redis concurrent instances', () => {
       const address = app.server.address()
       if (!address || typeof address === 'string') throw new Error('Expected TCP server address')
       const connect = (ticket: string) => new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
-        const client = new WebSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=${ticket}`)
+        const client = newSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=${ticket}`)
         clients.push(client)
         client.once('message', () => resolve(client)) // READY: registered, and consumed before the payload is awaited
         client.once('error', reject)
       })
       const [alice, bob] = await Promise.all([connect(aliceTicket), connect(bobTicket)])
-      for (let i = 0; i < 200 && !(relay.isConnected(participantId) && relay.isConnected(bobId)); i++) {
+      for (let i = 0; i < 200 && !(webSocketRelayTransportProvider.isConnected(participantId) && webSocketRelayTransportProvider.isConnected(bobId)); i++) {
         await new Promise(resolve => setTimeout(resolve, 10))
       }
-      expect(relay.isConnected(participantId)).toBe(true)
-      expect(relay.isConnected(bobId)).toBe(true)
+      expect(webSocketRelayTransportProvider.isConnected(participantId)).toBe(true)
+      expect(webSocketRelayTransportProvider.isConnected(bobId)).toBe(true)
       const payload = 'opaque-http-to-redis-to-provider-' + suffix
       const delivered = new Promise<string>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('HTTP-issued ticket relay delivery timed out')), 3000)
         bob.once('message', data => { clearTimeout(timer); resolve(data.toString()) })
       })
-      expect(await relay.sendToPeer(participantId, bobId, payload)).toBe(true)
+      expect(await webSocketRelayTransportProvider.sendToPeer(participantId, bobId, payload)).toBe(true)
       expect(await delivered).toBe(payload)
       expect(await a.exists(...ticketKeys)).toBe(0)
       expect(alice.readyState).toBe(WebSocket.OPEN)
@@ -245,18 +248,16 @@ suite('relay shared budget — real Redis concurrent instances', () => {
       setSpy.mockRestore()
       await app.close()
       await a.del(sessionKey, bobSessionKey, ...ticketKeys)
-      relay.unregisterSocket(participantId)
-      relay.unregisterSocket(bobId)
+      webSocketRelayTransportProvider.unregisterSocket(participantId)
+      webSocketRelayTransportProvider.unregisterSocket(bobId)
     }
   })
 
   it('keeps a Redis ticket single-use across independent Node child processes', async () => {
-    const { fork } = await import('child_process')
-    const { join } = await import('path')
     const ticket = 'multiprocess-' + randomUUID()
     const key = 'auth:ws-ticket:' + ticket
     const workerPath = join(__dirname, 'helpers', 'relayRedisTicketWorker.cjs')
-    const workers = [0, 1].map(() => fork(workerPath, [], {
+    const workers = [0, 1].map(() => newWorker(workerPath, [], {
       env: { ...process.env, RELAY_REDIS_INTEGRATION_URL: url!, RELAY_TICKET_KEY: key, RELAY_ATOMIC_SCRIPT: ATOMIC_CONSUME_SCRIPT },
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     }))
@@ -280,15 +281,9 @@ suite('relay shared budget — real Redis concurrent instances', () => {
   })
 
   it('allows only one Redis ticket claim across two independent TCP listeners', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const { redis } = await import('../src/common/redis')
-    const { relayRoutes } = await import('../src/infrastructure/p2p/relay.routes')
-    const { webSocketRelayTransportProvider } = await import('../src/infrastructure/p2p/websocket-relay.service')
     const ticket = 'two-listeners-' + randomUUID()
     const key = 'auth:ws-ticket:' + ticket
-    const apps = [Fastify({ logger: false }), Fastify({ logger: false })]
+    const apps = [newApp(), newApp()]
     const clients: InstanceType<typeof WebSocket>[] = []
     const evalSpy = jest.spyOn(redis, 'eval').mockImplementation(
       ((...args: unknown[]) => (a.eval as (...params: unknown[]) => Promise<unknown>)(...args)) as typeof redis.eval,
@@ -304,7 +299,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
       const observations = await Promise.all(apps.map(async app => {
         const address = app.server.address()
         if (!address || typeof address === 'string') throw new Error('Expected TCP listener address')
-        const client = new WebSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=${ticket}`)
+        const client = newSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=${ticket}`)
         clients.push(client)
         const messages: string[] = []
         client.on('message', data => messages.push(data.toString()))
@@ -337,16 +332,10 @@ suite('relay shared budget — real Redis concurrent instances', () => {
   })
 
   it('rejects a replay after a successful TCP connection has disconnected', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const { redis } = await import('../src/common/redis')
-    const { relayRoutes } = await import('../src/infrastructure/p2p/relay.routes')
-    const { webSocketRelayTransportProvider } = await import('../src/infrastructure/p2p/websocket-relay.service')
     const ticket = 'reconnect-' + randomUUID()
     const key = 'auth:ws-ticket:' + ticket
     const participant = 'participant-' + randomUUID()
-    const app = Fastify({ logger: false })
+    const app = newApp()
     const clients: InstanceType<typeof WebSocket>[] = []
     const evalSpy = jest.spyOn(redis, 'eval').mockImplementation(
       ((...args: unknown[]) => (a.eval as (...params: unknown[]) => Promise<unknown>)(...args)) as typeof redis.eval,
@@ -360,7 +349,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
       const address = app.server.address()
       if (!address || typeof address === 'string') throw new Error('Expected TCP server address')
       const endpoint = `ws://127.0.0.1:${address.port}/ws/relay?ticket=${ticket}`
-      const first = new WebSocket(endpoint)
+      const first = newSocket(endpoint)
       clients.push(first)
       await new Promise<void>((resolve, reject) => {
         first.once('open', resolve)
@@ -381,7 +370,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
       })
       first.close()
       await firstClosed
-      const replay = new WebSocket(endpoint)
+      const replay = newSocket(endpoint)
       clients.push(replay)
       const messages: string[] = []
       replay.on('message', data => messages.push(data.toString()))
@@ -405,7 +394,6 @@ suite('relay shared budget — real Redis concurrent instances', () => {
   it('calls the production ticket resolver with a real Redis client and rejects replay', async () => {
     const ticket = 'integration-' + randomUUID()
     const key = 'auth:ws-ticket:' + ticket
-    const { redis } = await import('../src/common/redis')
     const evalSpy = jest.spyOn(redis, 'eval').mockImplementation(
       ((...args: unknown[]) => (a.eval as (...params: unknown[]) => Promise<unknown>)(...args)) as typeof redis.eval,
     )
@@ -475,16 +463,10 @@ suite('relay shared budget — real Redis concurrent instances', () => {
   })
 
   it('fails closed with infrastructure code when real Redis budget evaluation fails', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const { redis } = await import('../src/common/redis')
-    const { relayRoutes } = await import('../src/infrastructure/p2p/relay.routes')
-    const { webSocketRelayTransportProvider } = await import('../src/infrastructure/p2p/websocket-relay.service')
     const ticket = 'budget-failure-' + randomUUID()
     const key = 'auth:ws-ticket:' + ticket
     const participant = 'participant-' + randomUUID()
-    const app = Fastify({ logger: false })
+    const app = newApp()
     let client: InstanceType<typeof WebSocket> | undefined
     const evalSpy = jest.spyOn(redis, 'eval').mockImplementation(
       ((...args: unknown[]) => {
@@ -500,7 +482,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
       await app.listen({ host: '127.0.0.1', port: 0 })
       const address = app.server.address()
       if (!address || typeof address === 'string') throw new Error('Expected TCP listener address')
-      client = new WebSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=${ticket}`)
+      client = newSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=${ticket}`)
       await new Promise<void>((resolve, reject) => {
         client!.once('open', resolve)
         client!.once('error', reject)
@@ -533,17 +515,11 @@ suite('relay shared budget — real Redis concurrent instances', () => {
   })
 
   it('closes a live authenticated TCP relay on real Redis client disconnection', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const { redis } = await import('../src/common/redis')
-    const { relayRoutes } = await import('../src/infrastructure/p2p/relay.routes')
-    const { webSocketRelayTransportProvider } = await import('../src/infrastructure/p2p/websocket-relay.service')
     const ticket = 'disconnect-failure-' + randomUUID()
     const key = 'auth:ws-ticket:' + ticket
     const participant = 'participant-' + randomUUID()
-    const app = Fastify({ logger: false })
-    const transient = new Redis(url!, { maxRetriesPerRequest: 1, enableOfflineQueue: false })
+    const app = newApp()
+    const transient = newRedis({ maxRetriesPerRequest: 1, enableOfflineQueue: false })
     let client: InstanceType<typeof WebSocket> | undefined
     const evalSpy = jest.spyOn(redis, 'eval').mockImplementation(
       ((...args: unknown[]) => (transient.eval as (...params: unknown[]) => Promise<unknown>)(...args)) as typeof redis.eval,
@@ -562,7 +538,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
       await app.listen({ host: '127.0.0.1', port: 0 })
       const address = app.server.address()
       if (!address || typeof address === 'string') throw new Error('Expected TCP listener address')
-      client = new WebSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=${ticket}`)
+      client = newSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=${ticket}`)
       await new Promise<void>((resolve, reject) => {
         client!.once('open', resolve)
         client!.once('error', reject)
@@ -597,13 +573,11 @@ suite('relay shared budget — real Redis concurrent instances', () => {
   })
 
   it('preserves a consumed ticket and prior budget when Redis client fails then recovers', async () => {
-    const { redis } = await import('../src/common/redis')
-    const { consumeSharedRelayBudget } = await import('../src/infrastructure/p2p/relay-shared-budget')
     const ticket = 'recovery-' + randomUUID()
     const ticketKey = 'auth:ws-ticket:' + ticket
     const participant = 'participant-' + randomUUID()
     const budgetKey = 'ratelimit:ws-relay:' + participant
-    const transient = new Redis(url!, { maxRetriesPerRequest: 1, enableOfflineQueue: false })
+    const transient = newRedis({ maxRetriesPerRequest: 1, enableOfflineQueue: false })
     const evalSpy = jest.spyOn(redis, 'eval').mockImplementation(
       ((...args: unknown[]) => (transient.eval as (...params: unknown[]) => Promise<unknown>)(...args)) as typeof redis.eval,
     )
@@ -635,7 +609,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
 
   it('keeps the distributed byte budget intact after a client disconnects', async () => {
     const key = 'test:relay:client-disconnect:' + randomUUID()
-    const transient = new Redis(url!, { maxRetriesPerRequest: 1 })
+    const transient = newRedis({ maxRetriesPerRequest: 1 })
     try {
       expect(await transient.eval(RELAY_BUDGET_SCRIPT, 1, key, 80, 10, 100, 5000)).toBe(1)
       transient.disconnect()
@@ -651,7 +625,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
   it('does not resurrect an expired single-use ticket after a Redis client reconnects', async () => {
     const ticket = 'expired-' + randomUUID()
     const key = 'auth:ws-ticket:' + ticket
-    const transient = new Redis(url!, { maxRetriesPerRequest: 1 })
+    const transient = newRedis({ maxRetriesPerRequest: 1 })
     try {
       await transient.set(key, 'participant', 'PX', 150)
       await new Promise(resolve => setTimeout(resolve, 250))
@@ -698,7 +672,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
 
   it('recovers after a real Redis client disconnect without resetting the distributed budget', async () => {
     const key = 'test:relay:recovered-client:' + randomUUID()
-    const transient = new Redis(url!, { maxRetriesPerRequest: 1 })
+    const transient = newRedis({ maxRetriesPerRequest: 1 })
     let recovered: Redis | undefined
     try {
       expect(await transient.eval(RELAY_BUDGET_SCRIPT, 1, key, 40, 3, 100, 5000)).toBe(1)
@@ -706,7 +680,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
       await expect(
         transient.eval(RELAY_BUDGET_SCRIPT, 1, key, 10, 3, 100, 5000),
       ).rejects.toThrow()
-      recovered = new Redis(url!, { maxRetriesPerRequest: 1 })
+      recovered = newRedis({ maxRetriesPerRequest: 1 })
       expect(await recovered.eval(RELAY_BUDGET_SCRIPT, 1, key, 60, 3, 100, 5000)).toBe(1)
       expect(await b.hgetall(key)).toMatchObject({ messages: '2', bytes: '100' })
       expect(await recovered.eval(RELAY_BUDGET_SCRIPT, 1, key, 1, 3, 100, 5000)).toBe(0)
@@ -719,11 +693,9 @@ suite('relay shared budget — real Redis concurrent instances', () => {
   })
 
   it('never over-admits a shared relay byte budget across independent Node processes', async () => {
-    const { fork } = await import('child_process')
-    const { join } = await import('path')
     const key = 'test:relay:process-budget:' + randomUUID()
     const workerPath = join(__dirname, 'helpers', 'relayRedisBudgetWorker.cjs')
-    const workers = Array.from({ length: 12 }, () => fork(workerPath, [], {
+    const workers = Array.from({ length: 12 }, () => newWorker(workerPath, [], {
       env: {
         ...process.env,
         RELAY_REDIS_INTEGRATION_URL: url!,
@@ -750,11 +722,9 @@ suite('relay shared budget — real Redis concurrent instances', () => {
   })
 
   it('enforces the message cap across independent Node processes even with bytes remaining', async () => {
-    const { fork } = await import('child_process')
-    const { join } = await import('path')
     const key = 'test:relay:process-message-cap:' + randomUUID()
     const workerPath = join(__dirname, 'helpers', 'relayRedisBudgetWorker.cjs')
-    const workers = Array.from({ length: 8 }, () => fork(workerPath, [], {
+    const workers = Array.from({ length: 8 }, () => newWorker(workerPath, [], {
       env: {
         ...process.env,
         RELAY_REDIS_INTEGRATION_URL: url!,

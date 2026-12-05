@@ -1,4 +1,7 @@
 import { EventEmitter } from 'events'
+import Fastify from 'fastify'
+import websocket from '@fastify/websocket'
+import WebSocket from 'ws'
 
 const budget = jest.fn()
 const resolveTicket = jest.fn()
@@ -183,12 +186,26 @@ describe('relay authenticated WS ingress queue', () => {
   })
 })
 
+// A test that times out never reaches its own `finally`, and one open server keeps Jest from exiting.
+const opened: Array<() => unknown> = []
+const newApp = () => {
+  const app = Fastify({ logger: false })
+  opened.push(() => app.close())
+  return app
+}
+const newSocket = (endpoint: string) => {
+  const socket = new WebSocket(endpoint)
+  opened.push(() => socket.terminate())
+  return socket
+}
+
 describe('relay real TCP WebSocket transport', () => {
+  afterEach(async () => {
+    for (const close of opened.splice(0).reverse()) await close()
+  })
+
   it('closes a real TCP WebSocket on ticket-store failure without registering it', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const app = Fastify({ logger: false })
+    const app = newApp()
     let client: InstanceType<typeof WebSocket> | undefined
     try {
       jest.clearAllMocks()
@@ -198,7 +215,7 @@ describe('relay real TCP WebSocket transport', () => {
       await app.listen({ host: '127.0.0.1', port: 0 })
       const address = app.server.address()
       if (!address || typeof address === 'string') throw new Error('Expected TCP server address')
-      client = new WebSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=store-outage`)
+      client = newSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=store-outage`)
       const closeCode = await new Promise<number>((resolve, reject) => {
         const timeout = setTimeout(() => reject(new Error('Socket remained open after ticket-store failure')), 3000)
         client!.once('close', code => { clearTimeout(timeout); resolve(code) })
@@ -216,10 +233,7 @@ describe('relay real TCP WebSocket transport', () => {
   })
 
   it('rejects an invalid ticket over a real TCP WebSocket connection', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const app = Fastify({ logger: false })
+    const app = newApp()
     let client: InstanceType<typeof WebSocket> | undefined
     try {
       jest.clearAllMocks()
@@ -229,7 +243,7 @@ describe('relay real TCP WebSocket transport', () => {
       await app.listen({ host: '127.0.0.1', port: 0 })
       const address = app.server.address()
       if (!address || typeof address === 'string') throw new Error('Expected TCP server address')
-      client = new WebSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=invalid`)
+      client = newSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=invalid`)
       const received: string[] = []
       client.on('message', data => received.push(data.toString()))
       await new Promise<void>((resolve, reject) => {
@@ -249,10 +263,7 @@ describe('relay real TCP WebSocket transport', () => {
   })
 
   it('rejects two concurrent TCP connections presenting the same ticket after one claim', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const app = Fastify({ logger: false })
+    const app = newApp()
     const clients: InstanceType<typeof WebSocket>[] = []
     try {
       jest.clearAllMocks()
@@ -266,7 +277,7 @@ describe('relay real TCP WebSocket transport', () => {
       if (!address || typeof address === 'string') throw new Error('Expected TCP server address')
       const url = `ws://127.0.0.1:${address.port}/ws/relay?ticket=same-ticket`
       const observations = await Promise.all([0, 1].map(async () => {
-        const client = new WebSocket(url)
+        const client = newSocket(url)
         clients.push(client)
         const messages: string[] = []
         client.on('message', data => messages.push(data.toString()))
@@ -296,10 +307,7 @@ describe('relay real TCP WebSocket transport', () => {
   })
 
   it('closes an oversized frame on real TCP before Redis admission', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const app = Fastify({ logger: false })
+    const app = newApp()
     let client: InstanceType<typeof WebSocket> | undefined
     try {
       jest.clearAllMocks()
@@ -310,7 +318,7 @@ describe('relay real TCP WebSocket transport', () => {
       await app.listen({ host: '127.0.0.1', port: 0 })
       const address = app.server.address()
       if (!address || typeof address === 'string') throw new Error('Expected TCP server address')
-      client = new WebSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=oversized`)
+      client = newSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=oversized`)
       await new Promise<void>((resolve, reject) => {
         client!.once('open', resolve)
         client!.once('error', reject)
@@ -340,10 +348,7 @@ describe('relay real TCP WebSocket transport', () => {
   })
 
   it('rejects a 1 MiB relay frame at the application policy boundary without Redis admission', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const app = Fastify({ logger: false })
+    const app = newApp()
     let client: InstanceType<typeof WebSocket> | undefined
     try {
       jest.clearAllMocks()
@@ -354,7 +359,7 @@ describe('relay real TCP WebSocket transport', () => {
       await app.listen({ host: '127.0.0.1', port: 0 })
       const address = app.server.address()
       if (!address || typeof address === 'string') throw new Error('Expected TCP server address')
-      client = new WebSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=app-oversized`)
+      client = newSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=app-oversized`)
       await new Promise<void>((resolve, reject) => {
         client!.once('open', resolve)
         client!.once('error', reject)
@@ -384,10 +389,7 @@ describe('relay real TCP WebSocket transport', () => {
   })
 
   it('rejects a frame above 1 MiB at the actual WebSocket transport boundary', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const app = Fastify({ logger: false })
+    const app = newApp()
     let client: InstanceType<typeof WebSocket> | undefined
     try {
       jest.clearAllMocks()
@@ -398,7 +400,7 @@ describe('relay real TCP WebSocket transport', () => {
       await app.listen({ host: '127.0.0.1', port: 0 })
       const address = app.server.address()
       if (!address || typeof address === 'string') throw new Error('Expected TCP server address')
-      client = new WebSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=transport-oversized`)
+      client = newSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=transport-oversized`)
       await new Promise<void>((resolve, reject) => {
         client!.once('open', resolve)
         client!.once('error', reject)
@@ -428,10 +430,7 @@ describe('relay real TCP WebSocket transport', () => {
   })
 
   it('dispatches a frame over a live Fastify WebSocket connection', async () => {
-    const Fastify = (await import('fastify')).default
-    const websocket = (await import('@fastify/websocket')).default
-    const WebSocket = (await import('ws')).default
-    const app = Fastify({ logger: false })
+    const app = newApp()
     let client: InstanceType<typeof WebSocket> | undefined
     try {
       jest.clearAllMocks()
@@ -443,7 +442,7 @@ describe('relay real TCP WebSocket transport', () => {
       await app.listen({ host: '127.0.0.1', port: 0 })
       const address = app.server.address()
       if (!address || typeof address === 'string') throw new Error('Expected TCP server address')
-      client = new WebSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=valid`)
+      client = newSocket(`ws://127.0.0.1:${address.port}/ws/relay?ticket=valid`)
       await new Promise<void>((resolve, reject) => {
         client!.once('open', resolve)
         client!.once('error', reject)
