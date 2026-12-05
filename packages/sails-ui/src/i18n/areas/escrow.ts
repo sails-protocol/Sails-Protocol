@@ -829,7 +829,7 @@ export default defineArea(
       'escrow.multisig.noFeeAddress': 'L’adresse des frais du protocole n’est pas enregistrée.',
       'escrow.multisig.noOwnPayout': 'Vous n’avez pas encore enregistré votre adresse de réception, la destination de cette transaction ne peut donc pas être comparée.',
       'escrow.multisig.payoutMismatch': 'Cette transaction paie une adresse différente de l’adresse de réception que vous avez enregistrée.',
-      'escrow.multisig.payoutUnknown': 'Votre adresse de réception n’a pas pu être lue pour vérifier la destination de cette transaction.',
+      'escrow.multisig.payoutUnknown': 'Votre adresse de réception n’a pas pu être lue pour comparer la destination de cette transaction.',
       'escrow.deadline.hoursMinutes': '{h}\u00a0h {m}\u00a0min',
       'escrow.deadline.minutesSeconds': '{m}\u00a0min {s}\u00a0s',
       'escrow.deadline.seconds': '{s}\u00a0s',
