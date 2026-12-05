@@ -1,4 +1,4 @@
-import { SAFETY_CENTER_BASE_URL as B, SAFETY_CENTER_PAGES, safetyCenterInEnglish, safetyCenterUrl, type SafetyCenterPage } from '../src/lib/safetyCenter'
+import { LEGAL_PAGE_URLS, SAFETY_CENTER_BASE_URL as B, SAFETY_CENTER_PAGES, safetyCenterInEnglish, safetyCenterUrl, type SafetyCenterPage } from '../src/lib/safetyCenter'
 
 describe('safetyCenterUrl', () => {
   const pages = Object.keys(SAFETY_CENTER_PAGES) as SafetyCenterPage[]
@@ -26,5 +26,16 @@ describe('safetyCenterUrl', () => {
   it('fr and de (and anything unknown) open the English site', () => {
     expect(['fr', 'de', 'xx'].every(safetyCenterInEnglish)).toBe(true)
     expect(['pt-BR', 'es', 'en'].some(safetyCenterInEnglish)).toBe(false)
+  })
+})
+
+describe("LEGAL_PAGE_URLS", () => {
+  it("has no provisional link: each page is unset or the CTO-published Safety Center route", () => {
+    const route = { terms: 'terms-of-use', privacy: 'privacy-policy' } as const
+    for (const [page, url] of Object.entries(LEGAL_PAGE_URLS) as [keyof typeof route, string | null][]) {
+      if (url === null) continue
+      expect(url.startsWith(B)).toBe(true)
+      expect(new URL(url).pathname.replace(/\/$/, '').endsWith(`/${route[page]}`)).toBe(true)
+    }
   })
 })
