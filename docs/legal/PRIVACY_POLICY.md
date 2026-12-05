@@ -1,6 +1,6 @@
 # Privacy Policy — Sails-operated interfaces
 
-**Draft v0.1 — not effective.** Controller identity, contact, deployment-specific data inventory and retention schedule require confirmation. This is a proposed notice, not a representation that all controls are deployed.
+**Draft v0.2 — not effective.** Controller identity, contact, deployment-specific data inventory and retention schedule require confirmation. This is a proposed notice, not a representation that all controls are deployed.
 
 ## Scope and responsibility
 The identified operator is responsible for processing under its control. Independent nodes, wallets, arbiters, payment institutions and other services may separately determine processing purposes. Their roles must be assessed, not assumed. This notice does not describe every deployment of open-source Sails software.
@@ -19,3 +19,9 @@ Publish retention periods or criteria by data class, including dispute evidence,
 
 ## Before publication
 Validate actual data flows against runtime, frontend, infrastructure and service-provider settings. Obtain operator and counsel approval, verify translations, publish synchronized notice and preserve previous versions. No fabricated controller, legal basis, retention duration or processor commitment.
+
+## Deployment-specific transparency
+The final notice must distinguish information provided by participants, information generated during use, information received from third parties and publicly observable blockchain records. Identify which fields are mandatory or optional and the consequences of withholding required information. Do not infer that local storage excludes server processing. The [data processing inventory](DATA_PROCESSING_INVENTORY.md) and [conceptual responsibility diagrams](OPERATOR_RESPONSIBILITY_MATRIX.md) are verification aids, not assertions about production data flows.
+
+## Requests and changes
+Before activation, specify the verified controller contact and applicable request procedure, identity verification safeguards, statutory response periods and complaint or appeal channels. Distinguish deletion of operator-controlled records from public blockchain records and independently controlled copies. Material notice changes must be communicated as required by applicable law; a privacy notice is not blanket consent to all processing.
