@@ -60,21 +60,15 @@ services:
   migrate:
     build:
       context: .
-      target: builder
-    # scripts/migrate-deploy-safe.sh (2026-08-09) wraps `prisma migrate
-    # deploy` -- see its own header comment for the real, reproduced bug
-    # this works around (a fresh `docker compose up` from an empty
-    # database used to fail applying 20260807_init immediately followed
-    # by any later migration). Behaves identically to a bare `prisma
-    # migrate deploy` for every database that already has some
-    # migration history -- verified directly against this project's own
-    # dev database before landing.
+      target: migrate
     # CTO 225 - role segregation: the administrator (postgres) only creates
     # sails_migrator/sails_runtime and hands the schema to the migrator; the
     # migrations and the runtime grants then run as sails_migrator, and `app`
     # below connects as sails_runtime (no superuser, owns nothing). Dev-only
     # default passwords; override them in a docker-compose.override.yml.
-    command: sh -c "node scripts/db/bootstrap-roles.js && sh scripts/migrate-deploy-safe.sh"
+    # The image's entrypoint is the migration script alone; the administrator step has to run before it.
+    entrypoint: ["sh", "-c"]
+    command: ["node scripts/db/bootstrap-roles.js && sh scripts/migrate-deploy.sh"]
     environment:
       ADMIN_DATABASE_URL: postgresql://postgres:password@postgres:5432/sails_protocol
       SAILS_MIGRATOR_PASSWORD: migrator_dev_password
