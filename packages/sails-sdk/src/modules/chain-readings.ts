@@ -4,6 +4,12 @@
  * It says nothing about a particular deposit: the funding outpoint is checked separately.
  */
 export interface NodeReading {
+  /** `getblockchaininfo.chain`, mapped (`main` is `mainnet`). The explorer is tied to it by the tip hash. */
+  network: string
+  /** False while `initialblockdownload` is true. */
+  synced: boolean
+  /** The `blocks` that `estimatesmartfee` answered with, which can differ from the one asked. */
+  targetBlocks: number
   /** `estimatesmartfee 3`, converted to sat/vB. */
   feeRateSatPerVb: number
   tipHeight: number
@@ -22,11 +28,15 @@ export interface ExplorerReading {
 
 export type ChainReadingsVerdict = { ok: true; referenceFeeRate: number } | { ok: false; reason: string }
 
+export const FEE_TARGET_BLOCKS = 3
 export const MAX_READING_AGE_MS = 10 * 60 * 1000
 export const MAX_INDEXER_LAG_BLOCKS = 1
 
-export function agreeChainReadings(node: NodeReading, explorer: ExplorerReading, now: Date): ChainReadingsVerdict {
+export function agreeChainReadings(node: NodeReading, explorer: ExplorerReading, network: string, now: Date): ChainReadingsVerdict {
   const refuse = (reason: string): ChainReadingsVerdict => ({ ok: false, reason })
+  if (node.network !== network) return refuse('node is on another network')
+  if (node.synced !== true) return refuse('node is not synced')
+  if (node.targetBlocks !== FEE_TARGET_BLOCKS) return refuse('no estimate for the 3-block target')
   for (const r of [node, explorer]) {
     const age = now.getTime() - r.readAt.getTime()
     // Written so that an invalid date (NaN) fails too.

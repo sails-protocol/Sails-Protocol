@@ -4,10 +4,10 @@ describe('agreeChainReadings', () => {
   const now = new Date('2026-01-01T12:00:00.000Z')
   const ago = (ms: number) => new Date(now.getTime() - ms)
   const hash = 'a'.repeat(64)
-  const node: NodeReading = { feeRateSatPerVb: 10, tipHeight: 100, hashAtExplorerTip: hash, readAt: now }
+  const node: NodeReading = { network: 'regtest', synced: true, targetBlocks: 3, feeRateSatPerVb: 10, tipHeight: 100, hashAtExplorerTip: hash, readAt: now }
   const explorer: ExplorerReading = { feeRateSatPerVb: 12, tipHeight: 100, tipHash: hash, readAt: now }
   const check = (n: Partial<NodeReading> = {}, e: Partial<ExplorerReading> = {}) =>
-    agreeChainReadings({ ...node, ...n }, { ...explorer, ...e }, now)
+    agreeChainReadings({ ...node, ...n }, { ...explorer, ...e }, 'regtest', now)
 
   it('uses the lower of two agreeing estimates, whichever side it is', () => {
     expect(check()).toEqual({ ok: true, referenceFeeRate: 10 })
@@ -52,6 +52,13 @@ describe('agreeChainReadings', () => {
 
   it('refuses two sources that both say zero', () => {
     expect(check({ feeRateSatPerVb: 0 }, { feeRateSatPerVb: 0 })).toEqual({ ok: false, reason: 'no usable fee estimate' })
+  })
+
+  it('refuses a node on another network, still syncing, or answering for another target', () => {
+    expect(check({ network: 'mainnet' }).ok).toBe(false)
+    expect(check({ synced: false }).ok).toBe(false)
+    expect(check({ synced: undefined as unknown as boolean }).ok).toBe(false)
+    for (const targetBlocks of [2, 4]) expect(check({ targetBlocks }).ok).toBe(false)
   })
 
   it('refuses a missing tip height', () => {
