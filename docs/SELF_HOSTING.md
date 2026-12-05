@@ -107,8 +107,20 @@ that the previous version still works on the migrated schema.** Rollback is ther
 universal guarantee:
 
 - It is safe only if every migration applied since that version was backward compatible (expand before
-  use; contract - drop/rename/tighten - only in a later release). Nothing in the kit classifies a
-  migration; that review is yours. The tests prove it for an additive migration only.
+  use; contract - drop/rename/tighten - only in a later release). The kit refuses the obvious cases:
+  `update` records which migrations were applied *before* it ran (`applied-before`), and a rollback (the
+  command and the automatic one inside `update`) refuses to restart the previous version if this update
+  added any migration on `deploy/self-host/contract-migrations.list` (exactly the migrations the lint
+  extension reviewed as destructive or potentially destructive). It then names them and tells you to
+  restore the backup. A missing list, a missing snapshot or an unreadable migration table is a refusal too.
+  Everything else (a migration that is not on the list) is still your review; the tests prove it for an
+  additive migration only.
+- A version that ran as the database administrator (an installation created before the separate database
+  roles and upgraded by `update`) is **never** restarted on the upgraded database. Inside the `update` that
+  failed, the kit restores the backup that same update took and puts the old `db.env` back (the upgraded one
+  is kept as `db.env.upgraded`); **anything the new version wrote while it was starting is discarded**. After
+  that update, `rollback` refuses: that version cannot be restarted without losing what was written since
+  the backup. Roll forward, or restore the pre-update backup and `secrets/db.env.pre-roles` yourself.
 - The server's boot gate accepts a database *ahead* of the image. That makes the rollback *start*; it does
   not prove the old code *works* on the new schema.
 - If a migration was not backward compatible, do not roll back: restore the backup taken before the update

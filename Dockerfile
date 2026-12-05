@@ -134,7 +134,11 @@ RUN npm uninstall prisma --no-save --ignore-scripts --omit=dev \
 # scripts/migrate-deploy.sh. Last stage of the file stays `runtime` (what a plain
 # `docker build` and App Runner's source build produce).
 FROM builder AS migrate-deps
-RUN node scripts/copy-package-closure.js /migrate prisma dotenv
+# DEP-022 work B (CTO 31 amendment 05, Q1): this stage and `migrate` also carry the role bootstrap (scripts/db/bootstrap-roles.js, run by the cluster administrator before
+# the migrations) and the runtime privilege matrix (scripts/db/runtime-grants.sql, applied after them), so the migration image can create and hand over the database roles; that
+# needs the `pg` driver, hence its closure. Nothing else changes: the base image, its digest, the Node version and the serving image are untouched (DEP-024 isolation).
+# `mkdir -p` keeps the build valid on a tree that has no scripts/db yet (the directory then ships empty and the bootstrap command is simply not there).
+RUN mkdir -p scripts/db && node scripts/copy-package-closure.js /migrate prisma dotenv pg
 
 FROM node:24.22.1-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS migrate
 # No version-check/telemetry call to the network from a job that only needs the database.
@@ -163,6 +167,7 @@ COPY --from=builder --chown=node:node /app/prisma ./prisma
 COPY --from=builder --chown=node:node /app/prisma.config.ts ./prisma.config.ts
 COPY --from=builder --chown=node:node /app/package.json ./package.json
 COPY --from=builder --chown=node:node /app/scripts/migrate-deploy.sh ./scripts/migrate-deploy.sh
+COPY --from=migrate-deps --chown=node:node /app/scripts/db ./scripts/db
 USER node
 ENTRYPOINT ["sh", "scripts/migrate-deploy.sh"]
 

@@ -81,5 +81,8 @@ COPY --from=pruned --chown=65532:65532 /app/prisma ./prisma
 COPY --from=pruned --chown=65532:65532 /app/prisma.config.ts ./prisma.config.ts
 COPY --from=pruned --chown=65532:65532 /app/package.json ./package.json
 COPY --chown=65532:65532 deploy/self-host/distroless/migrate-deploy.mjs ./scripts/migrate-deploy.mjs
+# DEP-022 work B: the role bootstrap (scripts/db/bootstrap-roles.js, run with the node entrypoint overridden) and the runtime privilege matrix; the `pg` driver
+# comes with the migdeps closure above. The serving image does not get any of this.
+COPY --from=migdeps --chown=65532:65532 /app/scripts/db ./scripts/db
 USER 65532:65532
 ENTRYPOINT ["/nodejs/bin/node", "scripts/migrate-deploy.mjs"]

@@ -1,7 +1,9 @@
 // Compatibility probe: can the PREVIOUS server version keep running against the schema the NEW migrations produce?
 // (A rolling update and a rollback both run old code against a newer schema; see docs/MIGRATIONS.md.)
 //   1. creates a throwaway database on the server DATABASE_URL points at (never touches an existing one);
-//   2. applies the migrations frozen in scripts/migration-lint.baseline.json = what the previous release shipped,
+//   2. applies the migrations frozen in scripts/migration-lint.baseline.json = what the previous release shipped
+//      (the migrations reconciled by scripts/migration-lint.extension-*.json are NOT frozen here: the baseline only lifts the annotation
+//      requirement of the lint, so the probe still treats them as NEW and runs on every one of them, DEP-022 A-C2),
 //      and snapshots information_schema;
 //   3. applies the remaining (new) migrations and snapshots again;
 //   4. fails on any change that breaks an old reader/writer:
@@ -54,11 +56,18 @@ function listMigrations(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort()
 }
 
-async function probe({ url, dir, baseline, Client }) {
+// Pure: which migrations the previous release shipped (frozen) and which the probe must test (new). A migration that the extension reconciles counts as NEW.
+function splitMigrations(names, baseline, extension = { migrations: {} }) {
+  const reconciled = (n) => Boolean(extension.migrations && extension.migrations[n])
+  const frozen = names.filter(n => baseline.migrations[n] && !reconciled(n))
+  const added = names.filter(n => !baseline.migrations[n] || reconciled(n))
+  return { frozen, added }
+}
+
+async function probe({ url, dir, baseline, extension, Client }) {
   const names = listMigrations(dir)
-  const frozen = names.filter(n => baseline.migrations[n])
-  const added = names.filter(n => !baseline.migrations[n])
-  const firstAdded = names.findIndex(n => !baseline.migrations[n])
+  const { frozen, added } = splitMigrations(names, baseline, extension)
+  const firstAdded = names.findIndex(n => added.includes(n))
   if (added.length && frozen.some(n => names.indexOf(n) > firstAdded)) throw new Error('a baseline migration sorts after a new one; new migrations must be the newest')
   if (!added.length) return { problems: [], frozen: frozen.length, added: 0 }
 
@@ -89,8 +98,10 @@ async function main(argv, env = process.env, out = console) {
   try {
     if (!env.DATABASE_URL) throw new Error('DATABASE_URL is not set (a throwaway PostgreSQL server)')
     const baseline = JSON.parse(fs.readFileSync(arg('--baseline', 'scripts/migration-lint.baseline.json'), 'utf8'))
+    const extensionFile = arg('--extension', 'scripts/migration-lint.extension-20261129.json')
+    const extension = fs.existsSync(extensionFile) ? JSON.parse(fs.readFileSync(extensionFile, 'utf8')) : { migrations: {} }
     const { Client } = require('pg')
-    const result = await probe({ url: env.DATABASE_URL, dir: arg('--dir', 'prisma/migrations'), baseline, Client })
+    const result = await probe({ url: env.DATABASE_URL, dir: arg('--dir', 'prisma/migrations'), baseline, extension, Client })
     out.log(`compat probe: ${result.frozen} shipped migrations, ${result.added} new`)
     result.problems.forEach(p => out.error(`INCOMPATIBLE ${p}`))
     if (!result.added) out.log('nothing new to probe')
@@ -102,5 +113,5 @@ async function main(argv, env = process.env, out = console) {
   }
 }
 
-module.exports = { diff, probe, main }
+module.exports = { diff, probe, splitMigrations, main }
 if (require.main === module) main(process.argv.slice(2)).then(code => process.exit(code))

@@ -93,7 +93,9 @@ pass "images built from the checkout"
 
 step "Derive t2 (additive migration), t3 (invalid SQL), t4 (migration job never finishes)"
 mkdir -p "$WORK/m2/99990101000001_selfhost_marker" "$WORK/m3/99990101000002_selfhost_broken"
-echo 'CREATE TABLE selfhost_v2_marker (id integer PRIMARY KEY);' >"$WORK/m2/99990101000001_selfhost_marker/migration.sql"
+# A VIEW, not a table: with the role-segregated grants (scripts/db/runtime-grants.sql, on main) every new public TABLE must be classified before the grant step succeeds, and this
+# fixture only needs an additive, observable schema object to prove that update applies a newer version's migration.
+echo 'CREATE VIEW selfhost_v2_marker AS SELECT 1 AS id;' >"$WORK/m2/99990101000001_selfhost_marker/migration.sql"
 echo 'SELECT * FROM a_table_that_does_not_exist;' >"$WORK/m3/99990101000002_selfhost_broken/migration.sql"
 derived_images t2 t1 "$WORK/m2" ""
 derived_images t3 t2 "$WORK/m3" ""
@@ -104,10 +106,15 @@ pass "t2, t3, t4 derived from t1"
 step "init: data directory and secrets"
 node_cmd init 0 init
 node_cmd init-again nonzero init
+# DEP-022 work B: one credential per duty. The server file names the runtime role, the migration file the migrator, and only admin.env names the administrator.
+grep -q '^DATABASE_URL=postgresql://sails_runtime:' "$SAILS_NODE_HOME/secrets/db.env" || fail "db.env is not the sails_runtime credential"
+grep -q '^MIGRATION_DATABASE_URL=postgresql://sails_migrator:' "$SAILS_NODE_HOME/secrets/migrate.env" || fail "migrate.env is not the sails_migrator credential"
+grep -q '^ADMIN_DATABASE_URL=postgresql://sails:' "$SAILS_NODE_HOME/secrets/admin.env" || fail "admin.env is missing"
+! grep -q 'postgresql://sails:' "$SAILS_NODE_HOME/secrets/db.env" "$SAILS_NODE_HOME/secrets/migrate.env" || fail "the administrator credential leaked into db.env or migrate.env"
 # File modes can only be asserted on a filesystem that stores them (not NTFS reached through WSL).
 touch "$WORK/mode-probe"; chmod 640 "$WORK/mode-probe"
 if [ "$(stat -c %a "$WORK/mode-probe")" = "640" ]; then
-  [ "$(stat -c %a "$SAILS_NODE_HOME/secrets/db.env")" = "600" ] || fail "db.env is not mode 600"
+  for f in db.env migrate.env admin.env; do [ "$(stat -c %a "$SAILS_NODE_HOME/secrets/$f")" = "600" ] || fail "$f is not mode 600"; done
   [ "$(stat -c %a "$SAILS_NODE_HOME/secrets")" = "700" ] || fail "secrets/ is not mode 700"
   pass "secrets created 0600/0700; a second init refuses to overwrite them"
 else
@@ -121,7 +128,9 @@ step "Clean install: update t1"
 node_cmd update-t1 0 update "$RUN-t1"
 [ "$(running_image)" = "sails-server:$RUN-t1" ] || fail "the running server is $(running_image)"
 server_ready || fail "t1 is not ready"
-sql "create table install_sentinel(id int); insert into install_sentinel values (42)" >/dev/null
+# A schema of its own, not public: with the role-segregated grants (scripts/db/runtime-grants.sql, on main) every public TABLE must be classified before the grant step succeeds; this is test data that must
+# survive update/rollback and come back from a restore (pg_dump covers every schema), and the privilege matrix only governs public.
+sql "create schema selfhost_fixture; create table selfhost_fixture.install_sentinel(id int); insert into selfhost_fixture.install_sentinel values (42)" >/dev/null
 [ "$(sql "select count(*) from _prisma_migrations where finished_at is not null")" -gt 30 ] || fail "the migrations were not applied"
 pass "t1 installed from nothing: migrated, server ready, sentinel written"
 
@@ -146,7 +155,7 @@ pass "S3EvidenceProvider (the production code, with its SSE header) works agains
 step "Update to t2 (additive migration): data persists"
 node_cmd update-t2 0 update "$RUN-t2"
 [ "$(running_image)" = "sails-server:$RUN-t2" ] || fail "the running server is $(running_image)"
-[ "$(sql "select id from install_sentinel")" = "42" ] || fail "the sentinel did not survive the update"
+[ "$(sql "select id from selfhost_fixture.install_sentinel")" = "42" ] || fail "the sentinel did not survive the update"
 [ "$(sql "select to_regclass('public.selfhost_v2_marker') is not null")" = "t" ] || fail "the t2 migration was not applied"
 ls "$SAILS_NODE_HOME"/backups/*.dump >/dev/null 2>&1 || fail "no backup was taken before the migration"
 pass "t2 running, new table present, sentinel intact, a backup was taken first"
@@ -162,7 +171,7 @@ node_cmd update-t3 nonzero update "$RUN-t3"
 grep -q 'MIGRATION FAILED' "$LOGS/$N-update-t3.log" || fail "the failure was not reported as a migration failure"
 [ "$(running_image)" = "sails-server:$RUN-t2" ] || fail "the server was replaced although the migration failed: $(running_image)"
 server_ready || fail "the previous server is not ready after the failed update"
-[ "$(sql "select id from install_sentinel")" = "42" ] || fail "data changed"
+[ "$(sql "select id from selfhost_fixture.install_sentinel")" = "42" ] || fail "data changed"
 grep -q '^current='"$RUN-t2"'$' "$SAILS_NODE_HOME/state" || fail "the recorded current version changed"
 pass "exit ${STATUS}; t2 still running and ready; state and data unchanged"
 
@@ -206,7 +215,7 @@ step "Rollback to the previous server while the schema is ahead"
 node_cmd rollback 0 rollback
 [ "$(running_image)" = "sails-server:$RUN-t1" ] || fail "rollback did not start t1: $(running_image)"
 server_ready || fail "t1 is not ready on the t2 schema"
-[ "$(sql "select id from install_sentinel")" = "42" ] || fail "data changed during rollback"
+[ "$(sql "select id from selfhost_fixture.install_sentinel")" = "42" ] || fail "data changed during rollback"
 pass "t1 serves on a t2-migrated database (migrations are backward compatible)"
 
 step "After a failed migration Prisma blocks every further update until it is resolved (P3009), then recovery works"
@@ -224,12 +233,14 @@ node_cmd backup 0 backup
 BACKUP="$(ls -t "$SAILS_NODE_HOME"/backups/*.dump | head -n1)"
 node_cmd restore-nonempty nonzero restore "$BACKUP"
 docker rm -f "$SERVER" >/dev/null
-sql "drop schema public cascade; create schema public" >/dev/null
+# An EMPTY database: no table in any schema (sails_meta, the kit's own privilege classification, may stay: the restore skips it and the grant step rebuilds it).
+sql "drop schema public cascade; create schema public; drop schema selfhost_fixture cascade" >/dev/null
 node_cmd restore 0 restore "$BACKUP"
-[ "$(sql "select id from install_sentinel")" = "42" ] || fail "the sentinel was not restored"
+[ "$(sql "select id from selfhost_fixture.install_sentinel")" = "42" ] || fail "the sentinel was not restored"
 pass "restore refuses a non-empty database, restores an empty one, and the migrations verify"
 node_cmd update-after-restore 0 update "$RUN-t2"
 server_ready || fail "the server is not ready after the restore"
+pass "update after restore: server ready"
 
 kit_compose() { # docker compose against the kit file, with the variables sails-node would set
   ( export SAILS_SERVER_IMAGE="sails-server:$RUN-t2" SAILS_MIGRATE_IMAGE="sails-migrate:$RUN-t2" SAILS_HOME_HOST="$(host_path "$SAILS_NODE_HOME")"
@@ -298,17 +309,24 @@ pass "only 127.0.0.1:${SAILS_PORT} is published; postgres, redis and seaweedfs p
 pass "the server runs as non-root"
 ! docker image inspect "sails-server:$RUN-t2" "sails-migrate:$RUN-t2" --format '{{json .Config.Env}}{{json .Config.Cmd}}' | grep -qF -e "$PGPASS" -e "$S3PASS" || fail "a secret is baked into an image"
 pass "no secret is baked into the images"
-step "The kit's compose file keeps the structural migration gate"
-kit_compose config --format json >"$WORK/compose.json" 2>/dev/null || fail "cannot render the kit compose file"
+step "The kit's compose file keeps the migration gate where it now lives (the jobs profile, the update order and the server's own refusal)"
+# DEP-022 work B (K1): the bootstrap and migrate jobs are one-shot services in the compose profile "jobs" (so a plain `compose up` never starts a container that reads the administrator
+# credential) and the server no longer declares depends_on a job: `sails-node update` runs the jobs, waits for them, and only then starts the server (scripts/self-host-update-order-test.sh
+# proves the order), and a server started by hand on an unmigrated database refuses to boot (proved earlier in this script). Render with the jobs profile so the services exist.
+COMPOSE_PROFILES=jobs kit_compose config --format json >"$WORK/compose.json" 2>/dev/null || fail "cannot render the kit compose file"
 docker run --rm -i --entrypoint "$NODE" "sails-server:$RUN-t2" -e '
   const c = JSON.parse(require("fs").readFileSync(0, "utf8")).services
-  const gate = c.server.depends_on && c.server.depends_on.migrate && c.server.depends_on.migrate.condition
-  if (gate !== "service_completed_successfully") { console.error("server.depends_on.migrate.condition =", gate); process.exit(1) }
-  if (c.migrate.restart !== "no") { console.error("migrate.restart =", c.migrate.restart); process.exit(1) }
+  for (const job of ["migrate", "bootstrap"]) {
+    if (!c[job]) { console.error("service", job, "is missing"); process.exit(1) }
+    if (JSON.stringify(c[job].profiles) !== JSON.stringify(["jobs"])) { console.error(job, "profiles =", JSON.stringify(c[job].profiles)); process.exit(1) }
+    if (c[job].restart !== "no") { console.error(job, "restart =", c[job].restart); process.exit(1) }
+  }
+  const deps = Object.keys(c.server.depends_on || {})
+  if (deps.some((d) => d === "migrate" || d === "bootstrap")) { console.error("server depends on a job:", deps.join(",")); process.exit(1) }
   // A mounted secret FILE is unreadable by the unprivileged user of the store when it is 0600 (CI: permission denied, S3 gateway dead).
   if (c.seaweedfs && c.seaweedfs.secrets) { console.error("seaweedfs mounts a secret file:", JSON.stringify(c.seaweedfs.secrets)); process.exit(1) }
-' <"$WORK/compose.json" || fail "the kit compose file no longer gates the server on a successful migration"
-pass "server waits for service_completed_successfully of migrate; migrate never restarts itself; the store mounts no secret file"
+' <"$WORK/compose.json" || fail "the kit compose file no longer keeps the jobs profile / the server free of job dependencies"
+pass "bootstrap and migrate are one-shot services in the jobs profile and the server depends on neither; the store mounts no secret file"
 ( export COMPOSE_PROFILES=evidence-store,tls SAILS_DOMAIN=node.example.org SAILS_SERVER_IMAGE=x SAILS_MIGRATE_IMAGE=y SAILS_HOME_HOST="$(host_path "$SAILS_NODE_HOME")"
   export WSLENV="${WSLENV:+$WSLENV:}COMPOSE_PROFILES:SAILS_DOMAIN:SAILS_SERVER_IMAGE:SAILS_MIGRATE_IMAGE:SAILS_HOME_HOST"
   docker compose -f "$(host_path "$PWD/deploy/self-host/compose.yml")" config -q ) >/dev/null 2>&1 || fail "the tls profile does not render"
