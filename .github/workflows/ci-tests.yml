@@ -3,6 +3,9 @@ on:
   push:
     branches: [ main ]
   pull_request:
+  # Merge queue: the required check `test` must also report on the queue's merge_group run.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 # CTO 403 - cancel only the OBSOLETE runs of the same pull request. A pull_request run belongs to the group "<workflow>-pr-<number>":
