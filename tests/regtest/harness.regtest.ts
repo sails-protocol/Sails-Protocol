@@ -45,7 +45,7 @@ describe('BTC regtest harness', () => {
       (JSON.parse(await esplora(`/address/${address}/utxo`)) as { txid: string }[]).some((u) => u.txid === txid) ? true : undefined)
     if (process.env.HARNESS_MUTANT !== 'no-mine') await mine(1)
 
-    const locked = await multisigProvider.lockFunds({ tradeId, lockedAmount: '0.001', buyerPubkey, sellerPubkey, arbiterPubkey: arbiterPubkeyHex })
+    const locked = await multisigProvider.lockFunds({ tradeId, lockedAmount: '0.001', buyerPubkey, sellerPubkey, arbiterPubkey: arbiterPubkeyHex, multisigAddr: address })
     expect(locked).toMatchObject({ txId: txid, address, fundedAmount: 100_000 })
     const onChain = JSON.parse(await esplora(`/tx/${txid}`)) as { vout: { scriptpubkey_address: string; value: number }[] }
     expect(onChain.vout[locked.vout]).toMatchObject({ scriptpubkey_address: address, value: 100_000 })
