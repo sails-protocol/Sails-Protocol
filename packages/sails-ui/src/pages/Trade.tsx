@@ -1280,6 +1280,8 @@ export function Trade() {
               {!actionCardShown && <>{countdown}{signing(true)}</>}
             </TradeDisputePanel>
           )}
+          {/* The action card is skipped for a loaded dispute, so the deposit read is shown here instead. */}
+          {escrowStatus === 'DISPUTED' && dispute && escrow && depositsReadShown(escrow) && <EscrowDepositsSection escrowId={escrow.id} escrowStatus={escrowStatus} />}
           {/* Dispute form open (no dispute yet): the round stays visible on its own. */}
           {!actionCardShown && !dispute && signing(false)}
 

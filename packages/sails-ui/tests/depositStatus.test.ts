@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs'
+import { join } from 'path'
 import { deriveDepositStatus, depositsReadShown, unreadableDeposits, type EscrowDeposit, type EscrowDepositsRead } from '../src/lib/depositStatus'
 import { setLocalePreference } from '../src/lib/locale'
 
@@ -100,5 +102,13 @@ describe("P-1 wiring", () => {
     expect(v.unavailable).toBe('A situação do depósito não está disponível agora.')
     expect(v.empty).toBeNull()
     expect(v.rows).toEqual([])
+  })
+})
+
+describe("P-1 panel on a disputed trade", () => {
+  it("Trade mounts it in the action card and, when a loaded dispute skips that card, outside it", () => {
+    const page = readFileSync(join(__dirname, '../src/pages/Trade.tsx'), 'utf8')
+    expect(page.match(/<EscrowDepositsSection /g)).toHaveLength(2)
+    expect(page).toContain("{escrowStatus === 'DISPUTED' && dispute && escrow && depositsReadShown(escrow) && <EscrowDepositsSection")
   })
 })
