@@ -1,6 +1,6 @@
 # Risk disclosure — Sails-operated interfaces
 
-**Draft v0.1 — not effective.** Applies only to services actually offered by the identified operator. This document supplements, and does not replace, the Terms of Use, Privacy Policy or mandatory legal protections.
+**Review candidate v0.7 — not effective.** Applies only to services actually offered by the identified operator. This document supplements, and does not replace, the Terms of Use, Privacy Policy or mandatory legal protections.
 
 ## Before trading
 
@@ -34,6 +34,8 @@ flowchart TD
 
 Illustrative conceptual diagram, not the normative protocol state machine or a promise that every rail supports every path. Do not infer a confirmed transfer from a recorded decision or pending submission.
 
-## Publication gate
+## Your rights and assistance
 
-Confirm actual enabled rails, fees, operator identity, recovery channels, territorial restrictions and mandatory consumer disclosures. Obtain factual CTO verification, qualified legal review, PO approval and independent review. Preserve statutory rights; no blanket assumption of risk or waiver of liability.
+If a trade is unresolved, follow the applicable dispute and recovery instructions and preserve relevant evidence. Do not repeat a transfer solely because its status is uncertain. Use the operator's verified support channel for complaints. This disclosure does not waive statutory rights or exclude liability that cannot lawfully be excluded.
+
+Operator contact and effective date: [pending confirmation].
