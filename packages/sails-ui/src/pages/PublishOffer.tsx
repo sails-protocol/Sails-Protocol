@@ -311,7 +311,7 @@ export function PublishOffer() {
               </div>
               <div>
                 <label className="text-xs text-brand-text-muted mb-1.5 block">{t('publish.fiat')}</label>
-                <CurrencyPicker value={currency} onChange={setCurrency} />
+                <CurrencyPicker value={currency} onChange={setCurrency} hideAllOption />
                 <p className="text-xs text-brand-text-muted mt-1.5" role="status">
                   {currency === 'USD'
                     ? t('publish.usdNote')
