@@ -396,7 +396,7 @@ services:
     healthcheck: { test: ["CMD-SHELL", "psql -h 127.0.0.1 -U postgres -d sails -c 'select 1'"], interval: 2s, retries: 30 }
   migrate:
     image: $1
-    environment: { DATABASE_URL: "postgresql://postgres:gate@postgres:5432/sails" }
+    environment: { DATABASE_URL: "postgresql://sails_runtime:${RUNTIME_PASSWORD}@postgres:5432/sails", MIGRATION_DATABASE_URL: "postgresql://sails_migrator:${MIGRATOR_PASSWORD}@postgres:5432/sails" }
     depends_on: { postgres: { condition: service_healthy } }
     restart: "no"
   app:
@@ -405,8 +405,15 @@ services:
     depends_on: { migrate: { condition: service_completed_successfully } }
 EOF
 }
+# The same administrator step every database gets (bootstrap-roles.js) comes before the migrations: without it the job fails on the missing
+# roles, and the "failing migration" case would pass for the wrong reason.
+gate_roles() { # <project> <log>
+  docker compose -p "$1" -f "$GATE/docker-compose.yml" up -d --wait postgres >"$2" 2>&1 || { cat "$2"; fail "the gate PostgreSQL did not start"; }
+  docker compose -p "$1" -f "$GATE/docker-compose.yml" run --rm --no-deps -T --entrypoint node     -e "ADMIN_DATABASE_URL=postgresql://postgres:gate@postgres:5432/sails" -e "SAILS_MIGRATOR_PASSWORD=$MIGRATOR_PASSWORD" -e "SAILS_RUNTIME_PASSWORD=$RUNTIME_PASSWORD"     migrate scripts/db/bootstrap-roles.js >>"$2" 2>&1 || { cat "$2"; fail "the gate role bootstrap failed"; }
+}
 write_gate_compose "$BROKEN_IMAGE"
 docker compose -f "$GATE/docker-compose.yml" config -q || fail "the generated gate compose file is invalid"
+gate_roles "${RUN}b" "$LOGS/gate-bad-roles.log"
 GATE_STATUS=0
 docker compose -p "${RUN}b" -f "$GATE/docker-compose.yml" up -d app >"$LOGS/gate-bad.log" 2>&1 || GATE_STATUS=$?
 [ "$GATE_STATUS" -ne 0 ] || fail "compose up succeeded although the migration failed"
@@ -414,13 +421,13 @@ docker compose -p "${RUN}b" -f "$GATE/docker-compose.yml" up -d app >"$LOGS/gate
 # that the migrate container itself ran and failed.
 MIGRATE_STATE=$(docker compose -p "${RUN}b" -f "$GATE/docker-compose.yml" ps -a --format "{{.Service}}={{.State}}:{{.ExitCode}}" 2>&1 || true)
 case "$MIGRATE_STATE" in *migrate=exited:1*) ;; *) fail "the migrate container did not run and fail (got: $MIGRATE_STATE)" ;; esac
+docker compose -p "${RUN}b" -f "$GATE/docker-compose.yml" logs migrate >"$LOGS/gate-bad-migrate.log" 2>&1 || true
+grep -q 'a_table_that_does_not_exist' "$LOGS/gate-bad-migrate.log" || { cat "$LOGS/gate-bad-migrate.log"; fail "the migrate job failed, but not on the broken migration"; }
 APP_LOGS=$(docker compose -p "${RUN}b" -f "$GATE/docker-compose.yml" logs app 2>&1 || true)
 case "$APP_LOGS" in *SERVER_STARTED*) fail "the server started although the migration failed" ;; esac
 pass "failing migration: compose exit ${GATE_STATUS}, server never started"
 write_gate_compose "$IMAGE"
-# The migrations require the cluster-level reviewer role and never create it (M-1b): the administrator's step comes first.
-docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" up -d --wait postgres >"$LOGS/gate-good.log" 2>&1 || fail "the gate PostgreSQL did not start"
-docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" exec -T postgres psql -h 127.0.0.1 -U postgres -d sails -v ON_ERROR_STOP=1 -c 'create role sails_capacity_reviewer nologin' >>"$LOGS/gate-good.log" 2>&1 || fail "could not create the reviewer role"
+gate_roles "${RUN}g" "$LOGS/gate-good.log"
 docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" up -d app >>"$LOGS/gate-good.log" 2>&1   || { docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" logs migrate; fail "compose up failed with a good migration"; }
 sleep 2
 APP_LOGS=$(docker compose -p "${RUN}g" -f "$GATE/docker-compose.yml" logs app 2>&1 || true)
