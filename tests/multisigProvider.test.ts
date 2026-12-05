@@ -31,6 +31,7 @@ const ORIGINAL_ENV = process.env
 // Real, valid 33-byte compressed secp256k1 pubkeys — generated once via
 // @noble/curves (deterministic sha256-derived private keys), not random,
 // so test failures are reproducible.
+import { offCurvePubkeyHex, NOT_BELOW_PRIME_PUBKEY_HEX } from './helpers/offCurvePubkey'
 const BUYER_PUBKEY = '021744d7bd3cd8e7f62e7aa8f7db8292680b745d09f8f40377c4bbbc0136d4e299'
 const SELLER_PUBKEY = '038e41e2cb09677fd4bde9f232871533925c4b628c25efdb9d572546293850ddd4'
 const BUYER2_PUBKEY = '03a8f0fdc9911d8e33f58b1fced67b769189f2188431515e5171462522cb1be87b'
@@ -89,6 +90,15 @@ describe('MultisigProvider config gating — inert without MULTISIG_SEED/TRUSTED
     const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
     await expect(multisigProvider.getDepositAddress('trade-1', '02aabb', SELLER_PUBKEY)).rejects.toThrow('33-byte compressed')
   })
+
+  it.each([['x below the field prime, no curve point', offCurvePubkeyHex()], ['x not below the field prime', NOT_BELOW_PRIME_PUBKEY_HEX]])(
+    'refuses to derive a deposit address from a key that is not a curve point (%s)',
+    async (_label, invalidKeyHex) => {
+      const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+      await expect(multisigProvider.getDepositAddress('trade-1', invalidKeyHex, SELLER_PUBKEY)).rejects.toThrow('buyer pubkey must be a valid compressed secp256k1 public key')
+      await expect(multisigProvider.getDepositAddress('trade-1', BUYER_PUBKEY, invalidKeyHex)).rejects.toThrow('seller pubkey must be a valid compressed secp256k1 public key')
+    }
+  )
 })
 
 describe('MultisigProvider.getDepositAddress (real P2WSH address derivation from submitted pubkeys)', () => {
@@ -601,6 +611,54 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     const result = await multisigProvider.finalizeRelease({ tradeId: 't1' }, psbtBase64, [buyerCopy.toBase64(), arbiterCopy])
     expect(result.txId).not.toBe('3'.repeat(64))
     expect(result.txId).toBe(bitcoin.Transaction.fromHex(result.rawTxHex).getId())
+  })
+
+  // DEP-065 slice 2: a historical escrow whose script contains a registered key that is not a curve point (the script
+  // builder accepts such a key). The two valid keys still complete the disputed settlement end to end; the invalid key
+  // never matches a signature and never throws.
+  describe('a script whose client key is not a curve point (historical escrow)', () => {
+    const invalidKeyHex = offCurvePubkeyHex()
+
+    it('seller key invalid: disputed release by the buyer and the arbiter completes', async () => {
+      const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+      const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
+      const txid = 'a1'.repeat(32)
+      mockUtxoFetch(txid, 100_000)
+      const escrow = { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: invalidKeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }
+      const { psbtBase64, requiredSigners } = await multisigProvider.buildUnsignedRelease(escrow, REFUND_ADDRESS_UNUSED)
+      expect(requiredSigners).toEqual(['buyer-1'])
+      const buyerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
+      buyerCopy.signInput(0, buyerKey)
+      const arbiterCopy = multisigProvider.signAsArbiterAtExecution(escrow, psbtBase64)!
+      expect(multisigProvider.storedArbiterSignatureState(escrow, arbiterCopy)).toBe('valid')
+      fetchMock.mockResolvedValueOnce({ ok: true, text: async () => 'c'.repeat(64) })
+      const result = await multisigProvider.finalizeRelease({ tradeId: 't1' }, psbtBase64, [buyerCopy.toBase64(), arbiterCopy])
+      expect(result.txId).toBe(bitcoin.Transaction.fromHex(result.rawTxHex).getId())
+    })
+
+    it('buyer key invalid: disputed refund by the seller and the arbiter completes', async () => {
+      const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+      const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
+      const txid = 'a2'.repeat(32)
+      mockUtxoFetch(txid, 100_000)
+      const escrow = { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: invalidKeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }
+      const { psbtBase64, requiredSigners } = await multisigProvider.buildUnsignedRefund(escrow, REFUND_ADDRESS_UNUSED)
+      expect(requiredSigners).toEqual(['seller-1'])
+      const sellerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
+      sellerCopy.signInput(0, sellerKey)
+      const arbiterCopy = multisigProvider.signAsArbiterAtExecution(escrow, psbtBase64)!
+      fetchMock.mockResolvedValueOnce({ ok: true, text: async () => 'd'.repeat(64) })
+      const result = await multisigProvider.finalizeRefund({ tradeId: 't1' }, psbtBase64, [sellerCopy.toBase64(), arbiterCopy])
+      expect(result.txId).toBe(bitcoin.Transaction.fromHex(result.rawTxHex).getId())
+    })
+
+    it('a new funding on a script with a non-point client key is refused before any explorer call', async () => {
+      const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+      const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
+      const escrow = { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: invalidKeyHex, arbiterPubkey, lockedAmount: '0.001', status: 'PAYMENT_PENDING' }
+      await expect(multisigProvider.lockFunds(escrow)).rejects.toThrow('seller pubkey must be a valid compressed secp256k1 public key')
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
   })
 
   it('disputed release: the arbiter signature is refused for an identity that is not the committed arbiter (checked before signing)', async () => {

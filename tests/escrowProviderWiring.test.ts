@@ -273,6 +273,7 @@ function mockCommittedTrade(id: string, terms: { asset: string; amount: string; 
   if (terms.rail) mockLockPair.mockResolvedValue({ row: { id: 'pair-1', rail: terms.rail, trade: { asset: terms.asset, amount: terms.amount } }, readiness: { ok: true }, t: new Date() })
 }
 
+import { offCurvePubkeyHex, NOT_BELOW_PRIME_PUBKEY_HEX } from './helpers/offCurvePubkey'
 const BUYER_PUBKEY = '021744d7bd3cd8e7f62e7aa8f7db8292680b745d09f8f40377c4bbbc0136d4e299'
 const SELLER_PUBKEY = '038e41e2cb09677fd4bde9f232871533925c4b628c25efdb9d572546293850ddd4'
 
@@ -1103,6 +1104,19 @@ describe('submitParticipantKey() — the client-held-keys write path', () => {
     )
     expect(mockParticipantKeyUpsert).not.toHaveBeenCalled()
   })
+
+  it.each([['x below the field prime, no curve point', offCurvePubkeyHex()], ['x not below the field prime', NOT_BELOW_PRIME_PUBKEY_HEX]])(
+    'rejects a well-shaped key that is not a curve point before ever touching the database (%s)',
+    async (_label, invalidKeyHex) => {
+      mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'MULTISIG', multisigAddr: null })
+      mockTradeFindUnique.mockResolvedValue({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1' })
+
+      await expect(escrowService.submitParticipantKey('escrow-1', 'buyer-1', invalidKeyHex)).rejects.toThrow(
+        'buyer pubkey must be a valid compressed secp256k1 public key'
+      )
+      expect(mockParticipantKeyUpsert).not.toHaveBeenCalled()
+    }
+  )
 
   it('rejects submission for an escrow type that does not use client-submitted keys', async () => {
     mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'WDK_USDT_EVM', multisigAddr: null })
