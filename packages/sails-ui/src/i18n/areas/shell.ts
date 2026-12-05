@@ -34,6 +34,7 @@ export default defineArea(
     'shell.footer.support': 'Suporte',
     'shell.footer.terms': 'Termos de uso',
     'shell.footer.privacy': 'Política de privacidade',
+    'shell.footer.riskDisclosure': 'Divulgação de riscos',
 
     'shell.tradesTabs.active': 'Ativos',
     'shell.tradesTabs.history': 'Histórico',
@@ -119,6 +120,7 @@ export default defineArea(
       'shell.footer.support': 'Support',
       'shell.footer.terms': 'Terms of use',
       'shell.footer.privacy': 'Privacy policy',
+      'shell.footer.riskDisclosure': 'Risk disclosure',
 
       'shell.tradesTabs.active': 'Active',
       'shell.tradesTabs.history': 'History',
@@ -203,6 +205,7 @@ export default defineArea(
       'shell.footer.support': 'Soporte',
       'shell.footer.terms': 'Términos de uso',
       'shell.footer.privacy': 'Política de privacidad',
+      'shell.footer.riskDisclosure': 'Divulgación de riesgos',
 
       'shell.tradesTabs.active': 'Activos',
       'shell.tradesTabs.history': 'Historial',
@@ -287,6 +290,7 @@ export default defineArea(
       'shell.footer.support': 'Assistance',
       'shell.footer.terms': 'Conditions d’utilisation',
       'shell.footer.privacy': 'Politique de confidentialité',
+      'shell.footer.riskDisclosure': 'Avertissement sur les risques',
 
       'shell.tradesTabs.active': 'En cours',
       'shell.tradesTabs.history': 'Historique',
@@ -371,6 +375,7 @@ export default defineArea(
       'shell.footer.support': 'Support',
       'shell.footer.terms': 'Nutzungsbedingungen',
       'shell.footer.privacy': 'Datenschutzerklärung',
+      'shell.footer.riskDisclosure': 'Risikohinweise',
 
       'shell.tradesTabs.active': 'Aktiv',
       'shell.tradesTabs.history': 'Verlauf',

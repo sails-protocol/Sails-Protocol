@@ -1,0 +1,74 @@
+name: Regtest harness
+# T-1: bitcoind regtest + Esplora smoke on a disposable runner. Not a required check. Regtest only: no secrets, no real
+# funds, no network beyond the pinned images and the package registry.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/regtest-harness.yml
+      - tests/regtest/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: postgresql://postgres:password@127.0.0.1:5432/sails_protocol
+      REDIS_URL: redis://127.0.0.1:6379
+      REDISMS_DISABLE_POSTINSTALL: true
+      SAILS_LEGACY_SINGLE_CREDENTIAL: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build workspace packages
+        run: npm run build -w @sails/core -w @satsails/p2p-schemas -w @satsails/p2p-trading-sdk
+      - name: Generate Prisma Client
+        run: npm run db:generate
+      - name: Start regtest, Esplora, PostgreSQL and Redis
+        run: docker compose -f tests/regtest/docker-compose.yml up -d --wait
+      - name: Apply database migrations
+        run: |
+          ADMIN_DATABASE_URL="$DATABASE_URL" node scripts/db/ensure-capacity-reviewer-role.js
+          npm run db:migrate
+      - name: Smoke
+        run: |
+          set -o pipefail
+          npx jest --runInBand --testMatch '**/tests/regtest/**/*.regtest.ts' tests/regtest 2>&1 | tee harness.log
+          grep -q 'REGTEST HARNESS: PASS' harness.log
+      - name: Mutant without mining must fail
+        run: |
+          set +e
+          HARNESS_MUTANT=no-mine npx jest --runInBand --testMatch '**/tests/regtest/**/*.regtest.ts' tests/regtest >mutant.log 2>&1
+          rc=$?
+          cat mutant.log
+          echo "mutant rc=$rc"
+          [ "$rc" -ne 0 ] || { echo 'REGTEST MUTANT: FAIL (the run passed without mining)'; exit 1; }
+          grep -q 'No funding UTXO of EXACTLY 100000 sats' mutant.log || { echo 'REGTEST MUTANT: FAIL (failed for another reason)'; exit 1; }
+          if grep -q 'REGTEST HARNESS: PASS' mutant.log; then echo 'REGTEST MUTANT: FAIL (PASS line printed)'; exit 1; fi
+          echo 'REGTEST MUTANT no-mine: FAILED AS REQUIRED'
+      - name: Container logs
+        if: always()
+        run: docker compose -f tests/regtest/docker-compose.yml logs --no-color >stack.log 2>&1 || true
+      - name: Hash the raw logs
+        if: always()
+        run: for f in harness.log mutant.log stack.log; do [ -f "$f" ] && echo "$(sha256sum "$f") $(stat -c %s "$f") bytes"; done | tee manifest.txt || true
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: regtest-harness-logs
+          path: |
+            harness.log
+            mutant.log
+            stack.log
+            manifest.txt

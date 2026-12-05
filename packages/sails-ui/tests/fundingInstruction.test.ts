@@ -35,8 +35,9 @@ describe('funding instruction derivation (CTO 437 step 3)', () => {
     expect(allText(b)).not.toMatch(/Deposite/)
   })
 
-  it('states the provider amount rule: at least for legacy, exact T + Fmax for fee-policy escrows', () => {
-    expect(seller()?.title).toBe('Deposite pelo menos 0.01 BTC neste endereço')
+  it('states the provider amount rule: exactly T without a fee policy, exactly T + Fmax with one (#864)', () => {
+    expect(seller()?.title).toBe('Deposite exatamente 0.01 BTC neste endereço')
+    expect(seller()?.requirements.join(' ')).not.toMatch(/reserva máxima/)
     expect(seller({ ...policy, snapshotFeeCollectionWaivedPreFunding: true })?.title).toBe('Deposite exatamente 0.01 BTC neste endereço')
     // T = 1 000 000 sats, rate 0.005 -> Fmax = 5 000 sats, total 1 005 000 sats.
     const withReserve = seller(policy)
