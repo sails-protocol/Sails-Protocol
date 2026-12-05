@@ -7,6 +7,8 @@ This directory separates public-facing legal instruments from technical specific
 - [Terms of use](TERMS_OF_USE.md)
 - [Privacy notice](PRIVACY_POLICY.md)
 - [Public-source benchmark and regulatory research](REGULATORY_REFERENCES.md)
+- [Operator responsibility matrix and conceptual diagrams](OPERATOR_RESPONSIBILITY_MATRIX.md)
+- [Data processing verification inventory](DATA_PROCESSING_INVENTORY.md)
 
 Proposed Safety Center routes: /terms-of-use and /privacy-policy. Confirm actual routing and translations before giving UI a production link. Canonical English drafts; Portuguese and Spanish translations after legal approval. Preserve version, effective date and previous versions. No private legal advice or personal data in this public repository.
 
