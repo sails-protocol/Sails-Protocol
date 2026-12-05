@@ -122,8 +122,8 @@ uses, since local dev wants `pino-pretty`'s readable logs, a
 devDependency the production stage prunes). `app` waits for `migrate` to
 finish successfully before starting, so a schema always exists before
 the first request. `MOCK_ESCROW`/`MOCK_SETTLEMENT` stay `true` here —
-this is the safe, no-secrets onboarding path; see section 8 for the real
-AWS/`MULTISIG`-mainnet production path, which is deliberately separate.
+this is the safe, no-secrets onboarding path; see section 8 for the historical
+AWS/`MULTISIG`-mainnet plan (not an approved production path), which is deliberately separate.
 **Verified against a real, cold run before this was written**, not just
 reviewed — `docker compose down -v` first for a genuinely clean retry.
 
@@ -404,9 +404,27 @@ Runtime privileges are per table, from the explicit classification in
 runtime sets once, only that column gets UPDATE: `custody_attestations."supersededAt"`
 (NULL -> timestamp, also trigger-guarded) and `intent_events."publishedAt"` (the
 publication marker of the hash-chained history). TRUNCATE, REFERENCES, TRIGGER,
-`CREATE` on the schema, any table privilege for PUBLIC and any access to `_prisma_migrations` are never granted,
+`CREATE` on the schema, any table privilege for PUBLIC and any direct access to `_prisma_migrations` are never granted,
 and there are no default privileges: a table added by a migration is unreachable
 until it is classified, and the grant step fails while any table is unclassified.
+
+**The one door to the migration bookkeeping (R7, migration `20261129120000_migration_state_reader`).** The runtime
+reads which migrations are applied only through `public.sails_migration_state()`: a `STABLE`, static-SQL
+`SECURITY DEFINER` function with `search_path = pg_catalog, pg_temp`, owned by the migration role, returning exactly
+`migration_name, checksum, finished_at, rolled_back_at` (never `logs`). `EXECUTE` is revoked from PUBLIC and granted to
+the runtime role alone (`scripts/db/runtime-grants.sql`). The production boot check (`runtime-privileges.ts`) refuses
+to start if the function is missing, differently defined, owned by an elevated role or by the runtime, executable by
+PUBLIC, or not executable by the runtime. A function created by the administrator (for example by a restore run as a
+superuser) would execute as a superuser: after such a restore, run `scripts/db/bootstrap-roles.js`, which hands the
+ownership of the functions in schema `public` back to the migration role, and then the migration job.
+
+**Behaviour change and deploy order.** A server of this version in production refuses to start when the function is missing
+(the code is new, the database is not migrated yet): run the migration job of the same version first. The kit's `update`
+does this; anyone who does not use the kit must do it in this order. `scripts/migrate-deploy-safe.sh` applies the migrations
+and then `scripts/db/runtime-grants.sql` in one run, so the runtime never holds the function without its `EXECUTE`, and between the
+two steps the boot is refused (fail-closed). If the migrations were run outside the documented path (by the master or a
+superuser), the function is owned by that role: the boot check refuses to start and names the fix, which the administrator
+applies: `ALTER FUNCTION public.sails_migration_state() OWNER TO sails_migrator;`.
 
 ### Order (new or existing database)
 
@@ -729,7 +747,7 @@ Operator handling:
 > - Where later sections of this file refer to "the AWS RDS instance of
 >   section 8", they describe that historical plan.
 
-**Scope, stated explicitly rather than assumed**: a real, live deployment
+**Scope of the historical plan, stated explicitly rather than assumed**: a real, live deployment
 — real domain, real Postgres, real `MULTISIG` custody on Bitcoin mainnet
 — funded by the project owner's own balance to validate the full flow in
 practice, not opened to the public. The plan is to have this working

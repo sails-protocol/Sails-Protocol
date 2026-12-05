@@ -148,8 +148,10 @@ const mockPaymentAccountUpdate = jest.fn()
 const mockPayoutAddressFindUnique = jest.fn()
 
 // F4 A1: createEscrow() takes the pair lock; here the pair is always ready (A1 itself: tests/escrowCreateCommitmentPair.test.ts).
+// Its stored terms must equal the escrow request (ESCROW_TERMS_MISMATCH otherwise): the creating tests set them via mockLockPair.
+const mockLockPair = jest.fn(async () => ({ row: { id: 'pair-1', rail: 'MOCK', trade: { asset: 'BTC', amount: '0.01' } }, readiness: { ok: true }, t: new Date() }))
 jest.mock('../src/modules/open-p2p/commitment-pair.service', () => ({
-  lockPairForEffect: jest.fn(async () => ({ row: { id: 'pair-1' }, readiness: { ok: true }, t: new Date() })),
+  lockPairForEffect: (...args: unknown[]) => (mockLockPair as any)(...args),
 }))
 
 jest.mock('../src/common/database', () => ({
@@ -400,7 +402,11 @@ jest.mock('@qvac/sdk', () => ({
 // Imported after the mocks above so every route file picks up the mocked
 // dependencies, not the real Prisma/Redis/eventBus/pearNodeRegistry.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { buildApp } = require('../src/app')
+const { buildApp, HTTP_BODY_LIMIT_BYTES } = require('../src/app')
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { MAX_CANONICAL_SCOPE_COUNT } = require('../src/modules/open-agents/capability.routes')
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { CANONICAL_CAPABILITY_SCOPES } = require('../src/core/capability-registry')
 // Issue #302 — real, unmocked module (only redis.ts above is mocked, not
 // auth.ts itself): reused as the single source of truth for the
 // registration signed-message construction, so these tests sign exactly
@@ -603,6 +609,30 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
       expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.body)
       expect(body.data.challenge).toEqual(expect.any(String))
+    })
+
+    it("rejects a JSON body above the pinned 1 MiB limit before the handler runs", async () => {
+      // A reviewed 1 MiB, pinned here rather than derived only from the exported constant.
+      expect(HTTP_BODY_LIMIT_BYTES).toBe(1024 * 1024)
+      const redisSet = redis.set as jest.Mock
+      const baseBody = JSON.stringify({ publicKey: TEST_PUBLIC_KEY, padding: '' })
+      const bodyAtLimit = JSON.stringify({ publicKey: TEST_PUBLIC_KEY, padding: 'x'.repeat(HTTP_BODY_LIMIT_BYTES - baseBody.length) })
+      expect(Buffer.byteLength(bodyAtLimit)).toBe(HTTP_BODY_LIMIT_BYTES)
+      redisSet.mockClear()
+      const accepted = await app.inject({ method: 'POST', url: '/v1/identity/challenge', headers: { 'content-type': 'application/json' }, payload: bodyAtLimit })
+      expect(accepted.statusCode).toBe(200)
+      expect(redisSet).toHaveBeenCalled()
+
+      redisSet.mockClear()
+      const rejected = await app.inject({ method: 'POST', url: '/v1/identity/challenge', headers: { 'content-type': 'application/json' }, payload: `${bodyAtLimit} ` })
+      expect(rejected.statusCode).toBe(413)
+      expect(redisSet).not.toHaveBeenCalled()
+    })
+
+    it("rejects malformed JSON with a controlled client error", async () => {
+      const res = await app.inject({ method: 'POST', url: '/v1/identity/challenge', headers: { 'content-type': 'application/json' }, payload: '{"publicKey":' })
+      expect(res.statusCode).toBe(400)
+      expect(JSON.parse(res.body).success).toBe(false)
     })
 
     it('rejects authenticate with no challenge previously issued', async () => {
@@ -1463,7 +1493,8 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
 
     it('creates an escrow for an authenticated caller', async () => {
       const token = await authedSession('buyer-1')
-      mockTradeFindUnique.mockResolvedValueOnce({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', escrowId: null, tradeIntentId: 'anchor-1' })
+      mockTradeFindUnique.mockResolvedValueOnce({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', escrowId: null, tradeIntentId: 'anchor-1', asset: 'BTC', amount: '0.01' })
+      mockLockPair.mockResolvedValueOnce({ row: { id: 'pair-1', rail: 'MOCK', trade: { asset: 'BTC', amount: '0.01' } }, readiness: { ok: true }, t: new Date() })
       mockEscrowCreate.mockResolvedValueOnce({
         id: 'escrow-1', tradeId: 'trade-1', status: 'CREATED',
         type: 'MOCK', lockedAmount: '0.01', asset: 'BTC', // Decimal fields — same .toString() note as above
@@ -1526,7 +1557,8 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
     // USDT_ERC20 pairing is now correctly rejected (new test below).
     it('accepts SAFE_GUARD_EVM as a real, schema-recognized escrow type for an asset with no canonical scope mapping (RFC-020)', async () => {
       const token = await authedSession('buyer-1')
-      mockTradeFindUnique.mockResolvedValueOnce({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', escrowId: null, tradeIntentId: 'anchor-1' })
+      mockTradeFindUnique.mockResolvedValueOnce({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', escrowId: null, tradeIntentId: 'anchor-1', asset: 'STACKS', amount: '1.5' })
+      mockLockPair.mockResolvedValueOnce({ row: { id: 'pair-1', rail: 'SAFE_GUARD_EVM', trade: { asset: 'STACKS', amount: '1.5' } }, readiness: { ok: true }, t: new Date() })
       mockEscrowCreate.mockResolvedValueOnce({
         id: 'escrow-safe-guard-1', tradeId: 'trade-1', status: 'CREATED',
         type: 'SAFE_GUARD_EVM', lockedAmount: '1.5', asset: 'STACKS',
@@ -1545,7 +1577,7 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
 
     it('rejects SAFE_GUARD_EVM for USDT_ERC20 — not the canonical {USDT,ETHEREUM} implementation (Mission 4 correction, previously silently accepted)', async () => {
       const token = await authedSession('buyer-1')
-      mockTradeFindUnique.mockResolvedValueOnce({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', escrowId: null })
+      mockTradeFindUnique.mockResolvedValueOnce({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', escrowId: null, asset: 'USDT_ERC20', amount: '1.5' })
 
       const res = await app.inject({
         method: 'POST',
@@ -1832,6 +1864,20 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
       expect(body.data.signed).toBe(true)
       expect(body.data).not.toHaveProperty('signedBy')
       expect(body.data).not.toHaveProperty('ownerId')
+    })
+
+    it('refuses the account owner signing their own payment account (403), and writes nothing', async () => {
+      const token = await authedSession('buyer-1')
+      mockPaymentAccountFindUnique.mockResolvedValueOnce({ accountHash: 'hash-1', ownerId: 'buyer-1', signed: false, firstUsedAt: new Date('2026-01-01'), completedTrades: 0, chargebacks: 0 })
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/settlement/payment-accounts/hash-1/sign',
+        headers: { authorization: `Bearer ${token}` },
+      })
+
+      expect(res.statusCode).toBe(403)
+      expect(mockPaymentAccountUpdate).not.toHaveBeenCalled()
     })
 
     // Missão 11 Fase 9.3.4 — CTO-mandated INV-OP-10 existing-surface
@@ -2271,6 +2317,53 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
         })
         expect(res.statusCode).toBe(400)
         expect(JSON.parse(res.body).error).toBe('VALIDATION_ERROR')
+      }
+      expect(mockCapabilityGrantCreate).not.toHaveBeenCalled()
+    })
+
+    it("the scope bound equals the largest canonical scope set", () => {
+      const largest = Math.max(...Object.values(CANONICAL_CAPABILITY_SCOPES as Record<string, string[]>).map((s) => s.length))
+      expect(MAX_CANONICAL_SCOPE_COUNT).toBe(largest)
+      expect(MAX_CANONICAL_SCOPE_COUNT).toBe(3)
+    })
+
+    it("rejects an oversized collection of repeated canonical scopes before capability persistence", async () => {
+      const token = await authedSession('buyer-1')
+      // Every entry is canonical and the registry accepts repeats, so only the schema's count bound can refuse this.
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/capabilities/register',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { capabilityName: 'trade-coordination', scope: ['intent.created', 'intent.discovering', 'intent.created', 'intent.discovering'] },
+      })
+      expect(res.statusCode).toBe(400)
+      expect(JSON.parse(res.body).error).toBe('VALIDATION_ERROR')
+      expect(mockCapabilityGrantCreate).not.toHaveBeenCalled()
+    })
+
+    it("accepts the canonical settlement grant with its three scopes", async () => {
+      const token = await authedSession('buyer-1')
+      const scope = ['settlement.escrow.released', 'settlement.escrow.refunded', 'settlement.escrow.split']
+      mockCapabilityGrantCreate.mockResolvedValueOnce({ id: 'grant-settlement-1', grantedTo: 'buyer-1', capabilityName: 'settlement', scope, constraints: null, issuedBy: 'buyer-1' })
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/capabilities/register',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { capabilityName: 'settlement', scope },
+      })
+      expect(res.statusCode).toBe(201)
+    })
+
+    it("rejects a capabilityName or a scope entry over 100 characters before capability persistence", async () => {
+      const token = await authedSession('buyer-1')
+      for (const payload of [
+        { capabilityName: 'x'.repeat(101), scope: ['intent.created'] },
+        { capabilityName: 'trade-coordination', scope: ['x'.repeat(101)] },
+      ]) {
+        const res = await app.inject({ method: 'POST', url: '/v1/capabilities/register', headers: { authorization: `Bearer ${token}` }, payload })
+        expect(res.statusCode).toBe(400)
+        // The schema refuses it, so the registry never echoes the oversized value back.
+        expect(res.body).not.toContain('x'.repeat(101))
       }
       expect(mockCapabilityGrantCreate).not.toHaveBeenCalled()
     })

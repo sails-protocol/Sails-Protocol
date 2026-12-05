@@ -41,7 +41,7 @@ representation-only mandate (no architecture redesign, no inferred
 missing architecture, no hypotheses promoted to implemented fact).
 
 **Baseline analyzed:** repository revision
-[`de2afb8a6aa38d0a1ac783f1ef55f4767312883b`](https://github.com/alan-schramm/Sails-Protocol/commit/de2afb8a6aa38d0a1ac783f1ef55f4767312883b)
+[`de2afb8a6aa38d0a1ac783f1ef55f4767312883b`](https://github.com/sails-protocol/Sails-Protocol/commit/de2afb8a6aa38d0a1ac783f1ef55f4767312883b)
 (`main`, the frozen **SAILS PROJECT BACKLOG RECONCILIATION BASELINE**,
 a descendant of the **SAILS M10 SDK ADAPTER BASELINE** at `02e7fb2f`).
 
@@ -54,12 +54,12 @@ a descendant of the **SAILS M10 SDK ADAPTER BASELINE** at `02e7fb2f`).
 | `economic-transition.lifecycle.json` | lifecycle | Condition evaluation → transition → durable record → execution → recovery |
 | `dispute-authority.sequence.json` | sequence | Raise dispute → signed attributed ruling → Core evaluation → durable record → settlement → independent SDK read |
 | `settlement-destination.architecture.json` | architecture | Authorized Outcome → Destination Authority → Settlement Provider → execution → external observation |
-| `recovery.workflow.json` | workflow (schema v2) | RECOVERY = f(durable facts, external facts) — MULTISIG-only today |
+| `recovery.workflow.json` | workflow (schema v2) | MULTISIG external-evidence recovery flow; additional rail-specific reconciliation documented in cards (2026-11-28) |
 | `sdk-adapter.architecture.json` | architecture | Core evaluation → durable semantic record → read-only projection → HTTP → SDK → integrator |
 
 ## Live, always-current rendered site
 
-**[alan-schramm.github.io/Sails-Protocol](https://alan-schramm.github.io/Sails-Protocol/)**
+**[sails-protocol.github.io/Sails-Protocol](https://sails-protocol.github.io/Sails-Protocol/)**
 — published automatically by
 [`.github/workflows/architecture-pages.yml`](../../.github/workflows/architecture-pages.yml)
 every time a push to `main` touches `docs/architecture/archify/**.json`,
@@ -144,14 +144,27 @@ pins for this reason, not because their content is less grounded.
 - **Canonical Semantic Profile** — architecturally required, not yet
   specified (`CORE_ARCHITECTURE.md` §18); represented in the
   high-level diagram as an explicitly tagged residual, not a built
-  layer.
+  layer. **Corrected/Implemented 2026-11-27:** a first profile, `sails-semantic-profile@1.0`, is now published (`conformance/profiles/sails-semantic-profile-1.0.json`). That does not demonstrate an independent second implementation or a certification.
 - **Workflow Terminal ≠ Mathematical Irreversibility** and
   **Historical Completion ≠ Current Settlement Satisfaction** — both
   real, disclosed architectural debt (`TECHNICAL_DEBT_AUDIT.md` #40,
   #41), not resolved by drawing the lifecycle diagram.
 - **Recovery's authoritative-truth primitive is MULTISIG-only** — no
   equivalent exists yet for LIGHTNING_HODL, SAFE_GUARD_EVM, or
-  MOCK/WDK_USDT_EVM.
+  MOCK/WDK_USDT_EVM. **Corrected 2026-11-28 (historical scope):** the
+  preceding limitation describes Pass 1, not the current reconciler.
+  MULTISIG retains its external-evidence reconstruction flow. WDK_USDT_EVM
+  now has read-only receipt reconciliation for RELEASE/REFUND (#251)
+  and SPLIT (#250, both legs independently confirmed), without resubmission.
+  LIGHTNING_HODL and SAFE_GUARD_EVM support limited RELEASE/REFUND
+  convergence from matching durable CONFIRMED attempts with persisted
+  transaction hashes (#240); no verified external query or automatic
+  convergence of SUBMITTED/SUBMISSION_UNKNOWN attempts. Insufficient
+  evidence or destination mismatch requires manual review. MOCK has no
+  equivalent automated terminal recovery in this scope. See
+  [the reconciler](../../src/modules/open-settlement/escrow-settlement-reconciliation.service.ts)
+  and the updated recovery diagram. These are implementation observations,
+  not production eligibility or homologation.
 - **Mission13's K2 guarantee is Target 1 (verifiable attribution), not
   Target 2** (cryptographic impossibility of divergence) — a colluding
   server could still, in principle, produce an inconsistent
@@ -166,3 +179,16 @@ pins for this reason, not because their content is less grounded.
 ## Governing principle
 
 > Archify helps represent architecture. It does not define architecture.
+
+## SNEA — strategic execution diagrams (separate from Archify Pass 1)
+
+These six diagrams represent the approved progressive engineering direction described in the canonical [Sails Native Execution Architecture (SNEA)](../engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) document, not new implemented capabilities. Solid edges represent existing reference paths or normative responsibilities, dashed edges indicate directions, candidates or pending gates. No homologation is implied.
+
+| Source | Topic |
+|---|---|
+| [snea-source-targets.architecture.json](archify/snea-source-targets.architecture.json) | Source and compilation targets |
+| [snea-compiler-runtime.architecture.json](archify/snea-compiler-runtime.architecture.json) | Compiler and runtime separation |
+| [snea-hybrid-execution.architecture.json](archify/snea-hybrid-execution.architecture.json) | Hybrid execution direction |
+| [snea-wallet-independence.architecture.json](archify/snea-wallet-independence.architecture.json) | Multi-Wallet-Kit independence |
+| [snea-conformance.architecture.json](archify/snea-conformance.architecture.json) | Cross-target conformance harness |
+| [snea-adoption-roadmap.architecture.json](archify/snea-adoption-roadmap.architecture.json) | Adoption roadmap |

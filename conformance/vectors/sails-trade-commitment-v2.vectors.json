@@ -1,0 +1,86 @@
+{
+  "title": "sails-trade-commitment-v2 + sails-payment-destination-v1 golden vectors (V2-0 spec)",
+  "note": "Fixed vectors: the salt here is FIXED for reproducibility only; a real salt is 32 bytes from a CSPRNG. Reproduced by the V2-1 server and SDK implementations byte for byte. Every negative carries its exact inputs.",
+  "paymentDestination": {
+    "domainTag": "sails-payment-destination-v1",
+    "saltHex": "173f3aa29319abbda82e6ae34e3f6fe7713492cd2ebf64c009cf9d5887815c7c",
+    "instruction": {
+      "method": "PIX",
+      "fields": {
+        "keyType": "EVP",
+        "key": "123e4567-e89b-42d3-a456-426614174000"
+      }
+    },
+    "canonicalFieldsJson": "{\"key\":\"123e4567-e89b-42d3-a456-426614174000\",\"keyType\":\"EVP\"}",
+    "preimageHex": "0000001c7361696c732d7061796d656e742d64657374696e6174696f6e2d763100000020173f3aa29319abbda82e6ae34e3f6fe7713492cd2ebf64c009cf9d5887815c7c000000035049580000003e7b226b6579223a2231323365343536372d653839622d343264332d613435362d343236363134313734303030222c226b657954797065223a22455650227d",
+    "digest": "032dc919abe0c415060623bedaf9466287a9a487d184926366e41d57fbe3e6d7"
+  },
+  "tradeCommitmentV2": {
+    "fields": {
+      "commitmentVersion": 2,
+      "anchorRef": "7b0c8f2e-1a2b-4c3d-9e8f-000000000001",
+      "offerEnvelopeDigest": "cf337063918eb519cb8863c9d305f16e03ab1e67299ecd81ed90e66c6bede4aa",
+      "offerLogicalId": "offer-vector-0001",
+      "offerRevision": 3,
+      "makerPublicKey": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "takerPublicKey": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+      "side": "SELL",
+      "asset": "BTC",
+      "rail": "MULTISIG",
+      "network": "bitcoin-testnet",
+      "amount": "0.00500000",
+      "priceUsd": "65000.00000000",
+      "paymentMethod": "PIX",
+      "feePolicyVersionId": "3f1d2c4b-5a6e-4f70-8a9b-000000000002",
+      "feePolicyDigest": "8ee10874513fdc5a16527a17139664d0554747cf60f92bf862fb82ceb6f0fee5",
+      "proposedAt": "2026-11-19T11:00:00.000Z",
+      "expiresAt": "2026-11-19T12:00:00.000Z",
+      "paymentDestinationDigest": "032dc919abe0c415060623bedaf9466287a9a487d184926366e41d57fbe3e6d7"
+    },
+    "canonicalUtf8": "sails-trade-commitment-v2\u001f7b0c8f2e-1a2b-4c3d-9e8f-000000000001\u001fcf337063918eb519cb8863c9d305f16e03ab1e67299ecd81ed90e66c6bede4aa\u001foffer-vector-0001\u001f3\u001fd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\u001fa09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0\u001fSELL\u001fBTC\u001fMULTISIG\u001fbitcoin-testnet\u001f0.00500000\u001f65000.00000000\u001fPIX\u001f3f1d2c4b-5a6e-4f70-8a9b-000000000002\u001f8ee10874513fdc5a16527a17139664d0554747cf60f92bf862fb82ceb6f0fee5\u001f2026-11-19T11:00:00.000Z\u001f2026-11-19T12:00:00.000Z\u001f032dc919abe0c415060623bedaf9466287a9a487d184926366e41d57fbe3e6d7",
+    "digest": "69eef9674b0d3a588ea9605eaf7c41a20263ea704ff4ead0584f73d585d103ec"
+  },
+  "negatives": {
+    "saltFlipped": {
+      "saltHex": "173f3aa29319abbda82e6ae34e3f6fe7713492cd2ebf64c009cf9d5887815c70",
+      "instruction": {
+        "method": "PIX",
+        "fields": {
+          "keyType": "EVP",
+          "key": "123e4567-e89b-42d3-a456-426614174000"
+        }
+      },
+      "preimageHex": "0000001c7361696c732d7061796d656e742d64657374696e6174696f6e2d763100000020173f3aa29319abbda82e6ae34e3f6fe7713492cd2ebf64c009cf9d5887815c70000000035049580000003e7b226b6579223a2231323365343536372d653839622d343264332d613435362d343236363134313734303030222c226b657954797065223a22455650227d",
+      "digest": "d2da51821778ec0b5f8cea44e013866c71297496e460552611634fe110d07374"
+    },
+    "keyTypeChanged": {
+      "saltHex": "173f3aa29319abbda82e6ae34e3f6fe7713492cd2ebf64c009cf9d5887815c7c",
+      "instruction": {
+        "method": "PIX",
+        "fields": {
+          "keyType": "EMAIL",
+          "key": "123e4567-e89b-42d3-a456-426614174000"
+        }
+      },
+      "preimageHex": "0000001c7361696c732d7061796d656e742d64657374696e6174696f6e2d763100000020173f3aa29319abbda82e6ae34e3f6fe7713492cd2ebf64c009cf9d5887815c7c00000003504958000000407b226b6579223a2231323365343536372d653839622d343264332d613435362d343236363134313734303030222c226b657954797065223a22454d41494c227d",
+      "digest": "5a32d9cd679783b66a1d31f54228d4385b010ab6ae9afcf0ee705475e1582096"
+    },
+    "shiftedBoundary": {
+      "saltHex": "173f3aa29319abbda82e6ae34e3f6fe7713492cd2ebf64c009cf9d5887815c7c",
+      "instruction": {
+        "method": "PIXk",
+        "fields": {
+          "eyType": "EVP",
+          "key": "123e4567-e89b-42d3-a456-426614174000"
+        }
+      },
+      "preimageHex": "0000001c7361696c732d7061796d656e742d64657374696e6174696f6e2d763100000020173f3aa29319abbda82e6ae34e3f6fe7713492cd2ebf64c009cf9d5887815c7c000000045049586b0000003d7b22657954797065223a22455650222c226b6579223a2231323365343536372d653839622d343264332d613435362d343236363134313734303030227d",
+      "digest": "73ff9e22f35a6a710dba2f69f408c2392c00a54ec8f269a15c601d913cfffa83"
+    },
+    "v2FieldsUnderV1Tag": {
+      "canonicalUtf8": "sails-trade-commitment-v1\u001f7b0c8f2e-1a2b-4c3d-9e8f-000000000001\u001fcf337063918eb519cb8863c9d305f16e03ab1e67299ecd81ed90e66c6bede4aa\u001foffer-vector-0001\u001f3\u001fd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\u001fa09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0\u001fSELL\u001fBTC\u001fMULTISIG\u001fbitcoin-testnet\u001f0.00500000\u001f65000.00000000\u001fPIX\u001f3f1d2c4b-5a6e-4f70-8a9b-000000000002\u001f8ee10874513fdc5a16527a17139664d0554747cf60f92bf862fb82ceb6f0fee5\u001f2026-11-19T11:00:00.000Z\u001f2026-11-19T12:00:00.000Z\u001f032dc919abe0c415060623bedaf9466287a9a487d184926366e41d57fbe3e6d7",
+      "digest": "ff77c4c5893e38cdf057ef4507f24be066cb8a4fcd3430869e024394790259f8"
+    },
+    "v1Digest": "e71471104103921147f814c43fe0a44b665c182b62d307d2b9535d0d1f7075eb"
+  }
+}
