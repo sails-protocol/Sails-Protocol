@@ -627,7 +627,22 @@ export class EscrowService {
             data: { escrowId, role: 'arbiter', participantId: arbiterId, pubkey: arbiterPubkeyHex },
           })
         }
-        return this.repo.updateMultisigAddr(escrowId, address, tx)
+        // One MULTISIG address per escrow: two escrows with the same participant keys (and arbiter) would share one
+        // P2WSH address, and no UTXO there could be attributed to either of them. First commit wins; the partial unique
+        // index escrows_client_key_addr_key settles a race. Throwing here rolls back the arbiter row too; the submitted
+        // keys stay recorded and a fresh key retries the commit.
+        try {
+          return await this.repo.updateMultisigAddr(escrowId, address, tx)
+        } catch (err: any) {
+          if (err?.code === 'P2002') {
+            throw new AppError(
+              `MULTISIG address ${address} is already committed to another escrow: these participant keys were used before. ` +
+              'Submit a fresh key for this escrow (one key per escrow).',
+              409, 'MULTISIG_ADDRESS_ALREADY_COMMITTED'
+            )
+          }
+          throw err
+        }
       })
       if (committed) updatedEscrow = committed
     }
