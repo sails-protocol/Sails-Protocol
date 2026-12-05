@@ -1,12 +1,15 @@
 # Privacy Policy — Sails-operated interfaces
 
-**Draft v0.2 — not effective.** Controller identity, contact, deployment-specific data inventory and retention schedule require confirmation. This is a proposed notice, not a representation that all controls are deployed.
+**Draft v0.3 — not effective.** Controller identity, contact, deployment-specific data inventory and retention schedule require confirmation. This is a proposed notice, not a representation that all controls are deployed.
 
 ## Scope and responsibility
 The identified operator is responsible for processing under its control. Independent nodes, wallets, arbiters, payment institutions and other services may separately determine processing purposes. Their roles must be assessed, not assumed. This notice does not describe every deployment of open-source Sails software.
 
 ## Data and purposes
 Depending on the actual enabled service, data may include participant public keys and identifiers, offers, trade and escrow records, signatures, payment-account hashes, chat and dispute evidence, device/session information, security logs, support correspondence and public blockchain records. Verify actual fields and visibility before publication. Use data as necessary for service operation, transaction coordination, security, dispute handling, support and applicable legal obligations; identify lawful bases where required. Do not collect private keys or recovery phrases through support. Do not claim that every provider is non-custodial or every message is end-to-end encrypted.
+
+## Reference implementation disclosures (subject to deployment confirmation)
+The inspected reference implementation exposes a public participant identity projection containing a participant ID, public key, display name, peer ID and verification status. Its payment-account public projection can expose a deterministic account hash, payment method, attestation status and timestamps, completed trade and chargeback counts, and a computed trade limit. These fields may be linkable; users should not treat hashing or pseudonymous identities as anonymity. The shared logging configuration redacts selected credential fields, but this is not a guarantee that all sensitive information is excluded from logs. Confirm actual enabled endpoints, recipients, retention and user-facing visibility before making these disclosures effective.
 
 ## Public and private boundaries
 Public keys, deterministic hashes and blockchain identifiers may be linkable to individuals. Hashing is not anonymization. Public discovery data must be distinguished from private payment instructions and evidence. Sharing with counterparties, assigned arbiters, operators and providers must be limited to applicable authorization and purpose. Blockchain and independently replicated records may not be erasable by the interface operator.
