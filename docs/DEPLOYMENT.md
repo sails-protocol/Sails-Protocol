@@ -337,6 +337,32 @@ To reverse the index (not applied automatically):
 `DROP INDEX "escrows_client_key_addr_key";`. This is documented in the
 migration's header.
 
+#### 6.1.1.1 Refused: funded MULTISIG escrows
+
+The same migration first checks that no `MULTISIG` escrow holds funds
+(`FUNDS_LOCKED`, `PAYMENT_PENDING`, `DISPUTED` or `EXPIRED`). Before this
+release, `fundedAmount` was left `NULL` (no fee policy) or written in sats
+into the BTC column (fee policy). Every round now requires the exact
+recorded value in BTC, so such an escrow could not settle. The migration
+aborts, before any change, with:
+
+```
+escrow_client_key_addr_unique: MULTISIG escrows hold funds recorded before exact fundedAmount: <id> <status> fundedAmount=<value>, ...
+```
+
+**Procedure:** settle every listed escrow (release, refund or ruling) on
+the previous release, then run the query below. It must return no rows.
+Then follow steps 4 to 6 above.
+
+```sql
+SELECT "id", "status", "fundedAmount" FROM "escrows"
+WHERE "type" = 'MULTISIG' AND "status" IN ('FUNDS_LOCKED', 'PAYMENT_PENDING', 'DISPUTED', 'EXPIRED');
+```
+
+Never write `fundedAmount` by hand to pass the check. A value that is not
+the verified on-chain value of the recorded outpoint makes every round of
+that escrow refuse, or bind to the wrong value.
+
 ## 6.2 Backup / Restore Procedure (Missão 11 Fase 8.1 LB-06)
 
 Operator-driven for the first controlled launch — no automated backup

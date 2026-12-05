@@ -406,7 +406,7 @@ model Escrow {
   lockedAmount                          Decimal           @db.Decimal(24, 8)
   asset                                 AssetType
   network                               String?
-  // Unique among MULTISIG escrows: partial index escrows_client_key_addr_key (raw SQL, 20261205120000).
+  // Unique among client-key escrows (MULTISIG, LIGHTNING_HODL, SAFE_GUARD_EVM): partial index escrows_client_key_addr_key (raw SQL, 20261205120000).
   multisigAddr                          String?
   redeemScript                          String?
   txLockId                              String?
