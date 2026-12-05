@@ -26,16 +26,16 @@ A interface de navegador de referência protege chaves de identidade persistidas
 Informações podem ser divulgadas a contrapartes, árbitros designados, provedores de infraestrutura e serviços ou autoridades competentes quando necessário e legal. Registros públicos de descoberta e blockchain podem ser visíveis a terceiros e replicados independentemente. Instruções de pagamento e evidências de disputa exigem restrições de acesso apropriadas. Provedores e controladores independentes devem ser identificados conforme suas funções efetivas. O controlador deve confirmar práticas de publicidade, venda e compartilhamento antes de formular promessas categóricas.
 
 ## 7. Retenção e exclusão
-Conserve informações apenas pelo período necessário à finalidade pertinente, às obrigações legais aplicáveis e às necessidades legítimas de disputas ou segurança. Os prazos ou critérios efetivos por categoria, incluindo backups, logs e evidências, devem ser confirmados antes da vigência. Excluir dados controlados pelo operador não elimina necessariamente registros públicos de blockchain ou cópias mantidas independentemente.
+O controlador deve conservar informações apenas pelo período necessário à finalidade pertinente, às obrigações legais aplicáveis e às necessidades legítimas de disputas ou segurança. Os prazos ou critérios efetivos por categoria, incluindo backups, logs e evidências, devem ser confirmados antes da vigência. Excluir dados controlados pelo operador não elimina necessariamente registros públicos de blockchain ou cópias mantidas independentemente.
 
 ## 8. Tratamento internacional e salvaguardas
-Regiões de hospedagem, destinatários, transferências internacionais e salvaguardas aplicáveis devem ser confirmados e divulgados. Utilize proteções organizacionais e técnicas adequadas; os controles de logs de referência ocultam determinados campos de credenciais, mas não garantem a exclusão de todas as informações sensíveis. Nenhuma medida elimina todo risco.
+Regiões de hospedagem, destinatários, transferências internacionais e salvaguardas aplicáveis devem ser confirmados e divulgados. O controlador deve utilizar proteções organizacionais e técnicas adequadas; os controles de logs de referência ocultam determinados campos de credenciais, mas não garantem a exclusão de todas as informações sensíveis. Nenhuma medida elimina todo risco.
 
 ## 9. Seus direitos
 Conforme a legislação aplicável, você pode solicitar acesso, correção, exclusão, portabilidade, restrição, oposição, retirada de consentimento ou optar pela exclusão de determinados tratamentos, e apresentar reclamação à autoridade competente. Solicitações podem exigir verificação proporcional de identidade e estão sujeitas a exceções legais. O controlador deve publicar um canal funcional para solicitações e os procedimentos aplicáveis de resposta e recurso. Registros públicos ou sob controle independente podem estar fora de sua autoridade de exclusão.
 
 ## 10. Crianças e alterações
-Os requisitos de elegibilidade e privacidade de crianças devem ser confirmados para os mercados efetivamente atendidos. Não colete conscientemente informações de crianças em desacordo com a lei. Alterações materiais serão comunicadas conforme exigido; versões anteriores e datas de vigência serão preservadas.
+Os requisitos de elegibilidade e privacidade de crianças devem ser confirmados para os mercados efetivamente atendidos. O controlador não deve coletar conscientemente informações de crianças em desacordo com a lei. Alterações materiais serão comunicadas conforme exigido; versões anteriores e datas de vigência serão preservadas.
 
 ## 11. Contato
 Controlador, contato para solicitações de privacidade e data de vigência: [confirmação pendente]. Consulte os Termos de Uso e a Divulgação de Riscos.
