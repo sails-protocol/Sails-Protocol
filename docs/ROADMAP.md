@@ -262,3 +262,13 @@ Evaluate an **optional** Synonym Paykit / Pubky adapter for discovery of public 
 The adapter MUST NOT replace Sails Participant identity, require Pubky to use Sails, select or execute settlement, confer Destination Authority or Economic Disposition Authority, or change an authorized destination without Sails validation. Existing SettlementRail / SettlementProvider and escrow invariants remain authoritative. Prefer opt-in privacy, fail-safe degradation and explicit endpoint-to-trade binding.
 
 **Next step:** review and approve the research RFC `docs/rfcs/RFC-DRAFT-paykit-pubky-payment-discovery.md` through normal governance before any code, dependency, migration or deployment. No implementation date is committed.
+
+## Future interoperability research — Pubky Backup / user data portability (2026-12-03)
+
+**Status: Aspirational / optional post-Day-0 research — no delivery date or Partner Beta dependency.**
+
+Evaluate [Pubky Backup](https://pubky.org/pubky-backup/) as an optional path for user-controlled backup, export and recovery of eligible Homeserver data and credible exit. Data recovery is distinct from identity/key recovery through Pubky Passport or Ring, which is a separate investigation.
+
+Any future integration must preserve privacy, explicit user consent, encryption and verifiable provenance. Restored data must not override canonical Sails economic state, settlement, dispute decisions or verified reputation. No mandatory Homeserver, Pure Core dependency, wallet private-key backup or custody change is authorized.
+
+This entry records Product Owner direction only ([CTO decision](https://github.com/sails-protocol/Sails-Protocol/issues/221#issuecomment-7398513114)). It does not authorize implementation, dependency adoption, migration, deployment or a new Day-0 gate. Evaluate through normal governance after Day 0.
