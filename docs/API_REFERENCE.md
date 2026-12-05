@@ -243,7 +243,7 @@ tracked; see that file's "Resolved Items" section.
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/v1/openp2p/trades` | Start a trade from an offer. Refused with `409` and `code: 'RAIL_CLOSED'` when the offer's asset is `LN_BTC`; nothing is created. |
+| POST | `/v1/openp2p/trades` | Start a trade from an offer. Refused with `409` and `code: 'RAIL_CLOSED'` when the offer's asset is `LN_BTC`; nothing is created. Optional `acceptedEnvelopeId` (the signed Offer envelope revision accepted): refused with `400` when it is not an acceptable revision of that Offer. |
 | GET | `/v1/openp2p/trades/:id` | Trade detail with escrow + messages + originating offer |
 | GET | `/v1/openp2p/trades/by-intent/:intentId` | Resolve an `intentId` to the Trade it produced (RFC-018) — new, backs `@satsails/p2p-trading-sdk`'s `dispute()`, `releaseAsset()` and `openp2p.getTradeByIntent()`. Requires auth. **Caller-scoped, 2026-11-15 (E21 slice 1, PR #651):** a trade's own Intent (`tradeIntentId`) resolves to that trade for its buyer and seller; an Offer's Intent resolves to the caller's only trade on that Offer. Several of the caller's trades on it: `409 AMBIGUOUS_INTENT`, `details: { tradeIds }` (the caller's own trades only; before, one was picked arbitrarily). A non-party and an unknown Intent both get the same `404 NOT_FOUND` (a non-party got `403` before). |
 | PATCH | `/v1/openp2p/trades/:id/status` | Update trade status (ACTIVE/DISPUTED/CANCELLED) |
