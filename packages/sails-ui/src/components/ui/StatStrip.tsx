@@ -16,7 +16,8 @@ export function StatStrip({ items, className }: { items: StatItem[]; className?:
       {items.map((item) => (
         <div key={item.label} className="min-w-0">
           <dt className="flex items-center gap-1 text-xs text-brand-text-muted">
-            {item.label}
+            {/* Own box so a long label (de/fr at 200% text) wraps beside the info icon instead of pushing it off screen. */}
+            <span className="min-w-0 break-words hyphens-auto">{item.label}</span>
             {item.info && <InfoTooltip text={item.info} />}
           </dt>
           <dd className="money text-brand-text">{item.value}</dd>

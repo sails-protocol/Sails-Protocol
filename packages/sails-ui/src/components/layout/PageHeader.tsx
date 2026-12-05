@@ -49,10 +49,10 @@ export function PageHeader({ title, titleAside, meta, metaLive, back, actions, c
         <div className="min-w-0 basis-full sm:basis-auto sm:flex-[1_1_12rem]">
           {titleAside ? (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h1 className="text-page-title">{title}</h1>
+              <h1 className="text-page-title break-words hyphens-auto">{title}</h1>
               {titleAside}
             </div>
-          ) : <h1 className="text-page-title">{title}</h1>}
+          ) : <h1 className="text-page-title break-words hyphens-auto">{title}</h1>}
           {meta !== undefined && (
             <p className="text-metadata mt-1" role={metaLive ? 'status' : undefined}>{meta}</p>
           )}
