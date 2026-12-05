@@ -30,7 +30,7 @@ flowchart TD
     I -. "Conciliar pruebas antes de actuar nuevamente" .-> G
 ```
 
-**Alternativa textual:** Primero, las partes asumen el compromiso de la operación, verifican los fondos y prosiguen con el pago y las pruebas. Si surge una disputa, obtenga la resolución aplicable; de lo contrario, continúe con la autorización de liquidación exigida. En ambos casos, compruebe si la liquidación está confirmada. Si está confirmada, el resultado queda confirmado. Si no está confirmada o se desconoce, el resultado permanece pendiente, en recuperación o sin resolver; concilie las pruebas disponibles antes de actuar nuevamente.
+**Alternativa textual:** Primero, las partes asumen el compromiso de la operación, verifican los fondos y prosiguen con el pago y las pruebas. Si surge una disputa, obtenga la resolución aplicable. Con o sin disputa, se debe obtener la autorización de liquidación exigida antes de comprobar si la liquidación está confirmada. Si está confirmada, el resultado queda confirmado. Si no está confirmada o se desconoce, el resultado permanece pendiente, en recuperación o sin resolver; concilie las pruebas disponibles antes de actuar nuevamente.
 
 Diagrama conceptual ilustrativo, no la máquina de estados normativa ni una promesa de que todos los métodos admitan todas las vías. No deduzca una transferencia confirmada de una resolución registrada o un envío pendiente.
 
