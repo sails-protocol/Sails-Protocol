@@ -290,7 +290,7 @@ export default defineArea(
       'shell.footer.support': 'Assistance',
       'shell.footer.terms': 'Conditions d’utilisation',
       'shell.footer.privacy': 'Politique de confidentialité',
-      'shell.footer.riskDisclosure': 'Divulgation des risques',
+      'shell.footer.riskDisclosure': 'Avertissement sur les risques',
 
       'shell.tradesTabs.active': 'En cours',
       'shell.tradesTabs.history': 'Historique',
