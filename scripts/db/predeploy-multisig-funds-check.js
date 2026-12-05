@@ -9,7 +9,8 @@
  *   - another client is connected to the database (the application must be stopped: no lock or round can start meanwhile);
  *   - a MULTISIG escrow holds funds (FUNDS_LOCKED, PAYMENT_PENDING, DISPUTED, EXPIRED);
  *   - a MULTISIG escrow has a pending round;
- *   - the explorer lists any UTXO (confirmed or not) at the address of a MULTISIG escrow without a recorded lock;
+ *   - the explorer lists any UTXO (confirmed or not) at the address of ANY MULTISIG escrow: unfunded, funded or settled
+ *     (after settlement the recorded outpoint is spent, so anything left there is a deposit not yet recorded);
  *   - an explorer request fails, times out or answers something that is not a UTXO list.
  * Reads only; writes nothing.
  */
@@ -33,9 +34,9 @@ async function check({ query, fetchUtxos }) {
      WHERE e."type" = 'MULTISIG' ORDER BY p."escrowId"`)
   for (const p of pending) failures.push(`pending ${p.kind} round on MULTISIG escrow ${p.id}`)
 
-  const unlocked = await query(
-    `SELECT "id", "multisigAddr" FROM "escrows" WHERE "type" = 'MULTISIG' AND "txLockId" IS NULL AND "multisigAddr" IS NOT NULL ORDER BY "id"`)
-  for (const e of unlocked) {
+  const addressed = await query(
+    `SELECT "id", "multisigAddr" FROM "escrows" WHERE "type" = 'MULTISIG' AND "multisigAddr" IS NOT NULL ORDER BY "id"`)
+  for (const e of addressed) {
     let utxos
     try {
       utxos = await fetchUtxos(e.multisigAddr)
@@ -46,7 +47,7 @@ async function check({ query, fetchUtxos }) {
     if (!Array.isArray(utxos)) { failures.push(`explorer answered a non-list for escrow ${e.id} (${e.multisigAddr})`); continue }
     for (const u of utxos) failures.push(`unregistered deposit ${u.txid}:${u.vout} = ${u.value} sats at ${e.multisigAddr} (escrow ${e.id})`)
   }
-  return { pass: failures.length === 0, failures, checkedAddresses: unlocked.length }
+  return { pass: failures.length === 0, failures, checkedAddresses: addressed.length }
 }
 
 function explorerFetcher(baseUrl, timeoutMs, fetchImpl = fetch) {
@@ -70,7 +71,7 @@ async function main() {
       fetchUtxos: explorerFetcher(explorer, Number(process.env.MULTISIG_EXPLORER_TIMEOUT_MS || 8000)),
     })
     for (const f of result.failures) console.log(`FAIL ${f}`)
-    console.log(`checked ${result.checkedAddresses} MULTISIG address(es) without a recorded lock`)
+    console.log(`checked ${result.checkedAddresses} MULTISIG escrow address(es)`)
     console.log(`PREDEPLOY MULTISIG FUNDS CHECK: ${result.pass ? 'PASS' : 'FAIL'}`)
     return result.pass
   } finally {

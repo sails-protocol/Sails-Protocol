@@ -344,8 +344,9 @@ written in sats into the BTC column (fee policy), and a deposit of at least
 `lockedAmount` was accepted. Every round now requires the exact recorded
 value in BTC, and a lock takes only an exact deposit. This release is
 promoted only when no MULTISIG money exists under the old rules: no funded
-escrow, no pending round, and no deposit at the address of an escrow
-without a recorded lock.
+escrow, no pending round, and no UTXO at the address of any MULTISIG
+escrow (unfunded, funded or settled: after settlement the recorded
+outpoint is spent, so anything left there is a deposit not yet recorded).
 
 **Cutover, in this order:**
 
@@ -366,8 +367,8 @@ without a recorded lock.
    It must print `PREDEPLOY MULTISIG FUNDS CHECK: PASS` and exit 0. It
    fails when another client is connected to the database (the application
    is not stopped), when a MULTISIG escrow is funded or has a pending
-   round, when the explorer lists any UTXO at the address of a MULTISIG
-   escrow without a recorded lock, and when any explorer request fails. A
+   round, when the explorer lists any UTXO at the address of any MULTISIG
+   escrow, and when any explorer request fails. A
    failure has no override: resolve what it lists and run it again.
 4. `npx prisma migrate deploy`. The migration repeats the database part of
    the check before any change and aborts with:
