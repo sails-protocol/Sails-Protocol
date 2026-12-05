@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import { deriveDepositStatus, type EscrowDeposit, type EscrowDepositsRead } from '../../lib/depositStatus'
 import { DepositStatusPanel } from '../../components/trade/DepositStatusPanel'
+import type { EscrowStatus } from '../../types'
 
 // Test-format placeholders, not real transactions.
 const TX = (c: string) => c.repeat(64)
@@ -12,13 +13,15 @@ const read = (deposits: EscrowDeposit[], available = true): EscrowDepositsRead =
   source: { available, checkedAt: '2026-12-05T14:32:00Z' }, expectedSats: 1005000, requiredConfirmations: 2, deposits,
 })
 
-const CASES: { title: string; read: EscrowDepositsRead; status: string }[] = [
+const CASES: { title: string; read: EscrowDepositsRead; status: EscrowStatus }[] = [
   { title: 'Explorador fora do ar', read: read([], false), status: 'CREATED' },
   { title: 'Nenhum depósito', read: read([]), status: 'CREATED' },
   { title: 'Candidato exato no mempool', read: read([dep({ confirmations: 0 })]), status: 'CREATED' },
   { title: 'Vários candidatos exatos', read: read([dep({}), dep({ txid: TX('b') })]), status: 'CREATED' },
   { title: 'Vinculado, escrow ainda CREATED', read: read([dep({ classification: 'BOUND' })]), status: 'CREATED' },
   { title: 'Vinculado, escrow FUNDS_LOCKED', read: read([dep({ classification: 'BOUND', confirmations: 3 })]), status: 'FUNDS_LOCKED' },
+  { title: 'Vinculado, escrow em disputa (linha neutra)', read: read([dep({ classification: 'BOUND', confirmations: 9 })]), status: 'DISPUTED' },
+  { title: 'Análise concluída (sem resultado)', read: read([dep({ classification: 'AMOUNT_MISMATCH', sats: 50000, returnable: 'KEY_CONTROL_PROOF_REQUIRED', review: { state: 'DECIDED' } })]), status: 'CREATED' },
   {
     title: 'Valor errado, outro trade e caminhos de devolução',
     read: read([

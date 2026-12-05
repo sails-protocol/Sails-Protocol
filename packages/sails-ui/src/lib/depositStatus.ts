@@ -7,6 +7,7 @@
  *
  * shortcut: these types mirror the contract until the SDK exposes `settlement.deposits()`; switch to the SDK types then.
  */
+import type { EscrowStatus } from '../types'
 import { t } from '../i18n'
 import { formatAmount, formatTime } from './format'
 
@@ -51,12 +52,13 @@ export interface DepositStatusView {
 
 const sats = (n: number) => t('deposits.sats', { amount: formatAmount(n, 0) })
 
-export function deriveDepositStatus(read: EscrowDepositsRead, escrowStatus: string): DepositStatusView {
-  const checkedAt = t('deposits.checkedAt', { time: formatTime(read.source.checkedAt) })
+export function deriveDepositStatus(read: EscrowDepositsRead, escrowStatus: EscrowStatus): DepositStatusView {
+  const time = formatTime(read.source.checkedAt)
   if (!read.source.available) {
-    return { checkedAt, unavailable: t('deposits.unavailable'), empty: null, severalExact: null, rows: [] }
+    return { checkedAt: t('deposits.triedAt', { time }), unavailable: t('deposits.unavailable'), empty: null, severalExact: null, rows: [] }
   }
-  const funded = escrowStatus === 'FUNDS_LOCKED'
+  const checkedAt = t('deposits.checkedAt', { time })
+  const created = escrowStatus === 'CREATED'
   const exactCount = read.deposits.filter((d) => d.classification === 'EXACT_CANDIDATE').length
   const rows = read.deposits.map((d): DepositRowView => {
     const confirmations = t('deposits.confirmations', { count: d.confirmations, required: read.requiredConfirmations })
@@ -64,12 +66,13 @@ export function deriveDepositStatus(read: EscrowDepositsRead, escrowStatus: stri
     let title: string
     switch (d.classification) {
       case 'BOUND':
-        title = funded ? t('deposits.row.funded') : t('deposits.row.detected')
-        if (!funded) notes.push(confirmations)
+        // "Confirmado" only in FUNDS_LOCKED; later states (payment, dispute, terminal) get a neutral line until the CTO rules.
+        title = created ? t('deposits.row.detected') : escrowStatus === 'FUNDS_LOCKED' ? t('deposits.row.funded') : t('deposits.row.bound')
+        if (created) notes.push(confirmations)
         break
       case 'EXACT_CANDIDATE':
         title = t('deposits.row.detected')
-        notes.push(confirmations)
+        notes.push(confirmations, t('deposits.row.notBound'))
         break
       case 'AMOUNT_MISMATCH':
         title = t('deposits.row.mismatch')
@@ -79,7 +82,9 @@ export function deriveDepositStatus(read: EscrowDepositsRead, escrowStatus: stri
         title = t('deposits.row.otherEscrow')
         break
     }
-    if (d.review?.state === 'IN_REVIEW') notes.push(t('deposits.review.inReview'))
+    // A decided review shows no outcome and no return path: the result screen waits for the CTO (contract, HOLD).
+    if (d.review) notes.push(t(d.review.state === 'IN_REVIEW' ? 'deposits.review.inReview' : 'deposits.review.decided'))
+    else if (d.classification === 'CLAIMED_BY_OTHER_ESCROW') { /* nothing about another trade's deposit */ }
     else if (d.returnable === 'RESOLUTION_ONLY') notes.push(t('deposits.return.resolutionOnly'))
     else if (d.returnable === 'KEY_CONTROL_PROOF_REQUIRED') notes.push(t('deposits.return.soon'))
     return { outpoint: `${d.txid}:${d.vout}`, title, amount: sats(d.sats), notes }
@@ -87,7 +92,7 @@ export function deriveDepositStatus(read: EscrowDepositsRead, escrowStatus: stri
   return {
     checkedAt,
     unavailable: null,
-    empty: rows.length === 0 ? t('deposits.empty') : null,
+    empty: rows.length === 0 && created ? t('deposits.empty') : null,
     severalExact: exactCount > 1 ? t('deposits.severalExact') : null,
     rows,
   }
