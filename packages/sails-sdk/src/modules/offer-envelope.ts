@@ -50,13 +50,15 @@ const le = (b: Uint8Array): bigint => b.reduceRight((n, x) => (n << 8n) | BigInt
 const DECIMAL = /^(0|[1-9]\d{0,15})\.\d{8}$/
 const isInstant = (v: string): boolean => !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v
 
-export type OfferEnvelopeVerification = { valid: true; contentDigest: string } | { valid: false; reason: string }
+export type OfferEnvelopeVerification = { valid: true; contentDigest: string; content: OfferEnvelopeContent } | { valid: false; reason: string }
 
 /**
  * The taker's check before accepting an Offer: the envelope is the one of `expected.offerId`, signed by
  * `expected.ownerPublicKey`, untouched, ACTIVE and not expired. Same shape and encoding rules as the server's
  * verifyOfferEnvelope(). `contentDigest` is computed here; it is what a commitment binds, never the node's copy.
- * `expected` is only as trustworthy as where the caller got it from.
+ * `content` holds only the signed fields: build anything that follows from it, never from other data of the response.
+ * Known limit: `expected.ownerPublicKey` is only as trustworthy as its source, and today the node supplies it
+ * (`offer.seller.publicKey`), so a node that replaces both the key and the envelope is not detected.
  */
 export function verifyOfferEnvelope(
   envelope: SignedOfferEnvelope, expected: { offerId: string; ownerPublicKey: string; now?: Date },
@@ -85,5 +87,10 @@ export function verifyOfferEnvelope(
   if (!nacl.sign.detached.verify(digest, signature, publicKey)) return refuse('signature does not verify')
   if (e.status !== 'ACTIVE') return refuse('offer is not active')
   if (Date.parse(e.expiresAt) <= (expected.now ?? new Date()).getTime()) return refuse('envelope has expired')
-  return { valid: true, contentDigest: bytesToHex(digest) }
+  const content: OfferEnvelopeContent = {
+    logicalOfferId: e.logicalOfferId, ownerPublicKey: e.ownerPublicKey, asset: e.asset, side: e.side, priceUsd: e.priceUsd,
+    minAmount: e.minAmount, maxAmount: e.maxAmount, paymentMethod: e.paymentMethod, revision: e.revision,
+    createdAt: e.createdAt, revisedAt: e.revisedAt, expiresAt: e.expiresAt, status: e.status,
+  }
+  return { valid: true, contentDigest: bytesToHex(digest), content }
 }

@@ -16,8 +16,9 @@ describe('verifyOfferEnvelope', () => {
   const expected = { offerId: base.logicalOfferId, ownerPublicKey: base.ownerPublicKey, now: new Date('2026-01-01T12:00:00.000Z') }
   const check = (e: sdk.SignedOfferEnvelope, x = expected) => sdk.verifyOfferEnvelope(e, x)
 
-  it("accepts the owner's envelope and computes the server's content digest", () => {
-    expect(check(signed)).toEqual({ valid: true, contentDigest: createHash('sha256').update(sdk.canonicalizeOfferEnvelope(base), 'utf8').digest('hex') })
+  it("accepts the owner's envelope and returns the digest and only the signed fields", () => {
+    // Unsigned extra fields must not travel with the verified content.
+    expect(check({ ...signed, unsigned: 'x' } as sdk.SignedOfferEnvelope)).toEqual({ valid: true, content: base, contentDigest: createHash('sha256').update(sdk.canonicalizeOfferEnvelope(base), 'utf8').digest('hex') })
   })
 
   it.each([

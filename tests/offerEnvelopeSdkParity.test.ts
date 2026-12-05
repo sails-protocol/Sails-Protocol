@@ -16,4 +16,11 @@ describe('OfferEnvelope: SDK and server agree', () => {
       expect(Buffer.from(sdk.canonicalizeOfferEnvelope(content), 'utf8')).toEqual(server.canonicalizeOfferEnvelope(content))
       expect(server.verifyOfferEnvelope(sdk.signOfferEnvelope(content, kp.secretKey))).toEqual({ valid: true })
     })
+  // The commitment binds this digest: the server compares it with hashOfferEnvelope() (commitment-admission.ts).
+  it("computes the same content digest as the server for a fixed vector", () => {
+    const verdict = sdk.verifyOfferEnvelope(sdk.signOfferEnvelope(base, kp.secretKey), {
+      offerId: base.logicalOfferId, ownerPublicKey: base.ownerPublicKey, now: new Date('2026-01-01T12:00:00.000Z'),
+    })
+    expect(verdict).toMatchObject({ valid: true, contentDigest: server.hashOfferEnvelope(base).toString('hex') })
+  })
 })
