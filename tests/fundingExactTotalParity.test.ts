@@ -1,16 +1,18 @@
 // The deposit total the UI shows (fundingInstruction.ts expectedFundingSats) must equal, in sats, the total the
 // MULTISIG provider requires at lock (multisig.provider.ts requiredFundingSats = expectedSats(T) + maxFeeSats), which
-// is also the expectedSats of a 409 FUNDING_AMOUNT_MISMATCH. Fmax comes from the server's own fee-reserve-math
-// (imported, needs the generated Prisma client, as in CI); expectedSats() and decimalBtcToSats() are private to the
-// provider, so their one-line bodies are restated below with the provider line they mirror.
+// is also the expectedSats of a 409 FUNDING_AMOUNT_MISMATCH. Fmax and the BTC -> sats conversion come from the
+// server's own fee-reserve-math and btc-amount, which the provider uses (imported, needs the generated Prisma
+// client, as in CI); only the provider's private policy check is restated below.
 import { computeMaxProtocolFee } from '../src/modules/open-settlement/fee-reserve-math'
+import { btcDecimalToSats } from '../src/modules/open-settlement/btc-amount'
 import { expectedFundingSats, satsToBtcString, type FundingEscrow } from '../packages/sails-ui/src/lib/fundingInstruction'
 
 function serverRequiredFundingSats(e: FundingEscrow): number {
-  const t = Math.round(parseFloat(e.lockedAmount) * 1e8) // provider expectedSats()
+  // Since #864 the provider requires EXACTLY requiredFundingSats for every MULTISIG escrow, with or without a policy.
+  const t = btcDecimalToSats(e.lockedAmount) // provider expectedSats()
   const policyAware = !!e.feePolicyVersionId && e.snapshotProtocolFeeRate !== null && e.snapshotProtocolFeeRate !== undefined
   if (!policyAware || e.snapshotFeeCollectionWaivedPreFunding) return t // provider maxFeeSats(): 0
-  return t + Number(computeMaxProtocolFee(e.lockedAmount, e.snapshotProtocolFeeRate!).times(1e8).toFixed(0)) // decimalBtcToSats()
+  return t + btcDecimalToSats(computeMaxProtocolFee(e.lockedAmount, e.snapshotProtocolFeeRate!)) // provider decimalBtcToSats()
 }
 
 const escrow = (lockedAmount: string, rate: string | null, waived: boolean | null = false): FundingEscrow => ({
@@ -41,9 +43,9 @@ describe("deposit total parity: UI expectedFundingSats == provider requiredFundi
     expect(serverRequiredFundingSats(e)).toBe(1_000_000)
   })
 
-  it("no policy: no exact total (the rule is at least T), and the server's minimum is T", () => {
+  it("no policy (since #864): the exact total is T, same sats as the server", () => {
     const e = escrow('0.01', null)
-    expect(expectedFundingSats(e)).toBeNull()
+    expect(expectedFundingSats(e)).toBe(1_000_000n)
     expect(serverRequiredFundingSats(e)).toBe(1_000_000)
   })
 
