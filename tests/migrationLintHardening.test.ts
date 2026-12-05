@@ -209,7 +209,7 @@ describe("Q3: the reviewed extension and the identified duplicate timestamp", ()
   })
 })
 
-describe("the REAL extension file is pinned: any edit fails this suite and needs a new review (GK C1, CTO \"limited to the 25\")", () => {
+describe("the REAL extension file is pinned: any edit fails this suite and needs a new review (GK C1, CTO \"limited to the 25\"; 26th reviewed by GK-1 2026-12-05)", () => {
   const real = JSON.parse(readFileSync(join(__dirname, '..', 'scripts', 'migration-lint.extension-20261129.json'), 'utf8'))
   const NAMES = [
     '20260921120000_settlement_result_write_once', '20260921121000_event_projection_claims', '20260921122000_settlement_status_frozen_after_result',
@@ -221,11 +221,12 @@ describe("the REAL extension file is pinned: any edit fails this suite and needs
     '20261122120000_escrow_type_drop_default', '20261122121000_deployment_mode', '20261122122000_f4_escrow_commitment_binding',
     '20261122130000_offer_capacity', '20261122131000_offer_capacity_wire', '20261122132000_offer_capacity_release',
     '20261122133000_offer_capacity_block_unblock', '20261122134000_offer_capacity_closure', '20261128160000_fee_policy_signed_document',
+    '20261205120000_escrow_client_key_addr_unique',
   ]
-  it("lists exactly the 25 migrations, count 25, bound to main b323fb2a", () => {
+  it("lists exactly the 26 migrations, count 26, bound to main 0d0c6cb1", () => {
     expect(Object.keys(real.migrations).sort()).toEqual([...NAMES].sort())
-    expect(real.expectedCount).toBe(25)
-    expect(real.source.main).toBe('b323fb2afea89082cb329ed3082ad8e4573126b2')
+    expect(real.expectedCount).toBe(26)
+    expect(real.source.main).toBe('0d0c6cb1283c912f88db11f6f557ff5a5346882f')
   })
   it("tolerates only the identified duplicate pair, bound to the entries of the extension", () => {
     expect(real.allowedDuplicateTimestamps).toHaveLength(1)

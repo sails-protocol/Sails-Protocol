@@ -149,6 +149,8 @@ All notable changes to this project will be documented in this file.
   Both migration entrypoints (`scripts/migrate-deploy.sh`, `deploy/self-host/distroless/migrate-deploy.mjs`) apply the runtime privilege matrix after the migrations when `MIGRATION_DATABASE_URL`
   is set (without it nothing changes). `scripts/docker-migrate-test.sh` bootstraps the roles first (idempotent) and migrates as `sails_migrator`; `scripts/docker-runtime-test.sh` boots the production
   image as `sails_runtime` and keeps a regression case that the same image still refuses a superuser connection. The kit itself (credentials, update flow, rollback) follows in part 2.
+- **Migration lint extension: 26th reviewed entry, DEP-022 (2026-12-05).** `20261205120000_escrow_client_key_addr_unique` reached `main`: no rows altered; it refuses funded or pending-round MULTISIG escrows and duplicate client-key
+  addresses and creates a partial unique index. Added to the self-host contract list, so a rollback below it is refused (the previous server writes `fundedAmount` in sats).
 - **Migration lint reconciled with main and hardened, DEP-022 work A (CTO 31 amendments 04/05, 2026-11-29).** The chain's baseline predates 25 migrations of `main`; they are reconciled by a
   reviewed extension (`scripts/migration-lint.extension-20261129.json`: exact SHA-256 from `main` b323fb2a, mechanical class and an individual review each) instead of annotating applied
   SQL, which would change its checksum. The one historical duplicate timestamp is tolerated only as the identified pair bound to names and hashes; any other collision is blocked. The lint no

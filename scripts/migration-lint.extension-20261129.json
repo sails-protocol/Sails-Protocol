@@ -2,10 +2,10 @@
   "schema": 1,
   "source": {
     "repo": "sails-protocol/Sails-Protocol",
-    "main": "b323fb2afea89082cb329ed3082ad8e4573126b2",
-    "note": "The 25 migrations that reached main after scripts/migration-lint.baseline.json was written. SQL and checksums are NOT changed; classification and review are recorded here, one entry each."
+    "main": "0d0c6cb1283c912f88db11f6f557ff5a5346882f",
+    "note": "The 26 migrations that reached main after scripts/migration-lint.baseline.json was written. SQL and checksums are NOT changed; classification and review are recorded here, one entry each."
   },
-  "expectedCount": 25,
+  "expectedCount": 26,
   "sunset": "Temporary reconciliation, not a permanent exception: at the next release freeze these entries are folded into scripts/migration-lint.baseline.json (node scripts/migration-lint.js --write-baseline, a reviewed change) and this file is removed. It cannot grow: expectedCount is closed and --verify-extension refuses any entry that is not already recorded.",
   "allowedDuplicateTimestamps": [
     {
@@ -216,6 +216,14 @@
       "reviewed": {
         "class": "potentially-destructive",
         "reason": "ADD COLUMN signedDocument JSONB (nullable; existing rows untouched) plus CREATE OR REPLACE of the fee_policy_versions immutability function (the signed document is frozen once the row leaves DRAFT) and a new trigger that refuses deleting a non-DRAFT policy. Schema additive, behavior restrictive."
+      }
+    },
+    "20261205120000_escrow_client_key_addr_unique": {
+      "class": "potentially-destructive",
+      "sha256": "4f01ef0bd9a29829506fdc05fc6c7d1399c7cdc7ad10b976fc01aa4228a54396",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "No rows altered. Refuses on funded or pending-round MULTISIG escrows and on duplicate client-key addresses; creates a partial unique index. App rollback below it is refused: the previous server writes fundedAmount in sats into this BTC column and does not handle the 409."
       }
     }
   }
