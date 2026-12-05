@@ -1,36 +1,39 @@
 # Terms of Use — Sails-operated interfaces
 
-**Draft v0.4 — not effective or binding.** Contracting entity, registered address, contact, applicable territories, effective date and dispute forum require confirmation before publication.
+**Review candidate v0.7 — not effective.** Effective date: [pending]. Operator: [registered legal name, jurisdiction, address and contact pending]. These fields must be completed before publication.
 
-## Scope
-These proposed terms concern the website and interfaces operated by the identified service provider. Open-source protocol code is separately governed by its repository license. Independent nodes, wallets, marketplaces, payment providers and arbiters may have their own terms and legal obligations. These terms do not bind independent operators merely because they implement Sails.
+## 1. Scope and acceptance
+These Terms govern the websites, applications and related services identified as operated by the entity named above (the Operator). By accepting these Terms and using those services, you agree to their applicable conditions. The open-source Sails Protocol and SDK are separately governed by their repository licenses. Independent deployments, nodes, wallets and interfaces may have their own terms. Merely implementing the protocol does not make an independent operator an agent of the Operator. Nothing here removes responsibilities arising from the Operator's actual activities or mandatory law.
 
-## Eligibility and lawful use
-Use only where lawful and where you have legal capacity. A proposed minimum age of 18 is subject to local review. Do not use the interface for fraud, theft, money laundering, prohibited sanctions-related transactions, impersonation, market manipulation or unauthorized access. Do not evade applicable restrictions. Operators must assess their own legal obligations; this clause does not transfer non-waivable duties to users.
+## 2. Eligibility and permitted use
+You must have legal capacity to contract and be at least 18 years old, or the higher age required by applicable law (subject to final jurisdictional review). Use the services only where lawful and available. Do not circumvent applicable access restrictions or use the services for fraud, theft, money laundering, prohibited sanctions-related transactions, impersonation, manipulation, unauthorized access or interference with other users. Applicable territorial restrictions and any required verification must be communicated before access or trading. These obligations do not transfer the Operator's own legal duties to you.
 
-## Trading and settlement
-Participants agree to their own trade terms and verify asset, network, amount, fees, payment instructions and destination before authorizing actions. The protocol coordinates transactions; actual signing authority, recovery and custody characteristics depend on the provider and deployment. A recorded ruling is not proof of completed settlement. No guarantee of liquidity, execution, recovery, price or uninterrupted operation. Only explicitly enabled and eligible capabilities may be offered. Do not use test environments with real funds.
+## 3. Identity and credentials
+Protect your device, credentials, keys and backups. Never provide private keys or recovery phrases to support. Public identifiers and reputation indicators are not guarantees of identity, honesty or ability to perform. Recovery depends on the wallet and settlement method used; losing access may prevent recovery.
 
-## Settlement model disclosures (subject to deployment confirmation)
-The reference Bitcoin multisig design uses a two-of-three signature threshold, with participant-held keys and a third arbiter key. An arbiter signature alone does not satisfy that threshold. The inspected WDK/USDT reference provider documents a different, single-seed control model and production-ineligible status; it must not be represented as equivalent to participant-controlled Bitcoin multisig. These are source-level observations, not an offer of either service or a statement of live configuration. Before accepting a trade, disclose the enabled rail, actual key holders, threshold, dispute authority, external dependencies and applicable fees. No legal custody determination follows solely from a technical label.
+## 4. Peer-to-peer trading
+Participants choose their counterparties and agree to trade conditions. Before committing, verify the asset, network, amount, price, payment method, recipient, destination and applicable fees. Follow the disclosed payment and evidence requirements; do not mark payment as completed unless it has actually been made. Do not rely solely on screenshots or reputation. The Operator's role and responsibilities depend on the services it actually performs.
 
-## Keys, disputes and fees
-Keep credentials and backups secure. Do not disclose private keys or recovery phrases to support. An assigned arbiter may have bounded decision and signing authority under the applicable escrow design. Disputed or unexpected deposits may remain unresolved pending evidence and required authorization; no guaranteed refund or deadline. Protocol dispute procedures do not remove statutory rights or access to competent courts. Disclose applicable fees before commitment; do not represent planned fees as active. Blockchain fees, irreversible transfers, payment reversals, counterparty fraud, software defects and third-party failures can cause loss.
+## 5. Settlement and escrow
+Signing authority, custody characteristics and recovery depend on the enabled settlement method. In a Bitcoin two-of-three multisignature escrow, two valid signatures are required; an arbiter cannot satisfy that threshold alone. The actual key holders and available settlement paths must be disclosed for each offered method. A dispute decision is not equivalent to broadcast or confirmed settlement. Unexpected deposits, missing signatures, chain congestion and other failures may delay or prevent resolution. Do not send funds to unsupported assets, networks or demonstration environments. No other settlement provider is represented as equivalent to Bitcoin multisig merely because it implements the protocol.
 
-## External services and restrictions
-Independent providers may require verification or decline transactions. The operator may restrict access to its own service where required by law or proportionate safety measures, without promising control over independent nodes or blockchain funds. Explain available complaint and review channels before launch. No investment, tax or legal advice; no claim of licensing or exemption without supporting determination.
+## 6. Disputes and complaints
+Follow the dispute procedure and deadlines disclosed for your trade. Submit accurate, relevant evidence and cooperate with authorized resolution procedures. An assigned arbiter may exercise only the authority available under the applicable escrow design. Trade dispute resolution is distinct from complaints against the Operator. Neither process removes statutory remedies or access to competent authorities or courts. No outcome, refund or resolution time is guaranteed.
 
-## Liability and changes
-Subject to mandatory law, service limitations and risk allocation must be reasonable and clearly disclosed. Preserve liability and remedies that cannot lawfully be excluded. Any liability cap, indemnity, governing law, forum and dispute clause require counsel review; no blanket waiver is adopted in this draft. Material changes require notice and acceptance where applicable; do not retroactively rewrite committed trade terms.
+## 7. Fees and third-party services
+Applicable service and network fees must be disclosed before commitment. Third-party wallets, payment providers and other services may have separate fees, terms, eligibility and privacy practices; they may decline or reverse transactions according to their own rules and applicable law. Verify the relevant conditions before use. The Operator remains responsible for its own conduct and obligations.
 
-## Contact and version
-Publish the responsible entity, legal/support contacts, effective date, version history and linked Privacy Policy before activation.
+## 8. Risks and availability
+Digital assets may fluctuate or lose value; stablecoins may lose their peg or be subject to issuer restrictions. Fraud, software defects, compromised devices, irreversible transfers, infrastructure outages and unavailable counterparties may cause loss. Read the Risk Disclosure before trading. Experimental features and test environments are not offers of production services. The services do not provide investment, tax or legal advice.
 
-## Operator and participant boundaries
-These terms apply only to the identified operator's services. Use of independently operated software or wallets is governed by the applicable license and any terms of those operators. Where one entity performs several roles, its obligations must be assessed together. The [responsibility matrix](OPERATOR_RESPONSIBILITY_MATRIX.md) is a working verification aid, not a contractual allocation or a disclaimer of statutory obligations.
+## 9. Restrictions, changes and termination
+The Operator may restrict its own services when required by law or necessary for proportionate security measures, subject to applicable rights and obligations. Restrictions do not imply control over independent networks or the ability to reverse transactions or override signatures. Material changes will be communicated as required by law; they do not retroactively alter committed trade conditions. Any applicable recovery and complaint channels must remain accurately described.
 
-## Complaints and service changes
-Before activation, specify the operator's accessible complaint channel, handling procedure and applicable escalation rights. Distinguish protocol trade disputes from complaints about the interface operator. Any service restriction or discontinuation must be described without suggesting that the operator can reverse blockchain transactions or override required signatures. Explain any available recovery paths and their limitations based on verified capabilities.
+## 10. Intellectual property
+Open-source code remains subject to its applicable license. These Terms do not remove rights granted by that license. Other protected materials and marks may be used only as permitted by applicable law or authorization.
 
-## Bitcoin arbitration and signing boundary
-In the inspected reference Bitcoin multisig implementation, the escrow script commits to three public keys and requires two signatures. An arbiter cannot satisfy that script alone. New disputed settlement rounds obtain the arbiter signature at execution rather than distributing it in advance; historical records may differ. This source-level description is not a guarantee against collusion, compromised keys, software defects or operational failures. Disclose actual deployed key holders and recovery conditions before making these terms effective. A ruling does not itself establish broadcast or confirmed settlement.
+## 11. Liability and applicable law
+To the extent permitted by applicable law, availability, uninterrupted operation and particular trading outcomes are not guaranteed. Nothing excludes liability or remedies that cannot lawfully be excluded. The governing law, forum and any permitted liability limitation or dispute-resolution agreement are reserved for counsel review and must be completed before effectiveness. No class-action waiver, mandatory contractual arbitration or monetary liability cap is adopted in this candidate.
+
+## 12. Contact and versions
+Operator and legal/support contact: [pending confirmation]. Effective date and version history: [pending]. The Privacy Policy and Risk Disclosure accompany these Terms.
