@@ -15,10 +15,12 @@ const unroll = CSVMultisigTapscript.encode({ timelock: { type: 'seconds', value:
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
 const parties = new Map([[hex(buyerPk), 'buyer'], [hex(sellerPk), 'seller'], [hex(arbiterPk), 'arbiter']])
-const partiesIn = (pubkeys: Uint8Array[]) => pubkeys.map(hex).filter((k) => parties.has(k)).map((k) => parties.get(k)).sort()
+// Distinct parties named by a leaf: a key repeated twice still counts once.
+const partiesIn = (pubkeys: Uint8Array[]) => [...new Set(pubkeys.map(hex).filter((k) => parties.has(k)).map((k) => parties.get(k)))].sort()
 const leavesOf = (s: VtxoScript) => s.leaves.map((l) => decodeTapscript(scriptFromTapLeafScript(l)))
 
-const { vtxoScript, buyerSeller } = escrowVtxoScript({ buyerPk, sellerPk, arbiterPk, serverPk }, exitTimelock)
+const built = escrowVtxoScript({ buyerPk, sellerPk, arbiterPk, serverPk }, exitTimelock)
+const { vtxoScript } = built
 
 describe("Arkade escrow script — two of three parties on every path", () => {
   it("has six leaves: three collaborative and three unilateral exits", () => {
@@ -54,20 +56,31 @@ describe("Arkade escrow script — two of three parties on every path", () => {
     for (const t of leavesOf(vtxoScript)) expect(partiesIn(t.params.pubkeys).length).toBeGreaterThanOrEqual(2)
   })
 
-  it("a checkpoint holds only the server's unroll leaf and the spent collaborative leaf", () => {
-    const input = {
-      tapLeafScript: vtxoScript.findLeaf(hex(buyerSeller.script)),
-      tapTree: vtxoScript.encode(),
-      txid: 'ab'.repeat(32),
-      vout: 0,
-      value: 100_000,
-    }
-    const { checkpoints } = buildOffchainTx([input], [{ script: Buffer.from('5120' + '11'.repeat(32), 'hex'), amount: 100_000n }], unroll)
-    const expected = new VtxoScript([unroll.script, buyerSeller.script])
-    expect(hex(checkpoints[0].getOutput(0).script!)).toBe(hex(expected.pkScript))
+  it.each([
+    ['RELEASE (buyer+seller)', 'buyerSeller', '512016209c877f691715b0307ed00571581a878de5efc550467f92b49444f7019b95'],
+    ['ruling to the buyer (buyer+arbiter)', 'buyerArbiter', '51201e7b2b2344b577931c0eec9063daad8d97bd005830470e1a88bcd97f45ba4b35'],
+    ['REFUND by ruling (seller+arbiter)', 'sellerArbiter', '51201b83226b09f1812cb077afbfd009eb1164846bc2e8ab82417cda643a7d6f1f14'],
+  ] as const)("a %s checkpoint holds only the server's unroll leaf and the spent collaborative leaf", (_name, leafName, goldenOutput) => {
+    const leaf = built[leafName]
+    const input = { tapLeafScript: vtxoScript.findLeaf(hex(leaf.script)), tapTree: vtxoScript.encode(), txid: 'ab'.repeat(32), vout: 0, value: 100_000 }
+    const { checkpoints } = buildOffchainTx([input], [{ script: Buffer.concat([Buffer.from('5120', 'hex'), arbiterPk]), amount: 100_000n }], unroll)
+    const output = hex(checkpoints[0].getOutput(0).script!)
+    expect(output).toBe(goldenOutput)
+    const expected = new VtxoScript([unroll.script, leaf.script])
+    expect(output).toBe(hex(expected.pkScript))
     // The only leaf without two parties is the server's own delayed unroll, which pays no party.
-    const [serverLeaf, collaborative] = leavesOf(expected)
-    expect(serverLeaf.params.pubkeys.map(hex)).toEqual([hex(serverPk)])
-    expect(partiesIn(collaborative.params.pubkeys)).toEqual(['buyer', 'seller'])
+    const leaves = leavesOf(expected)
+    expect(leaves).toHaveLength(2)
+    const serverOnly = leaves.filter((t) => partiesIn(t.params.pubkeys).length === 0)
+    expect(serverOnly.map((t) => hex(t.script))).toEqual([hex(unroll.script)])
+    expect(leaves.filter((t) => partiesIn(t.params.pubkeys).length >= 2)).toHaveLength(1)
+  })
+
+  it("golden vectors: the escrow address is fixed for fixed keys and server terms, and differs from the earlier script's", () => {
+    expect(hex(vtxoScript.pkScript)).toBe('51203bd28b39ec7970d469fad0bc20c8a073c1196cdd6d4186bdf367c572964583b3')
+    const address = vtxoScript.address(undefined, serverPk).encode()
+    expect(address).toBe('ark1qrrqglu5g8kh6mfsg4qxa9wq0nv9cauwfwxw70984wkqnw2uwz0w2w7j3vu7c7ts635l459uyry2qu7pr9kd6m2ps67lxe79w2tytqangulfqk')
+    // The earlier script's address for the same keys (pairs without the server key, a 144-block buyer exit).
+    expect(address).not.toBe('ark1qrrqglu5g8kh6mfsg4qxa9wq0nv9cauwfwxw70984wkqnw2uwz0wtvapesdpvpepjsw4shufga0cche78vv8fdmyefeup3zlm9kujd3knvn5j6')
   })
 })
