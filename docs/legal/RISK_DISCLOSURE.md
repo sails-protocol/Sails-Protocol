@@ -32,6 +32,8 @@ flowchart TD
     I -. "Reconcile evidence before further action" .-> G
 ```
 
+**Text alternative:** First, the parties commit to a trade, verify funding, and proceed with payment and evidence. If a dispute arises, obtain the applicable dispute decision; otherwise proceed to the required settlement authorization. In either case, verify whether settlement is confirmed. If confirmed, the outcome is confirmed. If not confirmed or unknown, the outcome remains pending, in recovery or unresolved; reconcile available evidence before taking further action.
+
 Illustrative conceptual diagram, not the normative protocol state machine or a promise that every rail supports every path. Do not infer a confirmed transfer from a recorded decision or pending submission.
 
 ## Your rights and assistance
