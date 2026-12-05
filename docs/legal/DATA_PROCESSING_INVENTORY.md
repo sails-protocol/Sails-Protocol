@@ -43,3 +43,11 @@ Source baseline: `b21f3cf72084682dd8b5696ee60d6e58c266c31d`.
 - Identity routes distinguish public participant lookup from authenticated self lookup and ticket issuance. [source](https://github.com/sails-protocol/Sails-Protocol/blob/b21f3cf72084682dd8b5696ee60d6e58c266c31d/src/modules/open-identity/identity.routes.ts#L99-L104); [source](https://github.com/sails-protocol/Sails-Protocol/blob/b21f3cf72084682dd8b5696ee60d6e58c266c31d/src/modules/open-identity/identity.routes.ts#L140-L160).
 
 These observations do not establish production deployment, actual retention, hosting or administrator access policies.
+
+## Chat and dispute access checkpoint
+
+Baseline: `b21f3cf72084682dd8b5696ee60d6e58c266c31d` (source inspection only).
+
+- Chat send checks trade participation, persists content, sender, trade and message type, and emits content and timestamp in an event; optional peer relay carries the content. [Chat route](https://github.com/sails-protocol/Sails-Protocol/blob/b21f3cf72084682dd8b5696ee60d6e58c266c31d/src/modules/open-p2p/chat.routes.ts#L174-L225). History requires authentication and trade participation; [history route](https://github.com/sails-protocol/Sails-Protocol/blob/b21f3cf72084682dd8b5696ee60d6e58c266c31d/src/modules/open-p2p/chat.routes.ts#L257-L284).
+- The schema accepts TEXT, IMAGE, FILE and ENCRYPTED_TEXT. Encrypted text uses client-side authenticated encryption with a shared secret; not every message type is necessarily encrypted. [SDK](https://github.com/sails-protocol/Sails-Protocol/blob/b21f3cf72084682dd8b5696ee60d6e58c266c31d/packages/sails-sdk/src/chat-encryption.ts#L74-L115). Metadata remains visible to coordination infrastructure. Actual client send behavior, other transports, event retention and operator access remain to be verified.
+- The current dispute detail route returns the record only to authenticated trade parties or its assigned arbiter; [route](https://github.com/sails-protocol/Sails-Protocol/blob/b21f3cf72084682dd8b5696ee60d6e58c266c31d/src/modules/open-settlement/settlement.routes.ts#L619-L632). This is a route-specific authorization check, not proof of universal confidentiality or deletion. Evidence attachment storage and other paths remain open.
