@@ -538,3 +538,56 @@ describe('Fase 5.2 — remote wallet consumes a real GET-escrow-shaped response 
     expect(arbiterEntry).toBeUndefined()
   })
 })
+
+describe('verifySigningIntent — independent miner fee ceiling', () => {
+  const signers = ['buyer-id', 'seller-id']
+  /** A PSBT whose server-reported minerFee agrees with it exactly: only the ceiling can refuse it. */
+  function withFee(inputValue: bigint, fee: bigint, outputCount = 1) {
+    const each = (inputValue - fee) / BigInt(outputCount)
+    const outputs = Array.from({ length: outputCount }, (_, i) => ({
+      address: i % 2 ? SELLER_ADDR : RELEASE_ADDR,
+      value: i === 0 ? inputValue - fee - each * BigInt(outputCount - 1) : each,
+    }))
+    const base = baseExpected()
+    const expected = { ...base, input: { ...base.input, value: inputValue }, outputs, minerFee: fee }
+    return verifySigningIntent(buildPsbt({ inputValue, outputs }), expected, signers)
+  }
+  const refusedOnlyByCeiling = (r: ReturnType<typeof withFee>) => {
+    expect(r.ok).toBe(false)
+    expect(r.mismatches.map((m) => m.field)).toEqual(['minerFeeCeiling'])
+  }
+
+  it('refuses a fee above the ceiling even when the server reports exactly that fee', () => {
+    refusedOnlyByCeiling(withFee(1_000_000n, 150_000n))
+  })
+
+  it.each([
+    ['rate bound, 1 output', 1_000_000n, 1, 32_800n],
+    ['rate bound, 2 outputs', 1_000_000n, 2, 41_400n],
+    ['rate bound, 3 outputs', 1_000_000n, 3, 50_000n],
+    ['20% of the input', 100_000n, 1, 20_000n],
+    ['10 000 sat floor', 30_000n, 1, 10_000n],
+  ])('accepts the ceiling and refuses one satoshi more: %s', (_name, input, outputs, ceiling) => {
+    expect(withFee(input, ceiling, outputs).mismatches).toEqual([])
+    refusedOnlyByCeiling(withFee(input, ceiling + 1n, outputs))
+  })
+
+  it('never lets the floor take more than half of a tiny input', () => {
+    expect(withFee(12_000n, 6_000n).mismatches).toEqual([])
+    refusedOnlyByCeiling(withFee(12_000n, 6_001n))
+  })
+
+  it('refuses outputs worth more than the input', () => {
+    const r = withFee(100_000n, -1n)
+    expect(r.mismatches.map((m) => m.field)).toEqual(['minerFeeCeiling'])
+  })
+
+  it('verifyAndSignEscrowPsbt() never signs above the ceiling', () => {
+    const fee = 150_000n
+    const outputs = [{ address: RELEASE_ADDR, value: 1_000_000n - fee }]
+    const base = baseExpected()
+    const expected = { ...base, input: { ...base.input, value: 1_000_000n }, outputs, minerFee: fee }
+    expect(() => verifyAndSignEscrowPsbt(buildPsbt({ inputValue: 1_000_000n, outputs }), expected, signers, buyer.privateKey))
+      .toThrow(SigningIntentVerificationError)
+  })
+})
