@@ -47,6 +47,8 @@
 `.env.example` at the repo root is the authoritative list — every
 variable it defines is read in `src/config/index.ts`, which is itself
 the single source of truth if this document and the code ever disagree.
+The WebSocket relay requires a Redis that is isolated (no other services) and requires AUTH/ACL: whoever can write to it can forge a delivery to a connected participant.
+
 The short version:
 
 ```bash

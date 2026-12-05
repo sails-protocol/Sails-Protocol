@@ -322,6 +322,14 @@ export const config = {
       .filter(Boolean),
   },
 
+  // #307 relay delivery (relay-delivery.ts). Ownership TTL bounds how long a
+  // participant stays unreachable after their server process dies abruptly;
+  // the ack timeout is how long a cross-instance delivery is awaited.
+  relay: {
+    ownerTtlMs: requiredPositiveInt('RELAY_OWNER_TTL_MS', 30_000),
+    remoteAckTimeoutMs: requiredPositiveInt('RELAY_REMOTE_ACK_TIMEOUT_MS', 3_000),
+    maxPendingRemote: requiredPositiveInt('RELAY_MAX_PENDING_REMOTE', 10_000),
+  },
   // THREAT_MODEL.md — "no rate limiting exists anywhere" was an explicit,
   // named unmitigated gap (Low severity, becomes higher at scale) until
   // this pass. Two tiers: a general per-IP ceiling for every route, and a

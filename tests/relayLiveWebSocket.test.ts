@@ -15,6 +15,7 @@ jest.mock('../src/infrastructure/p2p/relay-shared-budget', () => ({
 }))
 jest.mock('../src/infrastructure/p2p/websocket-relay.service', () => ({
   webSocketRelayTransportProvider: {
+    prepareRegistration: () => undefined,
     registerSocket: (id: string, socket: unknown) => sockets.set(id, socket),
     ownsSocket: (id: string, socket: unknown) => sockets.get(id) === socket,
     unregisterSocket: (id: string, socket: unknown) => {

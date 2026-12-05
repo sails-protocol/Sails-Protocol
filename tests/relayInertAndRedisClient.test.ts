@@ -1,4 +1,4 @@
-// P-3 PR A: the relay delivers nothing between participants yet, bounds only its own Redis connection, and
+// Without a router installed (app.ts installs one) the relay delivers nothing; it bounds only its own Redis connection, and
 // closes the sender when that Redis stops answering. A server that accepts TCP and never replies stands for it.
 import net from 'net'
 import Fastify from 'fastify'

@@ -18,6 +18,7 @@ jest.mock('../src/common/middleware/ws-auth', () => ({
 }))
 jest.mock('../src/infrastructure/p2p/websocket-relay.service', () => ({
   webSocketRelayTransportProvider: {
+    prepareRegistration: () => undefined,
     registerSocket: (...args: unknown[]) => register(...args),
     unregisterSocket: (...args: unknown[]) => unregister(...args),
     ownsSocket: (...args: unknown[]) => owns(...args),
