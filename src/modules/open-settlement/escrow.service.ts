@@ -696,7 +696,8 @@ export class EscrowService {
       } as unknown as EscrowRecord)
 
       // A client-key escrow's address is written once: a lock that reports another address records nothing (the claim
-      // is reverted below). With no address recorded yet, the database rule on the address is the guard.
+      // is reverted below). A MULTISIG lock with no recorded address is already refused by the provider; for the other
+      // non-custodial rails the database rule on the address is the guard.
       if (NON_CUSTODIAL_PROVIDERS[escrow.type] && escrow.multisigAddr && result.address !== escrow.multisigAddr) {
         log.error({ msg: 'lock reported a deposit address different from the recorded one - claim reverted, nothing recorded', escrowId, type: escrow.type })
         throw new AppError(`Escrow ${escrowId}: the lock reported a deposit address different from the recorded one - nothing recorded`, 409, 'ESCROW_ADDRESS_MISMATCH')
