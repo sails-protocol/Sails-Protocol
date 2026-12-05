@@ -218,3 +218,30 @@ describe('CAPABILITY_IMPLEMENTATIONS (RFC-005 module <-> Capability table)', () 
     })
   })
 })
+
+
+describe('CapabilityGrant expiry validation (ADR-004)', () => {
+  it.each(['not-a-date', '2026-02-30T00:00:00.000Z', '', 123, null])('rejects malformed expiresAt at registration: %p', async (expiresAt) => {
+    const repo = fakeRepo()
+    const registry = createCapabilityRegistry(repo)
+    await expect(registry.grant({
+      grantedTo: 'user-1',
+      issuedBy: 'user-1',
+      capabilityName: 'settlement',
+      scope: ['settlement.escrow.released'],
+      constraints: { expiresAt },
+    })).rejects.toThrow(/constraints.expiresAt must be a valid ISO-8601 timestamp/)
+    expect(repo.create).not.toHaveBeenCalled()
+  })
+
+  it.each(['not-a-date', '2026-02-30T00:00:00.000Z', '', 123, null])('fails closed for malformed persisted expiresAt: %p', async (expiresAt) => {
+    const repo = fakeRepo({
+      findActiveGrants: jest.fn().mockResolvedValue([{
+        grantId: 'g1', grantedTo: 'user-1', capabilityName: 'trade-coordination',
+        scope: ['intent.created'], constraints: { expiresAt }, issuedBy: 'user-1',
+      }]),
+    })
+    const registry = createCapabilityRegistry(repo)
+    await expect(registry.check('user-1', 'trade-coordination', 'intent.created')).resolves.toBe(false)
+  })
+})

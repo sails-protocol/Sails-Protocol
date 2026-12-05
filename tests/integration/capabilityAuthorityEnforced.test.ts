@@ -162,6 +162,13 @@ describe('Issue #303 - Capability Authority enforced end to end (real Postgres +
     })
   }
 
+  async function malformSettlementGrantExpiry(participantId: string): Promise<void> {
+    await prisma.capabilityGrant.updateMany({
+      where: { grantedTo: participantId, capabilityName: SETTLEMENT, revokedAt: null },
+      data: { constraints: { expiresAt: 'not-a-date' } },
+    })
+  }
+
   async function makeDisputedEscrow(suffix: string, opts: { onboardArbiter: boolean }) {
     const seller = await registerTestParticipantWithKey(identityService, 'Seller')
     const buyer = await registerTestParticipantWithKey(identityService, 'Buyer')
@@ -263,6 +270,15 @@ describe('Issue #303 - Capability Authority enforced end to end (real Postgres +
     expect(await prisma.escrowPendingTransaction.findUnique({ where: { escrowId } })).toBeNull()
   })
 
+  it('a malformed persisted expiry fails closed at admission (Gate A)', async () => {
+    requirePostgres('malformed expiry at admission')
+    const { escrowId, disputeId } = await makeDisputedEscrow('malformed-expiry-admission', { onboardArbiter: true })
+    await malformSettlementGrantExpiry(ARBITER_ID)
+
+    await expect(resolveRelease(disputeId, escrowId)).rejects.toThrow(/no active 'settlement' capability grant/)
+    expect(await prisma.escrowPendingTransaction.findUnique({ where: { escrowId } })).toBeNull()
+  })
+
   it('revocation BETWEEN admission and Gate B blocks the first execution commit - nothing durable is written, no funds move; a NEW valid grant then re-authorizes the unchanged operation (ADR-004 s6)', async () => {
     requirePostgres('revoked between admission and Gate B')
     const { buyer, escrowId, disputeId } = await makeDisputedEscrow('revoked-between', { onboardArbiter: true })
@@ -290,6 +306,19 @@ describe('Issue #303 - Capability Authority enforced end to end (real Postgres +
     await expect(
       escrowService.submitTransactionSignature(escrowId, buyer.id, await buyerSignature(escrowId))
     ).rejects.toThrow(/at execution commit/)
+  })
+
+  it('a malformed persisted expiry fails closed at Gate B before durable authorization', async () => {
+    requirePostgres('malformed expiry between admission and Gate B')
+    const { buyer, escrowId, disputeId } = await makeDisputedEscrow('malformed-expiry-between', { onboardArbiter: true })
+    await resolveRelease(disputeId, escrowId)
+    const pending = (await prisma.escrowPendingTransaction.findUnique({ where: { escrowId } }))!
+    await malformSettlementGrantExpiry(ARBITER_ID)
+
+    await expect(
+      escrowService.submitTransactionSignature(escrowId, buyer.id, await buyerSignature(escrowId))
+    ).rejects.toThrow(/at execution commit/)
+    expect(await prisma.capabilityExecutionAuthorization.findUnique({ where: { pendingOperationId: pending.id } })).toBeNull()
   })
 
   it('revocation AFTER the durable Gate B commit does NOT invalidate recovery of the same immutable attempt (ADR-004 s4); a repeated authorization returns the SAME durable row, before and after a revoke', async () => {
