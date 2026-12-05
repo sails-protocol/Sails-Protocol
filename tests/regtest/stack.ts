@@ -66,9 +66,13 @@ export function sendFromMiner(address: string, btc: string): string {
   return minerCli('-named', 'sendtoaddress', `address=${address}`, `amount=${btc}`, 'fee_rate=2')
 }
 
+// The Esplora routes the multisig provider calls. Anything else is refused by the shim, so a request never chooses where
+// the shim connects: the origin is fixed and every path segment is matched and re-encoded.
+const FORWARDED = /^(GET \/(tx\/[0-9a-f]{64}(\/(hex|status|outspend\/\d+))?|blocks\/tip\/height|address\/[0-9a-z]+\/utxo)|POST \/tx)$/
+
 /**
  * The product reads GET /v1/fees/recommended (mempool.space's API), which plain Esplora does not serve. This shim
- * answers only that path, with a declared fixed rate, and passes everything else through 1:1. Whether it is allowed
+ * answers only that path, with a declared fixed rate, and passes the routes above through 1:1. Whether it is allowed
  * in the integrated rehearsal is an open decision: HARNESS_FEE_SHIM=off removes it entirely.
  */
 export const SHIM_FEE_SATS_PER_VBYTE = 2
@@ -84,21 +88,28 @@ export async function startExplorer(): Promise<{ url: string; close: () => Promi
         res.end(JSON.stringify({ fastestFee: SHIM_FEE_SATS_PER_VBYTE, halfHourFee: SHIM_FEE_SATS_PER_VBYTE }))
         return
       }
+      if (!FORWARDED.test(`${req.method} ${req.url}`)) {
+        res.writeHead(404, { 'content-type': 'text/plain' })
+        res.end('shim: route not forwarded')
+        return
+      }
+      const path = req.url!.split('/').map(encodeURIComponent).join('/')
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(chunk as Buffer)
-      const upstream = await fetch(`${ESPLORA_URL}${req.url}`, {
+      const upstream = await fetch(`${ESPLORA_URL}${path}`, {
         method: req.method,
         ...(chunks.length ? { body: Buffer.concat(chunks).toString('utf8') } : {}),
       })
       res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'text/plain' })
       res.end(Buffer.from(await upstream.arrayBuffer()))
     })().catch((err: unknown) => {
-      res.writeHead(502)
-      res.end(String(err))
+      console.log(`[harness] shim upstream error: ${err instanceof Error ? err.message : String(err)}`)
+      res.writeHead(502, { 'content-type': 'text/plain' })
+      res.end('shim: upstream error')
     })
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  console.log(`[harness] FEE SHIM ACTIVE on ${url}: GET /v1/fees/recommended = ${SHIM_FEE_SATS_PER_VBYTE} sat/vB (test value), rest passed through`)
+  console.log(`[harness] FEE SHIM ACTIVE on ${url}: GET /v1/fees/recommended = ${SHIM_FEE_SATS_PER_VBYTE} sat/vB (test value), provider routes passed through`)
   return { url, close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()) }) }
 }
