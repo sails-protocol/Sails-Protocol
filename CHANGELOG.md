@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 - Hardened OpenProof/evidence authorization boundaries and direct trade-evidence bundle access.
 - Participant public keys are now validated as real compressed secp256k1 curve points at registration and before a new deposit address or funding, and a key that is not a point is treated as a non-matching key (never an error) when signatures are checked.
 - A MULTISIG escrow is funded, rescanned, spent and reconciled only from the script that pays its recorded deposit address: an escrow whose keys do not derive that address, or that has none, is refused before any explorer call (`409 ESCROW_ADDRESS_MISMATCH`; reconciliation reports an anomaly). A lock that reports another address than the recorded one records nothing.
+- A BTC trade must accept an owner-signed Offer envelope revision: `POST /v1/openp2p/trades` without `acceptedEnvelopeId` on a BTC Offer is refused (`400 SIGNED_OFFER_REQUIRED`), and a revision of another Offer is refused. Offers of other assets keep the current admission. Always on in production; `REQUIRE_SIGNED_OFFER=false` turns it off elsewhere (the existing test lanes).
 - `POST /v1/openp2p/trades` accepts an optional `acceptedEnvelopeId` (the signed Offer envelope revision the trade accepts); the SDK `openp2p.trade()` exposes it.
 - Established explicit distinctions between participant/economic identity, transport/communication identity, wallet funds authority, and optional external identity interoperability.
 - Institutionalized the Day-0 multi-operator/shared-market target and the distinction between open/public and private/permissioned market contexts without redefining protocol semantics.
@@ -23,6 +24,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- The owner of an Offer can publish its signed OfferEnvelope (`POST /v1/liquidity/offers/:id/envelopes`) and any authenticated participant can read the current one; SDK `liquidity.publishOfferEnvelope()` / `getOfferEnvelope()` and `signOfferEnvelope()`.
 - **Fee entitlements are now recorded by a running sweep** (#887, step 1). With `MULTISIG_FEE_CONFIRMATION_SWEEPER` or `MULTISIG_FEE_REORG_SWEEPER` on, a collected Protocol Fee is split under the distribution policy frozen at confirmation, and the split is reversed if a reorg un-collects it. Accounting only: nothing is paid, and without a published distribution policy nothing is recorded.
 - **Read-only deposits view of a MULTISIG escrow.** New `GET /v1/settlement/escrow/:id/deposits`, for the same readers as `GET /v1/settlement/escrow/:id` (the two parties and the assigned arbiter; others 403, unknown escrow 404); other escrow types answer 409 `DEPOSITS_NOT_SUPPORTED`. It changes nothing.
   - Lists every UTXO at the escrow's stored deposit address in `txid:vout` order, with `sats`, `confirmations` (0 = mempool) and a `classification`: `BOUND` (the recorded outpoint), `EXACT_CANDIDATE`, `AMOUNT_MISMATCH` or `CLAIMED_BY_OTHER_ESCROW` (no data of the other escrow is returned).
