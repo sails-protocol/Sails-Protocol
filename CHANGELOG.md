@@ -85,6 +85,7 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
+- **DEP-058 058-1: differential baseline of the validation contract (zod 4.4.3).** `tests/zodContractDifferential.test.ts` sends 84 valid and invalid requests through the real routes and records, per case, the status, the error envelope and each validation issue's structure and meaning, plus the messages separately. `tests/fixtures/zod-contract-4.4.3.json` is the snapshot written in CI on main with zod 4.4.3 (twice, byte-identical; sha256 `afbe0d51…`). The test compares against it and ends with `ZOD-DIFF-VERDICT: PASS` or `FAIL`; any structural difference fails. It is the guard for the zod upgrade (058-2). Test only; no `src/` or dependency change.
 - **Funding is closed by default (`FUNDING_OPEN`). Behaviour change for existing deployments.** Draft.
   - **Closed** unless `FUNDING_OPEN=true` (the literal `true` only; `TRUE`, `1`, `yes` or unset keep it closed). While closed, 409 `FUNDING_CLOSED` and nothing is written:
     - `createEscrow()`: no new escrow of any type;
