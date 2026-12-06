@@ -7,6 +7,11 @@ on:
       - .github/workflows/regtest-harness.yml
       - tests/regtest/**
       - scripts/arbiter-signer/**
+      # Files the payout destination / decision v2 mutant step mutates: an edit to any of them re-runs that gate.
+      - src/modules/open-settlement/payout-destination.ts
+      - src/modules/open-settlement/arbitration-authority.ts
+      - src/modules/open-settlement/arbiter-signer-client.ts
+      - packages/sails-sdk/src/modules/payout-destination.ts
       - packages/sails-ui/rehearsal/**
       - packages/sails-ui/src/lib/releaseProfile.ts
       - packages/sails-ui/vite.config.ts
