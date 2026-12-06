@@ -32,8 +32,9 @@ export async function beginWalletLink(ctx: ConsoleContext, input: { asset: strin
   if (!walletOptions().some((o) => o.asset === input.asset && o.network === input.network)) {
     throw new ValidationError('That asset and network cannot be linked on this node')
   }
+  // Every link, the first included, needs a login made in the last FRESH_AUTH_MS.
+  if (!fresh(ctx)) throw reauth()
   const current = await liveLink(ctx.scopeId, input.asset, input.network)
-  if (current && !fresh(ctx)) throw reauth()
   const operation = current ? 'REPLACE' : 'LINK'
   const expiresAt = new Date(Date.now() + 5 * 60_000)
   const message = [
@@ -75,8 +76,8 @@ export async function applyBinding(tx: Prisma.TransactionClient, ctx: ConsoleCon
   const now = new Date()
   const current = await tx.consoleWalletBinding.findFirst({ where: { scopeId: ctx.scopeId, asset: c.asset, network: c.network, status: 'ACTIVE' } })
   if ((current ? 'REPLACE' : 'LINK') !== c.operation) throw new ForbiddenError(REFUSED)
+  if (!fresh(ctx)) throw reauth()
   if (current) {
-    if (!fresh(ctx)) throw reauth()
     if (current.address === input.address) throw new ForbiddenError(REFUSED)
     await tx.consoleWalletBinding.updateMany({ where: { id: current.id, status: 'ACTIVE' }, data: { status: 'REPLACED', replacedAt: now } })
   }
@@ -93,9 +94,12 @@ export const listWalletLinks = (ctx: ConsoleContext) =>
     select: { id: true, asset: true, network: true, address: true, status: true, provedAt: true, replacedAt: true },
   })
 
-/** For the payout side: the live receiving address of a scope (the integrator, arbiter or node User.id), or null. */
+/**
+ * For the payout side: the live receiving address of a scope (the integrator, arbiter or node User.id), or null. A link
+ * whose grant was revoked no longer enables NEW payouts; the row stays, and bindingAt still answers for past moments.
+ */
 export async function activeBinding(scopeId: string, asset: string, network: string) {
-  const row = await liveLink(scopeId, asset, network)
+  const row = await prisma.consoleWalletBinding.findFirst({ where: { scopeId, asset, network, status: 'ACTIVE', grant: { revokedAt: null } } })
   return row ? { id: row.id, address: row.address, provedAt: row.provedAt } : null
 }
 

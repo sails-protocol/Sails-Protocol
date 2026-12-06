@@ -26,7 +26,8 @@ jest.mock('../src/common/redis', () => ({
   },
 }))
 jest.mock('../src/common/database', () => {
-  const matches = (row: Row, where: Row): boolean => Object.entries(where).every(([k, v]) => (row[k] ?? null) === v)
+  const matches = (row: Row, where: Row): boolean => Object.entries(where).every(([k, v]) =>
+    k === 'grant' ? matches(mockDb.consoleGrant!.find((g) => g.id === row.grantId) ?? {}, v as Row) : (row[k] ?? null) === v)
   const table = (name: string) => {
     const rows = () => mockDb[name]!
     return {
@@ -263,11 +264,29 @@ describe("console wallet link", () => {
     mockDb.consoleGrant!.push(second)
     const switched = (await call('POST', '/v1/console/session/role', p.token, { grantId: second.id })).json().data
     expect(switched.token).toBeDefined()
-    await link({ token: switched.token })
     const w = wallet()
     const res = await challenge({ token: switched.token }, w.address)
     expect(res.statusCode).toBe(403)
     expect(res.json().error.code).toBe('REAUTH_REQUIRED')
+  })
+
+  it("the first link needs a login made in the last five minutes too", async () => {
+    const p = await person('WALLET_INTEGRATOR', 'user-integrator', Date.now() - FRESH_AUTH_MS - 1000)
+    const res = await challenge(p, wallet().address)
+    expect(res.statusCode).toBe(403)
+    expect(res.json().error.code).toBe('REAUTH_REQUIRED')
+    expect(mockDb.consoleWalletBinding).toHaveLength(0)
+  })
+
+  it("a revoked grant stops enabling new payouts, but the link and its history stay", async () => {
+    const p = await person(); const w = wallet()
+    await link(p, w)
+    const at = new Date()
+    expect(await activeBinding('user-integrator', 'BTC', 'regtest')).toMatchObject({ address: w.address })
+    p.grant.revokedAt = new Date() as any
+    expect(await activeBinding('user-integrator', 'BTC', 'regtest')).toBeNull()
+    expect(await bindingAt('user-integrator', 'BTC', 'regtest', at)).toMatchObject({ address: w.address })
+    expect(mockDb.consoleWalletBinding).toHaveLength(1)
   })
 
   it("never touches anything outside the console tables", async () => {
