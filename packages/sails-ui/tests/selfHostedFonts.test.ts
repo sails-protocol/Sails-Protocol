@@ -17,7 +17,11 @@ function files(dir: string): string[] {
 describe("self-hosted fonts", () => {
   it("no source file or index.html loads fonts from Google", () => {
     const offenders = [...files(join(ROOT, 'src')), join(ROOT, 'index.html')]
-      .filter((p) => /fonts\.(googleapis|gstatic)\.com/.test(readFileSync(p, 'utf8')))
+      // A text search over source files, not a URL check.
+      .filter((p) => {
+        const code = readFileSync(p, 'utf8')
+        return ['fonts.googleapis', 'fonts.gstatic'].some((host) => code.includes(host))
+      })
     expect(offenders).toEqual([])
   })
 
