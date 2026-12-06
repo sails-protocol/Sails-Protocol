@@ -4,7 +4,7 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { randomUUID } from 'crypto'
 
 type Row = Record<string, any>
-const mockDb: Record<string, Row[]> = { consoleAccount: [], consoleGrant: [], consoleInvite: [], consoleAuditEvent: [] }
+const mockDb: Record<string, Row[]> = { consoleAccount: [], consoleGrant: [], consoleInvite: [], consoleAuditEvent: [], consoleWalletBinding: [] }
 const mockRedis = new Map<string, string>()
 const mockConfig = { isProduction: false, auth: { sessionTtlSeconds: 60 }, console: { rpId: '', origin: '' } }
 
@@ -47,7 +47,7 @@ jest.mock('../src/common/database', () => {
       },
     }
   }
-  const prisma: Row = Object.fromEntries(['consoleAccount', 'consoleGrant', 'consoleInvite', 'consoleAuditEvent'].map((n) => [n, table(n)]))
+  const prisma: Row = Object.fromEntries(['consoleAccount', 'consoleGrant', 'consoleInvite', 'consoleAuditEvent', 'consoleWalletBinding'].map((n) => [n, table(n)]))
   prisma.$transaction = async (fn: (tx: Row) => unknown) => fn(prisma)
   return { prisma }
 })

@@ -3,6 +3,7 @@
  * here signs, moves funds or rules on a dispute, and no console role stands in for a participant's own key.
  */
 import { createHash, randomBytes } from 'crypto'
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../../common/database'
 import { ForbiddenError, NotFoundError, ValidationError } from '../../common/errors'
 
@@ -34,7 +35,12 @@ export async function createInvite(actorId: string, input: { role: ConsoleRole; 
  * Spends an invitation exactly once. With `accountId` it adds the role to that signed-in account; with `displayName`
  * it creates the account (registration, next slice). One refusal for unknown, used and expired alike.
  */
-export async function acceptInvite(token: string, who: { accountId: string } | { displayName: string }) {
+export async function acceptInvite(
+  token: string,
+  who: { accountId: string } | { displayName: string },
+  /** Runs in the same transaction, so a failure here leaves the invitation unspent. */
+  inTransaction?: (tx: Prisma.TransactionClient, accountId: string) => Promise<void>,
+) {
   return prisma.$transaction(async (tx) => {
     const invite = await tx.consoleInvite.findUnique({ where: { tokenHash: sha256Hex(token) } })
     const spent = invite && await tx.consoleInvite.updateMany({
@@ -55,6 +61,7 @@ export async function acceptInvite(token: string, who: { accountId: string } | {
       update: { revokedAt: null, grantedBy: invite.createdBy },
     })
     await tx.consoleInvite.update({ where: { id: invite.id }, data: { usedBy: account.id } })
+    await inTransaction?.(tx, account.id)
     await tx.consoleAuditEvent.create({ data: { actorId: account.id, action: 'INVITE_ACCEPTED', targetId: grant.id } })
     return { accountId: account.id, grantId: grant.id, role: grant.role, scopeId: grant.scopeId }
   })
@@ -75,7 +82,11 @@ export async function revokeGrant(actorId: string, grantId: string): Promise<voi
     const grant = await tx.consoleGrant.findUnique({ where: { id: grantId } })
     if (!grant) throw new NotFoundError('ConsoleGrant', grantId)
     if (grant.accountId === actorId) throw new ForbiddenError('You cannot revoke your own role')
-    await tx.consoleGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: new Date() } })
+    const now = new Date()
+    await tx.consoleGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: now } })
+    // The grant's live wallet link leaves in the same transaction: no moment with a revoked grant and a live link. The row
+    // stays as REPLACED, so the history (bindingAt) of payouts already authorized is unchanged.
+    await tx.consoleWalletBinding.updateMany({ where: { grantId, status: 'ACTIVE' }, data: { status: 'REPLACED', replacedAt: now } })
     await tx.consoleAuditEvent.create({ data: { actorId, action: 'GRANT_REVOKED', targetId: grantId } })
   })
 }

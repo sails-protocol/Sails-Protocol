@@ -2791,7 +2791,7 @@ model OfferCapacityReservation {
 
 // ─── Sails Console access (#885, #889) ──────────────────────────────────────
 // Operator access to the Console, separate from the trading identity (`User`): a console account never signs trades,
-// moves funds or rules on disputes. Credentials (passkeys) arrive in the next slice.
+// moves funds or rules on disputes. Credentials are passkeys only.
 enum ConsoleRole {
   WALLET_INTEGRATOR
   ARBITER
@@ -2812,7 +2812,8 @@ model ConsoleAccount {
   createdAt   DateTime             @default(now())
   updatedAt   DateTime             @updatedAt
 
-  grants ConsoleGrant[]
+  grants   ConsoleGrant[]
+  passkeys ConsolePasskey[]
 
   @@map("console_accounts")
 }
@@ -2828,6 +2829,8 @@ model ConsoleGrant {
   grantedBy String
   revokedAt DateTime?
   createdAt DateTime       @default(now())
+
+  wallets ConsoleWalletBinding[]
 
   @@unique([accountId, role, scopeId])
   @@map("console_grants")
@@ -2856,4 +2859,49 @@ model ConsoleAuditEvent {
   createdAt DateTime @default(now())
 
   @@map("console_audit_events")
+}
+
+// A passkey (WebAuthn credential) of a console account. The public key is public by design; the private key never
+// leaves the person's authenticator. No password, no recovery code and no e-mail exist.
+model ConsolePasskey {
+  id           String         @id @default(uuid())
+  accountId    String
+  account      ConsoleAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  credentialId String         @unique
+  publicKey    Bytes
+  counter      Int            @default(0)
+  transports   String[]
+  createdAt    DateTime       @default(now())
+  lastUsedAt   DateTime?
+
+  @@index([accountId])
+  @@map("console_passkeys")
+}
+
+// ─── Console wallet link (#885, J1) ─────────────────────────────────────────
+// The receiving address a console grant has proven it controls (a message signed by the address's own key). Only the public
+// address, the signed message and the signature are stored; never a seed or a key. One ACTIVE row per (scope, asset, network)
+// and one ACTIVE row per address on the node: partial unique indexes in the migration (not representable here). A replaced
+// link is kept as REPLACED, never deleted.
+enum ConsoleBindingStatus {
+  ACTIVE
+  REPLACED
+}
+
+model ConsoleWalletBinding {
+  id         String               @id @default(uuid())
+  grantId    String
+  grant      ConsoleGrant         @relation(fields: [grantId], references: [id], onDelete: Restrict)
+  scopeId    String
+  asset      String
+  network    String
+  address    String
+  status     ConsoleBindingStatus @default(ACTIVE)
+  message    String
+  signature  String
+  provedAt   DateTime             @default(now())
+  replacedAt DateTime?
+
+  @@index([scopeId, asset, network])
+  @@map("console_wallet_bindings")
 }
