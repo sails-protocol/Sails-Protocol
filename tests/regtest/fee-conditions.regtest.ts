@@ -6,7 +6,7 @@ import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from 'tiny-secp256k1'
 import { ECPairFactory } from 'ecpair'
 import { createExternalWallet } from './externalWallet'
-import { cli, esplora, market, mine, startChain, startExplorer, synced, waitFor } from './stack'
+import { cli, ESPLORA_URL, esplora, market, mine, startChain, startExplorer, synced, waitFor } from './stack'
 
 const ECPair = ECPairFactory(ecc)
 const network = bitcoin.networks.regtest
@@ -69,8 +69,9 @@ describe('BTC regtest: miner fee under network conditions', () => {
     }
     const refund = (referenceFeeRate: number, confirmedDigest?: string) =>
       judge((...args) => verifyAndSignWithinNetworkConditions(...args, { referenceFeeRate, confirmedDigest }))
-    const { verifyAndSignWithChainReadings } = require('../../packages/sails-sdk/src/modules/chain-signing')
+    const { verifyAndSignWithChainReadings, verifyAndSignWithSourceReading } = require('../../packages/sails-sdk/src/modules/chain-signing')
     const refundWithReadings = (readings: object) => judge((...args) => verifyAndSignWithChainReadings(...args, readings))
+    const refundWithSource = (input: object) => judge((...args) => verifyAndSignWithSourceReading(...args, input))
     async function broadcast({ built, results }: Awaited<ReturnType<typeof refund>>): Promise<void> {
       const { txId, rawTxHex } = combineAndFinalizeEscrowPsbt(built.psbtBase64, results.map((r: any) => r.signedPsbtBase64), 'regtest')
       await esplora('/tx', { method: 'POST', body: rawTxHex })
@@ -80,7 +81,7 @@ describe('BTC regtest: miner fee under network conditions', () => {
       console.log(`[harness] refund ${sats} sats: tx=${txId} fee=${built.minerFeeSats}`)
     }
     const outspend = async () => JSON.parse(await esplora(`/tx/${locked.txId}/outspend/${locked.vout}`)) as { spent: boolean; txid?: string }
-    return { refund, refundWithReadings, broadcast, outspend }
+    return { refund, refundWithReadings, refundWithSource, broadcast, outspend }
   }
 
   /** Network, tip and hashes are read from the harness's node and Esplora; the fee estimates are simulated, as regtest has none. */
@@ -123,6 +124,36 @@ describe('BTC regtest: miner fee under network conditions', () => {
     expect(agreed.results.map((r) => r.status)).toEqual(['signed', 'signed'])
     await escrow.broadcast(agreed)
     console.log('REGTEST CHAIN READINGS: PASS')
+  })
+
+  it('signs nothing on a refused or missing single-source reading, and spends once on a good one', async () => {
+    const { readEsploraSource } = require('../../packages/sails-sdk/src/modules/esplora-reading')
+    const escrow = await fundedEscrow(100_000)
+    await synced()
+    // The chain facts are the harness Esplora's own; only the fee is simulated, as regtest has no estimate.
+    const simulatedFees = ((url: string, init?: RequestInit) =>
+      String(url).endsWith('/fee-estimates') ? new Response(JSON.stringify({ '3': 10 })) : fetch(url, init)) as typeof fetch
+    const real = await readEsploraSource(ESPLORA_URL, simulatedFees)
+    expect(real).not.toBeNull()
+    const reading = real as NonNullable<typeof real>
+    const refusals: Array<[string, object, RegExp]> = [
+      ['wrong network', { reading: { ...reading, genesisHash: '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f' } }, /another network/],
+      ['source behind a block the wallet knows', { reading, minTipHeight: reading.tipHeight + 1 }, /behind a block/],
+      ['tip is not its own chain at that height', { reading: { ...reading, hashAtTipHeight: cli('getblockhash', String(reading.tipHeight - 1)) } }, /own active chain/],
+      ['tip block too old', { reading: { ...reading, tipTimestamp: reading.tipTimestamp - 4 * 3600 } }, /too old/],
+      ['no usable fee', { reading: { ...reading, feeRateSatPerVb: 0 } }, /fee estimate/],
+      ['reading unavailable', { reading: null }, /unavailable/],
+    ]
+    for (const [name, input, reason] of refusals) {
+      const { results } = await escrow.refundWithSource(input)
+      for (const result of results) expect({ name, ...result }).toMatchObject({ status: 'readingsRefused', reason: expect.stringMatching(reason) })
+    }
+    expect(await escrow.outspend()).toMatchObject({ spent: false })
+
+    const agreed = await escrow.refundWithSource({ reading, minTipHeight: reading.tipHeight })
+    expect(agreed.results.map((r: any) => r.status)).toEqual(['signed', 'signed'])
+    await escrow.broadcast(agreed)
+    console.log('REGTEST SINGLE SOURCE: PASS')
   })
 
   it('waits through a peak without spending, then spends once when the fee falls', async () => {
