@@ -32,7 +32,7 @@ let mockEscrowFeatureFlag = true
 jest.mock('../src/config', () => ({
   get config() {
     return {
-      features: { mockEscrow: mockEscrowFeatureFlag, enforceCapabilities, requireDualApprovalForRelease },
+      features: { fundingOpen: true, mockEscrow: mockEscrowFeatureFlag, enforceCapabilities, requireDualApprovalForRelease },
       trade: { defaultTimelockHours: 24 },
       // Empty on purpose — LightningHodlProvider (lightning-hodl.provider.ts)
       // is now real, and (with no pubkeys submitted, see

@@ -37,7 +37,7 @@ export {} // see chatUnification.test.ts's identical comment
 jest.mock('../src/config', () => ({
   get config() {
     return {
-      features: { mockEscrow: false, enforceCapabilities: false, requireDualApprovalForRelease: false },
+      features: { fundingOpen: true, mockEscrow: false, enforceCapabilities: false, requireDualApprovalForRelease: false },
       trade: { defaultTimelockHours: 24 },
       settlement: { trustedArbitrators: [] },
       arkade: { seed: '' },
