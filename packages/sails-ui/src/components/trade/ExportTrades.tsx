@@ -11,7 +11,7 @@ import { Input } from '../ui/input'
 async function allTrades(): Promise<Trade[]> {
   const all: Trade[] = []
   // shortcut: 200 pages (10,000 trades). A node that ignores `offset` must not loop forever; hitting it fails the export.
-  for (let page = 0; page < 200; page++) {
+  for (let i = 0; i < 200; i++) {
     const page = await sailsClient.openp2p.getTrades({ limit: 50, offset: all.length })
     all.push(...page.trades)
     if (!page.hasMore || page.trades.length === 0) return all
