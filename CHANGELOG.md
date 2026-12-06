@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **Confirmations in the trade list.** `GET /v1/openp2p/trades` adds `settlement` to each trade: the release/refund TXID, its confirmations (null when not read) and, when the Protocol Fee is an output of that transaction, the confirmations it requires. At most 20 explorer status reads and one tip read per page.
 - **Read-only deposits view of a MULTISIG escrow.** New `GET /v1/settlement/escrow/:id/deposits`, for the same readers as `GET /v1/settlement/escrow/:id` (the two parties and the assigned arbiter; others 403, unknown escrow 404); other escrow types answer 409 `DEPOSITS_NOT_SUPPORTED`. It changes nothing.
   - Lists every UTXO at the escrow's stored deposit address in `txid:vout` order, with `sats`, `confirmations` (0 = mempool) and a `classification`: `BOUND` (the recorded outpoint), `EXACT_CANDIDATE`, `AMOUNT_MISMATCH` or `CLAIMED_BY_OTHER_ESCROW` (no data of the other escrow is returned).
   - `expectedSats` is the value `lockFunds()` itself requires (trade amount plus the maximum Protocol Fee reserve), so clients never recalculate it. Only the escrow status `FUNDS_LOCKED` means funded.
