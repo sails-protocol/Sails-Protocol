@@ -32,8 +32,30 @@ export const CANONICAL_CAPABILITY_SCOPES: Readonly<Record<string, readonly strin
 }
 
 function grantIsLive(grant: CapabilityGrant): boolean {
-  const expiresAt = grant.constraints?.expiresAt
-  return !(typeof expiresAt === 'string' && new Date(expiresAt) <= new Date())
+  const constraints = grant.constraints
+  if (constraints === undefined || constraints === null) return true
+  if (typeof constraints !== 'object' || Array.isArray(constraints)) return false
+  if (!Object.prototype.hasOwnProperty.call(constraints, 'expiresAt')) return true
+  const expiresAt = constraints.expiresAt
+  if (typeof expiresAt !== 'string') return false
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|([+-])(\d{2}):(\d{2}))$/i.exec(expiresAt)
+  if (!match) return false
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const hour = Number(match[4])
+  const minute = Number(match[5])
+  const second = Number(match[6])
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
+  if (!daysInMonth || day < 1 || day > daysInMonth || hour > 23 || minute > 59 || second > 59) return false
+  if (match[9] !== undefined) {
+    const offsetHour = Number(match[9])
+    const offsetMinute = Number(match[10])
+    if (offsetHour > 14 || (offsetHour === 14 && offsetMinute !== 0) || offsetMinute > 59) return false
+  }
+  const timestamp = Date.parse(expiresAt)
+  return Number.isFinite(timestamp) && timestamp > Date.now()
 }
 
 export class SailsCapabilitiesModule {
