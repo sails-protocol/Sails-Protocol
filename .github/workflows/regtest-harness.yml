@@ -97,6 +97,7 @@ jobs:
             ('low-s-sdk', S, '{ prehash: false, lowS: true }', '{ prehash: false, lowS: false }', 'tests/payoutDestination.test.ts', 'the high-S form of a valid signature is refused'),
             ('v2-outpoint-signed', A, '...(v2 ? [payload.outpoint!] : []),', '', 'tests/authorityDecisionV2.test.ts', 'a v2 signature does not verify for another outpoint'),
             ('v2-canonical-issuedAt', A, 'if (Number.isNaN(Date.parse(payload.issuedAt)) || new Date(payload.issuedAt).toISOString() !== payload.issuedAt) {', 'if (Number.isNaN(Date.parse(payload.issuedAt))) {', 'tests/authorityDecisionV2.test.ts', 'G1: v2 refuses a non-canonical issuedAt'),
+            ('split-bps-range', A, 'payload.buyerBps === null || !Number.isInteger(payload.buyerBps) || payload.buyerBps < 1 || payload.buyerBps > 9999', 'payload.buyerBps === null || !Number.isInteger(payload.buyerBps)', 'tests/arbiterSignerCore.test.ts', 'a SPLIT decision validly signed with buyerBps'),
             ('client-v2-only', K, 'if (d.authorityDecisionVersion !== 2 || ', 'if (', 'tests/arbiterSignerClient.test.ts', 'a version 1 decision (D5: no fallback)'),
           ]
           failed = 0
@@ -114,7 +115,7 @@ jobs:
           print(f'MUTANTS: {len(M) - failed}/{len(M)} killed')
           sys.exit(1 if failed else 0)
           PY
-          grep -q 'MUTANTS: 13/13 killed' mutants.log
+          grep -q 'MUTANTS: 14/14 killed' mutants.log
       - name: Container logs
         if: always()
         run: docker compose -f tests/regtest/docker-compose.yml logs --no-color >stack.log 2>&1 || true

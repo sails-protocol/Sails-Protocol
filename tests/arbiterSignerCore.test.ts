@@ -1,6 +1,7 @@
 // External arbiter signer (scripts/arbiter-signer/core.ts): every refusal, the resumption of the same round and the
 // refusal of a different spend of an outpoint already signed. What authorizes a signature is the decision v2 (bound to
 // the funding outpoint) plus both parties' signed payout destination records. Fake chain view, in-memory ledger.
+import { createHash } from 'crypto'
 import nacl from 'tweetnacl'
 import * as ecc from 'tiny-secp256k1'
 import * as bitcoin from 'bitcoinjs-lib'
@@ -264,11 +265,27 @@ describe("arbiter signer: outputs must be exactly the authorized destinations (D
     await expect(checkAndSign(request({ decision: decision({ outcome: 'SPLIT', buyerBps: 3000 }), psbtBase64: splitRound(3000) }), makeDeps())).resolves.toHaveProperty('txid')
   })
 
-  it.each([0, 10000])("a SPLIT decision with buyerBps %i is refused before any split is computed (DECISION_SIGNATURE_INVALID)", async (buyerBps) => {
-    // splitPool is arithmetic only: the signer's buyerBps range comes from the decision check, which must refuse 0 and 10000.
+  // splitPool is arithmetic only: the signer's buyerBps range comes from the decision check. These decisions carry a
+  // VALID authority signature over hand-built v2 bytes (the server's helpers refuse to sign them), so only the range
+  // check can refuse them.
+  const handSigned = (buyerBps: number): SignRequest['decision'] => {
+    const p: AuthorityDecisionPayload = {
+      disputeId: 'dispute-1', escrowId: 'escrow-1', appealRound: 0, authorityId: ARBITER,
+      outcome: 'SPLIT', buyerBps, issuedAt: '2026-12-05T00:00:00.000Z', version: 2, outpoint: OUTPOINT,
+    }
+    const bytes = ['SAILS_AUTHORITY_DECISION_V2', '2', p.disputeId, p.escrowId, String(p.appealRound), p.authorityId, p.outcome, String(buyerBps), p.issuedAt, p.outpoint].join('|')
+    const digest = createHash('sha256').update(bytes).digest()
+    return { ...p, signature: Buffer.from(nacl.sign.detached(new Uint8Array(digest), authority.secretKey)).toString('hex') }
+  }
+
+  it("control: the hand-built v2 bytes sign exactly as signAuthorityDecision (buyerBps 3000)", () => {
+    const { signature, ...payload } = handSigned(3000)
+    expect(signature).toBe(signAuthorityDecision(payload, authority.secretKey))
+  })
+
+  it.each([0, 10000])("a SPLIT decision validly signed with buyerBps %i is refused before any split is computed", async (buyerBps) => {
     const deps = makeDeps()
-    const to = buyerBps === 0 ? SELLER_DEST : BUYER_DEST
-    const req = request({ decision: { ...decision({ outcome: 'SPLIT', buyerBps: 3000 }), buyerBps }, psbtBase64: round({ to }) })
+    const req = request({ decision: handSigned(buyerBps), psbtBase64: round({ to: buyerBps === 0 ? SELLER_DEST : BUYER_DEST }) })
     expect(await refusal(req, deps)).toBe('DECISION_SIGNATURE_INVALID')
     expect(deps.ledger.spendFor(`${FUNDING_TXID}:0`)).toBeUndefined()
   })
