@@ -88,6 +88,10 @@ export {
 } from './modules/agents'
 export type { Proof, Verification } from './types'
 export { generateEscrowKeypair, signEscrowPsbt, type EscrowKeypair } from './modules/escrow-key'
+export {
+  canonicalizePayoutDestination, payoutDestinationDigest, signPayoutDestination, verifyPayoutDestination,
+  type PayoutDestinationFields, type PayoutRole, type PayoutNetwork,
+} from './modules/payout-destination'
 // G3 + G4: verify the signed fee policy and a fee-aware MULTISIG PSBT before signing it (signEscrowPsbt does not).
 export { verifySignedFeePolicy, type SignedFeePolicy, type FeePolicyV2, type VerificationContext as FeePolicyVerificationContext } from './modules/fee-policy'
 export { verifyFeeAwarePsbt, type Outcome as FeeAwareOutcome } from './modules/fee-outputs'

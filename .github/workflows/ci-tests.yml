@@ -279,6 +279,7 @@ jobs:
               tests/integration/semanticTransitionRecordAtomicity.test.ts \
               tests/integration/settlementResultIntegrity.test.ts \
               tests/integration/commitmentPairPersistence.test.ts \
+              tests/integration/payoutDestinationRecords.test.ts \
               2>&1 | tee -a jest-output.txt
       - name: Upload test logs
         if: always()
