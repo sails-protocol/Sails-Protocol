@@ -902,5 +902,28 @@ describe('Distribution & Entitlement Accounting Foundation (Missão 11 Fase 6.3A
       const gaps = await reconciliation.findReorgedGenerationsNotReversed()
       expect(gaps.find((g) => g.confirmationEvidenceId === confirmationEvidenceId)).toBeDefined()
     })
+
+    it('sweepEntitlementAllocations() allocates on collection, reverses on reorg and allocates the reconfirmation', async () => {
+      requirePostgres('entitlement sweep follows collection and reorg')
+      const { sweepEntitlementAllocations } = require('../../src/modules/open-settlement/entitlement-allocation-sweep')
+      const treasury = await fixtureRecipient('Treasury-sweep')
+      await fixturePublishedPolicy([{ recipientId: treasury.id, weightPct: '100' }])
+      const { obligationId, confirmationEvidenceId } = await fixtureCollectedObligation('0.00000041')
+      const net = async () => (await entitlementLedgerRepository.listForObligation(obligationId))
+        .reduce((acc, e) => acc.plus(e.amount), new Prisma.Decimal(0)).toString()
+
+      expect((await sweepEntitlementAllocations()).allocated).toContain(obligationId)
+      expect(await net()).toBe('41')
+      expect((await sweepEntitlementAllocations()).allocated).not.toContain(obligationId)
+
+      const evidence = await prisma.feeCollectionEvidence.findUniqueOrThrow({ where: { id: confirmationEvidenceId } })
+      await feeCollectionRecognitionService.recordReorgAndRevert(obligationId, evidence.txid!)
+      expect((await sweepEntitlementAllocations()).reversed).toContain(obligationId)
+      expect(await net()).toBe('0')
+
+      await reconfirm(obligationId, 'a'.repeat(64), 800_001)
+      expect((await sweepEntitlementAllocations()).allocated).toContain(obligationId)
+      expect(await net()).toBe('41')
+    })
   })
 })
