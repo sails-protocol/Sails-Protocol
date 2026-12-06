@@ -239,7 +239,14 @@ export function PublishOffer() {
       if (!demo) {
         try {
           if (!keypair) throw new Error('no session key')
-          await sailsClient.liquidity.publishOfferEnvelope(published.id, signFirstEnvelope(published, keypair))
+          // Signed ONCE: a second send is the same bytes, which the node recognises. Signing again would stamp new times
+          // on the same revision, and two different signed versions of one revision make the offer unacceptable for good.
+          const envelope = signFirstEnvelope(published, keypair)
+          try {
+            await sailsClient.liquidity.publishOfferEnvelope(published.id, envelope)
+          } catch {
+            await sailsClient.liquidity.publishOfferEnvelope(published.id, envelope) // one retry for a dropped connection
+          }
         } catch {
           signedSent = false
         }

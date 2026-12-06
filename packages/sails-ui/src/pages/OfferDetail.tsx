@@ -164,7 +164,7 @@ export function OfferDetail() {
       .catch(readFailure)
       .then((result) => { if (!cancelled) setSigned(result) })
     return () => { cancelled = true }
-  }, [baseOffer, user, needsSigned])
+  }, [baseOffer?.id, baseOffer?.seller.publicKey, user, needsSigned])
 
   const back = (
     <Link to="/" className="touch:min-h-11 text-body-sm text-brand-text-secondary hover:text-brand-text inline-flex items-center gap-1 w-fit">

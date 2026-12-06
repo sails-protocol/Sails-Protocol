@@ -17,8 +17,25 @@ describe("toDecimal8", () => {
     expect(toDecimal8('0.001')).toBe('0.00100000')
     expect(toDecimal8('65000.5')).toBe('65000.50000000')
   })
-  it("refuses more than 8 digits, signs, exponents and empty text", () => {
-    for (const bad of ['0.123456789', '-1', '1e3', '', '1.', '01']) expect(() => toDecimal8(bad)).toThrow()
+  it("reads the exponent form the node's Decimal(24,8) can send, exactly", () => {
+    expect(toDecimal8('1e-8')).toBe('0.00000001')
+    expect(toDecimal8('1e-7')).toBe('0.00000010')
+    expect(toDecimal8('1.5e-5')).toBe('0.00001500')
+    expect(toDecimal8('1.5e+3')).toBe('1500.00000000')
+    expect(toDecimal8('6.5e4')).toBe('65000.00000000')
+  })
+  it("accepts trailing zeros beyond 8 digits, never rounds", () => {
+    expect(toDecimal8('65000.5000000000')).toBe('65000.50000000')
+    expect(() => toDecimal8('0.000000001')).toThrow()
+    expect(() => toDecimal8('1e-9')).toThrow()
+  })
+  it("refuses signs, empty text, a bare point, a 17-digit integer part and wild exponents", () => {
+    for (const bad of ['0.123456789', '-1', '', '1.', '.5', '12345678901234567', '1e99', 'abc']) expect(() => toDecimal8(bad)).toThrow()
+  })
+  it("an offer row shaped like the node's (Decimal strings) signs and verifies", () => {
+    const row = { id: 'offer-1', asset: 'BTC', side: 'SELL', priceUsd: '65000', minAmount: '1e-7', maxAmount: '0.5', paymentMethod: 'PIX' } as const
+    const env = signOfferEnvelope(firstEnvelopeContent(row, owner, NOW), key.secretKey)
+    expect(checkAcceptable(resolved(env), { id: 'offer-1', ownerPublicKey: owner }, NOW)).toMatchObject({ ok: true })
   })
 })
 
@@ -63,7 +80,7 @@ describe("checkAcceptable", () => {
 
   it("blocks an expired envelope and a cancelled one", () => {
     const later = new Date(NOW.getTime() + ENVELOPE_LIFETIME_MS + 1000)
-    expect(checkAcceptable(resolved(), offer, later)).toMatchObject({ ok: false, kind: 'invalid' })
+    expect(checkAcceptable(resolved(), offer, later)).toMatchObject({ ok: false, kind: 'expired' })
     const cancelled = signOfferEnvelope({ ...firstEnvelopeContent(OFFER, owner, NOW), status: 'CANCELLED' }, key.secretKey)
     expect(checkAcceptable(resolved(cancelled), offer, NOW)).toMatchObject({ ok: false, kind: 'invalid' })
   })
@@ -78,7 +95,7 @@ describe("readFailure", () => {
   })
 
   it("every block maps to one sentence, and expiry and a failed check say so", () => {
-    expect(blockedKey({ ok: false, kind: 'invalid', reason: 'envelope has expired' })).toBe('offer.signed.expired')
+    expect(blockedKey({ ok: false, kind: 'expired' })).toBe('offer.signed.expired')
     expect(blockedKey({ ok: false, kind: 'error' })).toBe('offer.signed.error')
     for (const kind of ['equivocated', 'missing', 'unavailable'] as const) expect(blockedKey({ ok: false, kind })).toBe('offer.signed.blocked')
     expect(blockedKey({ ok: false, kind: 'invalid', reason: 'signature does not verify' })).toBe('offer.signed.blocked')
