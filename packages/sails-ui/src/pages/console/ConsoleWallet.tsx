@@ -110,6 +110,8 @@ function LinkWallet({ guard }: { guard: Guard }) {
   const [blob, setBlob] = useState('')
   const [backedUp, setBackedUp] = useState(false)
   const [note, setNote] = useState('')
+  const [reauth, setReauth] = useState(false)
+  const { active } = useConsoleSession()
   const option = options?.[0]
   const network = option?.network as BtcNetwork | undefined
   const client = new EsploraClient(ESPLORA)
@@ -147,12 +149,28 @@ function LinkWallet({ guard }: { guard: Guard }) {
         {address && <p className="text-body-sm">Endereço de recebimento: <span className="break-all font-mono" data-testid="wallet-address">{address}</span></p>}
         <Button disabled={!seed || !backedUp || !supported || address === current?.address} onClick={() => guard(async () => {
           if (!option || !network) return
-          const c = await consoleApi.walletChallenge(option.asset, option.network, address)
-          const { signature } = await proveControl(seed, network, client, c.message)
-          await consoleApi.walletBind(c.challengeId, address, signature)
+          setReauth(false)
+          try {
+            const c = await consoleApi.walletChallenge(option.asset, option.network, address)
+            const { signature } = await proveControl(seed, network, client, c.message)
+            await consoleApi.walletBind(c.challengeId, address, signature)
+          } catch (e) {
+            if (e instanceof ConsoleApiError && e.code === 'REAUTH_REQUIRED') setReauth(true)
+            throw e
+          }
           setNote(current ? 'Endereço trocado. O anterior fica no histórico.' : 'Endereço vinculado.')
           await refresh()
         })}>{current ? 'Trocar endereço' : 'Vincular endereço'}</Button>
+        {reauth && (
+          <Button variant="outline" onClick={() => guard(async () => {
+            // A fresh passkey keeps this page (and the wallet in memory); the same role is chosen again.
+            const { challengeId, options: o } = await consoleApi.loginOptions()
+            const s = await consoleApi.loginVerify(challengeId, await getPasskey(o), active?.grantId)
+            startSession(s, s.active)
+            setReauth(false)
+            setNote('Passkey confirmada. Toque em vincular de novo.')
+          })}>Confirmar com passkey</Button>
+        )}
         <p className="text-body-sm text-brand-text-secondary" data-testid="wallet-note">{note}</p>
       </Card>
     </>
