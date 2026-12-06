@@ -435,6 +435,9 @@ export const config = {
     // in this file. Left true, "escrow" is theater — see escrow.service.ts.
     mockEscrow: process.env.MOCK_ESCROW?.toLowerCase() !== 'false',
     mockSettlement: process.env.MOCK_SETTLEMENT?.toLowerCase() !== 'false',
+    // A BTC trade must accept an owner-signed Offer envelope revision (acceptedEnvelopeId). Only the literal "false"
+    // turns it off, and never in production (trade.service.ts signedOfferRequired()).
+    requireSignedOffer: process.env.REQUIRE_SIGNED_OFFER !== 'false',
     // Gates common/events/handlers.ts's reaction to openp2p.trade.created,
     // which calls settlement-orchestrator.ts's executeSettlement() —
     // creates escrow, locks funds, and (once PIX is emulated as received)
@@ -448,6 +451,8 @@ export const config = {
     // shape as mockEscrow/mockSettlement above, for the same reason:
     // moving funds automatically is not a safe default.
     autoSettleOnMatch: process.env.AUTO_SETTLE_ON_MATCH === 'true',
+    // Funding is closed unless the operator opens it: only the literal "true" opens it (see common/funding-gate.ts).
+    fundingOpen: process.env.FUNDING_OPEN === 'true',
     // RFC-014: capability-registry.ts (real since RFC-013) had zero real
     // callers anywhere in the money-moving path — a working permission
     // system nothing ever consults. This flag turns on the two real

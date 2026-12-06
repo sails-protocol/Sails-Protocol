@@ -96,6 +96,8 @@ const mockCapabilityGrantTransaction = jest.fn(async (fn: (tx: unknown) => Promi
       create: (...args: unknown[]) => mockTradeCreate(...args),
     },
     offer: { findUnique: (...args: unknown[]) => mockOfferFindUnique(...args) },
+    // An accepted envelope revision must name the Offer (trade.service.ts admit()); offer-1 by default.
+    offerEnvelope: { findUnique: async () => ({ logicalOfferId: 'offer-1' }) },
     idempotencyKey: { create: async () => ({ id: 'claim-1' }) },
     // Issue #253 - an Intent transition commits the status CAS and its IntentEvent in one transaction.
     intent: {
