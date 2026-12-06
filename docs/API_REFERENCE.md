@@ -540,6 +540,14 @@ rather than a fabricated deep link.
 (`NotFoundError`, `EscrowError`, etc.) → their own `statusCode`. Anything
 else → HTTP 500, message redacted outside development mode.
 
+For `VALIDATION_ERROR`, `details` lists the zod issues (`code`, `path`,
+bounds, `message`). Since zod 4.6 (DEP-058, 2026-12-05), **an array over its
+maximum returns only the array's `too_big` issue** (for example `path:
+["evidence"]`, `maximum: 20`), without one issue per invalid item; before,
+both were listed. Within the maximum, every invalid item still gets its own
+issue and path. Status, `error`, `message` and the `too_big` issue are
+unchanged.
+
 ---
 
 ## 10. Health / Meta Endpoints
