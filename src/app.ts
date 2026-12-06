@@ -34,6 +34,7 @@ import { capabilityRoutes } from './modules/open-agents/capability.routes'
 import { agentRoutes } from './modules/open-agents/agent.routes'
 import { proofRoutes } from './modules/open-proof/proof.routes'
 import { consoleRoutes } from './modules/open-console/console.routes'
+import { consoleAuthRoutes } from './modules/open-console/console.auth.routes'
 import { escrowService } from './modules/open-settlement/escrow.service'
 import { reconcilePendingSettlements } from './modules/open-settlement/escrow-settlement-reconciliation.service'
 import { recoverUnpublishedIntentEvents } from './core/intent-publication-recovery'
@@ -415,6 +416,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(agentRoutes)
   await app.register(proofRoutes)
   await app.register(consoleRoutes)
+  await app.register(consoleAuthRoutes)
 
   // ── Register event handlers (Coordination Protocol) ──────────────────────
   registerEventHandlers()

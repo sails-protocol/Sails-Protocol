@@ -86,6 +86,7 @@ BEGIN
     ('console_accounts', 'mutable'),
     ('console_grants', 'mutable'),
     ('console_invites', 'mutable'),
+    ('console_passkeys', 'mutable'),
     ('offers', 'mutable'),
     ('trades', 'mutable'),
     ('escrows', 'mutable'),
