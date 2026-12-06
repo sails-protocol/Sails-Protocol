@@ -7,12 +7,15 @@ jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
   fetchTransactionConfirmationStatus: status,
 }))
 
-import { MAX_EXPLORER_STATUS_READS, withSettlementConfirmations } from '../src/modules/open-settlement/settlement-confirmations'
+import { EXPLORER_CACHE_TTL_MS, MAX_EXPLORER_STATUS_READS, withSettlementConfirmations } from '../src/modules/open-settlement/settlement-confirmations'
 
 const trade = (id: string, txReleaseId: string | null = `tx-${id}`, type = 'MULTISIG') => ({ id, escrow: { id: `e-${id}`, type, txReleaseId } })
 
+let now = 0
 beforeEach(() => {
   jest.clearAllMocks()
+  now += 10 * EXPLORER_CACHE_TTL_MS // each test starts with an expired cache
+  jest.spyOn(Date, 'now').mockImplementation(() => now)
   findMany.mockResolvedValue([])
   tip.mockResolvedValue(100)
   status.mockResolvedValue({ confirmed: true, blockHeight: 98 })
@@ -57,4 +60,31 @@ it('reads nothing for a page without a sent transaction', async () => {
   expect(out.map((t) => t.settlement)).toEqual([null, null])
   expect(findMany).not.toHaveBeenCalled()
   expect(tip).not.toHaveBeenCalled()
+})
+
+it('does not touch the explorer on a second call within the TTL, and reads again after it', async () => {
+  await withSettlementConfirmations([trade('a')])
+  now += EXPLORER_CACHE_TTL_MS - 1
+  const again = await withSettlementConfirmations([trade('a')])
+  expect(again[0].settlement!.confirmations).toBe(3)
+  expect(tip).toHaveBeenCalledTimes(1)
+  expect(status).toHaveBeenCalledTimes(1)
+  now += 1
+  await withSettlementConfirmations([trade('a')])
+  expect(tip).toHaveBeenCalledTimes(2)
+  expect(status).toHaveBeenCalledTimes(2)
+})
+
+it('holds a failed read within the TTL as null instead of asking again', async () => {
+  status.mockRejectedValue(new Error('down'))
+  await withSettlementConfirmations([trade('a')])
+  const again = await withSettlementConfirmations([trade('a')])
+  expect(again[0].settlement!.confirmations).toBeNull()
+  expect(status).toHaveBeenCalledTimes(1)
+})
+
+it('matches the fee txid regardless of hex case', async () => {
+  findMany.mockResolvedValue([{ escrowId: 'e-a', collectionStatus: 'COLLECTED', feePolicyVersion: { requiredConfirmations: 6 }, evidence: [{ txid: 'ABCD' }] }])
+  const out = await withSettlementConfirmations([trade('a', 'abcd')])
+  expect(out[0].settlement!.fee).not.toBeNull()
 })
