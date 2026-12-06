@@ -149,6 +149,7 @@ All notable changes to this project will be documented in this file.
   Both migration entrypoints (`scripts/migrate-deploy.sh`, `deploy/self-host/distroless/migrate-deploy.mjs`) apply the runtime privilege matrix after the migrations when `MIGRATION_DATABASE_URL`
   is set (without it nothing changes). `scripts/docker-migrate-test.sh` bootstraps the roles first (idempotent) and migrates as `sails_migrator`; `scripts/docker-runtime-test.sh` boots the production
   image as `sails_runtime` and keeps a regression case that the same image still refuses a superuser connection. The kit itself (credentials, update flow, rollback) follows in part 2.
+- **Runtime image dependency check honours root `overrides`, DEP-022 (2026-12-05).** A copy forced by an override (`ws` 8.23.0 over the 8.21.0 `ethers` declares) is no longer reported invalid; it must now satisfy the override instead, and without an override the declared range applies as before.
 - **Migration lint extension: 26th reviewed entry, DEP-022 (2026-12-05).** `20261205120000_escrow_client_key_addr_unique` reached `main`: no rows altered; it refuses funded or pending-round MULTISIG escrows and duplicate client-key
   addresses and creates a partial unique index. Added to the self-host contract list, so a rollback below it is refused (the previous server writes `fundedAmount` in sats).
 - **Migration lint reconciled with main and hardened, DEP-022 work A (CTO 31 amendments 04/05, 2026-11-29).** The chain's baseline predates 25 migrations of `main`; they are reconciled by a

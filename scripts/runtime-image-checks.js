@@ -118,6 +118,14 @@ if (!semver) {
 } else {
   const problems = []
   const seen = new Set()
+  // A root `overrides` entry replaces the declared range, as npm itself resolves it: the installed copy must then satisfy the override.
+  // shortcut: global and direct-parent string overrides only (what package.json uses); extend if a deeper nesting is ever declared.
+  let overrides = {}
+  const expectedRange = (parent, name, declared) => {
+    const nested = overrides[parent] && overrides[parent][name]
+    const o = nested !== undefined ? nested : overrides[name]
+    return typeof o === 'string' && semver.validRange(o) ? o : declared
+  }
   const visit = (dir, manifest, chain) => {
     if (seen.has(dir)) return
     seen.add(dir)
@@ -126,8 +134,9 @@ if (!semver) {
       if (!found) { problems.push(`missing: ${name}@${range}, required by ${chain}`); continue }
       const child = readJson(path.join(found, 'package.json'))
       // npm: / file: / git specs and workspace links carry no semver range to compare
-      if (semver.validRange(range) && !semver.satisfies(child.version, range, { includePrerelease: true })) {
-        problems.push(`invalid: ${name}@${child.version} does not satisfy ${range}, required by ${chain}`)
+      const wanted = expectedRange(manifest.name, name, range)
+      if (semver.validRange(wanted) && !semver.satisfies(child.version, wanted, { includePrerelease: true })) {
+        problems.push(`invalid: ${name}@${child.version} does not satisfy ${wanted}, required by ${chain}`)
       }
       visit(found, child, `${name}@${child.version}`)
     }
@@ -137,7 +146,9 @@ if (!semver) {
     }
   }
   try {
-    visit(root, readJson(path.join(root, 'package.json')), 'the root package')
+    const rootManifest = readJson(path.join(root, 'package.json'))
+    overrides = rootManifest.overrides || {}
+    visit(root, rootManifest, 'the root package')
     if (problems.length === 0) pass('production dependency tree has no missing/invalid packages', `${seen.size} packages reachable from the root`)
     else for (const p of problems) fail('dependency tree', p.slice(0, 200))
   } catch (error) {
