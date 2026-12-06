@@ -2,9 +2,10 @@
  * Console wallet link (#885, J1): a console grant proves it controls the key behind its receiving address by signing a
  * one-use message with it (BIP-137, verified by common/bitcoin-message.ts). The server stores only the public address
  * and the proof; it never asks for, derives or keeps a seed or a key. The link is for receiving: it is not an arbitral
- * signing key and no console role may link a treasury address.
+ * signing key and only the three receiving roles may link (treasury and reserve addresses are not linkable here).
  */
 import { randomBytes } from 'crypto'
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../../common/database'
 import { verifyBitcoinMessage, type MessageNetwork } from '../../common/bitcoin-message'
 import { config } from '../../config'
@@ -60,21 +61,30 @@ export async function finishWalletLink(ctx: ConsoleContext, input: { challengeId
   }
   if (!verifyBitcoinMessage(c.message, input.address, input.signature, c.network as MessageNetwork)) throw new ForbiddenError(REFUSED)
 
-  return prisma.$transaction(async (tx) => {
-    const current = await tx.consoleWalletBinding.findFirst({ where: { scopeId: ctx.scopeId, asset: c.asset, network: c.network, status: 'ACTIVE' } })
-    if ((current ? 'REPLACE' : 'LINK') !== c.operation) throw new ForbiddenError(REFUSED)
-    if (current) {
-      if (!fresh(ctx)) throw reauth()
-      if (current.address === input.address) throw new ForbiddenError(REFUSED)
-      await tx.consoleWalletBinding.updateMany({ where: { id: current.id, status: 'ACTIVE' }, data: { status: 'REPLACED', replacedAt: new Date() } })
-    }
-    // The partial unique indexes decide a race, or the same address under another scope; either is the same refusal.
-    const created = await tx.consoleWalletBinding.create({
-      data: { grantId: ctx.grantId, scopeId: ctx.scopeId, asset: c.asset, network: c.network, address: input.address, message: c.message, signature: input.signature },
-    }).catch(() => { throw new ForbiddenError(REFUSED) })
-    await tx.consoleAuditEvent.create({ data: { actorId: ctx.accountId, action: current ? 'WALLET_REPLACED' : 'WALLET_LINKED', targetId: created.id } })
-    return { id: created.id, address: created.address, asset: created.asset, network: created.network, provedAt: created.provedAt }
-  })
+  return prisma.$transaction((tx) => applyBinding(tx, ctx, c, input))
+}
+
+type Challenge = { asset: string; network: string; operation: 'LINK' | 'REPLACE'; message: string }
+
+/**
+ * The database half of a link, in the caller's transaction. The old link leaves and the new one arrives at the SAME
+ * instant (one clock read), so exactly one of them answers for any moment (bindingAt). The partial unique indexes decide
+ * races: of two concurrent replacements, one hits the index and is refused.
+ */
+export async function applyBinding(tx: Prisma.TransactionClient, ctx: ConsoleContext, c: Challenge, input: { address: string; signature: string }) {
+  const now = new Date()
+  const current = await tx.consoleWalletBinding.findFirst({ where: { scopeId: ctx.scopeId, asset: c.asset, network: c.network, status: 'ACTIVE' } })
+  if ((current ? 'REPLACE' : 'LINK') !== c.operation) throw new ForbiddenError(REFUSED)
+  if (current) {
+    if (!fresh(ctx)) throw reauth()
+    if (current.address === input.address) throw new ForbiddenError(REFUSED)
+    await tx.consoleWalletBinding.updateMany({ where: { id: current.id, status: 'ACTIVE' }, data: { status: 'REPLACED', replacedAt: now } })
+  }
+  const created = await tx.consoleWalletBinding.create({
+    data: { grantId: ctx.grantId, scopeId: ctx.scopeId, asset: c.asset, network: c.network, address: input.address, message: c.message, signature: input.signature, provedAt: now },
+  }).catch((e: { code?: string }) => { throw e?.code === 'P2002' ? new ForbiddenError(REFUSED) : e })
+  await tx.consoleAuditEvent.create({ data: { actorId: ctx.accountId, action: current ? 'WALLET_REPLACED' : 'WALLET_LINKED', targetId: created.id } })
+  return { id: created.id, address: created.address, asset: created.asset, network: created.network, provedAt: created.provedAt }
 }
 
 export const listWalletLinks = (ctx: ConsoleContext) =>
@@ -92,6 +102,7 @@ export async function activeBinding(scopeId: string, asset: string, network: str
 /** The address that was live at `at`; a link replaced later still answers for the moment it was live. */
 export async function bindingAt(scopeId: string, asset: string, network: string, at: Date) {
   const rows = await prisma.consoleWalletBinding.findMany({ where: { scopeId, asset, network } })
+  // Half-open [provedAt, replacedAt): at the instant of a replacement only the new link answers.
   const row = rows.find((r: { provedAt: Date; replacedAt: Date | null }) => r.provedAt <= at && (r.replacedAt === null || r.replacedAt > at))
   return row ? { id: row.id, address: row.address, provedAt: row.provedAt } : null
 }

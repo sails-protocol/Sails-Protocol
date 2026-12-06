@@ -34,7 +34,7 @@ jest.mock('../src/common/database', () => {
         if (name === 'consoleWalletBinding') {
           const live = rows().filter((r) => r.status === 'ACTIVE')
           if (live.some((r) => r.scopeId === data.scopeId && r.asset === data.asset && r.network === data.network) ||
-              live.some((r) => r.address === data.address && r.asset === data.asset && r.network === data.network)) throw new Error('unique violation')
+              live.some((r) => r.address === data.address && r.asset === data.asset && r.network === data.network)) throw Object.assign(new Error('unique violation'), { code: 'P2002' })
         }
         const row = { id: require('crypto').randomUUID(), status: 'ACTIVE', replacedAt: null, provedAt: new Date(), ...data }
         rows().push(row)
@@ -213,6 +213,27 @@ describe("console wallet link", () => {
     expect(await bindingAt('user-integrator', 'BTC', 'regtest', afterFirst)).toMatchObject({ address: first.address })
     expect(await bindingAt('user-integrator', 'BTC', 'regtest', new Date(Date.now() + 1000))).toMatchObject({ address: second.address })
     expect(await bindingAt('user-integrator', 'BTC', 'regtest', new Date(0))).toBeNull()
+  })
+
+  it("answers with exactly one link at the instant of a replacement: the old one leaves when the new one arrives", async () => {
+    const p = await person(); const first = wallet(); const second = wallet()
+    await link(p, first)
+    const fresh = await createSession(p.account.id, p.grant.id)
+    const c = (await challenge(fresh, second.address)).json().data
+    await call('POST', '/v1/console/wallet/binding', fresh.token, { challengeId: c.challengeId, address: second.address, signature: second.sign(c.message) })
+    const [oldRow, newRow] = [mockDb.consoleWalletBinding!.find((r) => r.status === 'REPLACED')!, mockDb.consoleWalletBinding!.find((r) => r.status === 'ACTIVE')!]
+    expect(oldRow.replacedAt.getTime()).toBe(newRow.provedAt.getTime())
+    expect(await bindingAt('user-integrator', 'BTC', 'regtest', newRow.provedAt)).toMatchObject({ address: second.address })
+    expect(await bindingAt('user-integrator', 'BTC', 'regtest', new Date(newRow.provedAt.getTime() - 1))).toMatchObject({ address: first.address })
+  })
+
+  it("refuses only a unique-index violation; any other database error is not turned into a refusal", async () => {
+    const p = await person()
+    const w = wallet()
+    const c = (await challenge(p, w.address)).json().data
+    mockDb.consoleWalletBinding!.push = (() => { throw Object.assign(new Error('connection lost'), { code: 'P1001' }) }) as any
+    const res = await call('POST', '/v1/console/wallet/binding', p.token, { challengeId: c.challengeId, address: w.address, signature: w.sign(c.message) })
+    expect(res.json().error.message).toBe('connection lost')
   })
 
   it("refuses a proof for a first link when another link was made in between (the operation changed)", async () => {

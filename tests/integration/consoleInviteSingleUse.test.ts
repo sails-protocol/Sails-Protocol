@@ -76,6 +76,30 @@ describe("console access (real PostgreSQL)", () => {
     await expect(prisma.consoleWalletBinding.create({ data: row(`${name}-x`, `${name}-y`, 'REPLACED') })).resolves.toBeDefined()
   })
 
+  it("ends with exactly one live link after concurrent first links and after concurrent replacements", async () => {
+    const name = `console-cc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const { token } = await service.createInvite(name, { role: 'ADMIN', scopeId: '', ttlHours: 1 })
+    const { accountId, grantId } = await service.acceptInvite(token, { displayName: name })
+    const { prisma } = require('../../src/common/database')
+    const { applyBinding } = require('../../src/modules/open-console/console.wallet')
+    const ctx = { accountId, grantId, scopeId: `${name}-scope`, role: 'WALLET_INTEGRATOR', authAt: Date.now() }
+    const attempt = (operation: 'LINK' | 'REPLACE', n: number) =>
+      prisma.$transaction((tx: unknown) => applyBinding(tx, ctx, { asset: 'BTC', network: 'regtest', operation, message: 'm' }, { address: `${name}-${operation}-${n}`, signature: 's' }))
+    const live = () => prisma.consoleWalletBinding.count({ where: { scopeId: ctx.scopeId, status: 'ACTIVE' } })
+
+    const links = await Promise.allSettled([1, 2, 3, 4, 5].map((n) => attempt('LINK', n)))
+    expect(links.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(await live()).toBe(1)
+
+    await Promise.allSettled([1, 2, 3, 4, 5].map((n) => attempt('REPLACE', n)))
+    expect(await live()).toBe(1)
+    const rows = await prisma.consoleWalletBinding.findMany({ where: { scopeId: ctx.scopeId } })
+    const replaced = rows.filter((r: { status: string }) => r.status === 'REPLACED')
+    const active = rows.find((r: { status: string }) => r.status === 'ACTIVE')
+    // The link that left and the one that arrived share one instant.
+    expect(replaced.some((r: { replacedAt: Date }) => r.replacedAt.getTime() === active.provedAt.getTime())).toBe(true)
+  })
+
   it.each([
     ['ADMIN', 'some-scope'],
     ['ARBITER', ''],
