@@ -294,6 +294,18 @@ describe("console wallet link", () => {
     expect(mockDb.consoleWalletBinding![0]!.replacedAt).toEqual(p.grant.revokedAt)
   })
 
+  it("the node's own collection address cannot be linked, at the challenge or at the proof", async () => {
+    const p = await person(); const w = wallet()
+    const ctx = { accountId: p.account.id, grantId: p.grant.id, role: 'WALLET_INTEGRATOR', scopeId: 'user-integrator', authAt: Date.now() } as any
+    ;(mockConfig as any).settlement = { protocolFeeCollectionAddress: w.address.toUpperCase() }
+    try {
+      expect((await challenge(p, w.address)).statusCode).toBe(403)
+      await expect(prisma.$transaction((tx: any) => applyBinding(tx, ctx, { asset: 'BTC', network: 'regtest', operation: 'LINK', message: 'm' }, { address: w.address, signature: 's' }))).rejects.toMatchObject({ statusCode: 403 })
+      expect(mockDb.consoleWalletBinding).toHaveLength(0)
+    } finally { delete (mockConfig as any).settlement }
+    expect((await challenge(p, w.address)).statusCode).toBe(200)
+  })
+
   it("treasury, admin and any unscoped grant cannot link, whatever route reaches the service", async () => {
     for (const role of ['TREASURY_VIEW', 'ADMIN']) {
       const p = await person(role, '')

@@ -28,13 +28,18 @@ const liveLink = (scopeId: string, asset: string, network: string) =>
   prisma.consoleWalletBinding.findFirst({ where: { scopeId, asset, network, status: 'ACTIVE' } })
 /** Treasury, reserve and admin grants (no scope, not a receiving role) can never hold a link, whatever route reaches this code. */
 const mayLink = (ctx: ConsoleContext) => (LINKING_ROLES as readonly string[]).includes(ctx.role) && ctx.scopeId !== ''
+/** The node's own collection (treasury) address can never be a participant's receiving link. */
+const isNodeAddress = (address: string) => {
+  const collection = config.settlement?.protocolFeeCollectionAddress
+  return !!collection && collection.toLowerCase() === address.toLowerCase()
+}
 const reauth = () => new AppError('This change needs a new login', 403, 'REAUTH_REQUIRED')
 
 export async function beginWalletLink(ctx: ConsoleContext, input: { asset: string; network: string; address: string }) {
   if (!walletOptions().some((o) => o.asset === input.asset && o.network === input.network)) {
     throw new ValidationError('That asset and network cannot be linked on this node')
   }
-  if (!mayLink(ctx)) throw new ForbiddenError(REFUSED)
+  if (!mayLink(ctx) || isNodeAddress(input.address)) throw new ForbiddenError(REFUSED)
   // Every link, the first included, needs a login made in the last FRESH_AUTH_MS.
   if (!fresh(ctx)) throw reauth()
   const current = await liveLink(ctx.scopeId, input.asset, input.network)
@@ -76,7 +81,7 @@ type Challenge = { asset: string; network: string; operation: 'LINK' | 'REPLACE'
  * races: of two concurrent replacements, one hits the index and is refused.
  */
 export async function applyBinding(tx: Prisma.TransactionClient, ctx: ConsoleContext, c: Challenge, input: { address: string; signature: string }) {
-  if (!mayLink(ctx)) throw new ForbiddenError(REFUSED)
+  if (!mayLink(ctx) || isNodeAddress(input.address)) throw new ForbiddenError(REFUSED)
   const now = new Date()
   const current = await tx.consoleWalletBinding.findFirst({ where: { scopeId: ctx.scopeId, asset: c.asset, network: c.network, status: 'ACTIVE' } })
   if ((current ? 'REPLACE' : 'LINK') !== c.operation) throw new ForbiddenError(REFUSED)

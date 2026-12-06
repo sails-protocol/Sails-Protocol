@@ -122,5 +122,8 @@ describe("console access (real PostgreSQL)", () => {
     const bind = await prisma.consoleWalletBinding.findFirst({ where: { grantId: person.grantId } })
     expect(bind.status).toBe('REPLACED')
     expect(bind.replacedAt.getTime()).toBe(grant.revokedAt.getTime())
+    const { bindingAt } = require('../../src/modules/open-console/console.wallet')
+    expect(await bindingAt(`${name}-scope`, 'BTC', 'regtest', new Date(grant.revokedAt.getTime() + 1))).toBeNull()
+    expect(await bindingAt(`${name}-scope`, 'BTC', 'regtest', new Date(grant.revokedAt.getTime() - 1))).toMatchObject({ address: `${name}-a` })
   })
 })
