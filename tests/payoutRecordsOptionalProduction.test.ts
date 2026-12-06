@@ -2,6 +2,7 @@
 // is never honored with NODE_ENV=production: payoutRecordsOptional() is the only place createEscrow() reads it.
 // Real config module, loaded fresh per case; dotenv mocked so a local .env cannot mask the result.
 jest.mock('dotenv/config', () => ({}))
+export {} // module scope: without an import/export, ts-jest shares top-level names with other script-style test files
 
 const PRODUCTION_ENV = {
   NODE_ENV: 'production', MOCK_ESCROW: 'false', MOCK_SETTLEMENT: 'false', ENFORCE_CAPABILITIES: 'true',
