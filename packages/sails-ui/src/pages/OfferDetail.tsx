@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
+import { blockedKey, checkAcceptable, readFailure, type AcceptCheck } from '../lib/signedOffer'
 import { toast } from '../components/ui/toast'
 import { PaymentMethods } from '../components/ui/PaymentMethods'
 import { PlannedItem } from '../components/ui/PlannedItem'
@@ -91,7 +92,16 @@ export function OfferDetail() {
   const navigate = useNavigate()
   const location = useLocation()
   const { user } = useAuth()
-  const [offer, setOffer] = useState<OfferDetailView | null>(null)
+  const [baseOffer, setOffer] = useState<OfferDetailView | null>(null)
+  // The signed version of this offer (#860): reading it needs a session, so it is checked once the person is signed in.
+  // Demo has no node to hold one. With a valid signed version the screen shows ITS terms, never the ordinary view's.
+  const [signed, setSigned] = useState<AcceptCheck | null>(null)
+  const needsSigned = !isDemoMode()
+  const offer = useMemo(() => {
+    if (!baseOffer || !signed?.ok) return baseOffer
+    const s = signed.terms
+    return { ...baseOffer, priceUsd: Number(s.priceUsd), priceFiat: Number(s.priceUsd), minAmount: Number(s.minAmount), maxAmount: Number(s.maxAmount), paymentMethod: s.paymentMethod, demoPaymentMethods: undefined }
+  }, [baseOffer, signed])
   const [loading, setLoading] = useState(true)
   const [startingTrade, setStartingTrade] = useState(false)
   const [method, setMethod] = useState<ReturnType<typeof offerPaymentMethods>[number] | null>(null)
@@ -143,6 +153,18 @@ export function OfferDetail() {
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [id, reloadKey])
+
+  useEffect(() => {
+    setSigned(null)
+    if (!baseOffer || !user || !needsSigned) return
+    let cancelled = false
+    sailsClient.liquidity
+      .getOfferEnvelope(baseOffer.id)
+      .then((latest) => checkAcceptable(latest, { id: baseOffer.id, ownerPublicKey: baseOffer.seller.publicKey }))
+      .catch(readFailure)
+      .then((result) => { if (!cancelled) setSigned(result) })
+    return () => { cancelled = true }
+  }, [baseOffer, user, needsSigned])
 
   const back = (
     <Link to="/" className="touch:min-h-11 text-body-sm text-brand-text-secondary hover:text-brand-text inline-flex items-center gap-1 w-fit">
@@ -201,6 +223,8 @@ export function OfferDetail() {
       return
     }
     if (!hasAvailablePaymentMethod(offer)) return
+    // Only a signed version that verified for this offer and owner can be accepted; its id goes with the trade.
+    if (needsSigned && !signed?.ok) return
     if (!amountNum || !withinLimits) {
       toast.error(t('offer.toast.outOfLimits'))
       return
@@ -214,7 +238,7 @@ export function OfferDetail() {
       // DISCOVERING -> MATCHED -> NEGOTIATING (RFC-018) — not a client-
       // side mock Trade built from whatever was picked here.
       if (pickMethod) demoHooks().stageTradePaymentMethod?.(chosenMethod)
-      const trade = await sailsClient.openp2p.trade(offer.id, String(amountNum), tradeIdempotencyKeyRef.current)
+      const trade = await sailsClient.openp2p.trade(offer.id, String(amountNum), tradeIdempotencyKeyRef.current, signed?.ok ? signed.envelopeId : undefined)
       // A NEW key for whatever this user does next — this one is now
       // either COMPLETED or (if the whole request somehow still fails
       // downstream of trade creation) irrelevant, since navigation below
@@ -339,7 +363,9 @@ export function OfferDetail() {
               {!hasAvailablePaymentMethod(offer) && (
                 <Alert tone="info" size="sm" className="mt-3">{t('offer.ticket.methodNotAvailable')}</Alert>
               )}
-              <Button onClick={handleStartTrade} loading={startingTrade} disabled={!hasAvailablePaymentMethod(offer)} variant={offer.side === 'SELL' ? 'buy' : 'sell'} className="mt-4 w-full min-h-10 touch:min-h-11">
+              {user && needsSigned && signed === null && <Alert tone="info" size="sm" className="mt-3">{t('offer.signed.checking')}</Alert>}
+              {user && needsSigned && signed?.ok === false && <Alert tone="warning" size="sm" className="mt-3">{t(blockedKey(signed))}</Alert>}
+              <Button onClick={handleStartTrade} loading={startingTrade} disabled={!hasAvailablePaymentMethod(offer) || (!!user && needsSigned && !signed?.ok)} variant={offer.side === 'SELL' ? 'buy' : 'sell'} className="mt-4 w-full min-h-10 touch:min-h-11">
                 {startingTrade ? t('offer.ticket.starting') : t(offer.side === 'SELL' ? 'offer.ticket.buy' : 'offer.ticket.sell', { asset: ASSET_SHORT_LABELS[offer.asset] })}
               </Button>
             </Card>
