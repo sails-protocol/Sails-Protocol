@@ -37,6 +37,11 @@ describe("Console API client", () => {
     await expect(a.walletChallenge('BTC', 'regtest', 'x')).rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' })
   })
 
+  it("reads the flat error shape the node's global handler sends (seen in the real rehearsal)", async () => {
+    const { a } = api(reply(403, { success: false, error: 'REAUTH_REQUIRED', message: 'This change needs a new login', details: [] }))
+    await expect(a.walletChallenge('BTC', 'regtest', 'x')).rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED', message: 'This change needs a new login' })
+  })
+
   it("maps errors to one sentence each, and the 403 verification refusal stays a single message", () => {
     expect(consoleErrorText(new ConsoleApiError(403, 'REAUTH_REQUIRED', ''))).toMatch(/novo login/)
     expect(consoleErrorText(new ConsoleApiError(401, 'AUTH_ERROR', ''))).toMatch(/sessão terminou/)

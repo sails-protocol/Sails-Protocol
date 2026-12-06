@@ -32,8 +32,12 @@ export class ConsoleApi {
       headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-    const json = (await res.json().catch(() => null)) as { success?: boolean; data?: T; error?: { code?: string; message?: string } } | null
-    if (!res.ok || !json?.success) throw new ConsoleApiError(res.status, json?.error?.code ?? 'UNKNOWN', json?.error?.message ?? `HTTP ${res.status}`)
+    // The node answers errors as {error:{code,message}} or, from its global handler, {error:'CODE',message}.
+    const json = (await res.json().catch(() => null)) as { success?: boolean; data?: T; error?: string | { code?: string; message?: string }; message?: string } | null
+    if (!res.ok || !json?.success) {
+      const e = json?.error
+      throw new ConsoleApiError(res.status, (typeof e === 'string' ? e : e?.code) ?? 'UNKNOWN', (typeof e === 'string' ? json?.message : e?.message) ?? `HTTP ${res.status}`)
+    }
     return json.data as T
   }
 

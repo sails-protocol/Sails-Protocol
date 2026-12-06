@@ -128,7 +128,7 @@ function LinkWallet({ guard }: { guard: Guard }) {
       <Card className="mt-4 grid gap-2 p-4">
         <h2 className="text-body font-semibold">Vínculo ativo</h2>
         {current ? (
-          <p className="text-body-sm" data-testid="active-binding"><Badge>{current.asset} · {current.network}</Badge> <span className="break-all font-mono">{current.address}</span> <span className="text-brand-text-secondary">provado em {when(current.provedAt)}</span></p>
+          <div className="text-body-sm" data-testid="active-binding"><Badge>{current.asset} · {current.network}</Badge> <span className="break-all font-mono">{current.address}</span> <span className="text-brand-text-secondary">provado em {when(current.provedAt)}</span></div>
         ) : <p className="text-body-sm text-brand-text-secondary" data-testid="active-binding">Nenhum vínculo. Sem vínculo, o valor fica retido e registrado.</p>}
         {bindings.filter((b) => b.status === 'REPLACED').map((b) => (
           <p key={b.id} className="text-body-sm text-brand-text-secondary">Substituído: <span className="break-all font-mono">{b.address}</span> (até {b.replacedAt ? when(b.replacedAt) : ''})</p>
