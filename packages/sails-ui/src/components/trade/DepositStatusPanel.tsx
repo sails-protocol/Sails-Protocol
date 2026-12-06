@@ -1,7 +1,7 @@
 /**
  * Layer A: the P-1 deposit read for a MULTISIG escrow, from deriveDepositStatus(). Presentational only: every string
- * comes from the view. Not mounted in the integrated app until the backend ships `settlement.deposits()` (CTO 31,
- * 2026-12-05); until then it is shown only on the dev preview with example data.
+ * comes from the view. In the app it is mounted by EscrowDepositsSection for a MULTISIG escrow; the dev preview shows it
+ * with example data.
  */
 import { useId } from 'react'
 import type { DepositStatusView } from '../../lib/depositStatus'

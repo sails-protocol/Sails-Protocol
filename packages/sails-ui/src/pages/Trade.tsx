@@ -22,6 +22,8 @@ import { TradeSpecs, type SpecGroup, type SpecRow } from '../components/trade/Tr
 import { PaymentInstructions } from '../components/trade/PaymentInstructions'
 import { PayoutAddressForm } from '../components/trade/PayoutAddressForm'
 import { FundingInstructionCard } from '../components/trade/FundingInstructionCard'
+import { EscrowDepositsSection } from '../components/trade/EscrowDepositsSection'
+import { depositsReadShown } from '../lib/depositStatus'
 import { deriveFundingInstruction, deriveFundingRecordRows, lockRefusalMessage } from '../lib/fundingInstruction'
 import { batonLabel, canCancelTrade, custodyModelLabel, deriveTradeState, ESCROW_STATE_LABEL, payoutTxLabel } from '../lib/tradeState'
 import { TradeParties } from '../components/trade/TradeParties'
@@ -1190,6 +1192,7 @@ export function Trade() {
             >
               {countdown}
               {fundingView && <FundingInstructionCard view={fundingView} />}
+              {escrow && depositsReadShown(escrow) && <EscrowDepositsSection escrowId={escrow.id} escrowStatus={escrowStatus} />}
               {state.payoutStep === 'checkFailed' && (
                 <div className="mt-4 pt-4 border-t border-brand-border-subtle flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <p role="status" className="text-sm text-brand-text-secondary">{t('trade.payout.checkFailed')}</p>
@@ -1277,6 +1280,8 @@ export function Trade() {
               {!actionCardShown && <>{countdown}{signing(true)}</>}
             </TradeDisputePanel>
           )}
+          {/* The action card is skipped for a loaded dispute, so the deposit read is shown here instead. */}
+          {escrowStatus === 'DISPUTED' && dispute && escrow && depositsReadShown(escrow) && <EscrowDepositsSection escrowId={escrow.id} escrowStatus={escrowStatus} />}
           {/* Dispute form open (no dispute yet): the round stays visible on its own. */}
           {!actionCardShown && !dispute && signing(false)}
 

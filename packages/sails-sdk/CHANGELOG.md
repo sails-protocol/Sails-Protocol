@@ -76,7 +76,14 @@ silently as a side effect of tagging a release candidate.
 
 ## [Unreleased]
 
+### Security
+- `verifySigningIntent()` (and so `verifyAndSignEscrowPsbt()`) now refuses a miner fee above its own ceiling, computed
+  from the PSBT alone (mismatch `minerFeeCeiling`): min(200 sat/vB x (121 + 43 per output), 20% of the input), at least
+  10 000 sats, never more than half of the input; a negative fee is refused too. A server configured with higher
+  `MULTISIG_MAX_FEE_*` limits than the defaults will have such transactions refused by the wallet. No option loosens it.
+
 ### Added
+- `verifyAndSignWithinNetworkConditions()`: signs only while the miner fee is within `max(2 x reference rate, 5)` sat/vB (and, except for a refund, the committed cap), with the reference read by the wallet from its own chain source; otherwise returns `waitingForNetworkConditions`. A fee above 10% of the input needs a confirmation bound to that exact PSBT. `verifyAndSignEscrowPsbt()` is unchanged and does not apply this.
 - `peers.connectRelay(options?)`: opens the server's blind WebSocket relay with a single-use ticket and resolves only
   after the server's `{"type":"READY"}` frame. Rejects with `SailsTransportError`, closing the socket, on any other first
   frame, on close or error before READY, after `timeoutMs` (default 10 s) or when `signal` aborts (#307). The server does

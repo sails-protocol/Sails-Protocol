@@ -635,6 +635,20 @@ describe('getSettlementProvider() / escrow.service.ts economic methods — persi
     expect(multisigProvider.refundFunds).toHaveBeenCalled()
   })
 
+  it("a lock that reports another deposit address than the recorded one records nothing and reverts the claim", async () => {
+    const { multisigProvider } = jest.requireMock('../src/modules/open-settlement/multisig.provider') as any
+    mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-ms-4', tradeId: 'trade-ms-4', type: 'MULTISIG', status: 'CREATED', timelockHours: 24, multisigAddr: 'tb1qrecorded' })
+    mockTradeFindUnique.mockResolvedValue({ id: 'trade-ms-4', buyerId: 'buyer-1', sellerId: 'seller-1' })
+    mockParticipantKeyFindMany.mockResolvedValue([])
+    mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
+    multisigProvider.lockFunds.mockResolvedValueOnce({ txId: 'lock-txid', address: 'tb1qother' })
+
+    await expect(escrowService.lockFunds('escrow-ms-4', 'seller-1')).rejects.toMatchObject({ code: 'ESCROW_ADDRESS_MISMATCH', statusCode: 409 })
+    expect(mockEscrowUpdate).not.toHaveBeenCalled()
+    // The claim (CREATED -> FUNDS_LOCKED) and its revert (FUNDS_LOCKED -> CREATED).
+    expect(mockEscrowUpdateMany.mock.calls.map((c: any[]) => [c[0].where.status, c[0].data.status])).toEqual([['CREATED', 'FUNDS_LOCKED'], ['FUNDS_LOCKED', 'CREATED']])
+  })
+
   it('the protocol/schema still represents MOCK as a valid escrow type — this mission never removed it from the wire enum', () => {
     expect(ESCROW_TYPE_VALUES).toContain('MOCK')
   })
