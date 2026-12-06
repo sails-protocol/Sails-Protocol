@@ -14,9 +14,9 @@ const bodyOf = (code: string, marker: string) => {
 describe('MULTISIG signing HOLD (CTO 28 Despacho 033): one gate on every signing entry point', () => {
   it('the HOLD is on and the gate refuses with the hold message', () => {
     expect(MULTISIG_SIGNING_HOLD).toBe(true)
-    expect(() => assertMultisigSigningAllowed({ id: 'e1' })).toThrow(MultisigSigningIntentError)
+    expect(() => assertMultisigSigningAllowed({ id: 'e1', multisigAddr: null })).toThrow(MultisigSigningIntentError)
     let message = ''
-    try { assertMultisigSigningAllowed({ id: 'e1' }) } catch (e) { message = (e as MultisigSigningIntentError).userMessage }
+    try { assertMultisigSigningAllowed({ id: 'e1', multisigAddr: null }) } catch (e) { message = (e as MultisigSigningIntentError).userMessage }
     expect(message).toBe(multisigSigningHoldMessage())
   })
 
