@@ -489,8 +489,8 @@ src/
     │                                     persistence of the Dispute
     │                                     primitive, §1.9)
     ├── open-liquidity/
-    │   └── liquidity.service.ts        (LiquidityRouter, InternalOrderBook,
-    │                                     HodlHodl stub)
+    │   └── liquidity.service.ts        (LiquidityRouter, InternalOrderBook;
+    │                                     the HodlHodl stub was removed 2026-08-09)
     └── open-p2p/
         ├── negotiation.service.ts      (HumanChatChannel, real, built on
         │                                 pearNodeRegistry)
