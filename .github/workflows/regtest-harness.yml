@@ -12,6 +12,12 @@ on:
       - src/modules/open-settlement/arbitration-authority.ts
       - src/modules/open-settlement/arbiter-signer-client.ts
       - src/modules/open-settlement/payout-destination-records.ts
+      # Imported by the signer's protocol fee check: an edit to any of them re-runs A5/A6 and the fee mutants.
+      - src/modules/open-p2p/trade-commitment.ts
+      - src/modules/open-settlement/fee-break-even.ts
+      - src/modules/open-settlement/spend-vbytes.ts
+      - src/modules/open-settlement/bitcoin-dust-policy.ts
+      - src/modules/open-settlement/split-allocation.ts
       - packages/sails-sdk/src/modules/payout-destination.ts
       - packages/sails-ui/rehearsal/**
       - packages/sails-ui/src/lib/releaseProfile.ts
