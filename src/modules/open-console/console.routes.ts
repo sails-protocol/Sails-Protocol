@@ -1,6 +1,6 @@
 /**
- * Sails Console access routes (#885). There is no login route yet (passkeys are the next slice), so no console
- * session can be created over HTTP and every route here answers 401.
+ * Sails Console access routes (#885). A console session exists only after a passkey registration or login
+ * (console.auth.routes.ts); every route here answers 401 without one.
  */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'

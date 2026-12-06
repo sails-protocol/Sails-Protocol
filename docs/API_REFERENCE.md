@@ -451,9 +451,18 @@ than a typical read or write even with no cloud cost involved.
 
 ## 7E. Sails Console access — `/v1/console/`
 
-Operator access to the Sails Console. It is separate from participant authentication: no console role signs, moves funds, rules on a dispute or replaces a participant's key. **There is no login route yet** (passkey login is a later change), so today every route below answers `401`.
+Operator access to the Sails Console. It is separate from participant authentication: no console role signs, moves funds, rules on a dispute or replaces a participant's key. Sign-in is by invitation and passkey only (no password, no e-mail): a passkey proves control of the Console account, never a wallet key, and losing or revoking Console access changes no wallet or fund.
 
-All routes require `Authorization: Bearer <console session token>`. A session holds one role and one scope at a time; account status and the grant are re-read on every request.
+| Sign-in route (public, rate limited) | Purpose |
+|---|---|
+| `POST /v1/console/register/options` `{ token, displayName }` | Start registration with an invitation; returns `{ challengeId, options }` for `navigator.credentials.create` |
+| `POST /v1/console/register/verify` `{ token, challengeId, response }` | Store the passkey, spend the invitation and open a session (one transaction) |
+| `POST /v1/console/login/options` | Returns `{ challengeId, options }` for `navigator.credentials.get` (discoverable credential, user verification required) |
+| `POST /v1/console/login/verify` `{ challengeId, response, grantId? }` | Opens a session in the chosen role (default: the earliest). A fresh login is also how `TREASURY_VIEW` and `ADMIN` are entered |
+
+A challenge works once and for 5 minutes. Every login failure answers `401 Login failed`. The first administrator's invitation is created offline with `npm run console:bootstrap-admin -- --created-by <label> --confirm-bootstrap`; the token is printed once.
+
+All other routes require `Authorization: Bearer <console session token>`. A session holds one role and one scope at a time; account status and the grant are re-read on every request.
 
 | Route | Role | Purpose |
 |---|---|---|
@@ -465,7 +474,7 @@ All routes require `Authorization: Bearer <console session token>`. A session ho
 | `POST /v1/console/accounts/:id/suspend` | `ADMIN` | Suspend an account (not your own) |
 | `POST /v1/console/grants/:id/revoke` | `ADMIN` | Revoke a role grant (not your own) |
 
-Roles: `WALLET_INTEGRATOR`, `ARBITER`, `NODE_OPERATOR` (each bound to one `scopeId`), `TREASURY_VIEW`, `ADMIN` (no scope). In production the routes answer `503 CONSOLE_UNCONFIGURED` unless `CONSOLE_RP_ID` and `CONSOLE_ORIGIN` are set.
+Roles: `WALLET_INTEGRATOR`, `ARBITER`, `NODE_OPERATOR` (each bound to one `scopeId`), `TREASURY_VIEW`, `ADMIN` (no scope). In production the Console routes answer `503 CONSOLE_UNCONFIGURED` unless `CONSOLE_RP_ID` and `CONSOLE_ORIGIN` are set (HTTPS origin whose host is the RP ID or a subdomain of it). Outside production they default to `localhost` and `http://localhost:5173`.
 
 ---
 

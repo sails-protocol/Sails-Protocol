@@ -47,6 +47,7 @@
     "db:generate": "npx prisma generate",
     "db:completeness-check": "npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code",
     "db:seed": "ts-node src/test/seeds/seed.ts",
+    "console:bootstrap-admin": "ts-node scripts/console-bootstrap-admin.ts",
     "economics:publish-policy": "ts-node scripts/publish-economic-policy.ts",
     "economics:draft-policy": "ts-node scripts/draft-economic-policy.ts",
     "db:studio": "npx prisma studio",

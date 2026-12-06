@@ -286,10 +286,11 @@ export const config = {
       : required('REDIS_URL', 'redis://localhost:6379'),
   },
 
-  // Sails Console (#885). In production the Console refuses every request until both are set.
+  // Sails Console (#885). In production the Console refuses every request until both are set (passkeys are bound to them).
+  // Outside production they default to the local development UI; the definitive domain is configuration, not code.
   console: {
-    rpId: process.env.CONSOLE_RP_ID ?? '',
-    origin: process.env.CONSOLE_ORIGIN ?? '',
+    rpId: process.env.CONSOLE_RP_ID ?? (isProductionEnv ? '' : 'localhost'),
+    origin: process.env.CONSOLE_ORIGIN ?? (isProductionEnv ? '' : 'http://localhost:5173'),
   },
 
   auth: {
