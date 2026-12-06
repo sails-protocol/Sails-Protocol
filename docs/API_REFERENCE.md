@@ -449,6 +449,26 @@ than a typical read or write even with no cloud cost involved.
 
 ---
 
+## 7E. Sails Console access — `/v1/console/`
+
+Operator access to the Sails Console. It is separate from participant authentication: no console role signs, moves funds, rules on a dispute or replaces a participant's key. **There is no login route yet** (passkey login is a later change), so today every route below answers `401`.
+
+All routes require `Authorization: Bearer <console session token>`. A session holds one role and one scope at a time; account status and the grant are re-read on every request.
+
+| Route | Role | Purpose |
+|---|---|---|
+| `GET /v1/console/me` | any | The account, the active role and scope, and the roles held |
+| `POST /v1/console/session/role` | any | Switch to another held role (new token, old one ends). `TREASURY_VIEW` and `ADMIN` answer `403 REAUTH_REQUIRED` |
+| `DELETE /v1/console/session` | any | End the session |
+| `POST /v1/console/invites/accept` | any | Add the invited role to the signed-in account |
+| `POST /v1/console/invites` | `ADMIN` | Create a single-use invitation; the token is returned once and only its hash is stored |
+| `POST /v1/console/accounts/:id/suspend` | `ADMIN` | Suspend an account (not your own) |
+| `POST /v1/console/grants/:id/revoke` | `ADMIN` | Revoke a role grant (not your own) |
+
+Roles: `WALLET_INTEGRATOR`, `ARBITER`, `NODE_OPERATOR` (each bound to one `scopeId`), `TREASURY_VIEW`, `ADMIN` (no scope). In production the routes answer `503 CONSOLE_UNCONFIGURED` unless `CONSOLE_RP_ID` and `CONSOLE_ORIGIN` are set.
+
+---
+
 ## 8. Event Catalog (internal — mirrors `common/events/event-bus.ts`)
 
 These are not HTTP endpoints — they are the internal typed events every

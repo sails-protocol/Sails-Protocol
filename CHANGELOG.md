@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **Sails Console access, first part (#885).** New `/v1/console/*` routes with their own accounts, single-use expiring invitations, role grants bound to a scope, suspension, revocation and an audit trail; migration `20261206100000_console_access` adds four tables. No login route exists yet, so no session can be opened over HTTP. In production the routes need `CONSOLE_RP_ID` and `CONSOLE_ORIGIN`.
 - **Read-only deposits view of a MULTISIG escrow.** New `GET /v1/settlement/escrow/:id/deposits`, for the same readers as `GET /v1/settlement/escrow/:id` (the two parties and the assigned arbiter; others 403, unknown escrow 404); other escrow types answer 409 `DEPOSITS_NOT_SUPPORTED`. It changes nothing.
   - Lists every UTXO at the escrow's stored deposit address in `txid:vout` order, with `sats`, `confirmations` (0 = mempool) and a `classification`: `BOUND` (the recorded outpoint), `EXACT_CANDIDATE`, `AMOUNT_MISMATCH` or `CLAIMED_BY_OTHER_ESCROW` (no data of the other escrow is returned).
   - `expectedSats` is the value `lockFunds()` itself requires (trade amount plus the maximum Protocol Fee reserve), so clients never recalculate it. Only the escrow status `FUNDS_LOCKED` means funded.

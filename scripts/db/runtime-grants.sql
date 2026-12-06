@@ -79,9 +79,13 @@ BEGIN
     ('offer_capacity_reservations', 'read'), -- M-1b: the runtime only READS reservations; the reservation is written by the SECURITY DEFINER COMMITTED trigger function (GK B4), released by the slice-3 path
     ('offer_capacity_unblock_requests', 'read'), -- M-1b: append-only trail written ONLY by the SECURITY DEFINER request/execute functions
     ('offer_capacity_blocks', 'read'), -- M-1b: append-only reorg block table, written ONLY by the SECURITY DEFINER evidence trigger and the reviewer function
+    ('console_audit_events', 'append'),  -- Sails Console access trail
     ('commitment_pairs', 'append'),     -- E25/E26 F3: + UPDATE of the signing/withdraw columns only; the pair itself is immutable (trigger)
     -- mutable state (write-once columns are still guarded by triggers)
     ('users', 'mutable'),
+    ('console_accounts', 'mutable'),
+    ('console_grants', 'mutable'),
+    ('console_invites', 'mutable'),
     ('offers', 'mutable'),
     ('trades', 'mutable'),
     ('escrows', 'mutable'),
