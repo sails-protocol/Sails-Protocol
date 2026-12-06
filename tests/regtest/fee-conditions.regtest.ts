@@ -6,7 +6,7 @@ import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from 'tiny-secp256k1'
 import { ECPairFactory } from 'ecpair'
 import { createExternalWallet } from './externalWallet'
-import { esplora, market, mine, startChain, startExplorer, synced, waitFor } from './stack'
+import { cli, esplora, market, mine, startChain, startExplorer, synced, waitFor } from './stack'
 
 const ECPair = ECPairFactory(ecc)
 const network = bitcoin.networks.regtest
@@ -55,7 +55,7 @@ describe('BTC regtest: miner fee under network conditions', () => {
     const { verifyAndSignWithinNetworkConditions } = require('../../packages/sails-sdk/src/modules/operational-fee')
     const { combineAndFinalizeEscrowPsbt } = require('../../packages/sails-sdk/src/modules/wallet-verification')
     /** The node builds at the market rate; each party judges it against `referenceFeeRate`. */
-    async function refund(referenceFeeRate: number, confirmedDigest?: string) {
+    async function judge(sign: (...args: unknown[]) => any) {
       const built = await multisigProvider.buildUnsignedRefund(escrow, destination)
       const value = BigInt(sats - built.minerFeeSats)
       const expected = {
@@ -64,10 +64,13 @@ describe('BTC regtest: miner fee under network conditions', () => {
         outputs: [{ address: destination, value }], minerFee: BigInt(built.minerFeeSats), threshold: 2,
         participantPubkeys: [buyerPubkey, sellerPubkey, arbiterPubkeyHex], requiredSigners: built.requiredSigners,
       }
-      const results = [buyer, seller].map((key) => verifyAndSignWithinNetworkConditions(
-        built.psbtBase64, expected, built.requiredSigners, Buffer.from(key.privateKey!), { referenceFeeRate, confirmedDigest }))
+      const results = [buyer, seller].map((key) => sign(built.psbtBase64, expected, built.requiredSigners, Buffer.from(key.privateKey!)))
       return { built, results }
     }
+    const refund = (referenceFeeRate: number, confirmedDigest?: string) =>
+      judge((...args) => verifyAndSignWithinNetworkConditions(...args, { referenceFeeRate, confirmedDigest }))
+    const { verifyAndSignWithChainReadings } = require('../../packages/sails-sdk/src/modules/chain-signing')
+    const refundWithReadings = (readings: object) => judge((...args) => verifyAndSignWithChainReadings(...args, readings))
     async function broadcast({ built, results }: Awaited<ReturnType<typeof refund>>): Promise<void> {
       const { txId, rawTxHex } = combineAndFinalizeEscrowPsbt(built.psbtBase64, results.map((r: any) => r.signedPsbtBase64), 'regtest')
       await esplora('/tx', { method: 'POST', body: rawTxHex })
@@ -77,8 +80,50 @@ describe('BTC regtest: miner fee under network conditions', () => {
       console.log(`[harness] refund ${sats} sats: tx=${txId} fee=${built.minerFeeSats}`)
     }
     const outspend = async () => JSON.parse(await esplora(`/tx/${locked.txId}/outspend/${locked.vout}`)) as { spent: boolean; txid?: string }
-    return { refund, broadcast, outspend }
+    return { refund, refundWithReadings, broadcast, outspend }
   }
+
+  /** Network, tip and hashes are read from the harness's node and Esplora; the fee estimates are simulated, as regtest has none. */
+  async function readings() {
+    await synced()
+    const chain = JSON.parse(cli('getblockchaininfo')) as { chain: string; blocks: number; headers: number; initialblockdownload: boolean }
+    const tipHeight = Number(await esplora('/blocks/tip/height'))
+    const tipHash = (await esplora(`/block-height/${tipHeight}`)).trim()
+    return {
+      node: {
+        network: chain.chain, synced: !chain.initialblockdownload && chain.blocks === chain.headers, targetBlocks: 3,
+        feeRateSatPerVb: 10, tipHeight: chain.blocks, hashAtExplorerTip: cli('getblockhash', String(tipHeight)), readAt: new Date(),
+      },
+      explorer: { feeRateSatPerVb: 12, tipHeight, tipHash, readAt: new Date() },
+    }
+  }
+
+  it('signs nothing on refused or missing readings, and spends once on agreeing ones', async () => {
+    const escrow = await fundedEscrow(100_000)
+    const { node, explorer } = await readings()
+    const behind = explorer.tipHeight - 2
+    const refusals: Array<[string, object, RegExp]> = [
+      ['wrong network', { node: { ...node, network: 'main' }, explorer }, /another network/],
+      // A real older view: Esplora's own hash two blocks back, which the node confirms at that height.
+      ['source two blocks behind', {
+        node: { ...node, hashAtExplorerTip: cli('getblockhash', String(behind)) },
+        explorer: { ...explorer, tipHeight: behind, tipHash: (await esplora(`/block-height/${behind}`)).trim() },
+      }, /lag of 2/],
+      ['divergent hash at the same height', { node, explorer: { ...explorer, tipHash: cli('getblockhash', String(explorer.tipHeight - 1)) } }, /active chain/],
+      ['node reading unavailable', { node: null, explorer }, /unavailable/],
+      ['explorer reading unavailable', { node, explorer: null }, /unavailable/],
+    ]
+    for (const [name, input, reason] of refusals) {
+      const { results } = await escrow.refundWithReadings(input)
+      for (const result of results) expect({ name, ...result }).toMatchObject({ status: 'readingsRefused', reason: expect.stringMatching(reason) })
+    }
+    expect(await escrow.outspend()).toMatchObject({ spent: false })
+
+    const agreed = await escrow.refundWithReadings(await readings())
+    expect(agreed.results.map((r) => r.status)).toEqual(['signed', 'signed'])
+    await escrow.broadcast(agreed)
+    console.log('REGTEST CHAIN READINGS: PASS')
+  })
 
   it('waits through a peak without spending, then spends once when the fee falls', async () => {
     const escrow = await fundedEscrow(100_000)
