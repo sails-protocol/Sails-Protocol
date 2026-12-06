@@ -1205,6 +1205,7 @@ model DistributionRecipient {
   policyRecipients    DistributionPolicyRecipient[]
   ledgerEntries       EntitlementLedgerEntry[]
   custodyAttestations CustodyAttestation[]
+  payoutBatchItems    PayoutBatchItem[]
 
   @@index([class])
   @@map("distribution_recipients")
@@ -1414,6 +1415,7 @@ model EntitlementLedgerEntry {
   reversalOfId String?
   reversalOf   EntitlementLedgerEntry?  @relation("Reversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
   reversedBy   EntitlementLedgerEntry[] @relation("Reversal")
+  payoutBatchEntries PayoutBatchEntry[]
 
   createdAt DateTime @default(now())
 
@@ -1430,6 +1432,73 @@ model EntitlementLedgerEntry {
   @@index([feeObligationId])
   @@index([recipientId, asset, rail])
   @@map("entitlement_ledger_entries")
+}
+
+// Issue #887(c) S1 - payout batch PLANNING only (no signing, no key, no
+// transmission; those are S2/S3). A batch groups the unpaid ALLOCATION
+// entries of recipients with a proven destination address. Money-safety
+// guards live in the DB: an ALLOCATION entry can belong to at most one
+// ACTIVE batch entry (partial unique index, raw SQL in the migration), and
+// the address is frozen into the item at plan time.
+enum PayoutBatchStatus {
+  PLANNED
+  WAITING_NETWORK_COST // treasury reserve does not cover the estimated network fee; never discounts the beneficiary
+  VOID // replanned before signing; entries are released
+  SIGNING
+  BROADCAST
+  CONFIRMED
+  MANUAL_REVIEW
+}
+
+model PayoutBatch {
+  id               String            @id @default(uuid())
+  asset            AssetType
+  status           PayoutBatchStatus
+  estimatedFeeSats BigInt
+  feeRateSatPerVb  Decimal           @db.Decimal(12, 4)
+  // Sub-satoshi remainder of the floored recipient sums; belongs to the development treasury.
+  residueSats      Decimal           @db.Decimal(48, 8)
+  voidReason       String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  items   PayoutBatchItem[]
+  entries PayoutBatchEntry[]
+
+  @@index([status])
+  @@map("payout_batches")
+}
+
+model PayoutBatchItem {
+  id                 String                @id @default(uuid())
+  batchId            String
+  batch              PayoutBatch           @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  recipientId        String
+  recipient          DistributionRecipient @relation(fields: [recipientId], references: [id], onDelete: Restrict)
+  destinationAddress String
+  amountSats         BigInt
+  createdAt          DateTime              @default(now())
+
+  entries PayoutBatchEntry[]
+
+  @@unique([batchId, recipientId])
+  @@map("payout_batch_items")
+}
+
+model PayoutBatchEntry {
+  id      String                 @id @default(uuid())
+  batchId String
+  batch   PayoutBatch            @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  itemId  String
+  item    PayoutBatchItem        @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  entryId String
+  entry   EntitlementLedgerEntry @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  // false once the batch is VOID (same transaction); the partial unique index covers active rows only.
+  active  Boolean                @default(true)
+
+  @@index([batchId])
+  @@index([entryId])
+  @@map("payout_batch_entries")
 }
 
 // Dispute primitive — PROTOCOL_SPECIFICATION.md §1.9. First real

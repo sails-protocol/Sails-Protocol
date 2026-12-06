@@ -81,6 +81,9 @@ BEGIN
     ('offer_capacity_blocks', 'read'), -- M-1b: append-only reorg block table, written ONLY by the SECURITY DEFINER evidence trigger and the reviewer function
     ('commitment_pairs', 'append'),     -- E25/E26 F3: + UPDATE of the signing/withdraw columns only; the pair itself is immutable (trigger)
     -- mutable state (write-once columns are still guarded by triggers)
+    ('payout_batches', 'mutable'),
+    ('payout_batch_items', 'append'),
+    ('payout_batch_entries', 'mutable'),
     ('users', 'mutable'),
     ('offers', 'mutable'),
     ('trades', 'mutable'),

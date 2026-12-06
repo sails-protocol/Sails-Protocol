@@ -926,4 +926,66 @@ describe('Distribution & Entitlement Accounting Foundation (Missão 11 Fase 6.3A
       expect(await net()).toBe('41')
     })
   })
+
+  // Issue #887(c) S1: payout batch planning against real Postgres.
+  describe('payout batch planning (#887(c) S1)', () => {
+    const plan = { feeRateSatPerVb: 1, treasuryReserveSats: 100_000n }
+
+    async function fixtureWallet() {
+      const identityKey = `user-${suffix()}`
+      const recipient = await distributionRecipientRepository.create({ class: `WALLET_${suffix().toUpperCase().replace(/[^A-Z0-9]/g, '')}`, label: 'wallet-fixture', identityKey })
+      await fixturePublishedPolicy([{ recipientId: recipient.id, weightPct: '100' }])
+      const { obligationId } = await fixtureCollectedObligation('0.00100000')
+      const [entry] = await entitlementAllocationService.allocate(obligationId)
+      return { identityKey, recipient, entry }
+    }
+
+    it('two simultaneous plans produce exactly one batch, paying the whole recorded value', async () => {
+      requirePostgres('payout concurrent plans')
+      const { planPayoutBatch } = require('../../src/modules/open-settlement/payout-batch.service')
+      const { identityKey, recipient } = await fixtureWallet()
+      const resolver = async (key: string) => (key === identityKey ? 'bcrt1qfixtureaddress' : null)
+
+      const results = await Promise.all([planPayoutBatch(resolver, plan), planPayoutBatch(resolver, plan)])
+      const created = results.filter((r: { batchId: string | null }) => r.batchId)
+      expect(created).toHaveLength(1)
+      const items = await prisma.payoutBatchItem.findMany({ where: { batchId: created[0].batchId } })
+      expect(items).toHaveLength(1)
+      expect(items[0].recipientId).toBe(recipient.id)
+      expect(items[0].amountSats).toBe(100000n)
+      expect(items[0].destinationAddress).toBe('bcrt1qfixtureaddress')
+    })
+
+    it('the database refuses a second active batch entry for the same ledger entry', async () => {
+      requirePostgres('payout double entry guard')
+      const { planPayoutBatch } = require('../../src/modules/open-settlement/payout-batch.service')
+      const { identityKey, entry } = await fixtureWallet()
+      const { batchId } = await planPayoutBatch(async (key: string) => (key === identityKey ? 'bcrt1qfixtureaddress' : null), plan)
+      const live = await prisma.payoutBatchEntry.findFirstOrThrow({ where: { batchId, entryId: entry.id } })
+      await expect(
+        prisma.payoutBatchEntry.create({ data: { batchId, itemId: live.itemId, entryId: entry.id } }),
+      ).rejects.toThrow()
+    })
+
+    it('a void batch releases its entries; the next plan pays them in a new batch', async () => {
+      requirePostgres('payout void and replan')
+      const { planPayoutBatch, voidPayoutBatch } = require('../../src/modules/open-settlement/payout-batch.service')
+      const { identityKey } = await fixtureWallet()
+      const resolver = async (key: string) => (key === identityKey ? 'bcrt1qfixtureaddress' : null)
+      const first = await planPayoutBatch(resolver, plan)
+      expect(await voidPayoutBatch(first.batchId, 'TEST')).toBe(true)
+      const second = await planPayoutBatch(resolver, plan)
+      expect(second.batchId).toBeTruthy()
+      expect(second.batchId).not.toBe(first.batchId)
+    })
+
+    it('without a proven address the value stays retained and no batch exists', async () => {
+      requirePostgres('payout no address')
+      const { planPayoutBatch } = require('../../src/modules/open-settlement/payout-batch.service')
+      const { recipient } = await fixtureWallet()
+      const result = await planPayoutBatch(async () => null, plan)
+      expect(result.batchId).toBeNull()
+      expect(result.retained).toContainEqual({ recipientId: recipient.id, reason: 'NO_PROVEN_ADDRESS' })
+    })
+  })
 })
