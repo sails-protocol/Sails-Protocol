@@ -823,6 +823,17 @@ describe('SailsSettlementModule — RFC-021 settlement gaps', () => {
     expect(init.headers.authorization).toBe('Bearer session-abc')
   })
 
+  it('getFeeStatement() hits GET /v1/settlement/fee-statement WITH auth and the requested page', async () => {
+    const data = { entries: [], limit: 10, offset: 20 }
+    const fetchImpl = fakeFetch(200, { success: true, data })
+    const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
+
+    expect(await settlement.getFeeStatement({ limit: 10, offset: 20 })).toEqual(data)
+    const [url, init] = fetchImpl.mock.calls[0]
+    expect(url).toBe('http://localhost:3000/v1/settlement/fee-statement?limit=10&offset=20')
+    expect(init.headers.authorization).toBe('Bearer session-abc')
+  })
+
   // P3-F01 (Pre-M3 Reality Gate, 2026-09-13) — getPendingTransaction()
   // had no test coverage at all before this pass (same gap Missão 07.1
   // found for get()/getDispute()) and, like getReleaseApprovals() above,
