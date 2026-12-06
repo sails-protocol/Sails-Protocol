@@ -44,6 +44,7 @@ All notable changes to this project will be documented in this file.
 
 ### Tests
 
+- Regtest proof of the SDK's operational miner-fee ceiling: a refund waits through a simulated fee peak without spending and is spent once when the fee falls, including a 12,000 sats escrow that needs a confirmation.
 - BTC regtest harness (`tests/regtest/`, workflow "Regtest harness", not a required check): bitcoind regtest and Esplora pinned by digest, a depositor wallet outside the product, and a smoke test in which the real MULTISIG provider reads and locks on that deposit.
 
 ### Fixed
