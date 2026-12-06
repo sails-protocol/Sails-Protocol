@@ -44,6 +44,15 @@ jobs:
       - name: Build the distroless server and migration images (sails-node build)
         run: bash ./deploy/self-host/sails-node build ci
 
+      # Identity of what this job built and tests. The ImageID is the identity; the sha256 of the `docker save` stream changes with the Docker
+      # version and does not match across runners. The stream only feeds sha256sum: nothing is written, uploaded or pushed.
+      - name: Image identity (ImageID and saved-stream sha256)
+        run: |
+          set -euo pipefail
+          for img in sails-server:ci sails-migrate:ci; do
+            echo "- $img ImageID $(docker image inspect "$img" --format '{{.Id}}') save-sha256 $(docker save "$img" | sha256sum | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
       - name: Image checks inside the server image (Node pin, non-root, requires, native modules, Bare starts)
         run: |
           EXPECTED_NODE="$(bash scripts/distroless-expected-node.sh deploy/self-host/distroless/node-base.pin deploy/self-host/distroless/Dockerfile sails-server:ci)"

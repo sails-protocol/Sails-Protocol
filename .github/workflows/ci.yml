@@ -187,6 +187,15 @@ jobs:
           docker run --rm -i --entrypoint node sails-migrate-audit:local - < scripts/image-package-inventory.js > migrate-inventory.tsv
           node scripts/production-image-audit.js npm-audit.json migrate-inventory.tsv scripts/production-image-audit.exceptions.json
 
+      # ImageID is the identity; the sha256 of the `docker save` stream depends on the Docker version. Nothing is written, uploaded or pushed.
+      - name: Image identity (ImageID and saved-stream sha256)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          for img in sails-runtime-ci:local sails-migrate-audit:local; do
+            echo "- $img ImageID $(docker image inspect "$img" --format '{{.Id}}') save-sha256 $(docker save "$img" | sha256sum | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
       # Trivy over both images (OS packages AND Node packages, wherever they sit in the image, the
       # base image's bundled npm included). Scanner pinned by digest in security/trivy-scanner.json;
       # policy in security/trivy-gate.json (observe: reports exactly what WOULD fail, exit 0; enforce:

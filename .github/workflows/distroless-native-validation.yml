@@ -94,6 +94,8 @@ jobs:
           {
             echo "- server image id: $(docker image inspect sails-server:ci --format '{{.Id}}')"
             echo "- migrate image id: $(docker image inspect sails-migrate:ci --format '{{.Id}}')"
+            echo "- server save-stream sha256 (not an identity; differs across Docker versions): $(set -o pipefail; docker save sails-server:ci | sha256sum | cut -d' ' -f1)"
+            echo "- migrate save-stream sha256: $(set -o pipefail; docker save sails-migrate:ci | sha256sum | cut -d' ' -f1)"
           } | tee -a "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/evidence/header.txt"
           docker run --rm --entrypoint /nodejs/bin/node sails-server:ci -e "
             const fs=require('fs'),path=require('path');const kept=new Set();let n=0
