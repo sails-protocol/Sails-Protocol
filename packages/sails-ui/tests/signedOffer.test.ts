@@ -1,0 +1,103 @@
+import nacl from 'tweetnacl'
+import { bytesToHex } from '@noble/hashes/utils.js'
+import { signOfferEnvelope, type LatestOfferEnvelope } from '@satsails/p2p-trading-sdk'
+import { blockedKey, checkAcceptable, ENVELOPE_LIFETIME_MS, firstEnvelopeContent, readFailure, toDecimal8, type PublishedOffer } from '../src/lib/signedOffer'
+
+const key = nacl.sign.keyPair()
+const owner = bytesToHex(key.publicKey)
+const NOW = new Date('2026-12-07T12:00:00.000Z')
+const OFFER: PublishedOffer = { id: 'offer-1', asset: 'BTC', side: 'SELL', priceUsd: '65000', minAmount: '0.001', maxAmount: '0.5', paymentMethod: 'PIX' }
+
+const resolved = (envelope = signOfferEnvelope(firstEnvelopeContent(OFFER, owner, NOW), key.secretKey)): LatestOfferEnvelope =>
+  ({ status: 'RESOLVED', envelopeId: 'env-1', contentDigest: 'd', envelope })
+
+describe("toDecimal8", () => {
+  it("pads to exactly 8 fraction digits with string math", () => {
+    expect(toDecimal8('1')).toBe('1.00000000')
+    expect(toDecimal8('0.001')).toBe('0.00100000')
+    expect(toDecimal8('65000.5')).toBe('65000.50000000')
+  })
+  it("reads the exponent form the node's Decimal(24,8) can send, exactly", () => {
+    expect(toDecimal8('1e-8')).toBe('0.00000001')
+    expect(toDecimal8('1e-7')).toBe('0.00000010')
+    expect(toDecimal8('1.5e-5')).toBe('0.00001500')
+    expect(toDecimal8('1.5e+3')).toBe('1500.00000000')
+    expect(toDecimal8('6.5e4')).toBe('65000.00000000')
+  })
+  it("accepts trailing zeros beyond 8 digits, never rounds", () => {
+    expect(toDecimal8('65000.5000000000')).toBe('65000.50000000')
+    expect(() => toDecimal8('0.000000001')).toThrow()
+    expect(() => toDecimal8('1e-9')).toThrow()
+  })
+  it("refuses signs, empty text, a bare point, a 17-digit integer part and wild exponents", () => {
+    for (const bad of ['0.123456789', '-1', '', '1.', '.5', '12345678901234567', '1e99', 'abc']) expect(() => toDecimal8(bad)).toThrow()
+  })
+  it("an offer row shaped like the node's (Decimal strings) signs and verifies", () => {
+    const row = { id: 'offer-1', asset: 'BTC', side: 'SELL', priceUsd: '65000', minAmount: '1e-7', maxAmount: '0.5', paymentMethod: 'PIX' } as const
+    const env = signOfferEnvelope(firstEnvelopeContent(row, owner, NOW), key.secretKey)
+    expect(checkAcceptable(resolved(env), { id: 'offer-1', ownerPublicKey: owner }, NOW)).toMatchObject({ ok: true })
+  })
+})
+
+describe("firstEnvelopeContent", () => {
+  it("is revision 0, ACTIVE, with the offer's own terms and a life inside the 30 days", () => {
+    const c = firstEnvelopeContent(OFFER, owner, NOW)
+    expect(c).toMatchObject({ logicalOfferId: 'offer-1', ownerPublicKey: owner, revision: 0, status: 'ACTIVE', priceUsd: '65000.00000000', minAmount: '0.00100000', maxAmount: '0.50000000' })
+    expect(Date.parse(c.expiresAt) - NOW.getTime()).toBe(ENVELOPE_LIFETIME_MS)
+    expect(ENVELOPE_LIFETIME_MS).toBeLessThan(30 * 24 * 60 * 60 * 1000)
+  })
+})
+
+describe("checkAcceptable", () => {
+  const offer = { id: 'offer-1', ownerPublicKey: owner }
+
+  it("accepts a signed version that verifies and returns the SIGNED terms and the envelope id", () => {
+    const r = checkAcceptable(resolved(), offer, NOW)
+    expect(r).toMatchObject({ ok: true, envelopeId: 'env-1' })
+    if (r.ok) expect(r.terms.priceUsd).toBe('65000.00000000')
+  })
+
+  it("blocks an equivocated Offer", () => {
+    expect(checkAcceptable({ status: 'EQUIVOCATED', revision: 0 }, offer, NOW)).toEqual({ ok: false, kind: 'equivocated' })
+  })
+
+  it("blocks changed terms (signature no longer verifies)", () => {
+    const e = resolved()
+    if (e.status !== 'RESOLVED') throw new Error('setup')
+    const r = checkAcceptable(resolved({ ...e.envelope, priceUsd: '1.00000000' }), offer, NOW)
+    expect(r).toMatchObject({ ok: false, kind: 'invalid' })
+  })
+
+  it("blocks an envelope signed by another key than the offer owner's", () => {
+    const other = nacl.sign.keyPair()
+    const r = checkAcceptable(resolved(), { id: 'offer-1', ownerPublicKey: bytesToHex(other.publicKey) }, NOW)
+    expect(r).toMatchObject({ ok: false, kind: 'invalid' })
+  })
+
+  it("blocks an envelope of another offer", () => {
+    expect(checkAcceptable(resolved(), { id: 'offer-2', ownerPublicKey: owner }, NOW)).toMatchObject({ ok: false, kind: 'invalid' })
+  })
+
+  it("blocks an expired envelope and a cancelled one", () => {
+    const later = new Date(NOW.getTime() + ENVELOPE_LIFETIME_MS + 1000)
+    expect(checkAcceptable(resolved(), offer, later)).toMatchObject({ ok: false, kind: 'expired' })
+    const cancelled = signOfferEnvelope({ ...firstEnvelopeContent(OFFER, owner, NOW), status: 'CANCELLED' }, key.secretKey)
+    expect(checkAcceptable(resolved(cancelled), offer, NOW)).toMatchObject({ ok: false, kind: 'invalid' })
+  })
+})
+
+describe("readFailure", () => {
+  it("404 is a missing envelope, 409 an unavailable one, anything else is a real error", () => {
+    expect(readFailure({ statusCode: 404 })).toEqual({ ok: false, kind: 'missing' })
+    expect(readFailure({ statusCode: 409 })).toEqual({ ok: false, kind: 'unavailable' })
+    expect(readFailure({ statusCode: 500 })).toEqual({ ok: false, kind: 'error' })
+    expect(readFailure(new Error('offline'))).toEqual({ ok: false, kind: 'error' })
+  })
+
+  it("every block maps to one sentence, and expiry and a failed check say so", () => {
+    expect(blockedKey({ ok: false, kind: 'expired' })).toBe('offer.signed.expired')
+    expect(blockedKey({ ok: false, kind: 'error' })).toBe('offer.signed.error')
+    for (const kind of ['equivocated', 'missing', 'unavailable'] as const) expect(blockedKey({ ok: false, kind })).toBe('offer.signed.blocked')
+    expect(blockedKey({ ok: false, kind: 'invalid', reason: 'signature does not verify' })).toBe('offer.signed.blocked')
+  })
+})
