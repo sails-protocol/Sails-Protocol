@@ -82,6 +82,7 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
+- **A-8: the asset to escrow-type map cannot drift between server, SDK and UI.** `tests/escrowTypeMapParity.test.ts` reads the three existing copies (server `RECOMMENDED_ESCROW_TYPE` and `PRODUCTION_INELIGIBLE_TYPES` in `escrow-providers.ts`, SDK `recommendedEscrowType()`, UI `assetCatalog.ts` availability) and fails on any divergence: for every `AssetType` the SDK must recommend the same escrow type as the server, or none; a UI pair is available only when the server has a production-eligible rail for it that is not closed for Day 0. It adds no fourth copy. Test only; no `src/` or package change.
 - **Funding is closed by default (`FUNDING_OPEN`). Behaviour change for existing deployments.** Draft.
   - **Closed** unless `FUNDING_OPEN=true` (the literal `true` only; `TRUE`, `1`, `yes` or unset keep it closed). While closed, 409 `FUNDING_CLOSED` and nothing is written:
     - `createEscrow()`: no new escrow of any type;
