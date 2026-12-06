@@ -13,6 +13,7 @@
  * assumed from API_REFERENCE.md's prose).
  */
 import type { SailsTransport } from '../transport'
+import type { SignedOfferEnvelope } from './offer-envelope'
 import type { AssetType, Offer, OfferStatus, PaymentMethod, TradeSide } from '../types'
 
 export interface PublishOfferInput {
@@ -125,6 +126,12 @@ export interface PublicOfferDetail {
   seller: PublicOfferSeller
 }
 
+export type LatestOfferEnvelope =
+  /** `envelopeId` is what `openp2p.trade()` takes as `acceptedEnvelopeId`. Check `status`/`expiresAt` of the envelope. */
+  | { status: 'RESOLVED'; envelopeId: string; contentDigest: string; envelope: SignedOfferEnvelope }
+  /** The owner signed two different envelopes at the current revision: none of them counts. */
+  | { status: 'EQUIVOCATED'; revision: number }
+
 export class SailsLiquidityModule {
   constructor(private readonly transport: SailsTransport) {}
 
@@ -166,6 +173,16 @@ export class SailsLiquidityModule {
   /** Requires an active session. */
   async publish(input: PublishOfferInput): Promise<Offer> {
     return this.transport.post<Offer>('/v1/liquidity/offers', input, true)
+  }
+
+  /** Requires an active session of the Offer's owner. Sign with `signOfferEnvelope()`. */
+  async publishOfferEnvelope(offerId: string, envelope: SignedOfferEnvelope): Promise<{ id: string; contentDigest: string; equivocationDetected?: true }> {
+    return this.transport.post(`/v1/liquidity/offers/${offerId}/envelopes`, envelope, true)
+  }
+
+  /** Requires an active session. Check it with `verifyOfferEnvelope()` before accepting it. */
+  async getOfferEnvelope(offerId: string): Promise<LatestOfferEnvelope> {
+    return this.transport.get<LatestOfferEnvelope>(`/v1/liquidity/offers/${offerId}/envelopes/latest`, undefined, true)
   }
 
   async book(asset: AssetType): Promise<OrderBook> {
