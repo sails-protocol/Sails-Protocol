@@ -60,6 +60,7 @@ jobs:
           grep -q 'REGTEST HARNESS: PASS' harness.log
           grep -q 'REGTEST ARBITER SIGNER A1: PASS' harness.log
           grep -q 'REGTEST ARBITER SIGNER A2 A3: PASS' harness.log
+          grep -q 'REGTEST ARBITER SIGNER A4: PASS' harness.log
       - name: Mutant without mining must fail
         run: |
           set +e
@@ -71,12 +72,50 @@ jobs:
           grep -q 'No funding UTXO of EXACTLY 100000 sats' mutant.log || { echo 'REGTEST MUTANT: FAIL (failed for another reason)'; exit 1; }
           if grep -q 'REGTEST HARNESS: PASS' mutant.log; then echo 'REGTEST MUTANT: FAIL (PASS line printed)'; exit 1; fi
           echo 'REGTEST MUTANT no-mine: FAILED AS REQUIRED'
+      - name: Payout destination and decision v2 mutants must be killed
+        # Each check is removed in turn; its named test must then fail (and the failure must be that test, not a compile
+        # error). The file is restored from git after each mutant.
+        run: |
+          python3 - <<'PY' 2>&1 | tee mutants.log
+          import subprocess, sys
+          C, D, A, K, S = 'scripts/arbiter-signer/core.ts', 'src/modules/open-settlement/payout-destination.ts', 'src/modules/open-settlement/arbitration-authority.ts', 'src/modules/open-settlement/arbiter-signer-client.ts', 'packages/sails-sdk/src/modules/payout-destination.ts'
+          M = [
+            ('decision-version', C, "if (decision.version !== 2 || typeof decision.outpoint !== 'string') refuse(", 'if (false) refuse(', 'tests/arbiterSignerCore.test.ts', 'DECISION_VERSION: a version 1 decision'),
+            ('outpoint-not-decided', C, 'if (decision.outpoint !== outpoint) refuse(', 'if (false) refuse(', 'tests/arbiterSignerCore.test.ts', 'OUTPOINT_NOT_DECIDED: a valid decision'),
+            ('record-signature', C, 'if (!verifyPayoutDestinationSignature(r, r.signature, r.signerPubkey)) refuse(', 'if (false) refuse(', 'tests/arbiterSignerCore.test.ts', 'RECORD_INVALID: a record whose destination was changed after signing'),
+            ('record-arbiter-key', C, 'if (r.signerPubkey === arbiterHex || !scriptKeys.includes(r.signerPubkey))', 'if (!scriptKeys.includes(r.signerPubkey))', 'tests/arbiterSignerCore.test.ts', 'RECORD_INVALID: a record by the arbiter key'),
+            ('record-network', C, "if (r.network !== deps.network) refuse(", 'if (false) refuse(', 'tests/arbiterSignerCore.test.ts', 'RECORD_INVALID: a record for another network'),
+            ('destination', C, 'outs[i].script.equals(destinationScript(destination, deps.network))', "(outs[i].script.length > 0 || destination === '')", 'tests/arbiterSignerCore.test.ts', 'DESTINATION_MISMATCH: RELEASE paying a destination the node chose'),
+            ('split-amounts', C, ' || outs[0].value !== split.buyer || outs[1].value !== split.seller', '', 'tests/arbiterSignerCore.test.ts', 'DESTINATION_MISMATCH: SPLIT with other amounts'),
+            ('tagged-hash', D, '.update(tag).update(tag).update(canonicalizePayoutDestination(f)', '.update(canonicalizePayoutDestination(f)', 'tests/payoutDestination.test.ts', 'both sides canonicalize and hash to the vector digest'),
+            ('low-s-server', D, "Buffer.from(signatureHex, 'hex'), true)", "Buffer.from(signatureHex, 'hex'), false)", 'tests/payoutDestination.test.ts', 'the high-S form of a valid signature is refused'),
+            ('low-s-sdk', S, '{ prehash: false, lowS: true }', '{ prehash: false, lowS: false }', 'tests/payoutDestination.test.ts', 'the high-S form of a valid signature is refused'),
+            ('v2-outpoint-signed', A, '...(v2 ? [payload.outpoint!] : []),', '', 'tests/authorityDecisionV2.test.ts', 'a v2 signature does not verify for another outpoint'),
+            ('v2-canonical-issuedAt', A, 'if (Number.isNaN(Date.parse(payload.issuedAt)) || new Date(payload.issuedAt).toISOString() !== payload.issuedAt) {', 'if (Number.isNaN(Date.parse(payload.issuedAt))) {', 'tests/authorityDecisionV2.test.ts', 'G1: v2 refuses a non-canonical issuedAt'),
+            ('client-v2-only', K, 'if (d.authorityDecisionVersion !== 2 || ', 'if (', 'tests/arbiterSignerClient.test.ts', 'a version 1 decision (D5: no fallback)'),
+          ]
+          failed = 0
+          for name, path, old, new, test, title in M:
+              src = open(path, 'rb').read()
+              if src.count(old.encode()) != 1:
+                  print(f'MUTANT {name}: NOT APPLIED (pattern count {src.count(old.encode())})'); failed += 1; continue
+              open(path, 'wb').write(src.replace(old.encode(), new.encode()))
+              r = subprocess.run(['npx', 'jest', '--runInBand', test], capture_output=True, text=True)
+              subprocess.run(['git', '-c', 'gc.auto=0', 'checkout', '--', path], check=True)
+              out = r.stdout + r.stderr
+              killed = r.returncode != 0 and any(l.strip().startswith('✕') and title in l for l in out.splitlines())
+              print(f'MUTANT {name}: {"KILLED" if killed else "SURVIVED"} (rc={r.returncode}, test: {title})')
+              if not killed: failed += 1; print(out[-3000:])
+          print(f'MUTANTS: {len(M) - failed}/{len(M)} killed')
+          sys.exit(1 if failed else 0)
+          PY
+          grep -q 'MUTANTS: 13/13 killed' mutants.log
       - name: Container logs
         if: always()
         run: docker compose -f tests/regtest/docker-compose.yml logs --no-color >stack.log 2>&1 || true
       - name: Hash the raw logs
         if: always()
-        run: for f in harness.log mutant.log stack.log; do [ -f "$f" ] && echo "$(sha256sum "$f") $(stat -c %s "$f") bytes"; done | tee manifest.txt || true
+        run: for f in harness.log mutant.log mutants.log stack.log; do [ -f "$f" ] && echo "$(sha256sum "$f") $(stat -c %s "$f") bytes"; done | tee manifest.txt || true
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -85,5 +124,6 @@ jobs:
           path: |
             harness.log
             mutant.log
+            mutants.log
             stack.log
             manifest.txt

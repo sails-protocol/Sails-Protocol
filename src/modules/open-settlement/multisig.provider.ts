@@ -97,7 +97,8 @@ import { boundedFetch } from './bounded-rpc'
 import { SubmissionDefinitelyFailed, BroadcastRejected } from './broadcast-outcome'
 import { roundInputMismatches } from './multisig-round-input-binding'
 import { btcDecimalToSats } from './btc-amount'
-import { loadSignedRulingDecision, requestExternalArbiterSignature } from './arbiter-signer-client'
+import { loadPayoutRecords, loadSignedRulingDecision, requestExternalArbiterSignature } from './arbiter-signer-client'
+import { splitPool } from './split-allocation'
 
 // docs/TECHNICAL_DEBT_AUDIT.md #51 (F1) — bounded, safe retry for
 // read-only explorer queries only. Never applied to broadcast() (a
@@ -1515,8 +1516,7 @@ export class MultisigProvider implements SettlementProvider {
 
     const { psbt, feeSats } = await this.buildUnsignedSpend(escrow, parties, outputCount, (spendableValue) => {
       const buyerPool = policyAware ? spendableValue - BigInt(fmax) + addBack : spendableValue
-      const buyerValue = (buyerPool * BigInt(buyerBps)) / 10000n
-      const sellerBase = buyerPool - buyerValue
+      const { buyer: buyerValue, seller: sellerBase } = splitPool(buyerPool, buyerBps)
       if (!policyAware || fmax === 0) {
         return [
           { address: buyerAddress, value: buyerValue },
@@ -1811,9 +1811,10 @@ export class MultisigProvider implements SettlementProvider {
     if (config.multisig.arbiterSignerUrl) {
       if (!escrow.rulingDisputeId) throw new EscrowError(`MULTISIG provider: the ruling round for trade ${escrow.tradeId} names no dispute; the external arbiter signer is not asked`)
       if (!escrow.txLockId || escrow.txLockVout === null || escrow.txLockVout === undefined) throw new EscrowError(`MULTISIG provider: escrow for trade ${escrow.tradeId} has no recorded outpoint; the external arbiter signer is not asked`)
+      const decision = await loadSignedRulingDecision(escrow.rulingDisputeId)
       return requestExternalArbiterSignature({
         psbtBase64: unsignedPsbtBase64, outpoint: { txid: escrow.txLockId, vout: escrow.txLockVout }, arbiterId,
-        decision: await loadSignedRulingDecision(escrow.rulingDisputeId),
+        decision, payoutRecords: await loadPayoutRecords(decision.escrowId),
       })
     }
     // An xpub without a signer URL means the node has no arbiter key: refuse rather than fall back to the seed.

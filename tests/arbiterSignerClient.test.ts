@@ -1,23 +1,32 @@
-// The decision the node sends to the external arbiter signer is rebuilt from the stored Dispute row. The signer
-// verifies the authority's signature over it, so it must be byte-identical to what the authority signed.
+// The decision the node sends to the external arbiter signer is rebuilt from the stored Dispute row and its escrow's
+// funding outpoint. The signer verifies the authority's signature over it, so it must be byte-identical to what the
+// authority signed. Only a version 2 decision is sent (no fallback to v1).
 export {}
 import nacl from 'tweetnacl'
 import { signAuthorityDecision, verifyAuthorityDecisionSignature, type AuthorityDecisionPayload } from '../src/modules/open-settlement/arbitration-authority'
 
 const mockFindUnique = jest.fn()
-jest.mock('../src/common/database', () => ({ prisma: { dispute: { findUnique: (args: unknown) => mockFindUnique(args) } } }))
+const mockKeys = jest.fn()
+const mockRecords = jest.fn()
+jest.mock('../src/common/database', () => ({ prisma: {
+  dispute: { findUnique: (args: unknown) => mockFindUnique(args) },
+  escrowParticipantKey: { findMany: (args: unknown) => mockKeys(args) },
+  escrowPayoutDestination: { findMany: (args: unknown) => mockRecords(args) },
+} }))
 
-import { loadSignedRulingDecision } from '../src/modules/open-settlement/arbiter-signer-client'
+import { loadPayoutRecords, loadSignedRulingDecision } from '../src/modules/open-settlement/arbiter-signer-client'
 
 const authority = nacl.sign.keyPair()
+const TXID = 'cd'.repeat(32)
+const OUTPOINT = `${TXID}:1`
 const signed = (issuedAt: string, over: Partial<AuthorityDecisionPayload> = {}) => {
-  const payload: AuthorityDecisionPayload = { disputeId: 'd1', escrowId: 'e1', appealRound: 0, authorityId: 'arb-1', outcome: 'RELEASE', buyerBps: null, issuedAt, ...over }
+  const payload: AuthorityDecisionPayload = { disputeId: 'd1', escrowId: 'e1', appealRound: 0, authorityId: 'arb-1', outcome: 'RELEASE', buyerBps: null, issuedAt, version: 2, outpoint: OUTPOINT, ...over }
   return { payload, signature: signAuthorityDecision(payload, authority.secretKey) }
 }
 // What resolveDispute() stores: the issuedAt string as a Date.
 const storedRow = (issuedAt: string, signature: string, over: Record<string, unknown> = {}) => ({
   id: 'd1', escrowId: 'e1', appealRound: 0, arbiterId: 'arb-1', ruling: 'RELEASE', authoritySignature: signature,
-  authorityIssuedAt: new Date(issuedAt), authorityBuyerBps: null, ...over,
+  authorityIssuedAt: new Date(issuedAt), authorityBuyerBps: null, authorityDecisionVersion: 2, escrow: { txLockId: TXID, txLockVout: 1 }, ...over,
 })
 const verifies = (d: Awaited<ReturnType<typeof loadSignedRulingDecision>>) => {
   const { signature, ...payload } = d
@@ -41,14 +50,27 @@ describe("loadSignedRulingDecision rebuilds exactly what the authority signed", 
     expect(verifies(await loadSignedRulingDecision('d1'))).toBe(true)
   })
 
-  // Known limit, decision pending: an issuedAt the authority signed in another ISO form (no milliseconds, an offset)
-  // is stored as a Date and comes back in toISOString form, so the signer refuses it (DECISION_SIGNATURE_INVALID).
-  it("a non-canonical issuedAt does not round-trip (documented: resolve accepts it today)", async () => {
-    const { signature } = signed('2026-12-05T10:20:30Z')
-    mockFindUnique.mockResolvedValue(storedRow('2026-12-05T10:20:30Z', signature))
+  it("the decision names the escrow's funding outpoint, as version 2", async () => {
+    const { signature } = signed('2026-12-05T10:20:30.123Z')
+    mockFindUnique.mockResolvedValue(storedRow('2026-12-05T10:20:30.123Z', signature))
     const d = await loadSignedRulingDecision('d1')
-    expect(d.issuedAt).toBe('2026-12-05T10:20:30.000Z')
-    expect(verifies(d)).toBe(false)
+    expect(d.version).toBe(2)
+    expect(d.outpoint).toBe(OUTPOINT)
+  })
+
+  it("D5: if a reorg changed the escrow's funding outpoint after the ruling, the rebuilt decision no longer verifies (fail closed)", async () => {
+    const { signature } = signed('2026-12-05T10:20:30.123Z')
+    mockFindUnique.mockResolvedValue(storedRow('2026-12-05T10:20:30.123Z', signature, { escrow: { txLockId: 'ef'.repeat(32), txLockVout: 0 } }))
+    expect(verifies(await loadSignedRulingDecision('d1'))).toBe(false)
+  })
+
+  it.each([
+    ["a version 1 decision (D5: no fallback)", { authorityDecisionVersion: null }],
+    ["an escrow with no funding outpoint", { escrow: { txLockId: null, txLockVout: null } }],
+    ["an escrow with no funding vout", { escrow: { txLockId: TXID, txLockVout: null } }],
+  ])("%s: refused, the signer is not asked", async (_label, over) => {
+    mockFindUnique.mockResolvedValue({ ...storedRow('2026-12-05T10:20:30.123Z', 'sig'), ...over })
+    await expect(loadSignedRulingDecision('d1')).rejects.toThrow('no authority decision v2')
   })
 
   it.each([
@@ -58,5 +80,30 @@ describe("loadSignedRulingDecision rebuilds exactly what the authority signed", 
   ])("%s: refused, the signer is not asked", async (_label, over) => {
     mockFindUnique.mockResolvedValue({ ...storedRow('2026-12-05T10:20:30.123Z', 'sig'), ...over })
     await expect(loadSignedRulingDecision('d1')).rejects.toThrow('no complete signed authority decision')
+  })
+})
+
+describe("loadPayoutRecords sends the records of the escrow's current buyer and seller keys", () => {
+  const BUYER = '02' + '11'.repeat(32)
+  const SELLER = '03' + '22'.repeat(32)
+  const row = (role: string, signerPubkey: string) => ({ commitmentDigest: 'ab'.repeat(32), escrowId: 'e1', role, destination: `dest-${role}`, network: 'testnet', signerPubkey, signature: 'ff'.repeat(64) })
+
+  it("queries the records by role and current key and returns both", async () => {
+    mockKeys.mockResolvedValue([{ role: 'buyer', pubkey: BUYER.toUpperCase() }, { role: 'seller', pubkey: SELLER }])
+    mockRecords.mockResolvedValue([row('BUYER', BUYER), row('SELLER', SELLER)])
+    const records = await loadPayoutRecords('e1')
+    expect(records.map((r) => r.role)).toEqual(['BUYER', 'SELLER'])
+    expect(mockRecords).toHaveBeenCalledWith({ where: { escrowId: 'e1', OR: [{ role: 'BUYER', signerPubkey: BUYER }, { role: 'SELLER', signerPubkey: SELLER }] } })
+  })
+
+  it("a missing record: refused (PAYOUT_DESTINATION_REQUIRED), the signer is not asked", async () => {
+    mockKeys.mockResolvedValue([{ role: 'buyer', pubkey: BUYER }, { role: 'seller', pubkey: SELLER }])
+    mockRecords.mockResolvedValue([row('BUYER', BUYER)])
+    await expect(loadPayoutRecords('e1')).rejects.toMatchObject({ code: 'PAYOUT_DESTINATION_REQUIRED' })
+  })
+
+  it("an incomplete key set: refused", async () => {
+    mockKeys.mockResolvedValue([{ role: 'buyer', pubkey: BUYER }])
+    await expect(loadPayoutRecords('e1')).rejects.toThrow('no complete key set')
   })
 })

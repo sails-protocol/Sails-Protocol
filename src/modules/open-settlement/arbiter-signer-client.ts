@@ -8,6 +8,8 @@ import { prisma } from '../../common/database'
 import { AppError, EscrowError } from '../../common/errors'
 import { config } from '../../config'
 import { boundedFetch } from './bounded-rpc'
+import { payoutRecordsFor } from './payout-destination-records'
+import type { SignedPayoutDestination } from './payout-destination'
 
 export interface SignedRulingDecision {
   disputeId: string
@@ -17,6 +19,8 @@ export interface SignedRulingDecision {
   outcome: 'RELEASE' | 'REFUND' | 'SPLIT'
   buyerBps: number | null
   issuedAt: string
+  version: 2
+  outpoint: string
   signature: string
 }
 
@@ -25,22 +29,43 @@ export interface ArbiterSignRequest {
   outpoint: { txid: string; vout: number }
   arbiterId: string
   decision: SignedRulingDecision
+  /** Both parties' signed payout destinations (the records of the escrow's current keys). */
+  payoutRecords: SignedPayoutDestination[]
 }
 
-/** The authority's signed decision exactly as resolveDispute() verified and stored it. Refuses when any part is missing. */
+/**
+ * The authority's v2 decision exactly as resolveDispute() verified and stored it, with the escrow's funding outpoint it
+ * signed. Refuses an incomplete decision and any decision that is not v2: the external signer has no v1 fallback.
+ */
 export async function loadSignedRulingDecision(disputeId: string): Promise<SignedRulingDecision> {
   const d = await prisma.dispute.findUnique({
     where: { id: disputeId },
-    select: { id: true, escrowId: true, appealRound: true, arbiterId: true, ruling: true, authoritySignature: true, authorityIssuedAt: true, authorityBuyerBps: true },
+    select: {
+      id: true, escrowId: true, appealRound: true, arbiterId: true, ruling: true, authoritySignature: true, authorityIssuedAt: true,
+      authorityBuyerBps: true, authorityDecisionVersion: true, escrow: { select: { txLockId: true, txLockVout: true } },
+    },
   })
   if (!d || !d.ruling || !d.arbiterId || !d.authoritySignature || !d.authorityIssuedAt) {
     throw new EscrowError(`Dispute ${disputeId} has no complete signed authority decision; the external arbiter signer is not asked`)
   }
+  if (d.authorityDecisionVersion !== 2 || !d.escrow?.txLockId || d.escrow.txLockVout === null) {
+    throw new EscrowError(`Dispute ${disputeId} holds no authority decision v2 bound to a funding outpoint; the external arbiter signer accepts no other`)
+  }
   return {
     disputeId: d.id, escrowId: d.escrowId, appealRound: d.appealRound, authorityId: d.arbiterId,
     outcome: d.ruling, buyerBps: d.ruling === 'SPLIT' ? d.authorityBuyerBps : null,
-    issuedAt: d.authorityIssuedAt.toISOString(), signature: d.authoritySignature,
+    issuedAt: d.authorityIssuedAt.toISOString(), version: 2, outpoint: `${d.escrow.txLockId}:${d.escrow.txLockVout}`,
+    signature: d.authoritySignature,
   }
+}
+
+/** Both parties' signed payout destinations for the escrow's current buyer and seller keys. */
+export async function loadPayoutRecords(escrowId: string): Promise<SignedPayoutDestination[]> {
+  const keys = await prisma.escrowParticipantKey.findMany({ where: { escrowId, role: { in: ['buyer', 'seller'] } } })
+  const buyer = keys.find((k) => k.role === 'buyer')
+  const seller = keys.find((k) => k.role === 'seller')
+  if (!buyer || !seller) throw new EscrowError(`Escrow ${escrowId} has no complete key set; the external arbiter signer is not asked`)
+  return payoutRecordsFor(prisma, escrowId, { buyer: buyer.pubkey, seller: seller.pubkey })
 }
 
 /** Asks the external signer. A refusal or an unreachable signer is an error: the ruling waits, nothing is broadcast. */

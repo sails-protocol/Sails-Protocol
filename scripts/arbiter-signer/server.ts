@@ -1,7 +1,7 @@
 /**
  * External arbiter signer process. Run apart from the node, with its own secrets:
  *   ARBITER_SIGNER_SEED            the arbiter seed (never given to the node)
- *   ARBITER_SIGNER_NETWORK         mainnet | testnet | signet | regtest
+ *   ARBITER_SIGNER_NETWORK         mainnet | testnet | regtest (the networks a payout destination record names)
  *   ARBITER_SIGNER_AUTHORITIES     JSON {"<authorityId>": "<ed25519 public key hex>"}
  *   ARBITER_SIGNER_EXPLORER_URL    its own Esplora API base URL
  *   ARBITER_SIGNER_MAX_FEE_SATS    miner fee cap per round
@@ -14,6 +14,10 @@ import * as http from 'http'
 import * as path from 'path'
 import { checkAndSign, arbiterXpub, SignerRefusal, type Ledger, type SignerDeps } from './core'
 
+const signerNetwork = (v: string): SignerDeps['network'] => {
+  if (v !== 'mainnet' && v !== 'testnet' && v !== 'regtest') throw new Error(`ARBITER_SIGNER_NETWORK must be mainnet, testnet or regtest, not ${v}`)
+  return v
+}
 const required = (name: string): string => {
   const v = process.env[name]
   if (!v) throw new Error(`${name} is required`)
@@ -65,7 +69,7 @@ if (require.main === module) {
   const explorerUrl = required('ARBITER_SIGNER_EXPLORER_URL').replace(/\/$/, '')
   const deps: SignerDeps = {
     seed: required('ARBITER_SIGNER_SEED'),
-    network: required('ARBITER_SIGNER_NETWORK') as SignerDeps['network'],
+    network: signerNetwork(required('ARBITER_SIGNER_NETWORK')),
     authorities: JSON.parse(required('ARBITER_SIGNER_AUTHORITIES')) as Record<string, string>,
     maxFeeSats: Number(required('ARBITER_SIGNER_MAX_FEE_SATS')),
     ledger: fileLedger(required('ARBITER_SIGNER_LEDGER_PATH')),

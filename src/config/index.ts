@@ -431,6 +431,9 @@ export const config = {
   },
 
   features: {
+    // Test-only: new MULTISIG escrows skip the party-signed payout destinations (payout-destination-records.ts). Never
+    // honored in production (payoutRecordsOptional() checks isProduction); tests/setup/payout-records-optional.js sets it.
+    payoutRecordsOptional: process.env.PAYOUT_RECORDS_OPTIONAL === 'true',
     // RED_TEAM_REVIEW.md RT-001: this is the single most important line
     // in this file. Left true, "escrow" is theater — see escrow.service.ts.
     mockEscrow: process.env.MOCK_ESCROW?.toLowerCase() !== 'false',

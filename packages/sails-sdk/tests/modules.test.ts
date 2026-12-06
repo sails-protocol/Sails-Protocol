@@ -7,7 +7,7 @@
  */
 import { SailsTransport } from '../src/transport'
 import { SailsLiquidityModule } from '../src/modules/liquidity'
-import { SailsSettlementModule, recommendedEscrowType, parseSafeGuardBundle } from '../src/modules/settlement'
+import { SailsSettlementModule, recommendedEscrowType, parseSafeGuardBundle, hashAuthorityDecision } from '../src/modules/settlement'
 import { SailsArbitrationModule } from '../src/modules/arbitration'
 import { SailsPeersModule } from '../src/modules/peers'
 import { SailsOpenP2PModule, WebSocketChannel } from '../src/modules/openp2p'
@@ -218,6 +218,28 @@ describe('SailsSettlementModule', () => {
     const body = JSON.parse(resolveInit.body)
     expect(body.authoritySignature).toBe('01020304')
     expect(typeof body.authorityIssuedAt).toBe('string')
+  })
+
+  it("resolveDisputeWithWallet() with the funding outpoint signs a version 2 decision and sends authorityDecisionVersion 2", async () => {
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce({
+        ok: true, status: 200,
+        json: async () => ({ success: true, data: { id: 'dispute-1', escrowId: 'escrow-1', appealRound: 0, arbiterId: 'arbiter-1' } }),
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, data: { id: 'dispute-1', status: 'RESOLVED' } }) })
+    const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
+    const signMessage = jest.fn().mockResolvedValue(new Uint8Array([1, 2, 3, 4]))
+    const outpoint = `${'ab'.repeat(32)}:0`
+
+    await settlement.resolveDisputeWithWallet('dispute-1', 'REFUND', { signMessage } as any, undefined, undefined, undefined, outpoint)
+
+    const body = JSON.parse(fetchImpl.mock.calls[1][1].body)
+    expect(body.authorityDecisionVersion).toBe(2)
+    const expected = hashAuthorityDecision({
+      disputeId: 'dispute-1', escrowId: 'escrow-1', appealRound: 0, authorityId: 'arbiter-1', outcome: 'REFUND', buyerBps: null,
+      issuedAt: body.authorityIssuedAt, version: 2, outpoint,
+    })
+    expect(Buffer.from(signMessage.mock.calls[0][0]).toString('hex')).toBe(Buffer.from(expected).toString('hex'))
   })
 
   it('resolveDisputeWithWallet() throws SailsValidationError when the dispute has no assigned arbiter yet', async () => {

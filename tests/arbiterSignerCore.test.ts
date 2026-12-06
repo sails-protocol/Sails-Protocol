@@ -1,10 +1,13 @@
 // External arbiter signer (scripts/arbiter-signer/core.ts): every refusal, the resumption of the same round and the
-// refusal of a different spend of an outpoint already signed. Fake chain view and in-memory ledger; no network.
+// refusal of a different spend of an outpoint already signed. What authorizes a signature is the decision v2 (bound to
+// the funding outpoint) plus both parties' signed payout destination records. Fake chain view, in-memory ledger.
 import nacl from 'tweetnacl'
 import * as ecc from 'tiny-secp256k1'
 import * as bitcoin from 'bitcoinjs-lib'
 import { ECPairFactory } from 'ecpair'
 import { signAuthorityDecision, type AuthorityDecisionPayload } from '../src/modules/open-settlement/arbitration-authority'
+import { payoutDestinationDigest, type PayoutDestinationFields, type SignedPayoutDestination } from '../src/modules/open-settlement/payout-destination'
+import { splitPool } from '../src/modules/open-settlement/split-allocation'
 import { arbiterKey, checkAndSign, SignerRefusal, type Ledger, type SignRequest, type SignerDeps } from '../scripts/arbiter-signer/core'
 
 const network = bitcoin.networks.regtest
@@ -28,6 +31,21 @@ function memoryLedger(): Ledger {
 const buyer = ECPair.makeRandom({ network })
 const seller = ECPair.makeRandom({ network })
 const otherKey = ECPair.makeRandom({ network })
+const OUTPOINT = `${FUNDING_TXID}:0`
+const COMMITMENT = 'ab'.repeat(32)
+const addressOf = (key: { publicKey: Uint8Array }) => bitcoin.payments.p2wpkh({ pubkey: Buffer.from(key.publicKey), network }).address!
+const BUYER_DEST = addressOf(ECPair.makeRandom({ network }))
+const SELLER_DEST = addressOf(ECPair.makeRandom({ network }))
+const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
+
+type Signer = { publicKey: Uint8Array; privateKey?: Uint8Array }
+function record(key: Signer, role: 'BUYER' | 'SELLER', over: Partial<PayoutDestinationFields> = {}): SignedPayoutDestination {
+  const fields: PayoutDestinationFields = {
+    commitmentDigest: COMMITMENT, escrowId: 'escrow-1', role, destination: role === 'BUYER' ? BUYER_DEST : SELLER_DEST, network: 'regtest', ...over,
+  }
+  return { ...fields, signerPubkey: hex(key.publicKey), signature: hex(ecc.sign(payoutDestinationDigest(fields), key.privateKey!)) }
+}
+const records = () => [record(buyer, 'BUYER'), record(seller, 'SELLER')]
 
 function makeDeps(over: Partial<SignerDeps> = {}): SignerDeps & { spent: { spent: boolean; txid?: string } } {
   const base = { seed: 'signer-seed', network: 'regtest' as const }
@@ -56,25 +74,29 @@ function escrowScript(deps: Pick<SignerDeps, 'seed' | 'network'>, arbiterPub = B
 function decision(over: Partial<AuthorityDecisionPayload> = {}): SignRequest['decision'] {
   const payload: AuthorityDecisionPayload = {
     disputeId: 'dispute-1', escrowId: 'escrow-1', appealRound: 0, authorityId: ARBITER,
-    outcome: 'RELEASE', buyerBps: null, issuedAt: '2026-12-05T00:00:00.000Z', ...over,
+    outcome: 'RELEASE', buyerBps: null, issuedAt: '2026-12-05T00:00:00.000Z', version: 2, outpoint: OUTPOINT, ...over,
   }
   return { ...payload, signature: signAuthorityDecision(payload, authority.secretKey) }
 }
 
-function round(opts: { p2wsh?: ReturnType<typeof escrowScript>; fee?: number; outputs?: number; extraInput?: boolean; vout?: number; to?: string } = {}): string {
+type Out = { address: string; value: number }
+function round(opts: { p2wsh?: ReturnType<typeof escrowScript>; fee?: number; extraInput?: boolean; vout?: number; to?: string; outs?: Out[] } = {}): string {
   const p2wsh = opts.p2wsh ?? escrowScript({ seed: 'signer-seed', network: 'regtest' })
   const psbt = new bitcoin.Psbt({ network })
   psbt.addInput({ hash: FUNDING_TXID, index: opts.vout ?? 0, witnessUtxo: { script: p2wsh.output!, value: BigInt(VALUE) }, witnessScript: p2wsh.redeem!.output! })
   if (opts.extraInput) psbt.addInput({ hash: 'bb'.repeat(32), index: 0, witnessUtxo: { script: p2wsh.output!, value: 1000n }, witnessScript: p2wsh.redeem!.output! })
-  const to = opts.to ?? bitcoin.payments.p2wpkh({ pubkey: Buffer.from(buyer.publicKey), network }).address!
-  const outputs = opts.outputs ?? 1
-  const total = VALUE - (opts.fee ?? FEE)
-  for (let i = 0; i < outputs; i++) psbt.addOutput({ address: to, value: BigInt(Math.floor(total / outputs)) })
+  for (const o of opts.outs ?? [{ address: opts.to ?? BUYER_DEST, value: VALUE - (opts.fee ?? FEE) }]) psbt.addOutput({ address: o.address, value: BigInt(o.value) })
   return psbt.toBase64()
 }
 
+function splitRound(buyerBps: number, swap = false): string {
+  const { buyer: b, seller: s } = splitPool(BigInt(VALUE - FEE), buyerBps)
+  const outs = [{ address: BUYER_DEST, value: Number(b) }, { address: SELLER_DEST, value: Number(s) }]
+  return round({ outs: swap ? [outs[1], outs[0]] : outs })
+}
+
 const request = (over: Partial<SignRequest> = {}): SignRequest => ({
-  psbtBase64: round(), outpoint: { txid: FUNDING_TXID, vout: 0 }, arbiterId: ARBITER, decision: decision(), ...over,
+  psbtBase64: round(), outpoint: { txid: FUNDING_TXID, vout: 0 }, arbiterId: ARBITER, decision: decision(), payoutRecords: records(), ...over,
 })
 
 async function refusal(req: SignRequest, deps: SignerDeps): Promise<string> {
@@ -108,8 +130,7 @@ describe("arbiter signer: a valid ruling round is co-signed once, by the committ
   it("a different spend of an outpoint already signed is refused (ALREADY_SIGNED_OTHER_SPEND)", async () => {
     const deps = makeDeps()
     await checkAndSign(request(), deps)
-    const other = bitcoin.payments.p2wpkh({ pubkey: Buffer.from(otherKey.publicKey), network }).address!
-    expect(await refusal(request({ psbtBase64: round({ to: other }) }), deps)).toBe('ALREADY_SIGNED_OTHER_SPEND')
+    expect(await refusal(request({ psbtBase64: round({ fee: FEE + 100 }) }), deps)).toBe('ALREADY_SIGNED_OTHER_SPEND')
   })
 
   it("a decision already used on one outpoint is refused on another (DECISION_ALREADY_USED)", async () => {
@@ -131,7 +152,6 @@ describe("arbiter signer: each check refuses before anything is recorded or sign
     ['ARBITER_KEY_NOT_IN_SCRIPT', (d) => request({ psbtBase64: round({ p2wsh: escrowScript(d, Buffer.from(otherKey.publicKey)) }) })],
     ['FEE_ABOVE_CAP', () => request({ psbtBase64: round({ fee: 6_000 }) })],
     ['FEE_ABOVE_CAP', () => request({ psbtBase64: round({ fee: 0 }) })],
-    ['SPLIT_OUTPUTS', () => request({ decision: decision({ outcome: 'SPLIT', buyerBps: 5000 }) })],
   ]
   it.each(cases)("%s", async (code, build) => {
     const deps = makeDeps()
@@ -142,7 +162,7 @@ describe("arbiter signer: each check refuses before anything is recorded or sign
   it("SCRIPT_MISSING: a round without its witness script", async () => {
     const psbt = new bitcoin.Psbt({ network })
     psbt.addInput({ hash: FUNDING_TXID, index: 0, witnessUtxo: { script: escrowScript(makeDeps()).output!, value: BigInt(VALUE) } })
-    psbt.addOutput({ address: bitcoin.payments.p2wpkh({ pubkey: Buffer.from(buyer.publicKey), network }).address!, value: BigInt(VALUE - FEE) })
+    psbt.addOutput({ address: BUYER_DEST, value: BigInt(VALUE - FEE) })
     expect(await refusal(request({ psbtBase64: psbt.toBase64() }), makeDeps())).toBe('SCRIPT_MISSING')
   })
 
@@ -151,7 +171,7 @@ describe("arbiter signer: each check refuses before anything is recorded or sign
     const good = escrowScript(deps)
     const psbt = new bitcoin.Psbt({ network })
     psbt.addInput({ hash: FUNDING_TXID, index: 0, witnessUtxo: { script: escrowScript(deps, undefined, 3).output!, value: BigInt(VALUE) }, witnessScript: good.redeem!.output! })
-    psbt.addOutput({ address: bitcoin.payments.p2wpkh({ pubkey: Buffer.from(buyer.publicKey), network }).address!, value: BigInt(VALUE - FEE) })
+    psbt.addOutput({ address: BUYER_DEST, value: BigInt(VALUE - FEE) })
     expect(await refusal(request({ psbtBase64: psbt.toBase64() }), deps)).toBe('SCRIPT_MISMATCH')
   })
 
@@ -172,5 +192,75 @@ describe("arbiter signer: each check refuses before anything is recorded or sign
   it("a signer with another seed does not hold the committed key (ARBITER_KEY_NOT_IN_SCRIPT)", async () => {
     const deps = makeDeps({ seed: 'another-seed' })
     expect(await refusal(request(), deps)).toBe('ARBITER_KEY_NOT_IN_SCRIPT')
+  })
+})
+
+describe("arbiter signer: only a decision v2 bound to the signed outpoint authorizes (CTO: reuse on another escrow or outpoint fails)", () => {
+  it("DECISION_VERSION: a version 1 decision (no outpoint) is refused, with no fallback", async () => {
+    const deps = makeDeps()
+    const v1 = { disputeId: 'dispute-1', escrowId: 'escrow-1', appealRound: 0, authorityId: ARBITER, outcome: 'RELEASE' as const, buyerBps: null, issuedAt: '2026-12-05T00:00:00.000Z' }
+    expect(await refusal(request({ decision: { ...v1, signature: signAuthorityDecision(v1, authority.secretKey) } }), deps)).toBe('DECISION_VERSION')
+    expect(deps.ledger.spendFor(OUTPOINT)).toBeUndefined()
+  })
+
+  it("OUTPOINT_NOT_DECIDED: a valid decision for another escrow's outpoint does not spend this deposit", async () => {
+    const deps = makeDeps()
+    expect(await refusal(request({ decision: decision({ outpoint: `${'cc'.repeat(32)}:0` }) }), deps)).toBe('OUTPOINT_NOT_DECIDED')
+    expect(deps.ledger.spendFor(OUTPOINT)).toBeUndefined()
+  })
+
+  it("a v2 decision with its outpoint swapped after signing does not verify (DECISION_SIGNATURE_INVALID)", async () => {
+    const deps = makeDeps()
+    const other = decision({ outpoint: `${'cc'.repeat(32)}:0` })
+    expect(await refusal(request({ decision: { ...other, outpoint: OUTPOINT } }), deps)).toBe('DECISION_SIGNATURE_INVALID')
+  })
+})
+
+describe("arbiter signer: both party-signed destination records are required and checked (D2, D4)", () => {
+  const arbiterSigner = () => arbiterKey({ seed: 'signer-seed', network: 'regtest' }, ARBITER)
+  const p2wshAddress = () => escrowScript({ seed: 'signer-seed', network: 'regtest' }).address!
+  const cases: [string, () => SignedPayoutDestination[]][] = [
+    ["no records", () => []],
+    ["only the buyer's record", () => [record(buyer, 'BUYER')]],
+    ["two BUYER records", () => [record(buyer, 'BUYER'), record(seller, 'BUYER')]],
+    ["both records by the same key", () => [record(buyer, 'BUYER'), record(buyer, 'SELLER')]],
+    ["records binding different commitments", () => [record(buyer, 'BUYER'), record(seller, 'SELLER', { commitmentDigest: 'cd'.repeat(32) })]],
+    ["a record for another escrow", () => [record(buyer, 'BUYER', { escrowId: 'escrow-2' }), record(seller, 'SELLER')]],
+    // A base58 test address is payable on regtest too: only the record's own network field tells them apart.
+    ["a record for another network", () => [record(buyer, 'BUYER', { network: 'testnet', destination: 'mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn' }), record(seller, 'SELLER')]],
+    ["a record by a key outside the script", () => [record(otherKey, 'BUYER'), record(seller, 'SELLER')]],
+    ["a record by the arbiter key", () => [record(arbiterSigner(), 'BUYER'), record(seller, 'SELLER')]],
+    ["a record whose destination was changed after signing", () => [{ ...record(buyer, 'BUYER'), destination: SELLER_DEST }, record(seller, 'SELLER')]],
+    ["a destination that is the escrow itself", () => [record(buyer, 'BUYER', { destination: p2wshAddress() }), record(seller, 'SELLER')]],
+  ]
+  it.each(cases)("RECORD_INVALID: %s", async (_name, build) => {
+    const deps = makeDeps()
+    expect(await refusal(request({ payoutRecords: build() }), deps)).toBe('RECORD_INVALID')
+    expect(deps.ledger.spendFor(OUTPOINT)).toBeUndefined()
+  })
+})
+
+describe("arbiter signer: outputs must be exactly the authorized destinations (D3; CTO: a destination swap fails)", () => {
+  const cases: [string, () => SignRequest][] = [
+    ["RELEASE paying the seller", () => request({ psbtBase64: round({ to: SELLER_DEST }) })],
+    ["RELEASE paying a destination the node chose", () => request({ psbtBase64: round({ to: addressOf(otherKey) }) })],
+    ["RELEASE with an extra output", () => request({ psbtBase64: round({ outs: [{ address: BUYER_DEST, value: VALUE - FEE - 1000 }, { address: addressOf(otherKey), value: 1000 }] }) })],
+    ["REFUND paying the buyer", () => request({ decision: decision({ outcome: 'REFUND' }) })],
+    ["SPLIT with the destinations swapped", () => request({ decision: decision({ outcome: 'SPLIT', buyerBps: 3000 }), psbtBase64: splitRound(3000, true) })],
+    ["SPLIT with other amounts", () => request({ decision: decision({ outcome: 'SPLIT', buyerBps: 3000 }), psbtBase64: splitRound(7000) })],
+    ["SPLIT with a single output", () => request({ decision: decision({ outcome: 'SPLIT', buyerBps: 3000 }) })],
+  ]
+  it.each(cases)("DESTINATION_MISMATCH: %s", async (_name, build) => {
+    const deps = makeDeps()
+    expect(await refusal(build(), deps)).toBe('DESTINATION_MISMATCH')
+    expect(deps.ledger.spendFor(OUTPOINT)).toBeUndefined()
+  })
+
+  it("REFUND paying exactly the seller's destination is signed", async () => {
+    await expect(checkAndSign(request({ decision: decision({ outcome: 'REFUND' }), psbtBase64: round({ to: SELLER_DEST }) }), makeDeps())).resolves.toHaveProperty('txid')
+  })
+
+  it("SPLIT paying the buyer and the seller the shared split is signed", async () => {
+    await expect(checkAndSign(request({ decision: decision({ outcome: 'SPLIT', buyerBps: 3000 }), psbtBase64: splitRound(3000) }), makeDeps())).resolves.toHaveProperty('txid')
   })
 })
