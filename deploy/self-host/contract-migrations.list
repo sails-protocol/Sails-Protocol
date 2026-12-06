@@ -1,0 +1,22 @@
+# Migrations after which an OLDER server version may no longer write correctly to the database (the schema "contracted": a default was dropped,
+# a constraint or write-once guard now refuses what the old writer does, or data was rewritten).
+# `sails-node rollback` and the automatic rollback of a failed update compare this list with the migrations THAT UPDATE ADDED (applied now, not applied
+# before it: the applied-before snapshot) and refuse to restart the previous server if any is on it: restore the pre-update backup instead.
+# A list that is missing or has no name is a refusal too, never "nothing to worry about".
+# One exact migration directory name per line; blank lines and lines starting with # are ignored.
+# Selection rule (Emenda 05, B-C1), pinned by tests/selfHostContractMigrations.test.ts: EXACTLY the migrations that scripts/migration-lint.extension-20261129.json
+# reviewed as destructive or potentially-destructive. Reclassifying one in the extension without updating this file fails that test.
+20260921120000_settlement_result_write_once
+20260921122000_settlement_status_frozen_after_result
+20261031110000_projection_claims_source_transition
+20261101120000_dispute_outbox_fk_restrict
+20261102120000_dispute_ruling_finalization_baseline
+20261103120000_dispute_ruling_finalization_held_appealed
+20261111120000_offer_envelopes_write_once
+20261116120000_fee_collection_evidence_seq
+20261122120000_escrow_type_drop_default
+20261122122000_f4_escrow_commitment_binding
+20261122131000_offer_capacity_wire
+20261122134000_offer_capacity_closure
+20261128160000_fee_policy_signed_document
+20261205120000_escrow_client_key_addr_unique
