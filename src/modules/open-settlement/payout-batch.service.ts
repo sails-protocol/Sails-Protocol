@@ -6,6 +6,8 @@
  *   ledger, identified, never redirected (the resolver is injected: Console wallet binding in production);
  * - the network fee is paid by the treasury: each recipient gets floor(sum of entries) in full, the fee is its
  *   own line; if the treasury reserve does not cover it the batch WAITS, it never discounts or pays partially;
+ * - the sub-satoshi remainder of a recipient's sum stays OWED: it is recorded as a carry and joins that
+ *   recipient's next batch once its creating batch is CONFIRMED (nothing is rounded up or extracted);
  * - below the per-recipient minimum or the batch floor the value carries to the next plan;
  * - double payment is closed in the DB (partial unique index on active batch entries) and plans are serialized
  *   by an advisory lock;
@@ -28,7 +30,8 @@ export interface PayoutRecipientTotal {
   recipientId: string
   identityKey: string | null
   entryIds: string[]
-  total: Prisma.Decimal // native units (sats), may be fractional
+  carryIds: string[] // earlier sub-satoshi remainders (creating batch CONFIRMED) joining this batch
+  total: Prisma.Decimal // entries + carries, native units (sats), may be fractional
   address: string | null
 }
 
@@ -44,13 +47,15 @@ export interface PayoutPlanLine {
   address: string
   amountSats: bigint
   entryIds: string[]
+  carryIds: string[]
+  carryOut: Prisma.Decimal // total - amountSats, < 1 sat, owed and carried
 }
 
 export interface PayoutPlan {
   status: 'PLANNED' | 'WAITING_NETWORK_COST' | null
   lines: PayoutPlanLine[]
   estimatedFeeSats: bigint
-  residueSats: Prisma.Decimal
+  carriedSats: Prisma.Decimal
   reserveLow: boolean
   retained: Array<{ recipientId: string; reason: RetainedReason }>
 }
@@ -67,7 +72,7 @@ export function computePayoutPlan(groups: PayoutRecipientTotal[], options: Payou
   const { feeRateSatPerVb, treasuryReserveSats, estimatedInputs = 1 } = options
   const min = minPerRecipientSats(feeRateSatPerVb)
   const retained: PayoutPlan['retained'] = []
-  const candidates: Array<PayoutPlanLine & { remainder: Prisma.Decimal }> = []
+  const candidates: PayoutPlanLine[] = []
 
   for (const g of groups) {
     if (!g.identityKey) retained.push({ recipientId: g.recipientId, reason: 'NO_IDENTITY' })
@@ -81,7 +86,8 @@ export function computePayoutPlan(groups: PayoutRecipientTotal[], options: Payou
           address: g.address,
           amountSats: BigInt(floored.toFixed(0)),
           entryIds: g.entryIds,
-          remainder: g.total.minus(floored),
+          carryIds: g.carryIds,
+          carryOut: g.total.minus(floored),
         })
       }
     }
@@ -94,14 +100,14 @@ export function computePayoutPlan(groups: PayoutRecipientTotal[], options: Payou
 
   if (candidates.length === 0 || payable < BATCH_FLOOR_MULTIPLE * estimatedFeeSats) {
     for (const c of candidates) retained.push({ recipientId: c.recipientId, reason: 'BELOW_BATCH_FLOOR' })
-    return { status: null, lines: [], estimatedFeeSats, residueSats: new Prisma.Decimal(0), reserveLow, retained }
+    return { status: null, lines: [], estimatedFeeSats, carriedSats: new Prisma.Decimal(0), reserveLow, retained }
   }
 
   return {
     status: treasuryReserveSats < estimatedFeeSats ? 'WAITING_NETWORK_COST' : 'PLANNED',
-    lines: candidates.map(({ remainder: _r, ...line }) => line),
+    lines: candidates,
     estimatedFeeSats,
-    residueSats: candidates.reduce((sum, c) => sum.plus(c.remainder), new Prisma.Decimal(0)),
+    carriedSats: candidates.reduce((sum, c) => sum.plus(c.carryOut), new Prisma.Decimal(0)),
     reserveLow,
     retained,
   }
@@ -140,12 +146,30 @@ export async function planPayoutBatch(
         recipientId: e.recipientId,
         identityKey: e.recipient.identityKey,
         entryIds: [],
+        carryIds: [],
         total: new Prisma.Decimal(0),
         address: null,
       }
       g.entryIds.push(e.id)
       g.total = g.total.plus(e.amount)
       byRecipient.set(e.recipientId, g)
+    }
+    const carries = await tx.payoutCarry.findMany({
+      where: { consumedByBatchId: null, createdByBatch: { status: 'CONFIRMED' } },
+      select: { id: true, recipientId: true, amount: true, recipient: { select: { identityKey: true } } },
+    })
+    for (const c of carries) {
+      const g = byRecipient.get(c.recipientId) ?? {
+        recipientId: c.recipientId,
+        identityKey: c.recipient.identityKey,
+        entryIds: [],
+        carryIds: [],
+        total: new Prisma.Decimal(0),
+        address: null,
+      }
+      g.carryIds.push(c.id)
+      g.total = g.total.plus(c.amount)
+      byRecipient.set(c.recipientId, g)
     }
     const groups = [...byRecipient.values()]
     for (const g of groups) g.address = g.identityKey ? await resolveDestination(g.identityKey) : null
@@ -160,16 +184,24 @@ export async function planPayoutBatch(
         status,
         estimatedFeeSats: plan.estimatedFeeSats,
         feeRateSatPerVb: options.feeRateSatPerVb,
-        residueSats: plan.residueSats,
       },
     })
     for (const line of lines) {
       const item = await tx.payoutBatchItem.create({
         data: { batchId: batch.id, recipientId: line.recipientId, destinationAddress: line.address, amountSats: line.amountSats },
       })
-      await tx.payoutBatchEntry.createMany({
-        data: line.entryIds.map((entryId) => ({ batchId: batch.id, itemId: item.id, entryId })),
-      })
+      if (line.entryIds.length) {
+        await tx.payoutBatchEntry.createMany({
+          data: line.entryIds.map((entryId) => ({ batchId: batch.id, itemId: item.id, entryId })),
+        })
+      }
+      if (line.carryIds.length) {
+        const taken = await tx.payoutCarry.updateMany({ where: { id: { in: line.carryIds }, consumedByBatchId: null }, data: { consumedByBatchId: batch.id } })
+        if (taken.count !== line.carryIds.length) throw new Error('payout carry already consumed') // never pay a fraction twice
+      }
+      if (line.carryOut.gt(0)) {
+        await tx.payoutCarry.create({ data: { recipientId: line.recipientId, amount: line.carryOut, createdByBatchId: batch.id } })
+      }
     }
     return { ...summary, status, batchId: batch.id }
   })
@@ -187,6 +219,8 @@ export async function voidPayoutBatch(batchId: string, reason: string): Promise<
     })
     if (voided.count === 0) return false
     await tx.payoutBatchEntry.updateMany({ where: { batchId }, data: { active: false } })
+    // Carries this batch had taken go back to the pool; the ones it created are ignored while it is not CONFIRMED.
+    await tx.payoutCarry.updateMany({ where: { consumedByBatchId: batchId }, data: { consumedByBatchId: null } })
     return true
   })
 }

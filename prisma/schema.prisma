@@ -1206,6 +1206,7 @@ model DistributionRecipient {
   ledgerEntries       EntitlementLedgerEntry[]
   custodyAttestations CustodyAttestation[]
   payoutBatchItems    PayoutBatchItem[]
+  payoutCarries       PayoutCarry[]
 
   @@index([class])
   @@map("distribution_recipients")
@@ -1456,14 +1457,14 @@ model PayoutBatch {
   status           PayoutBatchStatus
   estimatedFeeSats BigInt
   feeRateSatPerVb  Decimal           @db.Decimal(12, 4)
-  // Sub-satoshi remainder of the floored recipient sums; belongs to the development treasury.
-  residueSats      Decimal           @db.Decimal(48, 8)
   voidReason       String?
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 
-  items   PayoutBatchItem[]
-  entries PayoutBatchEntry[]
+  items           PayoutBatchItem[]
+  entries         PayoutBatchEntry[]
+  carriesCreated  PayoutCarry[]      @relation("CarryCreatedBy")
+  carriesConsumed PayoutCarry[]      @relation("CarryConsumedBy")
 
   @@index([status])
   @@map("payout_batches")
@@ -1499,6 +1500,24 @@ model PayoutBatchEntry {
   @@index([batchId])
   @@index([entryId])
   @@map("payout_batch_entries")
+}
+
+// Sub-satoshi remainder of a recipient's floored sum: still OWED to the beneficiary, carried to the next batch
+// (never rounded up, never extracted). Usable only once its creating batch is CONFIRMED, so voiding an unsigned
+// batch can never leave a later batch spending a fraction whose source entries were released.
+model PayoutCarry {
+  id                String                @id @default(uuid())
+  recipientId       String
+  recipient         DistributionRecipient @relation(fields: [recipientId], references: [id], onDelete: Restrict)
+  amount            Decimal               @db.Decimal(48, 8)
+  createdByBatchId  String
+  createdByBatch    PayoutBatch           @relation("CarryCreatedBy", fields: [createdByBatchId], references: [id], onDelete: Restrict)
+  consumedByBatchId String?
+  consumedByBatch   PayoutBatch?          @relation("CarryConsumedBy", fields: [consumedByBatchId], references: [id], onDelete: Restrict)
+  createdAt         DateTime              @default(now())
+
+  @@index([recipientId, consumedByBatchId])
+  @@map("payout_carries")
 }
 
 // Dispute primitive — PROTOCOL_SPECIFICATION.md §1.9. First real

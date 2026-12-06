@@ -84,6 +84,7 @@ BEGIN
     ('payout_batches', 'mutable'),
     ('payout_batch_items', 'append'),
     ('payout_batch_entries', 'mutable'),
+    ('payout_carries', 'mutable'),
     ('users', 'mutable'),
     ('offers', 'mutable'),
     ('trades', 'mutable'),

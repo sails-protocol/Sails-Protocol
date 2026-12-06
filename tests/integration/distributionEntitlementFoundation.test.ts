@@ -979,6 +979,32 @@ describe('Distribution & Entitlement Accounting Foundation (Missão 11 Fase 6.3A
       expect(second.batchId).not.toBe(first.batchId)
     })
 
+    it('the sub-satoshi remainder stays owed and is paid in the next batch once the first is confirmed', async () => {
+      requirePostgres('payout carried remainder')
+      const { planPayoutBatch } = require('../../src/modules/open-settlement/payout-batch.service')
+      const identityKey = `user-${suffix()}`
+      const wallet = await distributionRecipientRepository.create({ class: `WALLET_${suffix().toUpperCase().replace(/[^A-Z0-9]/g, '')}`, label: 'wallet-fixture', identityKey })
+      const other = await fixtureRecipient('retained-fixture')
+      await fixturePublishedPolicy([{ recipientId: wallet.id, weightPct: '10' }, { recipientId: other.id, weightPct: '90' }])
+      const resolver = async (key: string) => (key === identityKey ? 'bcrt1qfixtureaddress' : null)
+
+      await entitlementAllocationService.allocate((await fixtureCollectedObligation('0.00100001')).obligationId) // 10000.1 sats
+      const first = await planPayoutBatch(resolver, plan)
+      const item1 = await prisma.payoutBatchItem.findFirstOrThrow({ where: { batchId: first.batchId } })
+      expect(item1.amountSats).toBe(10000n)
+      const carry = await prisma.payoutCarry.findFirstOrThrow({ where: { recipientId: wallet.id } })
+      expect(carry.amount.toString()).toBe('0.1')
+
+      await entitlementAllocationService.allocate((await fixtureCollectedObligation('0.00100009')).obligationId) // 10000.9 sats
+      await prisma.payoutBatch.update({ where: { id: first.batchId }, data: { status: 'CONFIRMED' } })
+      const second = await planPayoutBatch(resolver, plan)
+      const item2 = await prisma.payoutBatchItem.findFirstOrThrow({ where: { batchId: second.batchId } })
+      expect(item2.amountSats).toBe(10001n) // 10000.9 + 0.1 carried
+      const used = await prisma.payoutCarry.findUniqueOrThrow({ where: { id: carry.id } })
+      expect(used.consumedByBatchId).toBe(second.batchId)
+      expect(await prisma.payoutCarry.count({ where: { recipientId: wallet.id } })).toBe(1) // exact sum: nothing left to carry
+    })
+
     it('without a proven address the value stays retained and no batch exists', async () => {
       requirePostgres('payout no address')
       const { planPayoutBatch } = require('../../src/modules/open-settlement/payout-batch.service')

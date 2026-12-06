@@ -1,9 +1,10 @@
 const batchFindMany = jest.fn()
 const batchUpdateMany = jest.fn()
 const entryUpdateMany = jest.fn()
+const carryUpdateMany = jest.fn()
 
 jest.mock('../src/common/database', () => {
-  const tx = { payoutBatch: { updateMany: batchUpdateMany }, payoutBatchEntry: { updateMany: entryUpdateMany } }
+  const tx = { payoutBatch: { updateMany: batchUpdateMany }, payoutBatchEntry: { updateMany: entryUpdateMany }, payoutCarry: { updateMany: carryUpdateMany } }
   return { prisma: { payoutBatch: { findMany: batchFindMany }, $transaction: async (fn: (t: unknown) => unknown) => fn(tx) } }
 })
 
@@ -20,44 +21,59 @@ const group = (id: string, total: string, address: string | null = `bcrt1q${id}`
   recipientId: id,
   identityKey,
   entryIds: [`e-${id}`],
+  carryIds: [],
   total: new Prisma.Decimal(total),
   address,
 })
 const opts = { feeRateSatPerVb: 1, treasuryReserveSats: 100_000n }
 
 describe('computePayoutPlan', () => {
-  it('pays each recipient floor(sum) in full and records the sub-satoshi residue', () => {
+  it('pays each recipient floor(sum) in full and carries the sub-satoshi remainder as still owed', () => {
     const plan = computePayoutPlan([group('a', '40000.75'), group('b', '30000.5')], opts)
     expect(plan.status).toBe('PLANNED')
     expect(plan.lines.map((l) => [l.recipientId, l.amountSats])).toEqual([['a', 40000n], ['b', 30000n]])
-    expect(plan.residueSats.toString()).toBe('1.25')
+    expect(plan.carriedSats.toString()).toBe('1.25')
+    expect(plan.lines.map((l) => l.carryOut.toString())).toEqual(['0.75', '0.5'])
   })
 
-  it('RECONCILIATION: per beneficiary and per batch, sum of item sats + residue = sum of consumed ALLOCATION amounts', () => {
-    // several fractional entries per recipient, as the ledger really holds them
-    const entries: Record<string, string[]> = {
-      a: ['20000.75', '15000.5', '5000.125'],
-      b: ['30000.3', '9999.9'],
-      c: ['41000.0625'],
+  it('RECONCILIATION over 2 consecutive batches: paid + pending = owed per beneficiary and per batch; the carry is paid in batch 2', () => {
+    const entries1: Record<string, string[]> = { a: ['20000.75', '15000.5', '5000.125'], b: ['30000.3', '9999.9'], c: ['41000.0625'] }
+    const sum = (xs: string[]) => xs.reduce((acc, x) => acc.plus(x), new Prisma.Decimal(0))
+    const toGroups = (entries: Record<string, string[]>, carry: Record<string, Prisma.Decimal> = {}) =>
+      Object.entries(entries).map(([id, amounts]) => ({
+        ...group(id, sum(amounts).plus(carry[id] ?? 0).toString()),
+        entryIds: amounts.map((_, n) => `e-${id}-${n}`),
+        carryIds: carry[id] ? [`c-${id}`] : [],
+      }))
+    const reconcile = (entries: Record<string, string[]>, carry: Record<string, Prisma.Decimal>, plan: ReturnType<typeof computePayoutPlan>) => {
+      let pending = new Prisma.Decimal(0)
+      for (const line of plan.lines) {
+        const owed = sum(entries[line.recipientId]).plus(carry[line.recipientId] ?? 0)
+        expect(new Prisma.Decimal(line.amountSats.toString()).plus(line.carryOut).toString()).toBe(owed.toString()) // per beneficiary
+        expect(line.carryOut.gte(0) && line.carryOut.lt(1)).toBe(true) // nothing rounded up
+        pending = pending.plus(line.carryOut)
+      }
+      const paid = plan.lines.reduce((acc, l) => acc.plus(l.amountSats.toString()), new Prisma.Decimal(0))
+      const owedAll = Object.entries(entries).reduce((acc, [id, xs]) => acc.plus(sum(xs)).plus(carry[id] ?? 0), new Prisma.Decimal(0))
+      expect(plan.carriedSats.toString()).toBe(pending.toString())
+      expect(paid.plus(plan.carriedSats).toString()).toBe(owedAll.toString()) // per batch
     }
-    const groups = Object.entries(entries).map(([id, amounts]) => ({
-      ...group(id, amounts.reduce((sum, x) => sum.plus(x), new Prisma.Decimal(0)).toString()),
-      entryIds: amounts.map((_, n) => `e-${id}-${n}`),
-    }))
-    const plan = computePayoutPlan(groups, opts)
-    let residue = new Prisma.Decimal(0)
-    for (const line of plan.lines) {
-      const consumed = entries[line.recipientId].reduce((sum, x) => sum.plus(x), new Prisma.Decimal(0))
-      const lineResidue = consumed.minus(line.amountSats.toString())
-      expect(lineResidue.gte(0) && lineResidue.lt(1)).toBe(true) // per beneficiary: paid = floor, remainder < 1 sat
-      expect(line.entryIds).toHaveLength(entries[line.recipientId].length) // every entry is consumed whole
-      residue = residue.plus(lineResidue)
-    }
-    expect(plan.lines).toHaveLength(3)
-    expect(plan.residueSats.toString()).toBe(residue.toString()) // per batch
-    const paid = plan.lines.reduce((sum, l) => sum.plus(l.amountSats.toString()), new Prisma.Decimal(0))
-    const allConsumed = Object.values(entries).flat().reduce((sum, x) => sum.plus(x), new Prisma.Decimal(0))
-    expect(paid.plus(plan.residueSats).toString()).toBe(allConsumed.toString())
+
+    const plan1 = computePayoutPlan(toGroups(entries1), opts)
+    expect(plan1.lines).toHaveLength(3)
+    reconcile(entries1, {}, plan1)
+
+    // batch 1 confirmed: its remainders join each beneficiary's next batch
+    const carry = Object.fromEntries(plan1.lines.map((l) => [l.recipientId, l.carryOut]))
+    const entries2: Record<string, string[]> = { a: ['30000.75'], b: ['31000.9'], c: ['40000'] }
+    const plan2 = computePayoutPlan(toGroups(entries2, carry), opts)
+    reconcile(entries2, carry, plan2)
+    const paidB1 = plan1.lines.find((l) => l.recipientId === 'b')!.amountSats // 40000.2 -> 40000, carry 0.2
+    const b2 = plan2.lines.find((l) => l.recipientId === 'b')!
+    expect(paidB1).toBe(40000n)
+    expect(b2.amountSats).toBe(31001n) // 31000.9 + 0.2 carried = 31001.1
+    const a2 = plan2.lines.find((l) => l.recipientId === 'a')!
+    expect(a2.amountSats).toBe(30001n) // 30000.75 + 0.375 carried = 30001.125: the fraction from batch 1 is paid in batch 2
   })
 
   it('keeps recipients without identity or proven address out of the batch, identified', () => {
@@ -117,6 +133,7 @@ describe('voiding', () => {
     expect(await voidPayoutBatch('b1', 'X')).toBe(true)
     expect(batchUpdateMany.mock.calls[0][0].where).toEqual({ id: 'b1', status: { in: ['PLANNED', 'WAITING_NETWORK_COST'] } })
     expect(entryUpdateMany).toHaveBeenCalledWith({ where: { batchId: 'b1' }, data: { active: false } })
+    expect(carryUpdateMany).toHaveBeenCalledWith({ where: { consumedByBatchId: 'b1' }, data: { consumedByBatchId: null } })
     batchUpdateMany.mockResolvedValue({ count: 0 })
     entryUpdateMany.mockClear()
     expect(await voidPayoutBatch('b1', 'X')).toBe(false)
