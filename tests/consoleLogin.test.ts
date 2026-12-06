@@ -5,7 +5,7 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { randomUUID } from 'crypto'
 
 type Row = Record<string, any>
-const TABLES = ['consoleAccount', 'consoleGrant', 'consoleInvite', 'consoleAuditEvent', 'consolePasskey']
+const TABLES = ['consoleAccount', 'consoleGrant', 'consoleInvite', 'consoleAuditEvent', 'consolePasskey', 'user']
 let mockDb: Record<string, Row[]> = {}
 const touched = new Set<string>()
 const mockRedis = new Map<string, string>()
@@ -68,7 +68,7 @@ jest.mock('../src/common/database', () => {
       },
     }
   }
-  const real: Row = Object.fromEntries(['consoleAccount', 'consoleGrant', 'consoleInvite', 'consoleAuditEvent', 'consolePasskey'].map((n) => [n, table(n)]))
+  const real: Row = Object.fromEntries(TABLES.map((n) => [n, table(n)]))
   // Any model outside the console_* tables (wallets, escrows, trades...) must never be touched by Console access.
   const prisma: Row = new Proxy(real, {
     get(target, prop: string) {
@@ -112,6 +112,7 @@ async function login(id = 'cred-1', body: Row = {}) {
 
 beforeEach(async () => {
   mockDb = Object.fromEntries(TABLES.map((t) => [t, [] as Row[]]))
+  for (const id of ['arb-1', 'node-1']) mockDb.user!.push({ id })
   touched.clear(); mockRedis.clear(); jest.clearAllMocks()
   Object.assign(mockConfig, { isProduction: false, console: { rpId: 'example.test', origin: 'https://console.example.test' } })
   app = Fastify()

@@ -114,9 +114,10 @@ describe("console access (real PostgreSQL)", () => {
   it("revoking a grant leaves no live link for it, in the same transaction", async () => {
     const name = `console-rv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const admin = await service.acceptInvite((await service.createInvite(name, { role: 'ADMIN', scopeId: '', ttlHours: 1 })).token, { displayName: `${name}-admin` })
-    const person = await service.acceptInvite((await service.createInvite(admin.accountId, { role: 'ARBITER', scopeId: `${name}-scope`, ttlHours: 1 })).token, { displayName: `${name}-p` })
     const { prisma } = require('../../src/common/database')
-    await prisma.consoleWalletBinding.create({ data: { grantId: person.grantId, scopeId: `${name}-scope`, asset: 'BTC', network: 'regtest', address: `${name}-a`, message: 'm', signature: 's' } })
+    const participant = await prisma.user.create({ data: { publicKey: `${name}-pk` } })
+    const person = await service.acceptInvite((await service.createInvite(admin.accountId, { role: 'ARBITER', scopeId: participant.id, ttlHours: 1 })).token, { displayName: `${name}-p` })
+    await prisma.consoleWalletBinding.create({ data: { grantId: person.grantId, scopeId: participant.id, asset: 'BTC', network: 'regtest', address: `${name}-a`, message: 'm', signature: 's' } })
     expect(await prisma.consoleWalletBinding.count({ where: { grantId: person.grantId, status: 'ACTIVE' } })).toBe(1)
     await service.revokeGrant(admin.accountId, person.grantId)
     expect(await prisma.consoleWalletBinding.count({ where: { grantId: person.grantId, status: 'ACTIVE' } })).toBe(0)
@@ -125,8 +126,8 @@ describe("console access (real PostgreSQL)", () => {
     expect(bind.status).toBe('REPLACED')
     expect(bind.replacedAt.getTime()).toBe(grant.revokedAt.getTime())
     const { bindingAt } = require('../../src/modules/open-console/console.wallet')
-    expect(await bindingAt(`${name}-scope`, 'BTC', 'regtest', new Date(grant.revokedAt.getTime() + 1))).toBeNull()
-    expect(await bindingAt(`${name}-scope`, 'BTC', 'regtest', new Date(grant.revokedAt.getTime() - 1))).toMatchObject({ address: `${name}-a` })
+    expect(await bindingAt(participant.id, 'BTC', 'regtest', new Date(grant.revokedAt.getTime() + 1))).toBeNull()
+    expect(await bindingAt(participant.id, 'BTC', 'regtest', new Date(grant.revokedAt.getTime() - 1))).toMatchObject({ address: `${name}-a` })
   })
 
   it("a revocation racing a link never leaves a live link for the revoked grant", async () => {
@@ -135,7 +136,7 @@ describe("console access (real PostgreSQL)", () => {
     const { prisma } = require('../../src/common/database')
     const { applyBinding } = require('../../src/modules/open-console/console.wallet')
     for (let n = 0; n < 8; n++) {
-      const scopeId = `${name}-scope-${n}`
+      const scopeId = (await prisma.user.create({ data: { publicKey: `${name}-pk-${n}` } })).id
       const person = await service.acceptInvite((await service.createInvite(boss.accountId, { role: 'ARBITER', scopeId, ttlHours: 1 })).token, { displayName: `${name}-p${n}` })
       const ctx = { accountId: person.accountId, grantId: person.grantId, scopeId, role: 'ARBITER', authAt: Date.now() }
       await Promise.allSettled([
@@ -145,5 +146,13 @@ describe("console access (real PostgreSQL)", () => {
       expect(await prisma.consoleWalletBinding.count({ where: { grantId: person.grantId, status: 'ACTIVE' } })).toBe(0)
       expect((await prisma.consoleGrant.findUnique({ where: { id: person.grantId } })).revokedAt).not.toBeNull()
     }
+  })
+
+  it("refuses an invitation for a scope that is not a registered participant", async () => {
+    const name = `console-sc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    await expect(service.createInvite(name, { role: 'WALLET_INTEGRATOR', scopeId: `${name}-nobody`, ttlHours: 1 })).rejects.toThrow('not a registered participant')
+    const { prisma } = require('../../src/common/database')
+    const participant = await prisma.user.create({ data: { publicKey: `${name}-pk` } })
+    await expect(service.createInvite(name, { role: 'WALLET_INTEGRATOR', scopeId: participant.id, ttlHours: 1 })).resolves.toMatchObject({ token: expect.any(String) })
   })
 })

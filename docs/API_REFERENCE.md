@@ -472,7 +472,7 @@ All other routes require `Authorization: Bearer <console session token>`. A sess
 | `POST /v1/console/session/role` | any | Switch to another held role (new token, old one ends). `TREASURY_VIEW` and `ADMIN` answer `403 REAUTH_REQUIRED` |
 | `DELETE /v1/console/session` | any | End the session |
 | `POST /v1/console/invites/accept` | any | Add the invited role to the signed-in account |
-| `POST /v1/console/invites` | `ADMIN` | Create a single-use invitation; the token is returned once and only its hash is stored |
+| `POST /v1/console/invites` | `ADMIN` | Create a single-use invitation; the token is returned once and only its hash is stored. For a scoped role (`WALLET_INTEGRATOR`, `ARBITER`, `NODE_OPERATOR`) `scopeId` must be the `id` of an existing `User` (`400 scopeId is not a registered participant` otherwise) |
 | `POST /v1/console/accounts/:id/suspend` | `ADMIN` | Suspend an account (not your own) |
 | `POST /v1/console/grants/:id/revoke` | `ADMIN` | Revoke a role grant (not your own) |
 

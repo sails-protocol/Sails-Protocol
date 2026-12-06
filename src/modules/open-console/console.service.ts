@@ -18,6 +18,10 @@ export async function createInvite(actorId: string, input: { role: ConsoleRole; 
   if (UNSCOPED_ROLES.includes(input.role) !== (input.scopeId === '')) {
     throw new ValidationError(`${input.role} ${input.scopeId === '' ? 'requires' : 'does not accept'} a scopeId`)
   }
+  // A scope is a participant: its id is the User.id that payouts and statements are keyed by (DistributionRecipient.identityKey).
+  if (input.scopeId !== '' && !(await prisma.user.findUnique({ where: { id: input.scopeId }, select: { id: true } }))) {
+    throw new ValidationError('scopeId is not a registered participant')
+  }
   const token = randomBytes(32).toString('hex')
   const expiresAt = new Date(Date.now() + input.ttlHours * 3_600_000)
   const invite = await prisma.$transaction(async (tx) => {
