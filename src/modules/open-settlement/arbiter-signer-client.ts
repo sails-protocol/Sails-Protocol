@@ -10,6 +10,7 @@ import { config } from '../../config'
 import { boundedFetch } from './bounded-rpc'
 import { payoutRecordsFor } from './payout-destination-records'
 import type { SignedPayoutDestination } from './payout-destination'
+import { feePolicyOf, type FeePolicyV1, type TradeCommitmentV1 } from '../open-p2p/trade-commitment'
 
 export interface SignedRulingDecision {
   disputeId: string
@@ -31,6 +32,9 @@ export interface ArbiterSignRequest {
   decision: SignedRulingDecision
   /** Both parties' signed payout destinations (the records of the escrow's current keys). */
   payoutRecords: SignedPayoutDestination[]
+  /** The trade commitment the payout records bind and its fee policy: the signer checks the protocol fee against them. */
+  commitment: TradeCommitmentV1
+  feePolicy: FeePolicyV1
 }
 
 /**
@@ -66,6 +70,18 @@ export async function loadPayoutRecords(escrowId: string): Promise<SignedPayoutD
   const seller = keys.find((k) => k.role === 'seller')
   if (!buyer || !seller) throw new EscrowError(`Escrow ${escrowId} has no complete key set; the external arbiter signer is not asked`)
   return payoutRecordsFor(prisma, escrowId, { buyer: buyer.pubkey, seller: seller.pubkey })
+}
+
+/**
+ * The escrow's committed fee terms as the parties signed them: the pair's trade commitment and the fee policy version it
+ * names (frozen, even if retired since). The signer recomputes both digests, so nothing here is taken on trust.
+ */
+export async function loadCommittedFeeTerms(escrowId: string): Promise<{ commitment: TradeCommitmentV1; feePolicy: FeePolicyV1 }> {
+  const escrow = await prisma.escrow.findUnique({ where: { id: escrowId }, select: { commitmentPair: { select: { trade: true, feePolicyVersionId: true } } } })
+  const pair = escrow?.commitmentPair
+  const policy = pair ? await prisma.feePolicyVersion.findUnique({ where: { id: pair.feePolicyVersionId } }) : null
+  if (!pair || !policy) throw new EscrowError(`Escrow ${escrowId} has no committed fee terms; the external arbiter signer is not asked`)
+  return { commitment: pair.trade as unknown as TradeCommitmentV1, feePolicy: feePolicyOf(policy) }
 }
 
 /** Asks the external signer. A refusal or an unreachable signer is an error: the ruling waits, nothing is broadcast. */

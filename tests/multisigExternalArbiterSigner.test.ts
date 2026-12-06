@@ -1,6 +1,6 @@
 // MULTISIG with an external arbiter signer (MULTISIG_ARBITER_XPUB + MULTISIG_ARBITER_SIGNER_URL): the node derives the
 // committed arbiter key from the xpub alone, holds no arbiter private key, and asks the signer with the recorded
-// outpoint, the authority's signed decision and both parties' signed payout destinations. Nothing is asked when the
+// outpoint, the authority's signed decision, both parties' signed payout destinations and the committed fee terms. Nothing is asked when the
 // dispute or the outpoint is missing.
 export {}
 import * as bitcoin from 'bitcoinjs-lib'
@@ -12,10 +12,13 @@ const mockRequest = jest.fn(async (_req: unknown) => 'signed-psbt')
 const mockLoad = jest.fn(async (disputeId: string) => ({ disputeId, escrowId: 'escrow-1', signature: 'sig' }))
 const RECORDS = [{ role: 'BUYER' }, { role: 'SELLER' }]
 const mockLoadRecords = jest.fn(async (_escrowId: string) => RECORDS)
+const TERMS = { commitment: { amount: '0.00100000' }, feePolicy: { protocolFeeRate: '0.01' } }
+const mockLoadTerms = jest.fn(async (_escrowId: string) => TERMS)
 jest.mock('../src/modules/open-settlement/arbiter-signer-client', () => ({
   requestExternalArbiterSignature: (req: unknown) => mockRequest(req),
   loadSignedRulingDecision: (id: string) => mockLoad(id),
   loadPayoutRecords: (id: string) => mockLoadRecords(id),
+  loadCommittedFeeTerms: (id: string) => mockLoadTerms(id),
 }))
 
 const ORIGINAL_ENV = process.env
@@ -56,15 +59,16 @@ describe("external arbiter signer: the node holds only the xpub", () => {
     expect(fromXpub).toBe(fromSeed)
   })
 
-  it("a ruling round is sent to the signer with the recorded outpoint, the arbiter, the signed decision and the payout records", async () => {
+  it("a ruling round is sent to the signer with the recorded outpoint, the arbiter, the signed decision, the payout records and the committed fee terms", async () => {
     const provider = loadProvider({ MULTISIG_ARBITER_XPUB: XPUB, MULTISIG_ARBITER_SIGNER_URL: 'http://127.0.0.1:1' })
     const psbtBase64 = unsignedRound()
     await expect(provider.signAsArbiterAtExecution(disputedEscrow(provider.getArbiterPubkeyHex('arb-1')), psbtBase64)).resolves.toBe('signed-psbt')
     expect(mockLoad).toHaveBeenCalledWith('dispute-1')
     expect(mockLoadRecords).toHaveBeenCalledWith('escrow-1')
+    expect(mockLoadTerms).toHaveBeenCalledWith('escrow-1')
     expect(mockRequest).toHaveBeenCalledWith({
       psbtBase64, outpoint: { txid: TXID, vout: 0 }, arbiterId: 'arb-1', decision: { disputeId: 'dispute-1', escrowId: 'escrow-1', signature: 'sig' },
-      payoutRecords: RECORDS,
+      payoutRecords: RECORDS, ...TERMS,
     })
   })
 

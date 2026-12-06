@@ -9,6 +9,7 @@ import { ECPairFactory } from 'ecpair'
 import { signAuthorityDecision, type AuthorityDecisionPayload } from '../src/modules/open-settlement/arbitration-authority'
 import { payoutDestinationDigest, type PayoutDestinationFields, type SignedPayoutDestination } from '../src/modules/open-settlement/payout-destination'
 import { splitPool } from '../src/modules/open-settlement/split-allocation'
+import { feePolicyDigest, hashTradeCommitment, type FeePolicyV1, type TradeCommitmentV1 } from '../src/modules/open-p2p/trade-commitment'
 import { arbiterKey, checkAndSign, SignerRefusal, type Ledger, type SignRequest, type SignerDeps } from '../scripts/arbiter-signer/core'
 
 const network = bitcoin.networks.regtest
@@ -33,7 +34,17 @@ const buyer = ECPair.makeRandom({ network })
 const seller = ECPair.makeRandom({ network })
 const otherKey = ECPair.makeRandom({ network })
 const OUTPOINT = `${FUNDING_TXID}:0`
-const COMMITMENT = 'ab'.repeat(32)
+// The committed fee terms: a trade commitment for VALUE sats and its fee policy (zero rate unless a test says otherwise).
+const ZERO_POLICY: FeePolicyV1 = { protocolFeeRate: '0', payerModel: 'SELLER_PAYS', economicBasis: 'SELLER_DELIVERED_VALUE', requiredConfirmations: 1, smallTradeRule: null }
+function commitmentFor(feePolicy: SignRequest['feePolicy'], amount = '0.00100000'): TradeCommitmentV1 {
+  return {
+    anchorRef: '11111111-1111-4111-8111-111111111111', offerEnvelopeDigest: 'cd'.repeat(32), offerLogicalId: 'offer-1', offerRevision: 0,
+    makerPublicKey: '01'.repeat(32), takerPublicKey: '02'.repeat(32), side: 'SELL', asset: 'BTC', rail: 'MULTISIG', network: 'regtest',
+    amount, priceUsd: '65000.00000000', paymentMethod: 'PIX', feePolicyVersionId: '22222222-2222-4222-8222-222222222222',
+    feePolicyDigest: feePolicyDigest(feePolicy)!, proposedAt: '2026-12-05T00:00:00.000Z', expiresAt: '2026-12-06T00:00:00.000Z',
+  }
+}
+const COMMITMENT = hashTradeCommitment(commitmentFor(ZERO_POLICY))
 const addressOf = (key: { publicKey: Uint8Array }) => bitcoin.payments.p2wpkh({ pubkey: Buffer.from(key.publicKey), network }).address!
 const BUYER_DEST = addressOf(ECPair.makeRandom({ network }))
 const SELLER_DEST = addressOf(ECPair.makeRandom({ network }))
@@ -46,9 +57,9 @@ function record(key: Signer, role: 'BUYER' | 'SELLER', over: Partial<PayoutDesti
   }
   return { ...fields, signerPubkey: hex(key.publicKey), signature: hex(ecc.sign(payoutDestinationDigest(fields), key.privateKey!)) }
 }
-const records = () => [record(buyer, 'BUYER'), record(seller, 'SELLER')]
+const records = (commitmentDigest = COMMITMENT) => [record(buyer, 'BUYER', { commitmentDigest }), record(seller, 'SELLER', { commitmentDigest })]
 
-function makeDeps(over: Partial<SignerDeps> = {}): SignerDeps & { spent: { spent: boolean; txid?: string } } {
+function makeDeps(over: Partial<SignerDeps> = {}, value = VALUE): SignerDeps & { spent: { spent: boolean; txid?: string } } {
   const base = { seed: 'signer-seed', network: 'regtest' as const }
   const p2wsh = escrowScript(base)
   const spent: { spent: boolean; txid?: string } = { spent: false }
@@ -59,7 +70,7 @@ function makeDeps(over: Partial<SignerDeps> = {}): SignerDeps & { spent: { spent
     ledger: memoryLedger(),
     spent,
     explorer: async (path: string) => {
-      if (path === `/tx/${FUNDING_TXID}`) return { vout: [{ scriptpubkey: Buffer.from(p2wsh.output!).toString('hex'), value: VALUE }] }
+      if (path === `/tx/${FUNDING_TXID}`) return { vout: [{ scriptpubkey: Buffer.from(p2wsh.output!).toString('hex'), value }] }
       if (path === `/tx/${FUNDING_TXID}/outspend/0`) return spent
       throw new Error(`unexpected ${path}`)
     },
@@ -81,10 +92,10 @@ function decision(over: Partial<AuthorityDecisionPayload> = {}): SignRequest['de
 }
 
 type Out = { address: string; value: number }
-function round(opts: { p2wsh?: ReturnType<typeof escrowScript>; fee?: number; extraInput?: boolean; vout?: number; to?: string; outs?: Out[] } = {}): string {
+function round(opts: { p2wsh?: ReturnType<typeof escrowScript>; fee?: number; extraInput?: boolean; vout?: number; to?: string; outs?: Out[]; value?: number } = {}): string {
   const p2wsh = opts.p2wsh ?? escrowScript({ seed: 'signer-seed', network: 'regtest' })
   const psbt = new bitcoin.Psbt({ network })
-  psbt.addInput({ hash: FUNDING_TXID, index: opts.vout ?? 0, witnessUtxo: { script: p2wsh.output!, value: BigInt(VALUE) }, witnessScript: p2wsh.redeem!.output! })
+  psbt.addInput({ hash: FUNDING_TXID, index: opts.vout ?? 0, witnessUtxo: { script: p2wsh.output!, value: BigInt(opts.value ?? VALUE) }, witnessScript: p2wsh.redeem!.output! })
   if (opts.extraInput) psbt.addInput({ hash: 'bb'.repeat(32), index: 0, witnessUtxo: { script: p2wsh.output!, value: 1000n }, witnessScript: p2wsh.redeem!.output! })
   for (const o of opts.outs ?? [{ address: opts.to ?? BUYER_DEST, value: VALUE - (opts.fee ?? FEE) }]) psbt.addOutput({ address: o.address, value: BigInt(o.value) })
   return psbt.toBase64()
@@ -97,7 +108,8 @@ function splitRound(buyerBps: number, swap = false): string {
 }
 
 const request = (over: Partial<SignRequest> = {}): SignRequest => ({
-  psbtBase64: round(), outpoint: { txid: FUNDING_TXID, vout: 0 }, arbiterId: ARBITER, decision: decision(), payoutRecords: records(), ...over,
+  psbtBase64: round(), outpoint: { txid: FUNDING_TXID, vout: 0 }, arbiterId: ARBITER, decision: decision(), payoutRecords: records(),
+  commitment: commitmentFor(ZERO_POLICY), feePolicy: ZERO_POLICY, ...over,
 })
 
 async function refusal(req: SignRequest, deps: SignerDeps): Promise<string> {
@@ -288,5 +300,120 @@ describe("arbiter signer: outputs must be exactly the authorized destinations (D
     const req = request({ decision: handSigned(buyerBps), psbtBase64: round({ to: buyerBps === 0 ? SELLER_DEST : BUYER_DEST }) })
     expect(await refusal(req, deps)).toBe('DECISION_SIGNATURE_INVALID')
     expect(deps.ledger.spendFor(`${FUNDING_TXID}:0`)).toBeUndefined()
+  })
+})
+
+// Protocol fee (seller-funded reserve), checked apart from the miner fee, from the committed terms only. T = VALUE,
+// rate 1% => Fmax = 1000, deposit T + Fmax. The amounts below are the node's construction (multisig.provider.ts) worked
+// by hand; the regtest harness checks the node's own rounds.
+describe("arbiter signer: the protocol fee is checked against the committed fee terms (CTO: collect only when committed)", () => {
+  const FMAX = 1000
+  const DEPOSIT = VALUE + FMAX
+  const COLLECT = addressOf(ECPair.makeRandom({ network }))
+  const BE = { fMaxSatPerVb: 10, vBytes: 43, dMaxSats: 294, collectionDustSats: 294, allowedPayoutTypes: ['P2WPKH'] }
+  const policy = (over: Partial<FeePolicyV1> = {}): FeePolicyV1 => ({ ...ZERO_POLICY, protocolFeeRate: '0.01', ...over })
+  const BREAK_EVEN = policy({ smallTradeRule: { breakEven: BE } })
+  const vb = (n: number) => 11 + 110 + 43 * n
+  const minerAt = (r: number, n: number) => Math.ceil(r * vb(n))
+  type Terms = { feePolicy: SignRequest['feePolicy']; value?: number; outs: Out[]; outcome?: 'RELEASE' | 'REFUND' | 'SPLIT'; bps?: number; commitment?: TradeCommitmentV1 }
+  const feeRequest = (t: Terms): SignRequest => {
+    const commitment = t.commitment ?? commitmentFor(t.feePolicy)
+    return request({
+      psbtBase64: round({ value: t.value ?? DEPOSIT, outs: t.outs }), commitment, feePolicy: t.feePolicy,
+      payoutRecords: records(hashTradeCommitment(commitment)),
+      decision: decision(t.outcome === 'SPLIT' ? { outcome: 'SPLIT', buyerBps: t.bps } : { outcome: t.outcome ?? 'RELEASE' }),
+    })
+  }
+  const deps = (over: Partial<SignerDeps> = {}, value = DEPOSIT) => makeDeps({ feeCollectionAddress: COLLECT, ...over }, value)
+  const signs = (t: Terms, d = deps()) => expect(checkAndSign(feeRequest(t), d)).resolves.toHaveProperty('txid')
+  const refuses = async (t: Terms, code: string, d = deps()) => {
+    expect(await refusal(feeRequest(t), d)).toBe(code)
+    expect(d.ledger.spendFor(OUTPOINT)).toBeUndefined()
+  }
+
+  // Without break-even: RELEASE collects Fmax; SPLIT collects the fee on the seller's share (70000 * 1% = 700).
+  const releaseFlat = (collected = FMAX, to = COLLECT): Out[] => [{ address: BUYER_DEST, value: DEPOSIT - FEE - collected }, { address: to, value: collected }]
+  const splitFlat = (collect: boolean): Out[] => {
+    const { buyer: b, seller: s } = splitPool(BigInt(DEPOSIT - FEE - FMAX), 3000)
+    const fee = collect ? 700 : 0
+    return [{ address: BUYER_DEST, value: Number(b) }, { address: SELLER_DEST, value: Number(s) + FMAX - fee }, ...(collect ? [{ address: COLLECT, value: fee }] : [])]
+  }
+
+  it("RELEASE with the committed collection (Fmax to the configured destination) is signed", () => signs({ feePolicy: policy(), outs: releaseFlat() }))
+  it("SPLIT with the committed collection on the seller's share is signed", () => signs({ feePolicy: policy(), outcome: 'SPLIT', bps: 3000, outs: splitFlat(true) }))
+  it("REFUND returns the whole reserve to the seller, no collection, and is signed", () => signs({ feePolicy: policy(), outcome: 'REFUND', outs: [{ address: SELLER_DEST, value: DEPOSIT - FEE }] }))
+  it("FEE_OUTPUT_MISSING: a RELEASE that drops a committed collection", () => refuses({ feePolicy: policy(), outs: [{ address: BUYER_DEST, value: DEPOSIT - FEE }] }, 'FEE_OUTPUT_MISSING'))
+  it("FEE_OUTPUT_MISSING: a SPLIT that drops a collectible committed fee", () => refuses({ feePolicy: policy(), outcome: 'SPLIT', bps: 3000, outs: splitFlat(false) }, 'FEE_OUTPUT_MISSING'))
+  it("FEE_AMOUNT_MISMATCH: a collection one sat short of the committed fee", () => refuses({ feePolicy: policy(), outs: releaseFlat(FMAX - 1) }, 'FEE_AMOUNT_MISMATCH'))
+  it("FEE_AMOUNT_MISMATCH: a collection one sat above the committed fee", () => refuses({ feePolicy: policy(), outs: releaseFlat(FMAX + 1) }, 'FEE_AMOUNT_MISMATCH'))
+  it("DESTINATION_MISMATCH: the fee paid to a destination the node chose", () => refuses({ feePolicy: policy(), outs: releaseFlat(FMAX, addressOf(otherKey)) }, 'DESTINATION_MISMATCH'))
+  it("FEE_NOT_AUTHORIZED: a REFUND carrying a collection output", () => refuses({ feePolicy: policy(), outcome: 'REFUND', outs: [{ address: SELLER_DEST, value: DEPOSIT - FEE - FMAX }, { address: COLLECT, value: FMAX }] }, 'FEE_NOT_AUTHORIZED'))
+
+  it("FEE_NOT_AUTHORIZED: under a zero-rate policy no collection may exist", async () => {
+    const outs = [{ address: BUYER_DEST, value: VALUE - FEE - 500 }, { address: COLLECT, value: 500 }]
+    expect(await refusal(feeRequest({ feePolicy: ZERO_POLICY, value: VALUE, outs }), deps({}, VALUE))).toBe('FEE_NOT_AUTHORIZED')
+  })
+
+  it("an escrow funded without a reserve (fee waived before funding) settles with no collection", async () => {
+    await expect(checkAndSign(feeRequest({ feePolicy: policy(), value: VALUE, outs: [{ address: BUYER_DEST, value: VALUE - FEE }] }), deps({}, VALUE))).resolves.toHaveProperty('txid')
+    const withFee = [{ address: BUYER_DEST, value: VALUE - FEE - FMAX }, { address: COLLECT, value: FMAX }]
+    expect(await refusal(feeRequest({ feePolicy: policy(), value: VALUE, outs: withFee }), deps({}, VALUE))).toBe('FEE_NOT_AUTHORIZED')
+  })
+
+  it("FEE_POLICY_MISMATCH: a deposit that is neither T nor T + Fmax", async () => {
+    const d = deps({}, DEPOSIT + 1)
+    expect(await refusal(feeRequest({ feePolicy: policy(), value: DEPOSIT + 1, outs: [{ address: BUYER_DEST, value: DEPOSIT + 1 - FEE - FMAX }, { address: COLLECT, value: FMAX }] }), d)).toBe('FEE_POLICY_MISMATCH')
+  })
+
+  describe("FEE_POLICY_UNVERIFIABLE: terms the parties did not sign, or the signer cannot compute, are refused", () => {
+    const cases: [string, () => SignRequest, Partial<SignerDeps>][] = [
+      ["no committed terms in the request", () => ({ ...feeRequest({ feePolicy: policy(), outs: releaseFlat() }), commitment: undefined as unknown as TradeCommitmentV1 }), {}],
+      ["a commitment other than the one the records bind", () => ({ ...feeRequest({ feePolicy: policy(), outs: releaseFlat() }), commitment: commitmentFor(policy(), '0.00090000') }), {}],
+      ["a fee policy other than the one the commitment holds (lower rate)", () => ({ ...feeRequest({ feePolicy: policy(), outs: releaseFlat() }), feePolicy: policy({ protocolFeeRate: '0.005' }) }), {}],
+      ["a payer model the signer does not compute", () => feeRequest({ feePolicy: policy({ payerModel: 'BUYER_PAYS' }), outs: releaseFlat() }), {}],
+      ["a committed collection with no destination the signer can verify", () => feeRequest({ feePolicy: policy(), outs: releaseFlat() }), { feeCollectionAddress: undefined }],
+    ]
+    it.each(cases)("%s", async (_name, build, over) => {
+      const d = deps(over)
+      expect(await refusal(build(), d)).toBe('FEE_POLICY_UNVERIFIABLE')
+      expect(d.ledger.spendFor(OUTPOINT)).toBeUndefined()
+    })
+  })
+
+  describe("a V2 fee policy names its own destination, inside the digest the parties signed", () => {
+    const V2 = { ...policy(), version: 2, rail: 'MULTISIG', network: 'regtest', destination: { kind: 'address', value: COLLECT }, validFrom: '2026-12-01T00:00:00.000Z', validUntil: null }
+    it("the collection to the committed V2 destination is signed without any configured destination", () => signs({ feePolicy: V2, outs: releaseFlat() }, deps({ feeCollectionAddress: undefined })))
+    it("DESTINATION_MISMATCH: the configured destination does not override the committed one", () => refuses({ feePolicy: V2, outs: releaseFlat(FMAX, addressOf(otherKey)) }, 'DESTINATION_MISMATCH', deps({ feeCollectionAddress: addressOf(otherKey) })))
+  })
+
+  describe("break-even (committed cap 10 sat/vB): the buyer gets the no-fee spend, the collection pays its own vbytes", () => {
+    // RELEASE at r: buyer T - M(1 output), collection Fmax - (M(2) - M(1)), miner M(2).
+    const releaseAt = (r: number, shift = 0): Out[] => [
+      { address: BUYER_DEST, value: VALUE - minerAt(r, 1) + shift },
+      { address: COLLECT, value: FMAX - (minerAt(r, 2) - minerAt(r, 1)) - shift },
+    ]
+    // SPLIT 3000 at r=2: gross 700, cost 86, collected 614; buyer = split of T - M(2).
+    const splitAt2: Out[] = (() => {
+      const pool = BigInt(VALUE - minerAt(2, 2))
+      const { buyer: b, seller: s } = splitPool(pool, 3000)
+      return [{ address: BUYER_DEST, value: Number(b) }, { address: SELLER_DEST, value: Number(s) + FMAX - 614 - 86 }, { address: COLLECT, value: 614 }]
+    })()
+    // SPLIT 9990 at r=2: the seller's share is 100 sats, gross 1, below the collection dust: returned to the seller.
+    const splitWaived = (bps: number): Out[] => {
+      const { buyer: b } = splitPool(BigInt(VALUE - minerAt(2, 2)), bps)
+      return [{ address: BUYER_DEST, value: Number(b) }, { address: SELLER_DEST, value: DEPOSIT - minerAt(2, 2) - Number(b) }]
+    }
+
+    it.each([1, 2, 7.5, 10])("RELEASE built at %s sat/vB is signed", (r) => signs({ feePolicy: BREAK_EVEN, outs: releaseAt(r) }))
+    it("SPLIT collecting the net fee is signed", () => signs({ feePolicy: BREAK_EVEN, outcome: 'SPLIT', bps: 3000, outs: splitAt2 }))
+    it("SPLIT whose fee is below the collection dust returns it to the seller and is signed", () => signs({ feePolicy: BREAK_EVEN, outcome: 'SPLIT', bps: 9990, outs: splitWaived(9990) }))
+    it("FEE_AMOUNT_MISMATCH: a RELEASE built above the committed rate cap", () => refuses({ feePolicy: BREAK_EVEN, outs: releaseAt(11) }, 'FEE_AMOUNT_MISMATCH'))
+    it("FEE_AMOUNT_MISMATCH: one sat moved from the collection to the buyer", () => refuses({ feePolicy: BREAK_EVEN, outs: releaseAt(2, 1) }, 'FEE_AMOUNT_MISMATCH'))
+    it("FEE_AMOUNT_MISMATCH: one sat moved from the buyer to the collection", () => refuses({ feePolicy: BREAK_EVEN, outs: releaseAt(2, -1) }, 'FEE_AMOUNT_MISMATCH'))
+    it("FEE_OUTPUT_MISSING: a SPLIT returning a collectible fee to the seller", () => refuses({ feePolicy: BREAK_EVEN, outcome: 'SPLIT', bps: 3000, outs: splitWaived(3000) }, 'FEE_OUTPUT_MISSING'))
+    it("FEE_POLICY_MISMATCH: a reserve the committed rule did not require", async () => {
+      const strict = policy({ smallTradeRule: { breakEven: { ...BE, dMaxSats: 900, collectionDustSats: 294 } } }) // needs Fmax >= 900 + 430
+      expect(await refusal(feeRequest({ feePolicy: strict, outs: releaseAt(2) }), deps())).toBe('FEE_POLICY_MISMATCH')
+    })
   })
 })

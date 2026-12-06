@@ -5,6 +5,8 @@
  *   ARBITER_SIGNER_AUTHORITIES     JSON {"<authorityId>": "<ed25519 public key hex>"}
  *   ARBITER_SIGNER_EXPLORER_URL    its own Esplora API base URL
  *   ARBITER_SIGNER_MAX_FEE_SATS    miner fee cap per round
+ *   ARBITER_SIGNER_FEE_COLLECTION_ADDRESS  optional: where a protocol fee committed under a V1 fee policy may be paid
+ *                                  (a V2 policy names its own); unset, such a fee is never signed
  *   ARBITER_SIGNER_LEDGER_PATH     JSON file: outpoints and decisions already signed (back it up with the seed)
  *   ARBITER_SIGNER_PORT / ARBITER_SIGNER_HOST (default 127.0.0.1)
  * Routes: POST /sign (checks in core.ts), GET /xpub (the value for the node's MULTISIG_ARBITER_XPUB).
@@ -13,6 +15,7 @@ import * as fs from 'fs'
 import * as http from 'http'
 import * as path from 'path'
 import { checkAndSign, arbiterXpub, SignerRefusal, type Ledger, type SignerDeps } from './core'
+import { destinationFitsNetwork } from '../../src/modules/open-settlement/payout-destination'
 
 const signerNetwork = (v: string): SignerDeps['network'] => {
   if (v !== 'mainnet' && v !== 'testnet' && v !== 'regtest') throw new Error(`ARBITER_SIGNER_NETWORK must be mainnet, testnet or regtest, not ${v}`)
@@ -72,6 +75,7 @@ if (require.main === module) {
     network: signerNetwork(required('ARBITER_SIGNER_NETWORK')),
     authorities: JSON.parse(required('ARBITER_SIGNER_AUTHORITIES')) as Record<string, string>,
     maxFeeSats: Number(required('ARBITER_SIGNER_MAX_FEE_SATS')),
+    feeCollectionAddress: process.env.ARBITER_SIGNER_FEE_COLLECTION_ADDRESS || undefined,
     ledger: fileLedger(required('ARBITER_SIGNER_LEDGER_PATH')),
     explorer: async (p) => {
       const r = await fetch(`${explorerUrl}${p}`)
@@ -80,6 +84,7 @@ if (require.main === module) {
     },
   }
   if (!Number.isInteger(deps.maxFeeSats) || deps.maxFeeSats <= 0) throw new Error('ARBITER_SIGNER_MAX_FEE_SATS must be a positive integer')
+  if (deps.feeCollectionAddress && !destinationFitsNetwork(deps.feeCollectionAddress, deps.network)) throw new Error(`ARBITER_SIGNER_FEE_COLLECTION_ADDRESS is not a ${deps.network} address`)
   const port = Number(process.env.ARBITER_SIGNER_PORT ?? '8787')
   startSigner(deps, port, process.env.ARBITER_SIGNER_HOST ?? '127.0.0.1').then(() => console.log(`[arbiter-signer] listening on ${port}`))
 }

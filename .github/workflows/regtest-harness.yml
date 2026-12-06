@@ -11,6 +11,7 @@ on:
       - src/modules/open-settlement/payout-destination.ts
       - src/modules/open-settlement/arbitration-authority.ts
       - src/modules/open-settlement/arbiter-signer-client.ts
+      - src/modules/open-settlement/payout-destination-records.ts
       - packages/sails-sdk/src/modules/payout-destination.ts
       - packages/sails-ui/rehearsal/**
       - packages/sails-ui/src/lib/releaseProfile.ts
@@ -66,6 +67,8 @@ jobs:
           grep -q 'REGTEST ARBITER SIGNER A1: PASS' harness.log
           grep -q 'REGTEST ARBITER SIGNER A2 A3: PASS' harness.log
           grep -q 'REGTEST ARBITER SIGNER A4: PASS' harness.log
+          grep -q 'REGTEST ARBITER SIGNER A5 FEE COLLECTED: PASS' harness.log
+          grep -q 'REGTEST ARBITER SIGNER A6 NO FEE COLLECTED: PASS' harness.log
       - name: Mutant without mining must fail
         run: |
           set +e
@@ -77,13 +80,15 @@ jobs:
           grep -q 'No funding UTXO of EXACTLY 100000 sats' mutant.log || { echo 'REGTEST MUTANT: FAIL (failed for another reason)'; exit 1; }
           if grep -q 'REGTEST HARNESS: PASS' mutant.log; then echo 'REGTEST MUTANT: FAIL (PASS line printed)'; exit 1; fi
           echo 'REGTEST MUTANT no-mine: FAILED AS REQUIRED'
-      - name: Payout destination and decision v2 mutants must be killed
+      - name: Payout destination, decision v2 and protocol fee mutants must be killed
         # Each check is removed in turn; its named test must then fail (and the failure must be that test, not a compile
         # error). The file is restored from git after each mutant.
         run: |
           python3 - <<'PY' 2>&1 | tee mutants.log
           import subprocess, sys
           C, D, A, K, S = 'scripts/arbiter-signer/core.ts', 'src/modules/open-settlement/payout-destination.ts', 'src/modules/open-settlement/arbitration-authority.ts', 'src/modules/open-settlement/arbiter-signer-client.ts', 'packages/sails-sdk/src/modules/payout-destination.ts'
+          R = 'src/modules/open-settlement/payout-destination-records.ts'
+          F = 'tests/arbiterSignerCore.test.ts'
           M = [
             ('decision-version', C, "if (decision.version !== 2 || typeof decision.outpoint !== 'string') refuse(", 'if (false) refuse(', 'tests/arbiterSignerCore.test.ts', 'DECISION_VERSION: a version 1 decision'),
             ('outpoint-not-decided', C, 'if (decision.outpoint !== outpoint) refuse(', 'if (false) refuse(', 'tests/arbiterSignerCore.test.ts', 'OUTPOINT_NOT_DECIDED: a valid decision'),
@@ -99,6 +104,18 @@ jobs:
             ('v2-canonical-issuedAt', A, 'if (Number.isNaN(Date.parse(payload.issuedAt)) || new Date(payload.issuedAt).toISOString() !== payload.issuedAt) {', 'if (Number.isNaN(Date.parse(payload.issuedAt))) {', 'tests/authorityDecisionV2.test.ts', 'G1: v2 refuses a non-canonical issuedAt'),
             ('split-bps-range', A, 'payload.buyerBps === null || !Number.isInteger(payload.buyerBps) || payload.buyerBps < 1 || payload.buyerBps > 9999', 'payload.buyerBps === null || !Number.isInteger(payload.buyerBps)', 'tests/arbiterSignerCore.test.ts', 'a SPLIT decision validly signed with buyerBps'),
             ('client-v2-only', K, 'if (d.authorityDecisionVersion !== 2 || ', 'if (', 'tests/arbiterSignerClient.test.ts', 'a version 1 decision (D5: no fallback)'),
+            ('fee-commitment-bound', C, 'hashTradeCommitment(c) === buyer.commitmentDigest', 'true', F, 'a commitment other than the one the records bind'),
+            ('fee-policy-digest', C, 'if (digest === null || digest !== c.feePolicyDigest) unverifiable(', 'if (false) unverifiable(', F, 'a fee policy other than the one the commitment holds'),
+            ('fee-payer-model', C, "if (p.payerModel !== 'SELLER_PAYS' || ", 'if (', F, 'a payer model the signer does not compute'),
+            ('fee-deposit', C, "if (!reserve && value !== T) refuse('FEE_POLICY_MISMATCH'", "if (false) refuse('FEE_POLICY_MISMATCH'", F, 'FEE_POLICY_MISMATCH: a deposit that is neither'),
+            ('fee-not-authorized', C, "if (outs.length === beneficiaries + 1 && collects(beneficiaries)) refuse('FEE_NOT_AUTHORIZED'", "if (false) refuse('FEE_NOT_AUTHORIZED'", F, 'FEE_NOT_AUTHORIZED: under a zero-rate policy'),
+            ('fee-release-missing', C, "if (outs.length === 1) refuse('FEE_OUTPUT_MISSING'", "if (false) refuse('FEE_OUTPUT_MISSING'", F, 'FEE_OUTPUT_MISSING: a RELEASE that drops'),
+            ('fee-amount-exact', C, '} else if (outs[1].value !== fmax) {', '} else if (false) {', F, 'FEE_AMOUNT_MISMATCH: a collection one sat short'),
+            ('fee-rate-cap', C, "if (!window.ok || outs[1].value < BigInt(be.collectionDustSats)) amountMismatch(", 'if (false) amountMismatch(', F, 'FEE_AMOUNT_MISMATCH: a RELEASE built above the committed rate cap'),
+            ('fee-split-waiver', C, "if (gross > 0n && gross - costAtHighest >= BigInt(be.collectionDustSats)) refuse(", 'if (false) refuse(', F, 'FEE_OUTPUT_MISSING: a SPLIT returning a collectible fee'),
+            ('fee-v2-destination', C, 'if (p.version === 2) {', 'if (false) {', F, 'the collection to the committed V2 destination is signed'),
+            ('client-fee-terms', K, 'if (!pair || !policy) throw', 'if (false) throw', 'tests/arbiterSignerClient.test.ts', 'an escrow with no commitment pair'),
+            ('records-optional-production', R, '!config.isProduction && config.features', 'config.features', 'tests/payoutRecordsOptionalProduction.test.ts', 'NODE_ENV=production with PAYOUT_RECORDS_OPTIONAL=true'),
           ]
           failed = 0
           for name, path, old, new, test, title in M:
@@ -115,7 +132,7 @@ jobs:
           print(f'MUTANTS: {len(M) - failed}/{len(M)} killed')
           sys.exit(1 if failed else 0)
           PY
-          grep -q 'MUTANTS: 14/14 killed' mutants.log
+          grep -q 'MUTANTS: 26/26 killed' mutants.log
       - name: Container logs
         if: always()
         run: docker compose -f tests/regtest/docker-compose.yml logs --no-color >stack.log 2>&1 || true

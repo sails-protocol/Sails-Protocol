@@ -13,7 +13,7 @@
 import * as bitcoin from 'bitcoinjs-lib'
 import { ValidationError, AppError } from '../../common/errors'
 import { classifyOutputScript, dustThresholdSats, type OutputScriptKind } from './bitcoin-dust-policy'
-import { estimatedVBytesForOutputCount } from './execution-cost-policy'
+import { estimatedVBytesForOutputCount } from './spend-vbytes'
 
 export const PAYOUT_TYPES = { P2WPKH: { dust: 294, vBytes: 31 }, P2WSH: { dust: 330, vBytes: 43 }, P2TR: { dust: 330, vBytes: 43 } } as const
 export type PayoutType = keyof typeof PAYOUT_TYPES

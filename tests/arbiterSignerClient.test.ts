@@ -8,13 +8,19 @@ import { signAuthorityDecision, verifyAuthorityDecisionSignature, type Authority
 const mockFindUnique = jest.fn()
 const mockKeys = jest.fn()
 const mockRecords = jest.fn()
+const mockEscrow = jest.fn()
+const mockPolicy = jest.fn()
 jest.mock('../src/common/database', () => ({ prisma: {
   dispute: { findUnique: (args: unknown) => mockFindUnique(args) },
+  escrow: { findUnique: (args: unknown) => mockEscrow(args) },
+  feePolicyVersion: { findUnique: (args: unknown) => mockPolicy(args) },
   escrowParticipantKey: { findMany: (args: unknown) => mockKeys(args) },
   escrowPayoutDestination: { findMany: (args: unknown) => mockRecords(args) },
 } }))
 
-import { loadPayoutRecords, loadSignedRulingDecision } from '../src/modules/open-settlement/arbiter-signer-client'
+import { Prisma } from '@prisma/client'
+import { loadCommittedFeeTerms, loadPayoutRecords, loadSignedRulingDecision } from '../src/modules/open-settlement/arbiter-signer-client'
+import { feePolicyDigest } from '../src/modules/open-p2p/trade-commitment'
 
 const authority = nacl.sign.keyPair()
 const TXID = 'cd'.repeat(32)
@@ -105,5 +111,29 @@ describe("loadPayoutRecords sends the records of the escrow's current buyer and 
   it("an incomplete key set: refused", async () => {
     mockKeys.mockResolvedValue([{ role: 'buyer', pubkey: BUYER }])
     await expect(loadPayoutRecords('e1')).rejects.toThrow('no complete key set')
+  })
+})
+
+describe("loadCommittedFeeTerms sends the pair's trade commitment and the fee policy version it names", () => {
+  const TRADE = { amount: '0.00100000', feePolicyVersionId: 'p1' }
+  const row = { protocolFeeRate: new Prisma.Decimal('0.01000000'), payerModel: 'SELLER_PAYS', economicBasis: 'SELLER_DELIVERED_VALUE', requiredConfirmations: 1, smallTradeRule: null, status: 'RETIRED' }
+
+  it("the stored commitment, and the policy in its digest form, even when retired since", async () => {
+    mockEscrow.mockResolvedValue({ commitmentPair: { trade: TRADE, feePolicyVersionId: 'p1' } })
+    mockPolicy.mockResolvedValue(row)
+    const terms = await loadCommittedFeeTerms('e1')
+    expect(terms.commitment).toBe(TRADE)
+    expect(terms.feePolicy).toEqual({ protocolFeeRate: '0.01', payerModel: 'SELLER_PAYS', economicBasis: 'SELLER_DELIVERED_VALUE', requiredConfirmations: 1, smallTradeRule: null })
+    expect(feePolicyDigest(terms.feePolicy)).not.toBeNull()
+    expect(mockPolicy).toHaveBeenCalledWith({ where: { id: 'p1' } })
+  })
+
+  it.each([
+    ["an escrow with no commitment pair", { commitmentPair: null }, row],
+    ["a pair whose fee policy version is missing", { commitmentPair: { trade: TRADE, feePolicyVersionId: 'p1' } }, null],
+  ])("%s: refused, the signer is not asked", async (_label, escrow, policy) => {
+    mockEscrow.mockResolvedValue(escrow)
+    mockPolicy.mockResolvedValue(policy)
+    await expect(loadCommittedFeeTerms('e1')).rejects.toThrow('no committed fee terms')
   })
 })

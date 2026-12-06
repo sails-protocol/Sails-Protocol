@@ -10,6 +10,12 @@
 //   A3 one signature alone (buyer or arbiter) cannot finalize: the outpoint stays unspent.
 //   A4 a valid decision reused on another escrow is refused (OUTPOINT_NOT_DECIDED); a round the node builds to
 //      another destination is refused (DESTINATION_MISMATCH); both outpoints stay unspent.
+//   A5 protocol fee committed (1%, seller-funded reserve, break-even capped at 10 sat/vB): the node's rounds that drop
+//      the fee or pay it elsewhere are refused; its RELEASE and SPLIT collecting exactly the committed fee are signed and
+//      confirmed with the collection output on chain.
+//   A6 no collection: a REFUND of a reserved escrow returns the whole reserve to the seller (a round adding a collection
+//      is refused, FEE_NOT_AUTHORIZED); a SPLIT whose fee the committed rule returns to the seller is signed; both
+//      confirmed with no output to the collection address.
 import { randomBytes } from 'crypto'
 import * as fs from 'fs'
 import * as os from 'os'
@@ -26,11 +32,30 @@ import { arbiterXpub, type SignerDeps } from '../../scripts/arbiter-signer/core'
 import { fileLedger, startSigner } from '../../scripts/arbiter-signer/server'
 import { signAuthorityDecision, type AuthorityDecisionPayload } from '../../src/modules/open-settlement/arbitration-authority'
 import { payoutDestinationDigest, type PayoutDestinationFields } from '../../src/modules/open-settlement/payout-destination'
+import { feePolicyDigest, hashTradeCommitment, type FeePolicyV1, type TradeCommitmentV1 } from '../../src/modules/open-p2p/trade-commitment'
+import { market, SHIM_FEE_SATS_PER_VBYTE } from './stack'
 
 const ECPair = ECPairFactory(ecc)
 const network = bitcoin.networks.regtest
 const ARBITER = 'regtest-signer-arbiter'
 const SATS = 100_000
+const COLLECT = bitcoin.payments.p2wpkh({ pubkey: Buffer.from(ECPair.makeRandom({ network }).publicKey), network }).address!
+const NO_FEE: FeePolicyV1 = { protocolFeeRate: '0', payerModel: 'SELLER_PAYS', economicBasis: 'SELLER_DELIVERED_VALUE', requiredConfirmations: 1, smallTradeRule: null }
+const BREAK_EVEN = { fMaxSatPerVb: 10, vBytes: 43, dMaxSats: 294, collectionDustSats: 294, allowedPayoutTypes: ['P2WPKH'] }
+const FEE_POLICY: FeePolicyV1 = { ...NO_FEE, protocolFeeRate: '0.01', smallTradeRule: { breakEven: BREAK_EVEN } }
+const FMAX = 1000 // 1% of SATS: the seller-funded reserve
+/** The escrow's frozen fee snapshot, as createEscrow() records it for FEE_POLICY. */
+const FEE_SNAPSHOT = {
+  feePolicyVersionId: '33333333-3333-4333-8333-333333333333', snapshotProtocolFeeRate: '0.01', snapshotFeeCollectionAddress: COLLECT,
+  snapshotFeeCollectionWaivedPreFunding: false, feeBreakEven: BREAK_EVEN,
+}
+/** The trade commitment both parties signed for this escrow: its digest is what their payout records bind. */
+const commitmentFor = (policy: FeePolicyV1): TradeCommitmentV1 => ({
+  anchorRef: '11111111-1111-4111-8111-111111111111', offerEnvelopeDigest: 'cd'.repeat(32), offerLogicalId: 'regtest-offer', offerRevision: 0,
+  makerPublicKey: '01'.repeat(32), takerPublicKey: '02'.repeat(32), side: 'SELL', asset: 'BTC', rail: 'MULTISIG', network: 'regtest',
+  amount: (SATS / 1e8).toFixed(8), priceUsd: '65000.00000000', paymentMethod: 'PIX', feePolicyVersionId: FEE_SNAPSHOT.feePolicyVersionId,
+  feePolicyDigest: feePolicyDigest(policy)!, proposedAt: '2026-12-05T00:00:00.000Z', expiresAt: '2026-12-06T00:00:00.000Z',
+})
 
 describe('BTC regtest: external arbiter signer', () => {
   jest.setTimeout(600_000)
@@ -42,7 +67,7 @@ describe('BTC regtest: external arbiter signer', () => {
   const ledgerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arbiter-signer-'))
   const ledgerFile = path.join(ledgerDir, 'ledger.json')
   const signerDeps = (seed: string): SignerDeps => ({
-    seed, network: 'regtest', maxFeeSats: 20_000, ledger: fileLedger(ledgerFile),
+    seed, network: 'regtest', maxFeeSats: 20_000, ledger: fileLedger(ledgerFile), feeCollectionAddress: COLLECT,
     authorities: { [ARBITER]: Buffer.from(authority.publicKey).toString('hex') },
     explorer: async (p) => JSON.parse(await esplora(p)),
   })
@@ -81,7 +106,7 @@ describe('BTC regtest: external arbiter signer', () => {
   })
 
   /** A funded escrow in dispute, its release round to the buyer, and the buyer's signature on it. */
-  async function disputedRelease(label: string, to?: string) {
+  async function disputedRelease(label: string, to?: string, fee?: { policy: FeePolicyV1; reserve: number; snapshot: Record<string, unknown> }) {
     const { multisigProvider } = require('../../src/modules/open-settlement/multisig.provider')
     const tradeId = `regtest-signer-${label}-${randomBytes(6).toString('hex')}`
     const buyer = ECPair.makeRandom({ network })
@@ -89,15 +114,15 @@ describe('BTC regtest: external arbiter signer', () => {
     const buyerPubkey = Buffer.from(buyer.publicKey).toString('hex')
     const sellerPubkey = Buffer.from(seller.publicKey).toString('hex')
     const { address, arbiterPubkeyHex } = await multisigProvider.getDepositAddress(tradeId, buyerPubkey, sellerPubkey)
-    const txid = await wallet.pay(address, SATS)
+    const txid = await wallet.pay(address, SATS + (fee?.reserve ?? 0))
     await waitFor('the deposit in the mempool', async () =>
       (JSON.parse(await esplora(`/address/${address}/utxo`)) as { txid: string }[]).some((u) => u.txid === txid) ? true : undefined)
     await mine(1)
-    const locked = await multisigProvider.lockFunds({ tradeId, lockedAmount: (SATS / 1e8).toFixed(8), buyerPubkey, sellerPubkey, arbiterPubkey: arbiterPubkeyHex, multisigAddr: address })
+    const locked = await multisigProvider.lockFunds({ tradeId, lockedAmount: (SATS / 1e8).toFixed(8), buyerPubkey, sellerPubkey, arbiterPubkey: arbiterPubkeyHex, multisigAddr: address, ...fee?.snapshot })
     const escrow = {
       tradeId, buyerPubkey, sellerPubkey, arbiterPubkey: arbiterPubkeyHex, buyerId: 'buyer-id', sellerId: 'seller-id',
       txLockId: locked.txId, txLockVout: locked.vout, multisigAddr: address, lockedAmount: (SATS / 1e8).toFixed(8),
-      status: 'DISPUTED', triggeredBy: ARBITER,
+      status: 'DISPUTED', triggeredBy: ARBITER, ...fee?.snapshot,
     }
     const buyerDestination = bitcoin.payments.p2wpkh({ pubkey: Buffer.from(buyer.publicKey), network }).address!
     const sellerDestination = bitcoin.payments.p2wpkh({ pubkey: Buffer.from(seller.publicKey), network }).address!
@@ -105,21 +130,27 @@ describe('BTC regtest: external arbiter signer', () => {
     expect(requiredSigners).toEqual(['buyer-id'])
     const buyerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
     buyerCopy.signInput(0, buyer)
-    const payload: AuthorityDecisionPayload = {
-      disputeId: `dispute-${tradeId}`, escrowId: tradeId, appealRound: 0, authorityId: ARBITER,
-      outcome: 'RELEASE', buyerBps: null, issuedAt: new Date().toISOString(), version: 2, outpoint: `${locked.txId}:${locked.vout}`,
+    const decide = (outcome: AuthorityDecisionPayload['outcome'], buyerBps: number | null = null) => {
+      const payload: AuthorityDecisionPayload = {
+        disputeId: `dispute-${tradeId}`, escrowId: tradeId, appealRound: 0, authorityId: ARBITER,
+        outcome, buyerBps, issuedAt: new Date().toISOString(), version: 2, outpoint: `${locked.txId}:${locked.vout}`,
+      }
+      return { ...payload, signature: signAuthorityDecision(payload, authority.secretKey) }
     }
-    const decision = { ...payload, signature: signAuthorityDecision(payload, authority.secretKey) }
+    const decision = decide('RELEASE')
+    const policy = fee?.policy ?? NO_FEE
+    const commitment = commitmentFor(policy)
     const record = (key: typeof buyer, role: 'BUYER' | 'SELLER', destination: string) => {
-      const fields: PayoutDestinationFields = { commitmentDigest: 'ab'.repeat(32), escrowId: tradeId, role, destination, network: 'regtest' }
+      const fields: PayoutDestinationFields = { commitmentDigest: hashTradeCommitment(commitment), escrowId: tradeId, role, destination, network: 'regtest' }
       return { ...fields, signerPubkey: Buffer.from(key.publicKey).toString('hex'), signature: Buffer.from(ecc.sign(payoutDestinationDigest(fields), key.privateKey!)).toString('hex') }
     }
     const payoutRecords = [record(buyer, 'BUYER', buyerDestination), record(seller, 'SELLER', sellerDestination)]
     const request = (round = psbtBase64, signed = decision) => ({
       psbtBase64: round, outpoint: { txid: locked.txId, vout: locked.vout }, arbiterId: ARBITER, decision: signed, payoutRecords,
+      commitment, feePolicy: policy,
     })
     const outspend = async () => JSON.parse(await esplora(`/tx/${locked.txId}/outspend/${locked.vout}`)) as { spent: boolean; txid?: string }
-    return { multisigProvider, escrow, psbtBase64, buyerCopy: buyerCopy.toBase64(), request, outspend, buyer, decision, buyerDestination }
+    return { multisigProvider, escrow, psbtBase64, buyerCopy: buyerCopy.toBase64(), request, outspend, buyer, seller, decision, decide, buyerDestination, sellerDestination }
   }
 
   const ask = (req: unknown): Promise<string> =>
@@ -199,4 +230,71 @@ describe('BTC regtest: external arbiter signer', () => {
     expect(await b.outspend()).toMatchObject({ spent: false })
     console.log('REGTEST ARBITER SIGNER A4: PASS')
   })
+
+  const FEE = { policy: FEE_POLICY, reserve: FMAX, snapshot: FEE_SNAPSHOT }
+  const signedBy = (round: string, key: ReturnType<typeof ECPair.makeRandom>) => { const p = bitcoin.Psbt.fromBase64(round, { network }); p.signInput(0, key); return p.toBase64() }
+  async function confirmed(e: Awaited<ReturnType<typeof disputedRelease>>, finalize: 'finalizeRelease' | 'finalizeRefund' | 'finalizeSplit', round: string, copies: string[]) {
+    const { txId } = await e.multisigProvider[finalize](e.escrow, round, copies)
+    await mine(1)
+    await synced()
+    const tx = JSON.parse(await esplora(`/tx/${txId}`)) as { status: { confirmed: boolean }; vout: { scriptpubkey_address: string; value: number }[] }
+    expect(tx.status.confirmed).toBe(true)
+    expect(await e.outspend()).toMatchObject({ spent: true, txid: txId })
+    return { txId, outs: tx.vout.map((o) => ({ address: o.scriptpubkey_address, value: o.value })) }
+  }
+
+  it('A5: a committed protocol fee is collected exactly; rounds that drop it or pay it elsewhere are refused', async () => {
+    market.feeRate = 25 // above the committed cap: the node builds at 10 sat/vB
+    try {
+      const e = await disputedRelease('a5-release', undefined, FEE)
+      // The node's own rounds for the same escrow without the fee, and with the fee to another address: refused.
+      const { psbtBase64: dropped } = await e.multisigProvider.buildUnsignedRelease({ ...e.escrow, feePolicyVersionId: null, snapshotProtocolFeeRate: null }, e.buyerDestination)
+      await expect(ask(e.request(dropped))).rejects.toMatchObject({ message: expect.stringContaining('FEE_OUTPUT_MISSING') })
+      const elsewhere = bitcoin.payments.p2wpkh({ pubkey: Buffer.from(ECPair.makeRandom({ network }).publicKey), network }).address!
+      const { psbtBase64: redirected } = await e.multisigProvider.buildUnsignedRelease({ ...e.escrow, snapshotFeeCollectionAddress: elsewhere }, e.buyerDestination)
+      await expect(ask(e.request(redirected))).rejects.toMatchObject({ message: expect.stringContaining('DESTINATION_MISMATCH') })
+      expect(await e.outspend()).toMatchObject({ spent: false })
+
+      // RELEASE at 10 sat/vB: buyer T - ceil(10*164), collection Fmax - (ceil(10*207) - ceil(10*164)) = 570.
+      const release = await confirmed(e, 'finalizeRelease', e.psbtBase64, [e.buyerCopy, await ask(e.request())])
+      expect(release.outs).toEqual([{ address: e.buyerDestination, value: SATS - 1640 }, { address: COLLECT, value: 570 }])
+      console.log(`[signer] A5 release with collection confirmed tx=${release.txId}`)
+
+      // SPLIT 10/90: fee on the seller's 90000 (900) less its own output's cost at 10 sat/vB (430) = 470 collected.
+      const s = await disputedRelease('a5-split', undefined, FEE)
+      const { psbtBase64: splitRound } = await s.multisigProvider.buildUnsignedSplit(s.escrow, s.buyerDestination, s.sellerDestination, 1000)
+      const split = await confirmed(s, 'finalizeSplit', splitRound, [signedBy(splitRound, s.buyer), await ask(s.request(splitRound, s.decide('SPLIT', 1000)))])
+      expect(split.outs).toHaveLength(3)
+      expect(split.outs[2]).toEqual({ address: COLLECT, value: 470 })
+      console.log(`[signer] A5 split with collection confirmed tx=${split.txId}`)
+    } finally {
+      market.feeRate = SHIM_FEE_SATS_PER_VBYTE
+    }
+    console.log('REGTEST ARBITER SIGNER A5 FEE COLLECTED: PASS')
+  })
+
+  it('A6: no collection where the committed terms give none; a collection added to a REFUND is refused', async () => {
+    const e = await disputedRelease('a6-refund', undefined, FEE)
+    const { psbtBase64: refundRound } = await e.multisigProvider.buildUnsignedRefund(e.escrow, e.sellerDestination)
+    const refund = e.decide('REFUND')
+    // The same refund with a collection taken out of the seller's output: refused.
+    const r = bitcoin.Psbt.fromBase64(refundRound, { network })
+    const taken = new bitcoin.Psbt({ network })
+    taken.addInput({ hash: e.escrow.txLockId, index: e.escrow.txLockVout, witnessUtxo: r.data.inputs[0].witnessUtxo!, witnessScript: r.data.inputs[0].witnessScript! })
+    taken.addOutput({ address: e.sellerDestination, value: r.txOutputs[0].value - BigInt(FMAX) })
+    taken.addOutput({ address: COLLECT, value: BigInt(FMAX) })
+    await expect(ask(e.request(taken.toBase64(), refund))).rejects.toMatchObject({ message: expect.stringContaining('FEE_NOT_AUTHORIZED') })
+    const refunded = await confirmed(e, 'finalizeRefund', refundRound, [signedBy(refundRound, e.seller), await ask(e.request(refundRound, refund))])
+    expect(refunded.outs).toEqual([{ address: e.sellerDestination, value: SATS + FMAX - Math.ceil(SHIM_FEE_SATS_PER_VBYTE * 164) }])
+    console.log(`[signer] A6 refund without collection confirmed tx=${refunded.txId}`)
+
+    // SPLIT 99.9/0.1: the fee on the seller's 100 sats is 1, below the committed collection dust: returned to the seller.
+    const s = await disputedRelease('a6-split', undefined, FEE)
+    const { psbtBase64: splitRound } = await s.multisigProvider.buildUnsignedSplit(s.escrow, s.buyerDestination, s.sellerDestination, 9990)
+    const split = await confirmed(s, 'finalizeSplit', splitRound, [signedBy(splitRound, s.buyer), await ask(s.request(splitRound, s.decide('SPLIT', 9990)))])
+    expect(split.outs.map((o) => o.address)).toEqual([s.buyerDestination, s.sellerDestination])
+    console.log(`[signer] A6 split without collection confirmed tx=${split.txId}`)
+    console.log('REGTEST ARBITER SIGNER A6 NO FEE COLLECTED: PASS')
+  })
 })
+

@@ -97,7 +97,7 @@ import { boundedFetch } from './bounded-rpc'
 import { SubmissionDefinitelyFailed, BroadcastRejected } from './broadcast-outcome'
 import { roundInputMismatches } from './multisig-round-input-binding'
 import { btcDecimalToSats } from './btc-amount'
-import { loadPayoutRecords, loadSignedRulingDecision, requestExternalArbiterSignature } from './arbiter-signer-client'
+import { loadCommittedFeeTerms, loadPayoutRecords, loadSignedRulingDecision, requestExternalArbiterSignature } from './arbiter-signer-client'
 import { splitPool } from './split-allocation'
 
 // docs/TECHNICAL_DEBT_AUDIT.md #51 (F1) — bounded, safe retry for
@@ -1814,7 +1814,7 @@ export class MultisigProvider implements SettlementProvider {
       const decision = await loadSignedRulingDecision(escrow.rulingDisputeId)
       return requestExternalArbiterSignature({
         psbtBase64: unsignedPsbtBase64, outpoint: { txid: escrow.txLockId, vout: escrow.txLockVout }, arbiterId,
-        decision, payoutRecords: await loadPayoutRecords(decision.escrowId),
+        decision, payoutRecords: await loadPayoutRecords(decision.escrowId), ...await loadCommittedFeeTerms(decision.escrowId),
       })
     }
     // An xpub without a signer URL means the node has no arbiter key: refuse rather than fall back to the seed.
