@@ -1,6 +1,7 @@
 import { prisma } from '../../common/database'
 import { NotFoundError, EscrowError, ForbiddenError, ValidationError, SettlementExecutedError, AppError } from '../../common/errors'
 import { assertRailOpen } from '../../common/day0-closed-rails'
+import { assertFundingOpen } from '../../common/funding-gate'
 import { EscrowType } from '../../common/types/trade'
 import type { AssetType } from '../../common/types'
 import type { CreateEscrowInput } from '@satsails/p2p-schemas'
@@ -438,6 +439,7 @@ export class EscrowService {
   // trade-mutating method in this file already enforces (see e.g.
   // submitParticipantKey()'s identical check a few lines below).
   async createEscrow(input: CreateEscrowInput, participantId: string) {
+    assertFundingOpen('create escrow')
     // Reads Trade only to validate existence — this is a read, not a write,
     // so it does not violate the module boundary (OpenSettlement may read
     // cross-module state; it must never WRITE to another module's tables).
@@ -525,6 +527,7 @@ export class EscrowService {
   // the real deposit address — this is the only place that now happens,
   // replacing createEscrow()'s old immediate-population branch.
   async submitParticipantKey(escrowId: string, participantId: string, pubkey: string, capabilityProfile?: string, payoutDestination?: SubmittedPayoutDestination) {
+    assertFundingOpen('deposit address')
     const escrow = await this.repo.findById(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
 
@@ -662,6 +665,8 @@ export class EscrowService {
   async lockFunds(escrowId: string, triggeredBy: string) {
     const escrow = await this.repo.findById(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
+    // A custodial lock moves the funds itself; a non-custodial lock only records a deposit already sent.
+    if (!NON_CUSTODIAL_PROVIDERS[escrow.type]) assertFundingOpen('custodial lock')
     assertEscrowTransition(escrow.status, 'FUNDS_LOCKED')
 
     // Locking collateral is the seller's own action — see isPartyOrAgent()'s
