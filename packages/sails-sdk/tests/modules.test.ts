@@ -27,6 +27,18 @@ function authedTransport(fetchImpl: jest.Mock): SailsTransport {
 }
 
 describe('SailsLiquidityModule', () => {
+  it('publishOfferEnvelope() and getOfferEnvelope() hit the Offer envelope routes with the session', async () => {
+    const fetchImpl = fakeFetch(200, { success: true, data: {} })
+    const liquidity = new SailsLiquidityModule(authedTransport(fetchImpl))
+
+    await liquidity.publishOfferEnvelope('offer-1', { signature: 'ab' } as never)
+    await liquidity.getOfferEnvelope('offer-1')
+
+    expect(fetchImpl.mock.calls[0][0]).toBe('http://localhost:3000/v1/liquidity/offers/offer-1/envelopes')
+    expect(fetchImpl.mock.calls[1][0]).toBe('http://localhost:3000/v1/liquidity/offers/offer-1/envelopes/latest')
+    for (const call of fetchImpl.mock.calls) expect(call[1].headers.authorization).toBe('Bearer session-abc')
+  })
+
   it('discover() hits GET /v1/liquidity/offers with asset+side query only, and returns the real DiscoverResult shape with total/hasMore', async () => {
     // Real bug found and fixed wiring the first real caller
     // (packages/sails-ui): this method's return type used to claim a
