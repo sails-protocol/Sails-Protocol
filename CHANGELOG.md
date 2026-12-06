@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **Fee entitlements are now recorded by a running sweep** (#887, step 1). With `MULTISIG_FEE_CONFIRMATION_SWEEPER` or `MULTISIG_FEE_REORG_SWEEPER` on, a collected Protocol Fee is split under the distribution policy frozen at confirmation, and the split is reversed if a reorg un-collects it. Accounting only: nothing is paid, and without a published distribution policy nothing is recorded.
 - **Read-only deposits view of a MULTISIG escrow.** New `GET /v1/settlement/escrow/:id/deposits`, for the same readers as `GET /v1/settlement/escrow/:id` (the two parties and the assigned arbiter; others 403, unknown escrow 404); other escrow types answer 409 `DEPOSITS_NOT_SUPPORTED`. It changes nothing.
   - Lists every UTXO at the escrow's stored deposit address in `txid:vout` order, with `sats`, `confirmations` (0 = mempool) and a `classification`: `BOUND` (the recorded outpoint), `EXACT_CANDIDATE`, `AMOUNT_MISMATCH` or `CLAIMED_BY_OTHER_ESCROW` (no data of the other escrow is returned).
   - `expectedSats` is the value `lockFunds()` itself requires (trade amount plus the maximum Protocol Fee reserve), so clients never recalculate it. Only the escrow status `FUNDS_LOCKED` means funded.
