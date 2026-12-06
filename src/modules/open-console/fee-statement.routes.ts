@@ -6,7 +6,6 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { prisma } from '../../common/database'
 import { config } from '../../config'
-import { success } from '../../common/types'
 import { AppError, ForbiddenError } from '../../common/errors'
 import { docsOnlySchema } from '../../common/openapi'
 import { MAX_PAGE_LIMIT } from '../../common/pagination'
@@ -33,6 +32,6 @@ export async function consoleFeeStatementRoutes(app: FastifyInstance): Promise<v
     if (!await prisma.user.findUnique({ where: { id: scopeId }, select: { id: true } })) {
       throw new ForbiddenError('This role is not bound to an existing participant')
     }
-    return reply.code(200).send(success(await getFeeStatement(scopeId, page)))
+    return reply.code(200).send({ success: true, data: await getFeeStatement(scopeId, page) })
   })
 }
