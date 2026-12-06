@@ -13,12 +13,22 @@ All notable changes to this project will be documented in this file.
 - Hardened production eligibility so protocol-representable settlement mechanisms do not silently become deployment-eligible.
 - Hardened OpenProof/evidence authorization boundaries and direct trade-evidence bundle access.
 - Participant public keys are now validated as real compressed secp256k1 curve points at registration and before a new deposit address or funding, and a key that is not a point is treated as a non-matching key (never an error) when signatures are checked.
+- A MULTISIG escrow is funded, rescanned, spent and reconciled only from the script that pays its recorded deposit address: an escrow whose keys do not derive that address, or that has none, is refused before any explorer call (`409 ESCROW_ADDRESS_MISMATCH`; reconciliation reports an anomaly). A lock that reports another address than the recorded one records nothing.
 - `POST /v1/openp2p/trades` accepts an optional `acceptedEnvelopeId` (the signed Offer envelope revision the trade accepts); the SDK `openp2p.trade()` exposes it.
 - Established explicit distinctions between participant/economic identity, transport/communication identity, wallet funds authority, and optional external identity interoperability.
 - Institutionalized the Day-0 multi-operator/shared-market target and the distinction between open/public and private/permissioned market contexts without redefining protocol semantics.
 - Completed repository current-truth reconciliation across primary and specialized documentation.
 - Production EvidenceProvider durability/provenance, cross-evidence integrity, upload controls, and remaining Day-0 production owners remain active under dedicated Issues; this changelog does not round active work up to completed readiness.
 
+
+### Added
+
+- **Read-only deposits view of a MULTISIG escrow.** New `GET /v1/settlement/escrow/:id/deposits`, for the same readers as `GET /v1/settlement/escrow/:id` (the two parties and the assigned arbiter; others 403, unknown escrow 404); other escrow types answer 409 `DEPOSITS_NOT_SUPPORTED`. It changes nothing.
+  - Lists every UTXO at the escrow's stored deposit address in `txid:vout` order, with `sats`, `confirmations` (0 = mempool) and a `classification`: `BOUND` (the recorded outpoint), `EXACT_CANDIDATE`, `AMOUNT_MISMATCH` or `CLAIMED_BY_OTHER_ESCROW` (no data of the other escrow is returned).
+  - `expectedSats` is the value `lockFunds()` itself requires (trade amount plus the maximum Protocol Fee reserve), so clients never recalculate it. Only the escrow status `FUNDS_LOCKED` means funded.
+  - An explorer failure, a non-list reply or a confirmed UTXO without its block height answers `source.available: false` with no deposits, never "no deposits".
+  - `returnable` is `NOT_APPLICABLE` for the recorded outpoint, another escrow's outpoint and the sole exact candidate of a `CREATED` escrow; otherwise `RESOLUTION_ONLY` until an automatic deposit return exists.
+  - SDK: `settlement.getDeposits(escrowId)` and the type `EscrowDeposits`.
 
 ### Documentation
 
@@ -31,6 +41,11 @@ All notable changes to this project will be documented in this file.
   - **Not claimed:** the historical root cause is not fully demonstrated, and `buildApp()` contention under parallel load is not declared solved in general.
   - **Limits kept open:** 10 or more workers unproven; the unreachable PostgreSQL/Redis explanation unproven; four suites do not mock Redis; the CI worker count is inferred from runner documentation; real PostgreSQL/Redis unavailability is outside A2.
   - **Evidence date:** commit `1e8b52d1`, before the #654 merge; the cold-cache battery was not re-run afterwards.
+
+### Tests
+
+- Regtest proof of the SDK's operational miner-fee ceiling: a refund waits through a simulated fee peak without spending and is spent once when the fee falls, including a 12,000 sats escrow that needs a confirmation.
+- BTC regtest harness (`tests/regtest/`, workflow "Regtest harness", not a required check): bitcoind regtest and Esplora pinned by digest, a depositor wallet outside the product, and a smoke test in which the real MULTISIG provider reads and locks on that deposit.
 
 ### Fixed
 
@@ -68,6 +83,15 @@ All notable changes to this project will be documented in this file.
 ### Security
 
 - **A-8: the asset to escrow-type map cannot drift between server, SDK and UI.** `tests/escrowTypeMapParity.test.ts` reads the three existing copies (server `RECOMMENDED_ESCROW_TYPE` and `PRODUCTION_INELIGIBLE_TYPES` in `escrow-providers.ts`, SDK `recommendedEscrowType()`, UI `assetCatalog.ts` availability) and fails on any divergence: for every `AssetType` the SDK must recommend the same escrow type as the server, or none; a UI pair is available only when the server has a production-eligible rail for it that is not closed for Day 0. It adds no fourth copy. Test only; no `src/` or package change.
+- **Funding is closed by default (`FUNDING_OPEN`). Behaviour change for existing deployments.** Draft.
+  - **Closed** unless `FUNDING_OPEN=true` (the literal `true` only; `TRUE`, `1`, `yes` or unset keep it closed). While closed, 409 `FUNDING_CLOSED` and nothing is written:
+    - `createEscrow()`: no new escrow of any type;
+    - `submitParticipantKey()`: no participant key is recorded and no deposit address is derived or shown;
+    - `lockFunds()` for custodial types (whose lock moves funds itself).
+  - **Still available:** reading an escrow and `GET /v1/settlement/escrow/:id/deposits` for an address already recorded; a non-custodial `lockFunds()` that records a deposit already sent; rescan, reconciliation and the existing exits (release, refund, dispute).
+  - **Paths reviewed:** escrow creation has one entry (`escrowService.createEscrow`, used by the route and the settlement orchestrator). Address derivation has one entry (`submitParticipantKey` → `NON_CUSTODIAL_PROVIDERS[type].getDepositAddress`, which covers MULTISIG, LIGHTNING_HODL and SAFE_GUARD_EVM). The SDK does not derive a deposit address, and the UI only shows the one the server returns.
+  - **Operators:** a deployment that must accept funds sets `FUNDING_OPEN=true` (`.env.example`, docs/DEPLOYMENT.md). The test lanes open it explicitly (`tests/setup/funding-open.js`). `tests/fundingGate.test.ts` covers the closed default, the preserved reads and the literal-only value.
+
 - **effect 3.22.5 under `@prisma/config` (GHSA-7589-6fvf-x4pw).** `@prisma/config` (7.10.x, the loader of `prisma.config.ts` used by the `prisma` CLI in the migration image) pins `effect` to exactly 3.20.0, which has a ReDoS in `Schema.TemplateLiteral` (vulnerable up to 3.22.0). No stable Prisma release moves it: 7.10.1 still pins 3.20.0 and 8.x is a release candidate. A scoped override in `package.json` gives `@prisma/config` effect 3.22.5 (a minor release; 3.22.5 is the newest fixed release that meets the 7-day age rule). The Prisma engines (`@prisma/engines`, which run `migrate deploy`) do not change. `package-lock.json` is regenerated over main in CI; no other version changes.
 - **MULTISIG funding binding: one address per escrow, outpoint-precise funding, round input binding (real PostgreSQL).** Draft.
   - **One address per escrow:** migration `20261205120000_escrow_client_key_addr_unique` adds the partial unique index `escrows_client_key_addr_key` over every client-key escrow type (`MULTISIG`, `LIGHTNING_HODL`, `SAFE_GUARD_EVM`). `submitParticipantKey()` answers 409 `MULTISIG_ADDRESS_ALREADY_COMMITTED` when the derived address is already committed to another escrow; the submitted key stays recorded and a fresh key retries. Integrators must use a fresh key per escrow (the SDK already does). The migration refuses, listing them, when a database already holds two such escrows on one address. It also refuses, listing them, while any MULTISIG escrow holds funds (`FUNDS_LOCKED`, `PAYMENT_PENDING`, `DISPUTED`, `EXPIRED`) or has a pending round: their `fundedAmount` was recorded before this change and their rounds would be refused. `scripts/db/predeploy-multisig-funds-check.js` checks the same, plus any UTXO at the address of any MULTISIG escrow (explorer; an explorer error fails) and that the application is stopped; the cutover order is in docs/DEPLOYMENT.md 6.1.1.1.
@@ -83,6 +107,7 @@ All notable changes to this project will be documented in this file.
   - **Accepted risk:** `ethers` (declares `ws` 8.21.0 exactly) and `engine.io-client` (declares `~8.21.0`) now run on `ws` 8.23.0, outside their declared ranges. The coverage is the full CI, including the chat, relay and `ethers` suites.
   - `package-lock.json` was regenerated in CI from these overrides, never edited by hand: only `ws` entries change, no downgrade, integrity equal to the registry.
 
+- **cross-spawn 7.1.1 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f).** A global override in `package.json` moves every `cross-spawn` from 7.0.6 to 7.1.1, the first release that fixes all three advisories (each a Windows-only command or argument injection). It ships in the server and migration images through `foreground-child`; artillery, execa and redis-memory-server (dev) take the same version. 7.0 to 7.1 is a minor release and every dependent asks for `^7`. `package-lock.json` is regenerated over main in CI with `npm install --package-lock-only`; no other version changes.
 - **WebSocket relay ingress limits (`/ws/relay`, PR A).** Frames are bounded (64 KiB; 60 messages and 256 KiB per minute per participant, counted atomically in Redis; a bounded pending queue), frames sent before authentication close the socket, a participant keeps one socket per instance (a new one replaces the old) and the server sends `{"type":"READY"}` once the socket is registered. A Redis failure closes the sender with `1011`. The relay uses its own Redis connection with a 2 s command timeout; the shared client is unchanged. The relay still delivers no participant-to-participant message. SDK: `peers.connectRelay()`.
 - **R7: the runtime reads the migration bookkeeping only through `public.sails_migration_state()` (CTO 31 CP079 D3, option b).** Additive migration `20261129120000_migration_state_reader`; `scripts/db/runtime-grants.sql` revokes PUBLIC and grants `EXECUTE` to `sails_runtime` alone; direct access to `_prisma_migrations` stays forbidden (`tests/integration/runtimePrivileges.test.ts` unchanged). The production boot check verifies the function from the catalog (SECURITY DEFINER, fixed `search_path`, STABLE, exact four fields, non-elevated owner that is not the runtime, no PUBLIC execute). Not a contract migration. The consumer, the production migration gate, is in the DEP-022 chain (#827). Tests: `tests/integration/migrationStateReader.test.ts`.
 - **Initial dispute evidence bound (CTO 31 CP081 D1, 2026-11-29).** The request that opens a dispute (`POST /v1/settlement/escrow/:id/dispute`) now accepts at most 20 evidence descriptors (`MAX_INITIAL_DISPUTE_EVIDENCE`, `src/modules/open-settlement/dispute-limits.ts`). The bound is enforced in the route schema and again at the start of `DisputeService.raiseDispute()` for every caller, before any OpenProof or database lookup and before any state change; 21 or more are rejected with `400 VALIDATION_ERROR`. It bounds the opening request only: further evidence is still attached one per call through `POST /v1/settlement/disputes/:id/evidence`. Documented in `docs/API_REFERENCE.md` and RFC-021 (Specification).

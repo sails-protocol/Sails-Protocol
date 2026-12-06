@@ -115,7 +115,7 @@ export async function sweepMultisigFundingReorgs(): Promise<FundingReorgSweepRes
       const { buyerPubkey, sellerPubkey, arbiterPubkey } = await loadParticipantPubkeys(escrow.id)
       const input: MultisigEscrowInput = {
         tradeId: escrow.tradeId, lockedAmount: escrow.lockedAmount.toString(),
-        txLockId: escrow.txLockId, txLockVout: escrow.txLockVout,
+        txLockId: escrow.txLockId, txLockVout: escrow.txLockVout, multisigAddr: escrow.multisigAddr,
         buyerPubkey, sellerPubkey, arbiterPubkey,
         feePolicyVersionId: escrow.feePolicyVersionId,
         snapshotProtocolFeeRate: escrow.snapshotProtocolFeeRate?.toString() ?? null,

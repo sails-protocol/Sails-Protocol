@@ -4,6 +4,7 @@
  * Fixture parameters: fMax 25 sat/vB, V 43 vB, Dmax 330, Dc 330, rate 0.40%.
  */
 export {}
+import { recordedAddress } from './helpers/recordedMultisigAddress'
 
 const ecc = require('tiny-secp256k1')
 const bitcoin = require('bitcoinjs-lib')
@@ -167,7 +168,7 @@ describe('break-even property over the transaction actually built', () => {
 
             // RELEASE: buyer gets exactly the 1-output no-fee spend; the collection output pays its own vbytes.
             fund()
-            const rel = await multisigProvider.buildUnsignedRelease(escrow, buyerAddress)
+            const rel = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), buyerAddress)
             const relOuts = check(rel.psbtBase64)
             expect(relOuts.find((o: any) => o.address === buyerAddress).value).toBe(T - ceilFee(f, 1)) // (e)
             if (fmax > 0) {
@@ -181,13 +182,13 @@ describe('break-even property over the transaction actually built', () => {
 
             // REFUND: no fee; the whole reserve stays in the seller's output. (d)
             fund()
-            const ref = await multisigProvider.buildUnsignedRefund(escrow, sellerAddress)
+            const ref = await multisigProvider.buildUnsignedRefund(recordedAddress(escrow), sellerAddress)
             expect(check(ref.psbtBase64)).toEqual([{ address: sellerAddress, value: R - ceilFee(f, 1) }])
 
             // SPLIT: buyer as in the 2-output no-fee split; seller gets Fmax - F (collected) or the whole reserve (waived).
             for (const bps of BPS) {
               fund()
-              const sp = await multisigProvider.buildUnsignedSplit(escrow, buyerAddress, sellerAddress, bps)
+              const sp = await multisigProvider.buildUnsignedSplit(recordedAddress(escrow), buyerAddress, sellerAddress, bps)
               const outs = check(sp.psbtBase64)
               const pool = T - ceilFee(f, 2)
               const buyerValue = Math.floor((pool * bps) / 10000)

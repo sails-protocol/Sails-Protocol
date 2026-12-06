@@ -32,6 +32,7 @@
  * production rate.
  */
 export {}
+import { recordedAddress } from './helpers/recordedMultisigAddress'
 
 const ecc = require('tiny-secp256k1')
 const bitcoin = require('bitcoinjs-lib')
@@ -170,7 +171,7 @@ describe('Fase 4.1 — RELEASE satoshi conservation (normal, collectible fee)', 
     const R = T + T // Fmax = T at rate=1
     mockExactFunding(escrow.txLockId, R)
 
-    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(escrow, BUYER_ADDRESS)
+    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), BUYER_ADDRESS)
     const { outputs, minerFee } = assertConservation(psbtBase64)
 
     expect(feeCollection.waived).toBe(false)
@@ -196,7 +197,7 @@ describe('Fase 4.1 — RELEASE satoshi conservation (PRE-FUNDING waived)', () =>
     })
     mockExactFunding(escrow.txLockId, T) // R = T exactly, no reserve
 
-    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(escrow, BUYER_ADDRESS)
+    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), BUYER_ADDRESS)
     const { outputs, minerFee } = assertConservation(psbtBase64)
 
     expect(feeCollection.feeSats).toBe(0)
@@ -226,7 +227,7 @@ describe('Fase 4.1 — GAP CLOSED: what used to be sub-dust-Fmax now resolves BE
     })
     mockExactFunding(escrow.txLockId, T)
 
-    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(escrow, BUYER_ADDRESS)
+    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), BUYER_ADDRESS)
     assertConservation(psbtBase64)
     expect(feeCollection.waived).toBe(true)
   })
@@ -240,7 +241,7 @@ describe('Fase 4.1 — GAP CLOSED: what used to be sub-dust-Fmax now resolves BE
     })
     mockExactFunding(escrow.txLockId, T)
 
-    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(escrow, BUYER_ADDRESS)
+    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), BUYER_ADDRESS)
     assertConservation(psbtBase64)
     expect(feeCollection.waived).toBe(true)
   })
@@ -257,7 +258,7 @@ describe('Fase 4.1 — collection destination freeze: a live config change after
     const escrow = policyAwareEscrow({ lockedAmount: btcOf(T), txLockId: hexId('destination-freeze') }) // snapshotFeeCollectionAddress = COLLECTION_ADDRESS (frozen)
     mockExactFunding(escrow.txLockId, T + T)
 
-    const { psbtBase64 } = await multisigProvider.buildUnsignedRelease(escrow, BUYER_ADDRESS)
+    const { psbtBase64 } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), BUYER_ADDRESS)
     const { outputs } = assertConservation(psbtBase64)
 
     expect(outputs.some((o: any) => o.address === COLLECTION_ADDRESS)).toBe(true) // the FROZEN destination
@@ -272,7 +273,7 @@ describe('Fase 4.1 — legacy escrow (no fee policy) — byte-for-byte unchanged
     const escrow = { tradeId: 't-legacy', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey: ARBITER_PUBKEY_HEX, status: 'PAYMENT_PENDING', lockedAmount: btcOf(T), txLockId: hexId('release-legacy') }
     mockExactFunding(escrow.txLockId, T) // legacy funding is still >= T, here exactly T
 
-    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(escrow, BUYER_ADDRESS)
+    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), BUYER_ADDRESS)
     const { outputs, minerFee } = assertConservation(psbtBase64)
     expect(feeCollection ?? null).toBeNull()
     expect(outputs).toHaveLength(1)
@@ -288,7 +289,7 @@ describe('Fase 4.1 — REFUND satoshi conservation (Sails always 0, entire reser
     const R = T + T
     mockExactFunding(escrow.txLockId, R)
 
-    const { psbtBase64, toAddress } = await multisigProvider.buildUnsignedRefund(escrow, REFUND_SELLER_ADDRESS)
+    const { psbtBase64, toAddress } = await multisigProvider.buildUnsignedRefund(recordedAddress(escrow), REFUND_SELLER_ADDRESS)
     const { outputs, minerFee } = assertConservation(psbtBase64)
 
     expect(outputs).toHaveLength(1)
@@ -315,7 +316,7 @@ describe('Fase 4.1 — SPLIT satoshi conservation, buyerBps sweep (Fmax collecti
     const R = T + Fmax
     mockExactFunding(escrow.txLockId, R)
 
-    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedSplit(escrow, BUYER_ADDRESS, SPLIT_SELLER_ADDRESS, buyerBps)
+    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedSplit(recordedAddress(escrow), BUYER_ADDRESS, SPLIT_SELLER_ADDRESS, buyerBps)
     const { outputs, minerFee } = assertConservation(psbtBase64)
 
     const sellerBasisSats = Math.floor((T * (10000 - buyerBps)) / 10000)
@@ -356,7 +357,7 @@ describe('Fase 4.1 — SPLIT settlement-time waiver (Fase 4.1 §2/§8): Fmax col
     // cleared dust easily. This is the real, distinct SETTLEMENT-TIME
     // waiver Fase 4.1 §2 describes — never reachable for a plain RELEASE.
     const buyerBps = 9990
-    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedSplit(escrow, BUYER_ADDRESS, SPLIT_SELLER_ADDRESS, buyerBps)
+    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedSplit(recordedAddress(escrow), BUYER_ADDRESS, SPLIT_SELLER_ADDRESS, buyerBps)
     const { outputs, minerFee } = assertConservation(psbtBase64)
 
     expect(feeCollection.waived).toBe(true) // settlement-time waiver, distinct from a pre-funding one
@@ -391,7 +392,7 @@ describe('Fase 4.1 — SPLIT boundary buyerBps (0 and 10000) — pre-existing to
     const escrow = policyAwareEscrow({ lockedAmount: btcOf(T), txLockId: hexId('split-bps-0'), status: 'DISPUTED' })
     mockExactFunding(escrow.txLockId, T + T)
 
-    await expect(multisigProvider.buildUnsignedSplit(escrow, BUYER_ADDRESS, SPLIT_SELLER_ADDRESS, 0)).rejects.toThrow(/below the .*-sat dust threshold/)
+    await expect(multisigProvider.buildUnsignedSplit(recordedAddress(escrow), BUYER_ADDRESS, SPLIT_SELLER_ADDRESS, 0)).rejects.toThrow(/below the .*-sat dust threshold/)
   })
 
   it('buyerBps=10000 at the provider level throws via dust rejection (zero-value seller-base output), unrelated to Protocol Fee', async () => {
@@ -407,7 +408,7 @@ describe('Fase 4.1 — SPLIT boundary buyerBps (0 and 10000) — pre-existing to
     // topology, unlike buyerBps=0 above — a genuinely different outcome
     // from the legacy (no-fee) topology, reported explicitly rather than
     // assumed symmetric.
-    const { psbtBase64 } = await multisigProvider.buildUnsignedSplit(escrow, BUYER_ADDRESS, SPLIT_SELLER_ADDRESS, 10000)
+    const { psbtBase64 } = await multisigProvider.buildUnsignedSplit(recordedAddress(escrow), BUYER_ADDRESS, SPLIT_SELLER_ADDRESS, 10000)
     const { outputs } = assertConservation(psbtBase64)
     const sellerOutput = outputs.find((o: any) => o.address === SPLIT_SELLER_ADDRESS)
     expect(sellerOutput.value).toBe(T) // = Fmax, the entire reserve, buyer's base share being 0
@@ -429,7 +430,7 @@ describe('Fase 4.1 — precision/rounding/dust boundary matrix (T fixed at 100,0
     })
     mockExactFunding(escrow.txLockId, T) // Fmax=0, so required funding = T exactly
 
-    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(escrow, BUYER_ADDRESS)
+    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), BUYER_ADDRESS)
     const { outputs, minerFee } = assertConservation(psbtBase64)
     expect(feeCollection.feeSats).toBe(0)
     expect(feeCollection.waived).toBe(true)
@@ -443,7 +444,7 @@ describe('Fase 4.1 — precision/rounding/dust boundary matrix (T fixed at 100,0
     const target = P2WPKH_DUST_THRESHOLD
     const escrow = policyAwareEscrow({ lockedAmount: btcOf(T), snapshotProtocolFeeRate: rateForExactFee(target), txLockId: hexId('boundary-dust-exact') })
     mockExactFunding(escrow.txLockId, T + target)
-    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(escrow, BUYER_ADDRESS)
+    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), BUYER_ADDRESS)
     assertConservation(psbtBase64)
     expect(feeCollection.waived).toBe(false)
     expect(feeCollection.feeSats).toBe(target)
@@ -454,7 +455,7 @@ describe('Fase 4.1 — precision/rounding/dust boundary matrix (T fixed at 100,0
     const target = P2WPKH_DUST_THRESHOLD + 1
     const escrow = policyAwareEscrow({ lockedAmount: btcOf(T), snapshotProtocolFeeRate: rateForExactFee(target), txLockId: hexId('boundary-dust-plus-1') })
     mockExactFunding(escrow.txLockId, T + target)
-    const { feeCollection } = await multisigProvider.buildUnsignedRelease(escrow, BUYER_ADDRESS)
+    const { feeCollection } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), BUYER_ADDRESS)
     expect(feeCollection.waived).toBe(false)
     expect(feeCollection.feeSats).toBe(target)
   })
@@ -465,7 +466,7 @@ describe('Fase 4.1 — precision/rounding/dust boundary matrix (T fixed at 100,0
     const escrow = policyAwareEscrow({ lockedAmount: btcOf(smallT), snapshotProtocolFeeRate: '0.05', txLockId: hexId('boundary-small-t') })
     const fmax = Math.floor(smallT * 0.05) // 500
     mockExactFunding(escrow.txLockId, smallT + fmax)
-    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(escrow, BUYER_ADDRESS)
+    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), BUYER_ADDRESS)
     const { outputs, minerFee } = assertConservation(psbtBase64)
     expect(feeCollection.feeSats).toBe(fmax)
     expect(feeCollection.waived).toBe(false)
@@ -479,7 +480,7 @@ describe('Fase 4.1 — precision/rounding/dust boundary matrix (T fixed at 100,0
     const escrow = policyAwareEscrow({ lockedAmount: btcOf(largeT), snapshotProtocolFeeRate: '0.004', txLockId: hexId('boundary-large-t') })
     const fmax = Math.floor(largeT * 0.004) // 200,000
     mockExactFunding(escrow.txLockId, largeT + fmax)
-    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(escrow, BUYER_ADDRESS)
+    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), BUYER_ADDRESS)
     const { outputs, minerFee } = assertConservation(psbtBase64)
     expect(feeCollection.feeSats).toBe(fmax)
     const sailsOutput = outputs.find((o: any) => o.address === COLLECTION_ADDRESS)
@@ -494,7 +495,7 @@ describe('Fase 4.1 — precision/rounding/dust boundary matrix (T fixed at 100,0
     const escrow = policyAwareEscrow({ lockedAmount: btcOf(T), snapshotProtocolFeeRate: '0.0033333', txLockId: hexId('boundary-rounding') })
     const fmax = 333
     mockExactFunding(escrow.txLockId, T + fmax)
-    const { feeCollection } = await multisigProvider.buildUnsignedRelease(escrow, BUYER_ADDRESS)
+    const { feeCollection } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), BUYER_ADDRESS)
     expect(feeCollection.feeSats).toBe(333) // floored, not 334
   })
 
@@ -505,7 +506,7 @@ describe('Fase 4.1 — precision/rounding/dust boundary matrix (T fixed at 100,0
     const Fmax = Math.floor(splitT * 0.5) // 100,000 — sized against the FULL T
     mockExactFunding(escrow.txLockId, splitT + Fmax)
     const buyerBps = 3000
-    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedSplit(escrow, BUYER_ADDRESS, SPLIT_SELLER_ADDRESS, buyerBps)
+    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedSplit(recordedAddress(escrow), BUYER_ADDRESS, SPLIT_SELLER_ADDRESS, buyerBps)
     const { outputs, minerFee } = assertConservation(psbtBase64)
 
     const sellerBasisSats = Math.floor((splitT * (10000 - buyerBps)) / 10000) // 140,000
@@ -524,7 +525,7 @@ describe('Fase 4.1 — precision/rounding/dust boundary matrix (T fixed at 100,0
     const { multisigProvider } = loadProvider()
     const escrow = policyAwareEscrow({ lockedAmount: btcOf(T), txLockId: hexId('boundary-fmax-eq-f') }) // rate=1 => Fmax=F=T always for release
     mockExactFunding(escrow.txLockId, T + T)
-    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(escrow, BUYER_ADDRESS)
+    const { psbtBase64, feeCollection } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), BUYER_ADDRESS)
     const { outputs } = assertConservation(psbtBase64)
     expect(feeCollection.feeSats).toBe(T)
     const sailsOutput = outputs.find((o: any) => o.address === COLLECTION_ADDRESS)

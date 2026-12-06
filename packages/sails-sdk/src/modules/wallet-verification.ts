@@ -128,6 +128,16 @@ export function deriveExpectedMultisigAddress(pubkeysHex: string[], threshold: n
   return p2wsh.address
 }
 
+// The most miner fee this wallet will sign away, from the PSBT alone: never from expected.minerFee or anything else a
+// server reports. Same figures as the server's default execution-cost ceiling (200 sat/vB, 20% of the input, 10 000 sat
+// floor, 11 + 110 + 43n vbytes), and never more than half of the input. A server configured above these is refused.
+function minerFeeCeilingSats(inputSats: bigint, outputCount: number): bigint {
+  const min = (a: bigint, b: bigint) => (a < b ? a : b)
+  const rateBound = 200n * BigInt(11 + 110 + 43 * outputCount)
+  const formula = min(rateBound, (inputSats * 2000n) / 10000n)
+  return min(formula > 10_000n ? formula : 10_000n, inputSats / 2n)
+}
+
 /**
  * Decodes the real PSBT and compares it, field by field, against
  * `expected` and the `requiredSignersActual` the caller received
@@ -306,6 +316,10 @@ export function verifySigningIntent(
   const actualFee = actualInputValue - actualOutputTotal
   if (actualFee !== expected.minerFee) {
     mismatches.push({ field: 'minerFee', expected: expected.minerFee.toString(), actual: actualFee.toString() })
+  }
+  const ceiling = minerFeeCeilingSats(actualInputValue, psbt.txOutputs.length)
+  if (actualFee < 0n || actualFee > ceiling) {
+    mismatches.push({ field: 'minerFeeCeiling', expected: `between 0 and ${ceiling}`, actual: actualFee.toString() })
   }
 
   // --- Required signers: compared against what the caller's own

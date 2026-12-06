@@ -42,7 +42,7 @@ jest.mock('../src/config', () => ({
   get config() {
     return {
       isProduction: isProductionFlag,
-      features: { mockEscrow: mockEscrowFeatureFlag, enforceCapabilities: false, requireDualApprovalForRelease: false },
+      features: { fundingOpen: true, mockEscrow: mockEscrowFeatureFlag, enforceCapabilities: false, requireDualApprovalForRelease: false },
       trade: { defaultTimelockHours: 24 },
       settlement: { trustedArbitrators: ['arb-1'] },
       // Empty on purpose — lightning-hodl.provider.ts (real since the
@@ -633,6 +633,20 @@ describe('getSettlementProvider() / escrow.service.ts economic methods — persi
     const refunded = await escrowService.refundFunds('escrow-ms-3', 'seller-1')
     expect(refunded.txReleaseId).toBe('real-refund-txid')
     expect(multisigProvider.refundFunds).toHaveBeenCalled()
+  })
+
+  it("a lock that reports another deposit address than the recorded one records nothing and reverts the claim", async () => {
+    const { multisigProvider } = jest.requireMock('../src/modules/open-settlement/multisig.provider') as any
+    mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-ms-4', tradeId: 'trade-ms-4', type: 'MULTISIG', status: 'CREATED', timelockHours: 24, multisigAddr: 'tb1qrecorded' })
+    mockTradeFindUnique.mockResolvedValue({ id: 'trade-ms-4', buyerId: 'buyer-1', sellerId: 'seller-1' })
+    mockParticipantKeyFindMany.mockResolvedValue([])
+    mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
+    multisigProvider.lockFunds.mockResolvedValueOnce({ txId: 'lock-txid', address: 'tb1qother' })
+
+    await expect(escrowService.lockFunds('escrow-ms-4', 'seller-1')).rejects.toMatchObject({ code: 'ESCROW_ADDRESS_MISMATCH', statusCode: 409 })
+    expect(mockEscrowUpdate).not.toHaveBeenCalled()
+    // The claim (CREATED -> FUNDS_LOCKED) and its revert (FUNDS_LOCKED -> CREATED).
+    expect(mockEscrowUpdateMany.mock.calls.map((c: any[]) => [c[0].where.status, c[0].data.status])).toEqual([['CREATED', 'FUNDS_LOCKED'], ['FUNDS_LOCKED', 'CREATED']])
   })
 
   it('the protocol/schema still represents MOCK as a valid escrow type — this mission never removed it from the wire enum', () => {

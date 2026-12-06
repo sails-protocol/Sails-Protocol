@@ -35,6 +35,7 @@ const ORIGINAL_ENV = process.env
 // Real, valid 33-byte compressed secp256k1 pubkeys — generated once via
 // @noble/curves (deterministic sha256-derived private keys), not random,
 // so test failures are reproducible.
+import { recordedAddress } from './helpers/recordedMultisigAddress'
 import { offCurvePubkeyHex, NOT_BELOW_PRIME_PUBKEY_HEX } from './helpers/offCurvePubkey'
 const BUYER_PUBKEY = '021744d7bd3cd8e7f62e7aa8f7db8292680b745d09f8f40377c4bbbc0136d4e299'
 const SELLER_PUBKEY = '038e41e2cb09677fd4bde9f232871533925c4b628c25efdb9d572546293850ddd4'
@@ -191,7 +192,7 @@ describe('MultisigProvider — Missão 11 Fase 5.2 arbiter-commitment drift dete
     ;(global as any).fetch = fetchMock
 
     const { requiredSigners } = await multisigProvider.buildUnsignedRelease(
-      { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey: arbiterPubkeyHex, lockedAmount: '0.001', txLockId: 'aa'.repeat(32), status: 'DISPUTED', triggeredBy: 'arb-1' },
+      recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey: arbiterPubkeyHex, lockedAmount: '0.001', txLockId: 'aa'.repeat(32), status: 'DISPUTED', triggeredBy: 'arb-1' }),
       REFUND_ADDRESS_UNUSED
     )
     expect(requiredSigners).toEqual(['buyer-1'])
@@ -222,7 +223,7 @@ describe('MultisigProvider — Missão 11 Fase 5.2 arbiter-commitment drift dete
 
     await expect(
       driftedProvider.buildUnsignedRefund(
-        { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey: persistedCommitment, lockedAmount: '0.001', txLockId: 'cc'.repeat(32), status: 'DISPUTED', triggeredBy: 'arb-1' },
+        recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey: persistedCommitment, lockedAmount: '0.001', txLockId: 'cc'.repeat(32), status: 'DISPUTED', triggeredBy: 'arb-1' }),
         REFUND_ADDRESS_UNUSED
       )
     ).rejects.toThrow('does not match the arbiter public key committed')
@@ -279,7 +280,7 @@ describe('MultisigProvider — Missão 11 Fase 5.2 arbiter-commitment drift dete
     ;(global as any).fetch = fetchMock
 
     const { requiredSigners } = await driftedProvider.buildUnsignedRelease(
-      { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey: persistedCommitment, lockedAmount: '0.001', txLockId: 'ee'.repeat(32), status: 'DISPUTED', triggeredBy: 'arb-1' },
+      recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey: persistedCommitment, lockedAmount: '0.001', txLockId: 'ee'.repeat(32), status: 'DISPUTED', triggeredBy: 'arb-1' }),
       REFUND_ADDRESS_UNUSED
     )
     expect(requiredSigners).toEqual(['buyer-1'])
@@ -330,7 +331,7 @@ describe('MultisigProvider — lockFunds() against a mocked explorer API', () =>
     // confirmation (tip == block height) is exactly sufficient.
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ confirmed: true, block_height: 100 }) })
     fetchMock.mockResolvedValueOnce({ ok: true, text: async () => '100' })
-    const result = await multisigProvider.lockFunds({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' })
+    const result = await multisigProvider.lockFunds(recordedAddress({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' }))
     expect(result.txId).toBe('a'.repeat(64))
     expect(result.address).toMatch(/^tb1/)
   })
@@ -345,7 +346,7 @@ describe('MultisigProvider — lockFunds() against a mocked explorer API', () =>
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ confirmed: true, block_height: 100 }) })
     fetchMock.mockResolvedValueOnce({ ok: true, text: async () => '101' }) // only 2 confirmations, 3 required
     await expect(
-      multisigProvider.lockFunds({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' })
+      multisigProvider.lockFunds(recordedAddress({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' }))
     ).rejects.toThrow(/has 2 of the required 3 confirmation/)
   })
 
@@ -354,7 +355,7 @@ describe('MultisigProvider — lockFunds() against a mocked explorer API', () =>
     const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [] })
     await expect(
-      multisigProvider.lockFunds({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' })
+      multisigProvider.lockFunds(recordedAddress({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' }))
     ).rejects.toThrow('No funding UTXO')
   })
 
@@ -371,7 +372,7 @@ describe('MultisigProvider — lockFunds() against a mocked explorer API', () =>
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [utxo('a'), utxo('b')] })
     depthOk()
     mockClaimedFindMany.mockResolvedValueOnce([{ txLockId: 'a'.repeat(64), txLockVout: 0 }])
-    const result = await multisigProvider.lockFunds({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' })
+    const result = await multisigProvider.lockFunds(recordedAddress({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' }))
     expect(result).toMatchObject({ txId: 'b'.repeat(64), vout: 0, fundedAmount: 100_000 })
     expect(mockClaimedFindMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ NOT: { tradeId: 't1' } }) }))
   })
@@ -381,7 +382,7 @@ describe('MultisigProvider — lockFunds() against a mocked explorer API', () =>
     const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [utxo('a'), utxo('b', 1)] })
     await expect(
-      multisigProvider.lockFunds({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' })
+      multisigProvider.lockFunds(recordedAddress({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' }))
     ).rejects.toThrow(/2 UTXOs at .* each satisfy this escrow's funding rule .*refusing to pick one by explorer order/)
     expect(fetchMock).toHaveBeenCalledTimes(1) // refused before any depth lookup
   })
@@ -391,7 +392,7 @@ describe('MultisigProvider — lockFunds() against a mocked explorer API', () =>
     const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [utxo('c'), utxo('a')] })
     depthOk()
-    const scan = await multisigProvider.rescanFunding({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001', txLockId: 'a'.repeat(64), txLockVout: 0 })
+    const scan = await multisigProvider.rescanFunding(recordedAddress({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001', txLockId: 'a'.repeat(64), txLockVout: 0 }))
     expect(scan).toMatchObject({ txId: 'a'.repeat(64), vout: 0 })
     expect(mockClaimedFindMany).not.toHaveBeenCalled()
   })
@@ -400,7 +401,7 @@ describe('MultisigProvider — lockFunds() against a mocked explorer API', () =>
     const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
     const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
     fetchMock.mockResolvedValue({ ok: true, json: async () => [utxo('c'), utxo('d')] })
-    const scan = await multisigProvider.rescanFunding({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001', txLockId: 'a'.repeat(64), txLockVout: 0 })
+    const scan = await multisigProvider.rescanFunding(recordedAddress({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001', txLockId: 'a'.repeat(64), txLockVout: 0 }))
     expect(scan).toBeNull()
   })
 
@@ -412,7 +413,7 @@ describe('MultisigProvider — lockFunds() against a mocked explorer API', () =>
     const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [utxo('a', 0, value)] })
     await expect(
-      multisigProvider.lockFunds({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' })
+      multisigProvider.lockFunds(recordedAddress({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' }))
     ).rejects.toMatchObject({ statusCode: 409, code: 'FUNDING_AMOUNT_MISMATCH', details: { expectedSats: 100_000, outpoints: [{ txid: 'a'.repeat(64), vout: 0, sats: value }] } })
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
@@ -423,7 +424,7 @@ describe('MultisigProvider — lockFunds() against a mocked explorer API', () =>
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [utxo('a', 0, 99_999)] })
     mockClaimedFindMany.mockResolvedValueOnce([{ txLockId: 'a'.repeat(64), txLockVout: 0 }])
     await expect(
-      multisigProvider.lockFunds({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' })
+      multisigProvider.lockFunds(recordedAddress({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' }))
     ).rejects.toThrow(/No funding UTXO of EXACTLY 100000 sats/)
   })
 
@@ -432,7 +433,7 @@ describe('MultisigProvider — lockFunds() against a mocked explorer API', () =>
     const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [utxo('a'), utxo('b', 1)] })
     await expect(
-      multisigProvider.lockFunds({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' })
+      multisigProvider.lockFunds(recordedAddress({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' }))
     ).rejects.toMatchObject({ statusCode: 409, code: 'FUNDING_AMBIGUOUS', details: { outpoints: [{ txid: 'a'.repeat(64), vout: 0, sats: 100_000 }, { txid: 'b'.repeat(64), vout: 1, sats: 100_000 }] } })
   })
 
@@ -441,14 +442,14 @@ describe('MultisigProvider — lockFunds() against a mocked explorer API', () =>
     const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [utxo('a')] })
     depthOk()
-    const result = await multisigProvider.lockFunds({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' })
+    const result = await multisigProvider.lockFunds(recordedAddress({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' }))
     expect(result.fundedAmount).toBe(100_000)
   })
 
   it('lockFunds throws when no pubkeys have been submitted yet', async () => {
     const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
     await expect(
-      multisigProvider.lockFunds({ tradeId: 't1', lockedAmount: '0.001' })
+      multisigProvider.lockFunds(recordedAddress({ tradeId: 't1', lockedAmount: '0.001' }))
     ).rejects.toThrow('requires a submitted buyer pubkey')
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -544,13 +545,13 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       const txidLow = 'b1'.repeat(32)
       mockUtxoFetch(txidLow, 100_000, 2)
       const lowRate = await multisigProvider.buildUnsignedRelease(
-        { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txidLow, status: 'PAYMENT_PENDING' },
+        recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txidLow, status: 'PAYMENT_PENDING' }),
         REFUND_ADDRESS_UNUSED
       )
       const txidHigh = 'b2'.repeat(32)
       mockUtxoFetch(txidHigh, 100_000, 50)
       const highRate = await multisigProvider.buildUnsignedRelease(
-        { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txidHigh, status: 'PAYMENT_PENDING' },
+        recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txidHigh, status: 'PAYMENT_PENDING' }),
         REFUND_ADDRESS_UNUSED
       )
 
@@ -573,7 +574,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
 
       await expect(
         multisigProvider.buildUnsignedRelease(
-          { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' },
+          recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' }),
           REFUND_ADDRESS_UNUSED
         )
       ).rejects.toThrow(/refusing to guess a fee.*ECONNRESET/)
@@ -589,7 +590,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
 
       await expect(
         multisigProvider.buildUnsignedRelease(
-          { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' },
+          recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' }),
           REFUND_ADDRESS_UNUSED
         )
       ).rejects.toThrow(/no usable rate/)
@@ -602,7 +603,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     const txid = 'd'.repeat(64)
     mockUtxoFetch(txid, 100_000)
     const { psbtBase64, requiredSigners } = await multisigProvider.buildUnsignedRelease(
-      { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' },
+      recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' }),
       REFUND_ADDRESS_UNUSED
     )
     expect(requiredSigners).toEqual(['buyer-1', 'seller-1'])
@@ -618,7 +619,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     const txid = 'e'.repeat(64)
     mockUtxoFetch(txid, 100_000)
     const { psbtBase64, requiredSigners } = await multisigProvider.buildUnsignedRelease(
-      { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' },
+      recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' }),
       REFUND_ADDRESS_UNUSED
     )
     expect(requiredSigners).toEqual(['buyer-1', 'seller-1'])
@@ -648,7 +649,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     const txid = '1'.repeat(64)
     mockUtxoFetch(txid, 100_000)
     const { psbtBase64 } = await multisigProvider.buildUnsignedRelease(
-      { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' },
+      recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' }),
       REFUND_ADDRESS_UNUSED
     )
     const buyerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
@@ -665,7 +666,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     const txid = '2'.repeat(64)
     mockUtxoFetch(txid, 100_000)
     const { psbtBase64, requiredSigners } = await multisigProvider.buildUnsignedRelease(
-      { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' },
+      recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }),
       REFUND_ADDRESS_UNUSED
     )
     expect(requiredSigners).toEqual(['buyer-1'])
@@ -717,7 +718,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       const txid = 'a1'.repeat(32)
       mockUtxoFetch(txid, 100_000)
       const escrow = { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: invalidKeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }
-      const { psbtBase64, requiredSigners } = await multisigProvider.buildUnsignedRelease(escrow, REFUND_ADDRESS_UNUSED)
+      const { psbtBase64, requiredSigners } = await multisigProvider.buildUnsignedRelease(recordedAddress(escrow), REFUND_ADDRESS_UNUSED)
       expect(requiredSigners).toEqual(['buyer-1'])
       const buyerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
       buyerCopy.signInput(0, buyerKey)
@@ -734,7 +735,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       const txid = 'a2'.repeat(32)
       mockUtxoFetch(txid, 100_000)
       const escrow = { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: invalidKeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }
-      const { psbtBase64, requiredSigners } = await multisigProvider.buildUnsignedRefund(escrow, REFUND_ADDRESS_UNUSED)
+      const { psbtBase64, requiredSigners } = await multisigProvider.buildUnsignedRefund(recordedAddress(escrow), REFUND_ADDRESS_UNUSED)
       expect(requiredSigners).toEqual(['seller-1'])
       const sellerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
       sellerCopy.signInput(0, sellerKey)
@@ -748,7 +749,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
       const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
       const escrow = { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: invalidKeyHex, arbiterPubkey, lockedAmount: '0.001', status: 'PAYMENT_PENDING' }
-      await expect(multisigProvider.lockFunds(escrow)).rejects.toThrow('seller pubkey must be a valid compressed secp256k1 public key')
+      await expect(multisigProvider.lockFunds(recordedAddress(escrow))).rejects.toThrow('seller pubkey must be a valid compressed secp256k1 public key')
       expect(fetchMock).not.toHaveBeenCalled()
     })
   })
@@ -770,7 +771,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
     await expect(
       multisigProvider.buildUnsignedRelease(
-        { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', status: 'PAYMENT_PENDING' },
+        recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', status: 'PAYMENT_PENDING' }),
         REFUND_ADDRESS_UNUSED
       )
     ).rejects.toThrow('no recorded funding txid')
@@ -795,7 +796,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     mockUtxoFetch(txid, 100_000)
     await expect(
       multisigProvider.buildUnsignedRelease(
-        { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' },
+        recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' }),
         '0x000000000000000000000000000000000000dead' // an EVM address — wrong family for a BTC output
       )
     ).rejects.toThrow()
@@ -808,7 +809,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     mockUtxoFetch(txid, 100_000)
     await expect(
       multisigProvider.buildUnsignedRelease(
-        { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' },
+        recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' }),
         'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx' // real mainnet bech32 address — this provider is configured testnet
       )
     ).rejects.toThrow()
@@ -821,7 +822,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     mockUtxoFetch(txid, 100_000)
     await expect(
       multisigProvider.buildUnsignedRelease(
-        { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' },
+        recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' }),
         'not-a-real-address'
       )
     ).rejects.toThrow()
@@ -849,7 +850,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     expect(authorizedDestination).not.toBe(pubkeyDerivedAddress) // the two really are different addresses in this test
 
     const { psbtBase64, requiredSigners, toAddress } = await multisigProvider.buildUnsignedRefund(
-      { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'FUNDS_LOCKED' },
+      recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'FUNDS_LOCKED' }),
       authorizedDestination
     )
     expect(toAddress).toBe(authorizedDestination)
@@ -865,7 +866,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
     await expect(
       multisigProvider.buildUnsignedRefund(
-        { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: '4'.repeat(64), status: 'FUNDS_LOCKED' },
+        recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: '4'.repeat(64), status: 'FUNDS_LOCKED' }),
       )
     ).rejects.toThrow('requires an authorized destination')
   })
@@ -876,7 +877,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     const txid = '5'.repeat(64)
     mockUtxoFetch(txid, 100_000)
     const { psbtBase64, requiredSigners } = await multisigProvider.buildUnsignedRefund(
-      { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'FUNDS_LOCKED' },
+      recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'FUNDS_LOCKED' }),
       REFUND_ADDRESS_UNUSED
     )
     expect(requiredSigners).toEqual(['seller-1', 'buyer-1'])
@@ -900,7 +901,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     mockUtxoFetch(txid, 100_000)
     const disputedRefund = { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }
     const { psbtBase64, requiredSigners } = await multisigProvider.buildUnsignedRefund(
-      disputedRefund,
+      recordedAddress(disputedRefund),
       REFUND_ADDRESS_UNUSED
     )
     expect(requiredSigners).toEqual(['seller-1'])
@@ -937,7 +938,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       // provider.ts's own estimateFeeSats() formula exactly.
       mockUtxoFetch(txid, 100_000, 1)
       const { psbtBase64, requiredSigners } = await multisigProvider.buildUnsignedSplit(
-        { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' },
+        recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }),
         'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',
         bitcoin.payments.p2wpkh({ pubkey: sellerKey.publicKey, network }).address,
         6000
@@ -967,7 +968,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       const txid = 'aa'.repeat(32)
       mockUtxoFetch(txid, 100_000)
       const { psbtBase64, requiredSigners } = await multisigProvider.buildUnsignedSplit(
-        { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' },
+        recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }),
         'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',
         bitcoin.payments.p2wpkh({ pubkey: sellerKey.publicKey, network }).address,
         3000
@@ -991,7 +992,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       const txid = 'cc'.repeat(32)
       mockUtxoFetch(txid, 100_000)
       const { psbtBase64 } = await multisigProvider.buildUnsignedSplit(
-        { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' },
+        recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }),
         'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',
         bitcoin.payments.p2wpkh({ pubkey: sellerKey.publicKey, network }).address,
         5000
@@ -1056,7 +1057,7 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
     mockUtxoFetch(txid, 100_000)
     const { psbtBase64 } = await multisigProvider.buildUnsignedRelease(
-      { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, txLockVout: 0, status: 'PAYMENT_PENDING' },
+      recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, txLockVout: 0, status: 'PAYMENT_PENDING' }),
       REFUND_ADDRESS_UNUSED
     )
     const buyerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
@@ -1092,7 +1093,7 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ confirmed: true }) })
     fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => networkHex })
 
-    const result = await multisigProvider.reconcilePendingSettlement(escrow, unsignedPsbtBase64, signedList)
+    const result = await multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList)
 
     expect(result.outcome).toBe('ALREADY_BROADCAST')
     expect(result.txId).toBe(expectedTxId)
@@ -1112,7 +1113,7 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: 100_000, status: { confirmed: true } }] }) // outpoint still unspent
     fetchMock.mockResolvedValueOnce({ ok: true, text: async () => expectedTxId }) // broadcast
 
-    const result = await multisigProvider.reconcilePendingSettlement(escrow, unsignedPsbtBase64, signedList)
+    const result = await multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList)
 
     expect(result.outcome).toBe('NEWLY_BROADCAST')
     expect(result.txId).toBe(expectedTxId)
@@ -1121,6 +1122,20 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     // never a re-derived or re-signed one.
     const [, broadcastInit] = fetchMock.mock.calls[2]
     expect(typeof broadcastInit.body).toBe('string')
+  })
+
+  it("a round on the recorded funding whose escrow keys no longer derive the recorded address is an ANOMALY: no outpoint lookup, no broadcast", async () => {
+    const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+    const txid = 'a7'.repeat(32)
+    const { escrow, unsignedPsbtBase64, signedList } = await buildRealSignedRelease(multisigProvider, txid)
+    fetchMock.mockClear()
+    fetchMock.mockResolvedValueOnce({ status: 404, ok: false }) // existence check: not found
+
+    const result = await multisigProvider.reconcilePendingSettlement({ ...escrow, sellerPubkey: SELLER2_PUBKEY }, unsignedPsbtBase64, signedList)
+
+    expect(result).toMatchObject({ outcome: 'ANOMALY' })
+    expect(result.detail).toMatch(/do not derive its recorded deposit address/)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   // Sails Core Implementation Program M9-R (R6, provider txid integrity)
@@ -1138,7 +1153,7 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: 100_000, status: { confirmed: true } }] }) // outpoint still unspent
     fetchMock.mockResolvedValueOnce({ ok: true, text: async () => 'ff'.repeat(32) }) // broadcast — deliberately wrong txid in the response body
 
-    const result = await multisigProvider.reconcilePendingSettlement(escrow, unsignedPsbtBase64, signedList)
+    const result = await multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList)
 
     expect(result.outcome).toBe('NEWLY_BROADCAST')
     expect(result.txId).toBe(expectedTxId)
@@ -1154,7 +1169,7 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     fetchMock.mockResolvedValueOnce({ status: 404, ok: false }) // existence check: not found
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [] }) // outpoint no longer in the unspent set
 
-    const result = await multisigProvider.reconcilePendingSettlement(escrow, unsignedPsbtBase64, signedList)
+    const result = await multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList)
 
     expect(result.outcome).toBe('ANOMALY')
     expect(result.detail).toMatch(/unexpected spend/i)
@@ -1170,7 +1185,7 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     fetchMock.mockClear()
     escrow.txLockId = null as any
 
-    const result = await multisigProvider.reconcilePendingSettlement(escrow, unsignedPsbtBase64, signedList)
+    const result = await multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList)
 
     expect(result.outcome).toBe('ANOMALY')
     expect(fetchMock).not.toHaveBeenCalled() // Funding binding: refused before the existence check
@@ -1193,7 +1208,7 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     mutate(escrow)
     const gate = jest.fn()
 
-    const result = await multisigProvider.reconcilePendingSettlement(escrow, unsignedPsbtBase64, signedList, gate)
+    const result = await multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList, gate)
 
     expect(result.outcome).toBe('ANOMALY')
     expect(result.detail).toMatch(/^ROUND_INPUT_MISMATCH/)
@@ -1217,7 +1232,7 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     fetchMock.mockResolvedValueOnce({ status: 503, ok: false })
 
     await expect(
-      multisigProvider.reconcilePendingSettlement(escrow, unsignedPsbtBase64, signedList)
+      multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList)
     ).rejects.toThrow(/explorer API returned 503/)
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })

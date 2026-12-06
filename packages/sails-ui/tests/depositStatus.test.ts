@@ -1,4 +1,6 @@
-import { deriveDepositStatus, type EscrowDeposit, type EscrowDepositsRead } from '../src/lib/depositStatus'
+import { readFileSync } from 'fs'
+import { join } from 'path'
+import { deriveDepositStatus, depositsReadShown, unreadableDeposits, type EscrowDeposit, type EscrowDepositsRead } from '../src/lib/depositStatus'
 import { setLocalePreference } from '../src/lib/locale'
 
 const dep = (over: Partial<EscrowDeposit> = {}): EscrowDeposit => ({
@@ -43,7 +45,7 @@ describe("deriveDepositStatus", () => {
   it("an exact candidate is 'detected' with its confirmations, never 'confirmed', even when FUNDS_LOCKED", () => {
     const row = deriveDepositStatus(read([dep({ confirmations: 0 })]), 'FUNDS_LOCKED').rows[0]
     expect(row.title).toBe('Depósito detectado')
-    expect(row.notes).toEqual(['0 de 2 confirmações', 'Ainda não vinculado a este trade.'])
+    expect(row.notes).toEqual(['0 de 2 confirmações', 'Não vinculado a este trade.'])
   })
 
   it("several exact candidates: all listed, none chosen, with the note", () => {
@@ -66,13 +68,47 @@ describe("deriveDepositStatus", () => {
     expect(row.notes).toEqual([])
   })
 
-  it("return path: a review beats the rest (decided shows no outcome); resolution only = no automatic return; key-control proof = not available yet", () => {
+  it("return path: a review beats the rest (decided shows no outcome); resolution only = no automatic return; key-control proof = not available", () => {
     const mm = { classification: 'AMOUNT_MISMATCH' as const }
     const notes = (o: Partial<EscrowDeposit>) => deriveDepositStatus(read([dep({ ...mm, ...o })]), 'CREATED').rows[0].notes.slice(1)
     expect(notes({ returnable: 'RESOLUTION_ONLY' })).toEqual(['Este depósito não tem devolução automática.'])
-    expect(notes({ returnable: 'KEY_CONTROL_PROOF_REQUIRED' })).toEqual(['Devolução por esta tela: ainda não disponível.'])
+    expect(notes({ returnable: 'KEY_CONTROL_PROOF_REQUIRED' })).toEqual(['Devolução por esta tela: não disponível.'])
     expect(notes({ returnable: 'KEY_CONTROL_PROOF_REQUIRED', review: { state: 'DECIDED' } })).toEqual(['Análise concluída.'])
     expect(notes({ returnable: 'KEY_CONTROL_PROOF_REQUIRED', review: { state: 'IN_REVIEW' } })).toEqual(['Depósito em análise. Nada será movimentado enquanto isso.'])
     expect(notes({ returnable: 'NOT_APPLICABLE' })).toEqual([])
+  })
+})
+
+describe("P-1 wiring", () => {
+  it("is shown only for a MULTISIG escrow", () => {
+    expect(depositsReadShown({ type: 'ARKADE' })).toBe(false)
+    expect(depositsReadShown(null)).toBe(false)
+    expect(depositsReadShown({ type: 'MULTISIG' })).toBe(true)
+  })
+
+  it("deposit seen, no confirmation yet: 'detected', never 'confirmed'", () => {
+    const row = deriveDepositStatus(read([dep({ confirmations: 0 })]), 'CREATED').rows[0]
+    expect(row.title).toBe('Depósito detectado')
+    expect(row.notes[0]).toBe('0 de 2 confirmações')
+    expect(row.title).not.toMatch(/confirmado/)
+  })
+
+  it("confirmed: a BOUND deposit reads 'confirmed' once the escrow is FUNDS_LOCKED", () => {
+    expect(deriveDepositStatus(read([dep({ classification: 'BOUND', confirmations: 2 })]), 'FUNDS_LOCKED').rows[0].title).toBe('Depósito confirmado')
+  })
+
+  it("source unavailable (the request failed): says not available, never 'no deposit'", () => {
+    const v = deriveDepositStatus(unreadableDeposits(new Date('2026-12-05T14:32:00Z')), 'CREATED')
+    expect(v.unavailable).toBe('A situação do depósito não está disponível agora.')
+    expect(v.empty).toBeNull()
+    expect(v.rows).toEqual([])
+  })
+})
+
+describe("P-1 panel on a disputed trade", () => {
+  it("Trade mounts it in the action card and, when a loaded dispute skips that card, outside it", () => {
+    const page = readFileSync(join(__dirname, '../src/pages/Trade.tsx'), 'utf8')
+    expect(page.match(/<EscrowDepositsSection /g)).toHaveLength(2)
+    expect(page).toContain("{escrowStatus === 'DISPUTED' && dispute && escrow && depositsReadShown(escrow) && <EscrowDepositsSection")
   })
 })

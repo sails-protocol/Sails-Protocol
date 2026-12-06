@@ -1,6 +1,7 @@
 import { prisma } from '../../common/database'
 import { NotFoundError, EscrowError, ForbiddenError, ValidationError, SettlementExecutedError, AppError } from '../../common/errors'
 import { assertRailOpen } from '../../common/day0-closed-rails'
+import { assertFundingOpen } from '../../common/funding-gate'
 import { EscrowType } from '../../common/types/trade'
 import type { AssetType } from '../../common/types'
 import type { CreateEscrowInput } from '@satsails/p2p-schemas'
@@ -45,6 +46,9 @@ import { assertCircuitClosed, recordEscrowConflict } from './escrow-circuit-brea
 import { escrowFundingEvidenceService } from './escrow-funding-evidence.service'
 import * as dualApproval from './escrow-dual-approval'
 import * as pendingTx from './escrow-pending-tx'
+import { childLogger } from '../../common/logger'
+
+const log = childLogger('escrow-service')
 // Sails Core Implementation Program M3 — structurally non-authoritative
 // shadow observation only; see expiry-shadow.ts's own header. Retained
 // ONLY on the disjoint, still-unmigrated refund branch below as pure
@@ -67,7 +71,7 @@ import { lockPairForEffect } from '../open-p2p/commitment-pair.service'
 import { feeObligationService } from './fee-obligation.service'
 import { escrowFeeSnapshotService } from './escrow-fee-snapshot.service'
 import { parseBreakEven, assertPayoutTypeAllowed } from './fee-break-even'
-import { networkFor } from './multisig.provider'
+import { networkFor, multisigProvider, type DepositsView } from './multisig.provider'
 import { escrowFundingEvidenceRepository } from './escrow-funding-evidence-repository'
 import { assertKnownCapabilityProfile, findCapabilityCommitBlocker } from './capability-profile'
 
@@ -434,6 +438,7 @@ export class EscrowService {
   // trade-mutating method in this file already enforces (see e.g.
   // submitParticipantKey()'s identical check a few lines below).
   async createEscrow(input: CreateEscrowInput, participantId: string) {
+    assertFundingOpen('create escrow')
     // Reads Trade only to validate existence — this is a read, not a write,
     // so it does not violate the module boundary (OpenSettlement may read
     // cross-module state; it must never WRITE to another module's tables).
@@ -520,6 +525,7 @@ export class EscrowService {
   // the real deposit address — this is the only place that now happens,
   // replacing createEscrow()'s old immediate-population branch.
   async submitParticipantKey(escrowId: string, participantId: string, pubkey: string, capabilityProfile?: string) {
+    assertFundingOpen('deposit address')
     const escrow = await this.repo.findById(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
 
@@ -653,6 +659,8 @@ export class EscrowService {
   async lockFunds(escrowId: string, triggeredBy: string) {
     const escrow = await this.repo.findById(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
+    // A custodial lock moves the funds itself; a non-custodial lock only records a deposit already sent.
+    if (!NON_CUSTODIAL_PROVIDERS[escrow.type]) assertFundingOpen('custodial lock')
     assertEscrowTransition(escrow.status, 'FUNDS_LOCKED')
 
     // Locking collateral is the seller's own action — see isPartyOrAgent()'s
@@ -691,6 +699,14 @@ export class EscrowService {
       const result = await provider.lockFunds({
         ...escrow, buyerId: trade.buyerId, sellerId: trade.sellerId, buyerPubkey, sellerPubkey, arbiterPubkey,
       } as unknown as EscrowRecord)
+
+      // A client-key escrow's address is written once: a lock that reports another address records nothing (the claim
+      // is reverted below). A MULTISIG lock with no recorded address is already refused by the provider; for the other
+      // non-custodial rails the database rule on the address is the guard.
+      if (NON_CUSTODIAL_PROVIDERS[escrow.type] && escrow.multisigAddr && result.address !== escrow.multisigAddr) {
+        log.error({ msg: 'lock reported a deposit address different from the recorded one - claim reverted, nothing recorded', escrowId, type: escrow.type })
+        throw new AppError(`Escrow ${escrowId}: the lock reported a deposit address different from the recorded one - nothing recorded`, 409, 'ESCROW_ADDRESS_MISMATCH')
+      }
 
       const now = new Date()
       const expiresAt = new Date(now.getTime() + escrow.timelockHours * 3600 * 1000)
@@ -1141,6 +1157,17 @@ export class EscrowService {
     const escrow = await this.repo.findByIdWithDetails(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
     return mapCustodyModelShape(mapParticipantKeysShape(mapDistributionPolicyFreezesShape(escrow)))
+  }
+
+  /** Read-only deposits view of a MULTISIG escrow (changes nothing). The caller authorizes the read first. */
+  async getDeposits(escrowId: string): Promise<DepositsView> {
+    const escrow = await this.repo.findByIdWithDetails(escrowId)
+    if (!escrow) throw new NotFoundError('Escrow', escrowId)
+    if (escrow.type !== 'MULTISIG') {
+      throw new AppError(`Deposits are only observed for MULTISIG escrows (escrow ${escrowId} is ${escrow.type})`, 409, 'DEPOSITS_NOT_SUPPORTED')
+    }
+    // Same row spread lockFunds() passes: the provider reads only escrow columns (amount, fee snapshot, address, outpoint).
+    return multisigProvider.observeDeposits({ ...escrow } as unknown as Parameters<typeof multisigProvider.observeDeposits>[0])
   }
 
   async getEscrowByTrade(tradeId: string) {
