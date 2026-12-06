@@ -3,7 +3,7 @@
 // ledger. The node's client asks it directly: no dispute rows exist here, the decision (v2, bound to the funding
 // outpoint) is signed by a test authority and both parties sign their payout destination records.
 //   A1 the seller is absent: the buyer and the external signer release; confirmed; asking again returns the same
-//      round, a different spend of that outpoint is refused (no second spend on resumption).
+//      round; a different spend of that outpoint is refused before the broadcast (ledger) and after it (chain view).
 //   A2 the signer is unavailable: the node gets ARBITER_SIGNER_UNAVAILABLE and the outpoint stays unspent; a signer
 //      with another seed is refused by its own checks; the same signer restored (same seed, ledger backup) signs; one
 //      spend confirmed.
@@ -138,17 +138,20 @@ describe('BTC regtest: external arbiter signer', () => {
   it('A1: seller absent, the buyer and the external signer release; resumption returns the same round only', async () => {
     const e = await disputedRelease('a1')
     const arbiterCopy = await ask(e.request())
-    const txId = await broadcastAndConfirm(e, arbiterCopy)
-    console.log(`[signer] A1 release confirmed tx=${txId}`)
-
-    // Asked again after the broadcast: the same round is signed again, nothing new.
-    expect(await ask(e.request())).toBe(arbiterCopy) // deterministic ECDSA: the same round, the same signature
-    // A different spend of the same outpoint (same destination, another miner fee) is refused: no second spend.
+    // A different spend of the same outpoint (same destination, another miner fee): before the broadcast the signer's
+    // own ledger refuses it; after, its chain view does. Either way there is no second spend.
     const tampered = bitcoin.Psbt.fromBase64(e.psbtBase64, { network })
     const round = new bitcoin.Psbt({ network })
     round.addInput({ hash: e.escrow.txLockId, index: e.escrow.txLockVout, witnessUtxo: tampered.data.inputs[0].witnessUtxo!, witnessScript: tampered.data.inputs[0].witnessScript! })
     round.addOutput({ address: e.buyerDestination, value: tampered.txOutputs[0].value - 100n })
     await expect(ask(e.request(round.toBase64()))).rejects.toMatchObject({ code: 'ARBITER_SIGNER_REFUSED', message: expect.stringContaining('ALREADY_SIGNED_OTHER_SPEND') })
+    expect(await e.outspend()).toMatchObject({ spent: false })
+
+    const txId = await broadcastAndConfirm(e, arbiterCopy)
+    console.log(`[signer] A1 release confirmed tx=${txId}`)
+    // Asked again after the broadcast: the same round is signed again, nothing new.
+    expect(await ask(e.request())).toBe(arbiterCopy) // deterministic ECDSA: the same round, the same signature
+    await expect(ask(e.request(round.toBase64()))).rejects.toMatchObject({ code: 'ARBITER_SIGNER_REFUSED', message: expect.stringContaining('OUTPOINT_ALREADY_SPENT') })
     expect(await e.outspend()).toMatchObject({ spent: true, txid: txId })
     console.log('REGTEST ARBITER SIGNER A1: PASS')
   })
