@@ -1,0 +1,50 @@
+/**
+ * #885 - against real PostgreSQL: a Console invitation has one winner under concurrency, and the scope rule of a role
+ * is held by the database itself, not only by the service.
+ */
+import { Client } from 'pg'
+import { createPostgresIntegrationHarness } from './postgresTestHarness'
+
+jest.setTimeout(60_000)
+
+describe("console access (real PostgreSQL)", () => {
+  const pg = createPostgresIntegrationHarness()
+  let admin: Client
+  let service: typeof import('../../src/modules/open-console/console.service')
+
+  beforeAll(async () => {
+    await pg.probe()
+    pg.requirePostgres('console invitation single use')
+    admin = new Client({ connectionString: pg.getUrl() })
+    await admin.connect()
+    service = require('../../src/modules/open-console/console.service')
+  })
+
+  afterAll(async () => {
+    await require('../../src/common/database').prisma.$disconnect().catch(() => {})
+    await admin?.end()
+  })
+
+  it("lets exactly one of several concurrent acceptances spend an invitation", async () => {
+    const name = `console-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const { token, inviteId } = await service.createInvite(name, { role: 'ADMIN', scopeId: '', ttlHours: 1 })
+    const results = await Promise.allSettled([1, 2, 3, 4, 5].map(() => service.acceptInvite(token, { displayName: name })))
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    for (const r of results) if (r.status === 'rejected') expect(String(r.reason.message)).toBe('Invitation is not valid')
+    const { rows: [accounts] } = await admin.query(`SELECT count(*)::int AS n FROM console_accounts WHERE "displayName" = $1`, [name])
+    expect(accounts.n).toBe(1)
+    const { rows: [audit] } = await admin.query(
+      `SELECT count(*)::int AS n FROM console_audit_events e JOIN console_invites i ON i."usedBy" = e."actorId" WHERE i.id = $1 AND e.action = 'INVITE_ACCEPTED'`, [inviteId])
+    expect(audit.n).toBe(1)
+  })
+
+  it.each([
+    ['ADMIN', 'some-scope'],
+    ['ARBITER', ''],
+  ])("the database refuses a %s invitation with scope '%s'", async (role, scopeId) => {
+    await expect(admin.query(
+      `INSERT INTO console_invites (id, "tokenHash", role, "scopeId", "createdBy", "expiresAt") VALUES ($1, $1, $2, $3, 'test', now() + interval '1 hour')`,
+      [`bad-${role}-${Date.now()}`, role, scopeId])).rejects.toMatchObject({ code: '23514' })
+  })
+})
