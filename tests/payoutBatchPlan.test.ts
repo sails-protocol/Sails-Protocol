@@ -33,12 +33,31 @@ describe('computePayoutPlan', () => {
     expect(plan.residueSats.toString()).toBe('1.25')
   })
 
-  it('reconciles: sum of items + residue = sum of the consumed ledger amounts, to the sub-satoshi', () => {
-    const groups = [group('a', '40000.75'), group('b', '30000.5'), group('c', '70000.125')]
+  it('RECONCILIATION: per beneficiary and per batch, sum of item sats + residue = sum of consumed ALLOCATION amounts', () => {
+    // several fractional entries per recipient, as the ledger really holds them
+    const entries: Record<string, string[]> = {
+      a: ['20000.75', '15000.5', '5000.125'],
+      b: ['30000.3', '9999.9'],
+      c: ['41000.0625'],
+    }
+    const groups = Object.entries(entries).map(([id, amounts]) => ({
+      ...group(id, amounts.reduce((sum, x) => sum.plus(x), new Prisma.Decimal(0)).toString()),
+      entryIds: amounts.map((_, n) => `e-${id}-${n}`),
+    }))
     const plan = computePayoutPlan(groups, opts)
+    let residue = new Prisma.Decimal(0)
+    for (const line of plan.lines) {
+      const consumed = entries[line.recipientId].reduce((sum, x) => sum.plus(x), new Prisma.Decimal(0))
+      const lineResidue = consumed.minus(line.amountSats.toString())
+      expect(lineResidue.gte(0) && lineResidue.lt(1)).toBe(true) // per beneficiary: paid = floor, remainder < 1 sat
+      expect(line.entryIds).toHaveLength(entries[line.recipientId].length) // every entry is consumed whole
+      residue = residue.plus(lineResidue)
+    }
+    expect(plan.lines).toHaveLength(3)
+    expect(plan.residueSats.toString()).toBe(residue.toString()) // per batch
     const paid = plan.lines.reduce((sum, l) => sum.plus(l.amountSats.toString()), new Prisma.Decimal(0))
-    const consumed = groups.reduce((sum, g) => sum.plus(g.total), new Prisma.Decimal(0))
-    expect(paid.plus(plan.residueSats).toString()).toBe(consumed.toString())
+    const allConsumed = Object.values(entries).flat().reduce((sum, x) => sum.plus(x), new Prisma.Decimal(0))
+    expect(paid.plus(plan.residueSats).toString()).toBe(allConsumed.toString())
   })
 
   it('keeps recipients without identity or proven address out of the batch, identified', () => {
