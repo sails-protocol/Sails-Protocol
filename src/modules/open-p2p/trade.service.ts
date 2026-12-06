@@ -12,6 +12,7 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '../../common/database'
 import { AppError, NotFoundError, ValidationError, ForbiddenError } from '../../common/errors'
 import { assertRailOpen } from '../../common/day0-closed-rails'
+import { config } from '../../config'
 import { eventBus } from '../../common/events/event-bus'
 import type { DurableEvent } from '../../common/events/event-store'
 import { childLogger } from '../../common/logger'
@@ -80,6 +81,9 @@ const MANUAL_TRADE_TRANSITIONS: Record<string, Array<'ACTIVE' | 'CANCELLED'>> = 
   PENDING: ['ACTIVE', 'CANCELLED'],
   ACTIVE: ['CANCELLED'],
 }
+
+/** BTC trades accept only an owner-signed Offer revision. Tests may turn it off (REQUIRE_SIGNED_OFFER=false); production never. */
+const signedOfferRequired = (): boolean => config.isProduction || config.features?.requireSignedOffer !== false
 
 export class TradeService {
   constructor(private readonly repo: TradeRepository = tradeRepository) {}
@@ -154,6 +158,15 @@ export class TradeService {
     }
     if (offer.userId === input.counterpartyId) {
       throw new ValidationError('Cannot start a trade against your own offer')
+    }
+    if (input.acceptedEnvelopeId) {
+      // The database guard checks owner, resolution, liveness and terms; that the revision is of THIS Offer is checked here.
+      const accepted = await tx.offerEnvelope.findUnique({ where: { id: input.acceptedEnvelopeId }, select: { logicalOfferId: true } })
+      if (accepted && accepted.logicalOfferId !== offer.id) {
+        throw new ValidationError(`acceptedEnvelopeId ${input.acceptedEnvelopeId} is not an acceptable revision of Offer ${offer.id}`)
+      }
+    } else if (offer.asset === 'BTC' && signedOfferRequired()) {
+      throw new AppError(`A BTC trade must accept a signed revision of Offer ${offer.id} (acceptedEnvelopeId)`, 400, 'SIGNED_OFFER_REQUIRED', [{ offerId: offer.id }])
     }
 
     // Robustness-audit fix (2026-07-20): createTrade() never validated

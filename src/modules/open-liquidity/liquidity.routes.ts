@@ -16,6 +16,8 @@ import { positiveDecimalString } from '../../common/validation'
 import { prisma } from '../../common/database'
 import { ForbiddenError } from '../../common/errors'
 import { declareOfferCapacity } from './offer-capacity.service'
+import { publishOfferEnvelope, latestOfferEnvelope } from './offer-envelope.service'
+import { createSharedRateLimit } from '../../common/middleware/redis-rate-limit'
 
 // Missão 07.2 (cold-start audit) — `asset` here and in createOfferSchema
 // below was `z.string().min(1)`, unlike every other route that takes an
@@ -181,6 +183,35 @@ export async function liquidityRoutes(app: FastifyInstance): Promise<void> {
     if (!user) throw new ForbiddenError('unknown session identity')
     const result = await declareOfferCapacity({ sessionPublicKey: user.publicKey, declaration: { ...body, logicalOfferId } })
     return reply.code(200).send({ success: true, data: result })
+  })
+
+  // The owner-signed OfferEnvelope of an Offer. See offer-envelope.service.ts.
+  const envelopeBodySchema = z.object({
+    logicalOfferId: z.string().max(200), ownerPublicKey: z.string().max(64), asset: z.string().max(32), side: z.string().max(8),
+    priceUsd: z.string().max(32), minAmount: z.string().max(32), maxAmount: z.string().max(32), paymentMethod: z.string().max(32),
+    revision: z.number().int(), createdAt: z.string().max(32), revisedAt: z.string().max(32), expiresAt: z.string().max(32),
+    status: z.string().max(16), signature: z.string().max(128),
+  }).strict()
+  const publishLimit = createSharedRateLimit({
+    max: 10, windowMs: 60_000, keyPrefix: 'offer-envelope', keyBy: (req) => (req as AuthenticatedRequest).participantId,
+  })
+
+  app.post('/v1/liquidity/offers/:id/envelopes', {
+    preHandler: [requireAuth, publishLimit],
+    ...docsOnlySchema({ tags: ['open-liquidity'], params: offerIdParamsSchema, body: envelopeBodySchema }),
+  }, async (request, reply) => {
+    const { id } = offerIdParamsSchema.parse(request.params)
+    const envelope = envelopeBodySchema.parse(request.body) as Parameters<typeof publishOfferEnvelope>[2]
+    const result = await publishOfferEnvelope((request as AuthenticatedRequest).participantId, id, envelope)
+    return reply.code(201).send({ success: true, data: result })
+  })
+
+  app.get('/v1/liquidity/offers/:id/envelopes/latest', {
+    preHandler: requireAuth,
+    ...docsOnlySchema({ tags: ['open-liquidity'], params: offerIdParamsSchema }),
+  }, async (request, reply) => {
+    const { id } = offerIdParamsSchema.parse(request.params)
+    return reply.code(200).send({ success: true, data: await latestOfferEnvelope(id) })
   })
 
   app.post('/v1/liquidity/match', {
