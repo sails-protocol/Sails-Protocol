@@ -113,8 +113,8 @@ jobs:
             ('fee-amount-exact', C, '} else if (outs[1].value !== fmax) {', '} else if (false) {', F, 'FEE_AMOUNT_MISMATCH: a collection one sat short'),
             ('fee-rate-cap', C, "if (!window.ok || outs[1].value < BigInt(be.collectionDustSats)) amountMismatch(", 'if (false) amountMismatch(', F, 'FEE_AMOUNT_MISMATCH: a RELEASE built above the committed rate cap'),
             ('fee-split-waiver', C, "if (gross > 0n && gross - costAtHighest >= BigInt(be.collectionDustSats)) refuse(", 'if (false) refuse(', F, 'FEE_OUTPUT_MISSING: a SPLIT returning a collectible fee'),
-            ('fee-v2-destination', C, 'if (p.version === 2) {', 'if (false) {', F, 'the collection to the committed V2 destination is signed'),
-            ('client-fee-terms', K, 'if (!pair || !policy) throw', 'if (false) throw', 'tests/arbiterSignerClient.test.ts', 'an escrow with no commitment pair'),
+            ('fee-v2-destination', C, 'collection = destinationScript(d!.value as string, deps.network)', 'collection = null', F, 'the collection to the committed V2 destination is signed'),
+            ('client-fee-terms', K, 'const pair = escrow?.commitmentPair', "const pair = escrow?.commitmentPair ?? { trade: {}, feePolicyVersionId: '' }", 'tests/arbiterSignerClient.test.ts', 'an escrow with no commitment pair'),
             ('records-optional-production', R, '!config.isProduction && config.features', 'config.features', 'tests/payoutRecordsOptionalProduction.test.ts', 'NODE_ENV=production with PAYOUT_RECORDS_OPTIONAL=true'),
           ]
           failed = 0
