@@ -59,7 +59,7 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
   async function blocked(seed: number) {
     const fx = await createCommitmentFixture(prisma, { seed })
     const c = await fx.committedPair()
-    const esc = await fx.createTestEscrow({ type: 'MULTISIG', status: 'CREATED', multisigAddr: 'tb1qfunded', txLockId: `lock-${seed}`, txLockVout: 0 }, { tradeId: c.tradeId, pairId: c.pairId })
+    const esc = await fx.createTestEscrow({ type: 'MULTISIG', status: 'CREATED', multisigAddr: `tb1qfunded-${randomUUID()}`, txLockId: `lock-${seed}`, txLockVout: 0 }, { tradeId: c.tradeId, pairId: c.pairId })
     await rawAdmin(`UPDATE escrows SET status='COMPLETED'::"EscrowStatus", "feePolicyVersionId"=(SELECT "feePolicyVersionId" FROM commitment_pairs WHERE id=$1) WHERE id=$2`, [c.pairId, esc.id])
     const ev = (table: string, kind: string, h: number | null, tip: number | null, at: string, client: Client = admin) => client.query(
       table === 'f'
@@ -99,7 +99,7 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
   run('B7: the block trigger does NOT lock the capacity row (it is held FOR UPDATE by another session and the evidence INSERT still commits at once)', async () => {
     const fx = await createCommitmentFixture(prisma, { seed: 0xc6 })
     const c = await fx.committedPair()
-    const esc = await fx.createTestEscrow({ type: 'MULTISIG', status: 'CREATED', multisigAddr: 'tb1qfunded', txLockId: 'lock-c6', txLockVout: 0 }, { tradeId: c.tradeId, pairId: c.pairId })
+    const esc = await fx.createTestEscrow({ type: 'MULTISIG', status: 'CREATED', multisigAddr: `tb1qfunded-${randomUUID()}`, txLockId: 'lock-c6', txLockVout: 0 }, { tradeId: c.tradeId, pairId: c.pairId })
     await rawAdmin(`UPDATE escrows SET status='COMPLETED'::"EscrowStatus", "feePolicyVersionId"=(SELECT "feePolicyVersionId" FROM commitment_pairs WHERE id=$1) WHERE id=$2`, [c.pairId, esc.id])
     await rawAdmin(`INSERT INTO escrow_funding_evidence (id,"escrowId",kind,"recordedAt") VALUES ($1,$2,'OBSERVED_CONFIRMED',$3)`, [randomUUID(), esc.id, T(1)])
     await rawAdmin(`INSERT INTO escrow_release_evidence (id,"escrowId",kind,txid,"observedAtHeight","tipHeightAtObservation","recordedAt") VALUES ($1,$2,'OBSERVED_CONFIRMED','tx1',100,101,$3)`, [randomUUID(), esc.id, T(2)])

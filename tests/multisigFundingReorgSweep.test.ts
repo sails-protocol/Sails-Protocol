@@ -87,6 +87,16 @@ describe('sweepMultisigFundingReorgs() — Missão 11 Fase 9.1 §1/§3', () => {
     expect(mockRecord).not.toHaveBeenCalled()
   })
 
+  it("rescans with the escrow's recorded deposit address, which the provider checks against its keys", async () => {
+    mockEscrowFindMany.mockResolvedValue([escrowFixture({ multisigAddr: 'tb1qrecordedaddress' })])
+    mockListForEscrow.mockResolvedValue([evidenceRow('OBSERVED_CONFIRMED')])
+    mockRescanFunding.mockResolvedValue({ txId: 'a'.repeat(64), vout: 0, depth: 3, confirmedAtHeight: 100, tipHeightAtObservation: 102 })
+
+    await sweepMultisigFundingReorgs()
+
+    expect(mockRescanFunding).toHaveBeenCalledWith(expect.objectContaining({ multisigAddr: 'tb1qrecordedaddress' }))
+  })
+
   it('nothing found at all, previous state trustworthy — records REORGED_INVALIDATED', async () => {
     mockEscrowFindMany.mockResolvedValue([escrowFixture()])
     mockListForEscrow.mockResolvedValue([evidenceRow('OBSERVED_CONFIRMED')])
@@ -133,11 +143,10 @@ describe('sweepMultisigFundingReorgs() — Missão 11 Fase 9.1 §1/§3', () => {
 
   it('duplicate sweep after a reconfirmation is idempotent — the second run sees RECONFIRMED as the last row and writes nothing new', async () => {
     mockEscrowFindMany.mockResolvedValue([escrowFixture()])
-    // Simulates the state immediately after the RECONFIRMED write from the
-    // prior tick (see the next test below) — a second sweep run observing
-    // the identical, already-reconfirmed candidate must not write again.
-    mockListForEscrow.mockResolvedValue([evidenceRow('OBSERVED_CONFIRMED', 'a'.repeat(64)), evidenceRow('REORGED_INVALIDATED', 'a'.repeat(64)), evidenceRow('REPLACEMENT_OBSERVED', 'b'.repeat(64)), evidenceRow('RECONFIRMED', 'b'.repeat(64))])
-    mockRescanFunding.mockResolvedValue({ txId: 'b'.repeat(64), vout: 0, depth: 3, confirmedAtHeight: 200, tipHeightAtObservation: 203 })
+    // The state right after a RECONFIRMED write of the recorded outpoint ('a', txLockId): a second run observing the
+    // same outpoint must not write again.
+    mockListForEscrow.mockResolvedValue([evidenceRow('OBSERVED_CONFIRMED', 'a'.repeat(64)), evidenceRow('REORGED_INVALIDATED', 'a'.repeat(64)), evidenceRow('RECONFIRMED', 'a'.repeat(64))])
+    mockRescanFunding.mockResolvedValue({ txId: 'a'.repeat(64), vout: 0, depth: 3, confirmedAtHeight: 200, tipHeightAtObservation: 203 })
 
     const result = await sweepMultisigFundingReorgs()
 
@@ -145,15 +154,29 @@ describe('sweepMultisigFundingReorgs() — Missão 11 Fase 9.1 §1/§3', () => {
     expect(mockRecord).not.toHaveBeenCalled()
   })
 
-  it('the same replacement candidate seen a second time, both times deep enough — records RECONFIRMED on the second observation', async () => {
+  it('a RECONFIRMED row on a txid other than the recorded outpoint (written before 2026-11-12) is no longer trusted: REPLACEMENT_OBSERVED', async () => {
+    mockEscrowFindMany.mockResolvedValue([escrowFixture()])
+    mockListForEscrow.mockResolvedValue([evidenceRow('OBSERVED_CONFIRMED', 'a'.repeat(64)), evidenceRow('REPLACEMENT_OBSERVED', 'b'.repeat(64)), evidenceRow('RECONFIRMED', 'b'.repeat(64))])
+    mockRescanFunding.mockResolvedValue({ txId: 'b'.repeat(64), vout: 0, depth: 3, confirmedAtHeight: 200, tipHeightAtObservation: 203 })
+
+    const result = await sweepMultisigFundingReorgs()
+
+    expect(result.replacementObserved).toEqual(['escrow-1'])
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ kind: 'REPLACEMENT_OBSERVED', txid: 'b'.repeat(64) }), expect.anything())
+  })
+
+  // Funding checks the registered outpoint first: every spend uses txLockId:txLockVout, so a replacement stays
+  // REPLACEMENT_OBSERVED (uncertain).
+  it('the same replacement candidate seen a second time, both times deep enough — stays REPLACEMENT_OBSERVED, never RECONFIRMED', async () => {
     mockEscrowFindMany.mockResolvedValue([escrowFixture()])
     mockListForEscrow.mockResolvedValue([evidenceRow('OBSERVED_CONFIRMED', 'a'.repeat(64)), evidenceRow('REORGED_INVALIDATED', 'a'.repeat(64)), evidenceRow('REPLACEMENT_OBSERVED', 'b'.repeat(64))])
     mockRescanFunding.mockResolvedValue({ txId: 'b'.repeat(64), vout: 0, depth: 3, confirmedAtHeight: 200, tipHeightAtObservation: 203 })
 
     const result = await sweepMultisigFundingReorgs()
 
-    expect(result.reconfirmed).toEqual(['escrow-1'])
-    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ kind: 'RECONFIRMED', txid: 'b'.repeat(64) }), expect.anything())
+    expect(result.reconfirmed).toEqual([])
+    expect(result.stillPending).toEqual(['escrow-1'])
+    expect(mockRecord).not.toHaveBeenCalled()
   })
 
   it('a confirmed-but-shallow candidate exists, previous state trustworthy — records REORGED_INVALIDATED (regression from trusted)', async () => {

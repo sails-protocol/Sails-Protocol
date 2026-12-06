@@ -300,6 +300,15 @@ describe('SailsOpenP2PModule', () => {
     expect(JSON.parse(init.body)).toEqual({ offerId: 'offer-1', amount: '0.1' })
   })
 
+  it('trade() forwards an accepted envelope revision when given (E21)', async () => {
+    const fetchImpl = fakeFetch(201, { success: true, data: { id: 'trade-1' } })
+    const openp2p = new SailsOpenP2PModule(authedTransport(fetchImpl))
+
+    await openp2p.trade('offer-1', '0.1', 'key-1', 'env-1')
+
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({ offerId: 'offer-1', amount: '0.1', idempotencyKey: 'key-1', acceptedEnvelopeId: 'env-1' })
+  })
+
   it('chat() throws if called before authenticate() (no session token)', () => {
     const openp2p = new SailsOpenP2PModule(new SailsTransport({ baseUrl: 'http://localhost:3000', fetchImpl: jest.fn() as unknown as typeof fetch }))
     expect(() => openp2p.chat('trade-1')).toThrow(/active session/)
@@ -800,6 +809,17 @@ describe('SailsSettlementModule — RFC-021 settlement gaps', () => {
     expect(result.readyToRelease).toBe(true)
     const [url, init] = fetchImpl.mock.calls[0]
     expect(url).toBe('http://localhost:3000/v1/settlement/escrow/escrow-1/release-approvals')
+    expect(init.headers.authorization).toBe('Bearer session-abc')
+  })
+
+  it("getDeposits() hits GET /v1/settlement/escrow/:id/deposits WITH auth and returns the server's view as is", async () => {
+    const view = { source: { available: false, checkedAt: '2026-12-05T00:00:00Z' }, expectedSats: 100000, requiredConfirmations: 2, deposits: [] }
+    const fetchImpl = fakeFetch(200, { success: true, data: view })
+    const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
+
+    expect(await settlement.getDeposits('escrow-1')).toEqual(view)
+    const [url, init] = fetchImpl.mock.calls[0]
+    expect(url).toBe('http://localhost:3000/v1/settlement/escrow/escrow-1/deposits')
     expect(init.headers.authorization).toBe('Bearer session-abc')
   })
 

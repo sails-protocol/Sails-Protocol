@@ -222,6 +222,28 @@ describe('GET /v1/settlement/escrow/:id and /disputes/:id — access control (Mi
     await app.close()
   })
 
+  describe('GET /v1/settlement/escrow/:id/deposits (same readers as the escrow)', () => {
+    const get = async (callerId: string | null, id = ESCROW_ID) => app.inject({
+      method: 'GET', url: `/v1/settlement/escrow/${id}/deposits`,
+      headers: callerId ? { authorization: `Bearer ${await authedSession(callerId)}` } : {},
+    })
+
+    it("an authorized party passes authorization; a non-MULTISIG escrow answers 409 DEPOSITS_NOT_SUPPORTED", async () => {
+      for (const who of [BUYER_ID, SELLER_ID, ARBITER_ID]) {
+        const res = await get(who)
+        expect(res.statusCode).toBe(409)
+        expect(JSON.parse(res.body).error).toBe('DEPOSITS_NOT_SUPPORTED')
+      }
+    })
+
+    it("an outsider or an unassigned arbiter gets 403; an unknown escrow 404; no session 401", async () => {
+      expect((await get(OUTSIDER_ID)).statusCode).toBe(403)
+      expect((await get(OTHER_ARBITER_ID)).statusCode).toBe(403)
+      expect((await get(BUYER_ID, 'escrow-unknown')).statusCode).toBe(404)
+      expect((await get(null)).statusCode).toBe(401)
+    })
+  })
+
   describe('GET /v1/settlement/escrow/:id', () => {
     it('buyer can read their own escrow — ALLOW', async () => {
       const token = await authedSession(BUYER_ID)

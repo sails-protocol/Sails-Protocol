@@ -128,6 +128,16 @@ export function deriveExpectedMultisigAddress(pubkeysHex: string[], threshold: n
   return p2wsh.address
 }
 
+// The most miner fee this wallet will sign away, from the PSBT alone: never from expected.minerFee or anything else a
+// server reports. Same figures as the server's default execution-cost ceiling (200 sat/vB, 20% of the input, 10 000 sat
+// floor, 11 + 110 + 43n vbytes), and never more than half of the input. A server configured above these is refused.
+function minerFeeCeilingSats(inputSats: bigint, outputCount: number): bigint {
+  const min = (a: bigint, b: bigint) => (a < b ? a : b)
+  const rateBound = 200n * BigInt(11 + 110 + 43 * outputCount)
+  const formula = min(rateBound, (inputSats * 2000n) / 10000n)
+  return min(formula > 10_000n ? formula : 10_000n, inputSats / 2n)
+}
+
 /**
  * Decodes the real PSBT and compares it, field by field, against
  * `expected` and the `requiredSignersActual` the caller received
@@ -307,6 +317,10 @@ export function verifySigningIntent(
   if (actualFee !== expected.minerFee) {
     mismatches.push({ field: 'minerFee', expected: expected.minerFee.toString(), actual: actualFee.toString() })
   }
+  const ceiling = minerFeeCeilingSats(actualInputValue, psbt.txOutputs.length)
+  if (actualFee < 0n || actualFee > ceiling) {
+    mismatches.push({ field: 'minerFeeCeiling', expected: `between 0 and ${ceiling}`, actual: actualFee.toString() })
+  }
 
   // --- Required signers: compared against what the caller's own
   // expectation is, using the value the API returned ALONGSIDE this PSBT
@@ -356,6 +370,35 @@ export function computeProtocolFeeSatsExact(amountSats: bigint, protocolFeeRateD
   const { numerator, scale } = parseDecimalRateExact(protocolFeeRateDecimalString)
   const denominator = 10n ** scale
   return (amountSats * numerator) / denominator
+}
+
+export type DecodedBitcoinNetwork = 'mainnet' | 'testnet' | 'regtest'
+
+function decodesOn(address: string, network: bitcoin.Network): boolean {
+  try {
+    bitcoin.address.toOutputScript(address, network)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The Bitcoin network an address really belongs to, by full decode (checksum, bech32 HRP or base58 version byte,
+ * program), never by string prefix. Returns null when the address decodes on no Bitcoin network (bad checksum,
+ * mixed case, empty, another coin). A caller deciding whether it may sign must treat both null and 'mainnet' as a
+ * refusal where only a test network is allowed.
+ *
+ * Regtest and testnet share their base58 version bytes, so a base58 test address (m…, n…, 2…) decodes on both;
+ * it is reported as 'testnet'. Only a bech32 `bcrt1…` address is reported as 'regtest' (it decodes on regtest and
+ * not on testnet). Where staging accepts test networks, it accepts 'regtest' and 'testnet' together.
+ */
+export function decodeBitcoinAddressNetwork(address: string): DecodedBitcoinNetwork | null {
+  const onTestnet = decodesOn(address, bitcoin.networks.testnet)
+  if (!onTestnet && decodesOn(address, bitcoin.networks.regtest)) return 'regtest'
+  if (onTestnet) return 'testnet'
+  if (decodesOn(address, bitcoin.networks.bitcoin)) return 'mainnet'
+  return null
 }
 
 // Missão 11 Fase 9.1.1 §3 — exact BTC-decimal-string -> satoshi BigInt
