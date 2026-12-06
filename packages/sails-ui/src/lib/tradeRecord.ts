@@ -19,6 +19,8 @@ export function chainEvents(escrow: Escrow | null) {
   }
   const status = escrow?.status
   return {
+    // False: this escrow type may record another kind of reference, so "no transaction" cannot be claimed.
+    known: !escrow || onChain,
     deposit: event(escrow?.lockedAt, escrow?.txLockId),
     outcomeKind: status === 'COMPLETED' ? 'release' : status === 'REFUNDED' ? 'refund' : status === 'SPLIT' ? 'split' : null,
     outcome: event(escrow?.releasedAt, escrow?.txReleaseId),

@@ -10,11 +10,13 @@ import { Input } from '../ui/input'
 // Every page, not just the ones on screen: a statement that silently stops at 50 would be wrong.
 async function allTrades(): Promise<Trade[]> {
   const all: Trade[] = []
-  for (;;) {
+  // shortcut: 200 pages (10,000 trades). A node that ignores `offset` must not loop forever; hitting it fails the export.
+  for (let page = 0; page < 200; page++) {
     const page = await sailsClient.openp2p.getTrades({ limit: 50, offset: all.length })
     all.push(...page.trades)
     if (!page.hasMore || page.trades.length === 0) return all
   }
+  throw new Error('too many pages')
 }
 
 export function ExportTrades({ viewerId }: { viewerId: string }) {
@@ -33,7 +35,7 @@ export function ExportTrades({ viewerId }: { viewerId: string }) {
       const body = rows.map((tr) => [
         tr.id, tr.createdAt, t(tr.buyerId === viewerId ? 'trades.role.buyer' : 'trades.role.seller'), `${tr.amount} ${tr.asset}`,
         tr.network ?? t('record.unavailable'), tr.priceUsd, tr.totalUsd, t('record.unavailable'), t(`labels.tradeStatus.${tr.status.toLowerCase() as Lowercase<Trade['status']>}`),
-        tr.completedAt ?? t(tr.status === 'CANCELLED' ? 'record.none' : 'record.stillPending'),
+        tr.completedAt ?? t(tr.status === 'CANCELLED' ? 'record.none' : tr.status === 'COMPLETED' ? 'record.unavailable' : 'record.stillPending'),
       ])
       download('sails-trades.csv', csv([head.map((k) => t(k)), ...body]), 'text/csv;charset=utf-8')
     } catch {

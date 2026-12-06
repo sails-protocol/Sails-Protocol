@@ -30,7 +30,8 @@ function sections(trade: Trade, escrow: Escrow | null, deposits: EscrowDepositsR
   const seen = depositConfirmations(deposits, escrow)
   const eventRows = (e: ChainEvent, confirmation: string = unavailable): Section['rows'] => [
     [t('record.when'), date(e.at)],
-    ['TXID', e.txid ?? none],
+    // A type that records no on-chain id is "unavailable", never "not recorded".
+    ['TXID', e.txid ?? (chain.known ? none : unavailable)],
     // A TXID alone is not a confirmation. Only the deposit has a count today; release and refund have no source yet.
     ...(e.txid ? [[t('record.confirmation'), confirmation] as [string, string]] : []),
   ]
@@ -54,8 +55,9 @@ function sections(trade: Trade, escrow: Escrow | null, deposits: EscrowDepositsR
     { title: t('record.deposit'), rows: eventRows(chain.deposit, seen ? t('record.confirmationCount', { count: String(seen.count), required: String(seen.required), time: formatDateTime(seen.checkedAt) }) : unavailable), event: chain.deposit },
     ...(dispute
       ? [
-          { title: t('record.decision'), rows: [[t('record.status'), dispute.ruling ? t(({ RELEASE: 'record.release', REFUND: 'record.refund', SPLIT: 'record.split' } as const)[dispute.ruling]) : t('record.pending')]] as Section['rows'] },
-          { title: t('record.execution'), rows: [[t('record.status'), t(chain.outcome.txid ? 'record.recorded' : 'record.notExecuted')]] as Section['rows'] },
+          // `ruling` is overwritten on every appeal: it is the decision only once the dispute is resolved.
+          { title: t('record.decision'), rows: [[t('record.status'), dispute.status === 'RESOLVED' && dispute.ruling ? t(({ RELEASE: 'record.release', REFUND: 'record.refund', SPLIT: 'record.split' } as const)[dispute.ruling]) : t('record.pending')]] as Section['rows'] },
+          { title: t('record.execution'), rows: [[t('record.status'), chain.outcome.txid ? t('record.recorded') : chain.known ? t('record.notExecuted') : unavailable]] as Section['rows'] },
         ]
       : []),
     {

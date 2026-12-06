@@ -21,6 +21,12 @@ describe("chainEvents", () => {
     expect(chainEvents(escrow({ type: 'LIGHTNING_HODL' })).deposit.txid).toBeNull()
   })
 
+  it("does not claim \"no transaction\" for an escrow type whose reference is not an on-chain id", () => {
+    expect(chainEvents(escrow({ type: 'LIGHTNING_HODL' })).known).toBe(false)
+    expect(chainEvents(escrow({})).known).toBe(true)
+    expect(chainEvents(null).known).toBe(true)
+  })
+
   it("never links regtest or an unknown network to the public explorer", () => {
     expect(chainEvents(escrow({ multisigAddr: 'bcrt1qexample' })).deposit.url).toBeNull()
     expect(chainEvents(escrow({ multisigAddr: null })).deposit.url).toBeNull()
