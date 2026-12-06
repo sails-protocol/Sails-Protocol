@@ -8,6 +8,7 @@ import { useAuth, WrongPassphraseError } from '../context/AuthContext'
 import { useEscrowKey } from '../hooks/useEscrowKey'
 import { classifySigningWatchError, classifyPendingTransactionError } from '../lib/escrowErrorClassification'
 import { checkMultisigPending, MultisigSigningIntentError } from '../lib/multisigSigningIntent'
+import { assertOwnDestination } from '../lib/signingDestination'
 import { deriveSigningRequest, roundSnapshotChanged, signingActionLabel, unknownSignerLabel, type RoundSnapshot, type SigningVerification } from '../lib/signingRequest'
 import { sailsClient } from '../lib/sailsClient'
 import { toUiMessage, toUiMessageFromEvent } from '../lib/tradeMessages'
@@ -21,6 +22,8 @@ import { TradeSpecs, type SpecGroup, type SpecRow } from '../components/trade/Tr
 import { PaymentInstructions } from '../components/trade/PaymentInstructions'
 import { PayoutAddressForm } from '../components/trade/PayoutAddressForm'
 import { FundingInstructionCard } from '../components/trade/FundingInstructionCard'
+import { EscrowDepositsSection } from '../components/trade/EscrowDepositsSection'
+import { depositsReadShown } from '../lib/depositStatus'
 import { deriveFundingInstruction, deriveFundingRecordRows, lockRefusalMessage } from '../lib/fundingInstruction'
 import { batonLabel, canCancelTrade, custodyModelLabel, deriveTradeState, ESCROW_STATE_LABEL, payoutTxLabel } from '../lib/tradeState'
 import { TradeParties } from '../components/trade/TradeParties'
@@ -446,14 +449,20 @@ export function Trade() {
   const pendingTx = pending.status === 'ready' ? pending.tx : null
   // MULTISIG: verified against the trade terms before any sign button is
   // shown. Other client-signing types have no verification -> never signable here.
+  const viewerRole = isBuyer ? 'buyer' : isSeller ? 'seller' : 'other'
   const verification = useMemo<SigningVerification>(() => {
     if (!pendingTx || !escrow || escrow.type !== 'MULTISIG') return { status: 'unsupported' }
     try {
-      return checkMultisigPending(escrow, pendingTx)
-    } catch {
+      const checked = checkMultisigPending(escrow, pendingTx)
+      if (checked.status !== 'verified') return checked
+      // B2 on top of the SDK check: a verified round still refuses if it pays the viewer somewhere else.
+      assertOwnDestination(pendingTx, { role: viewerRole, ownPayoutAddress: payoutAddress === null ? null : payoutAddress?.address })
+      return checked
+    } catch (err) {
+      if (err instanceof MultisigSigningIntentError) return { status: 'cannotVerify', reason: err.userMessage }
       return { status: 'cannotVerify', reason: t('trade.sign.cannotRead') }
     }
-  }, [escrow, pendingTx])
+  }, [escrow, pendingTx, viewerRole, payoutAddress])
   const signingView = useMemo(() => pendingTx && trade && escrow ? deriveSigningRequest({
     pending: pendingTx,
     viewerId: user?.id,
@@ -525,14 +534,15 @@ export function Trade() {
     })
   }
 
-  // M8-R2 — only the buyer needs to see/manage this (they're the
-  // beneficiary of a release for this trade); re-checked whenever the
-  // trade's asset or the logged-in user changes. A 404 (no PayoutAddress
-  // registered for this participant/asset yet) is the normal, expected
-  // "not registered" state, not an error to surface. Any other failure
-  // leaves it unknown and is reported with a retry.
+  // M8-R2 — only the buyer sees/manages this (they're the beneficiary of a
+  // release); the seller's is read too, because a refund pays it and the
+  // seller signs a refund only against it (STG-001-C B2). Re-checked
+  // whenever the trade's asset or the logged-in user changes. A 404 (no
+  // PayoutAddress registered for this participant/asset yet) is the normal,
+  // expected "not registered" state, not an error to surface. Any other
+  // failure leaves it unknown and is reported with a retry.
   useEffect(() => {
-    if (!isBuyer || !user || !trade) return
+    if (!(isBuyer || isSeller) || !user || !trade) return
     let cancelled = false
     setPayoutCheckFailed(false)
     sailsClient.settlement.getPayoutAddress(user.id, trade.asset)
@@ -547,7 +557,7 @@ export function Trade() {
         }
       })
     return () => { cancelled = true }
-  }, [isBuyer, user, trade?.id, trade?.asset, payoutCheckRun])
+  }, [isBuyer, isSeller, user, trade?.id, trade?.asset, payoutCheckRun])
 
   const handleSetPayoutAddress = async () => {
     if (!trade || !payoutAddressInput.trim()) return
@@ -621,7 +631,11 @@ export function Trade() {
       toast.error(t('trade.sign.keyLocked'))
       return
     }
-    const [freshEscrow, fresh] = await Promise.all([sailsClient.settlement.get(escrow.id), readPending(escrow)])
+    // B2: the payout address is re-read too; null = none registered, undefined = could not be read (both refuse).
+    const freshPayout = trade
+      ? sailsClient.settlement.getPayoutAddress(user.id, trade.asset).then((v) => v.address, (err) => (err instanceof SailsNotFoundError ? null : undefined))
+      : Promise.resolve(undefined)
+    const [freshEscrow, fresh, ownPayoutAddress] = await Promise.all([sailsClient.settlement.get(escrow.id), readPending(escrow), freshPayout])
     const freshTx = fresh.status === 'ready' ? fresh.tx : null
     // Compared against the round the user reviewed (the snapshot), never the live state.
     const changed = !freshTx || roundSnapshotChanged(snap.round, freshTx) || freshEscrow.status !== snap.escrowStatus
@@ -636,7 +650,7 @@ export function Trade() {
     }
     let signedOk = false
     try {
-      await signVerifiedMultisigPending(freshEscrow, freshTx)
+      await signVerifiedMultisigPending(freshEscrow, freshTx, { role: viewerRole, ownPayoutAddress })
       signedOk = true
     } catch (err) {
       toast.error(signingErrorMessage(err))
@@ -1178,6 +1192,7 @@ export function Trade() {
             >
               {countdown}
               {fundingView && <FundingInstructionCard view={fundingView} />}
+              {escrow && depositsReadShown(escrow) && <EscrowDepositsSection escrowId={escrow.id} escrowStatus={escrowStatus} />}
               {state.payoutStep === 'checkFailed' && (
                 <div className="mt-4 pt-4 border-t border-brand-border-subtle flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <p role="status" className="text-sm text-brand-text-secondary">{t('trade.payout.checkFailed')}</p>
@@ -1265,6 +1280,8 @@ export function Trade() {
               {!actionCardShown && <>{countdown}{signing(true)}</>}
             </TradeDisputePanel>
           )}
+          {/* The action card is skipped for a loaded dispute, so the deposit read is shown here instead. */}
+          {escrowStatus === 'DISPUTED' && dispute && escrow && depositsReadShown(escrow) && <EscrowDepositsSection escrowId={escrow.id} escrowStatus={escrowStatus} />}
           {/* Dispute form open (no dispute yet): the round stays visible on its own. */}
           {!actionCardShown && !dispute && signing(false)}
 

@@ -1,0 +1,28 @@
+/**
+ * STG-001-C B2: the party a signing round pays (buyer on release, seller on refund) signs only if its destination is
+ * the payout address they registered themselves. The other party's address is never "verified" here; the signing card
+ * shows it for a human check. Called on both signing paths, after the HOLD gate and before any key is decrypted.
+ */
+import type { EscrowPendingTransaction } from '@satsails/p2p-trading-sdk'
+import { MultisigSigningIntentError } from './multisigSigningIntent'
+import { t } from '../i18n'
+
+/** Who is about to sign, and the payout address they registered for this trade's asset (null: none registered; undefined: could not be read). */
+export interface SigningViewer {
+  role: 'buyer' | 'seller' | 'other'
+  ownPayoutAddress: string | null | undefined
+}
+
+export function assertOwnDestination(pending: Pick<EscrowPendingTransaction, 'kind' | 'toAddress'>, viewer: SigningViewer): void {
+  const beneficiary = pending.kind === 'release' ? 'buyer' : pending.kind === 'refund' ? 'seller' : null
+  if (!beneficiary || viewer.role !== beneficiary) return
+  if (viewer.ownPayoutAddress === undefined) {
+    throw new MultisigSigningIntentError('Signer\'s registered payout address could not be read.', t('escrow.multisig.payoutUnknown'))
+  }
+  if (!viewer.ownPayoutAddress) {
+    throw new MultisigSigningIntentError('Signer has no registered payout address to compare the destination with.', t('escrow.multisig.noOwnPayout'))
+  }
+  if (pending.toAddress !== viewer.ownPayoutAddress) {
+    throw new MultisigSigningIntentError('Pending transaction pays an address other than the signer\'s registered payout address.', t('escrow.multisig.payoutMismatch'))
+  }
+}

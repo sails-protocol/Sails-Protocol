@@ -62,6 +62,7 @@ export {
   parseSafeGuardBundle,
   type ReleaseApproval,
   type ReleaseApprovalsResult,
+  type EscrowDeposits,
   MULTISIG_CAPABILITY_PROFILE_V1,
   type AuthorityDecisionOutcome,
   type AuthorityDecisionInput,
@@ -129,6 +130,8 @@ export {
 // already applies to SailsTransport above — still exported from its own
 // source file for this monorepo's own tests, just not from this barrel.
 export { type EscrowKeyIndexStore, type EscrowKeyIndexScope } from './modules/escrow-key-index-store'
+export { verifyAndSignWithinNetworkConditions, type MinerFeeConditions, type OperationalSigningResult } from './modules/operational-fee'
+
 // Pre-signature PSBT verification (Missão 10, Fase 6-9) — decodes the
 // real PSBT and compares it against the caller's own expectation before
 // any signature is produced. verifyAndSignEscrowPsbt() is the
