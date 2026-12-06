@@ -478,6 +478,21 @@ Roles: `WALLET_INTEGRATOR`, `ARBITER`, `NODE_OPERATOR` (each bound to one `scope
 
 ---
 
+## 7F. Sails Console wallet link — `/v1/console/wallet/`
+
+Lets a `WALLET_INTEGRATOR`, `ARBITER` or `NODE_OPERATOR` (each only for its own scope) link the receiving address that will be paid. The proof is a message signed with the address's own key; the server stores only the public address, the message and the signature, and never asks for a seed or key. `TREASURY_VIEW` and `ADMIN` cannot link, and the link is for receiving, not an arbitral signing key.
+
+| Route | Purpose |
+|---|---|
+| `GET /v1/console/wallet/options` | `{ asset, network, addressType }` the node accepts (v1: `BTC`, the node's network, `P2WPKH`) |
+| `POST /v1/console/wallet/challenge` `{ asset, network, address }` | One-use challenge (5 min) bound to the operation (`LINK` or `REPLACE`), account, grant, asset, network and address; returns `{ challengeId, message, expiresAt }` |
+| `POST /v1/console/wallet/binding` `{ challengeId, address, signature }` | Verifies the BIP-137 signature of `message` (what `account.sign()` of the WDK BTC account produces) and records the link |
+| `GET /v1/console/wallet/bindings` | The scope's links, `ACTIVE` and `REPLACED` |
+
+Replacing a live link needs a passkey presented in the last 5 minutes (`403 REAUTH_REQUIRED` otherwise; switching role does not renew it) and a new proof; the old link is kept as `REPLACED`. One live address per scope, asset and network, and an address live under one scope cannot be linked under another. Every verification failure answers `403 Wallet link refused`.
+
+---
+
 ## 8. Event Catalog (internal — mirrors `common/events/event-bus.ts`)
 
 These are not HTTP endpoints — they are the internal typed events every

@@ -55,6 +55,27 @@ describe("console access (real PostgreSQL)", () => {
       .rejects.toMatchObject({ code: 'P2002' })
   })
 
+  it("keeps one live wallet link per scope and one live owner per address, and lets a replaced link stand aside", async () => {
+    const name = `console-wl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const { token } = await service.createInvite(name, { role: 'ADMIN', scopeId: '', ttlHours: 1 })
+    const { grantId } = await service.acceptInvite(token, { displayName: name })
+    const { prisma } = require('../../src/common/database')
+    const row = (scopeId: string, address: string, status = 'ACTIVE') => ({
+      grantId, scopeId, asset: 'BTC', network: 'regtest', address, status, message: 'm', signature: 's',
+      ...(status === 'REPLACED' ? { replacedAt: new Date() } : {}),
+    })
+
+    const racers = await Promise.allSettled([1, 2, 3, 4, 5].map((n) => prisma.consoleWalletBinding.create({ data: row(`${name}-s`, `${name}-a${n}`) })))
+    expect(racers.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+
+    const live = (await prisma.consoleWalletBinding.findFirst({ where: { scopeId: `${name}-s`, status: 'ACTIVE' } })) as { address: string }
+    await expect(prisma.consoleWalletBinding.create({ data: row(`${name}-other`, live.address) })).rejects.toMatchObject({ code: 'P2002' })
+
+    await prisma.consoleWalletBinding.updateMany({ where: { scopeId: `${name}-s`, status: 'ACTIVE' }, data: { status: 'REPLACED', replacedAt: new Date() } })
+    await prisma.consoleWalletBinding.create({ data: row(`${name}-other`, live.address) })
+    await expect(prisma.consoleWalletBinding.create({ data: row(`${name}-x`, `${name}-y`, 'REPLACED') })).resolves.toBeDefined()
+  })
+
   it.each([
     ['ADMIN', 'some-scope'],
     ['ARBITER', ''],
