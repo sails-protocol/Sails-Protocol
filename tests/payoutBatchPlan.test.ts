@@ -33,6 +33,14 @@ describe('computePayoutPlan', () => {
     expect(plan.residueSats.toString()).toBe('1.25')
   })
 
+  it('reconciles: sum of items + residue = sum of the consumed ledger amounts, to the sub-satoshi', () => {
+    const groups = [group('a', '40000.75'), group('b', '30000.5'), group('c', '70000.125')]
+    const plan = computePayoutPlan(groups, opts)
+    const paid = plan.lines.reduce((sum, l) => sum.plus(l.amountSats.toString()), new Prisma.Decimal(0))
+    const consumed = groups.reduce((sum, g) => sum.plus(g.total), new Prisma.Decimal(0))
+    expect(paid.plus(plan.residueSats).toString()).toBe(consumed.toString())
+  })
+
   it('keeps recipients without identity or proven address out of the batch, identified', () => {
     const plan = computePayoutPlan([group('a', '50000'), group('b', '50000', null), group('c', '50000', 'x', null)], opts)
     expect(plan.lines.map((l) => l.recipientId)).toEqual(['a'])
