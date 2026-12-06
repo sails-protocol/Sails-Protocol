@@ -83,6 +83,7 @@ silently as a side effect of tagging a release candidate.
   `MULTISIG_MAX_FEE_*` limits than the defaults will have such transactions refused by the wallet. No option loosens it.
 
 ### Added
+- `agreeChainReadings()`: the reference fee rate from the wallet's own Bitcoin Core node and an Esplora indexer (3-block target), refusing stale, diverging, lagging or unconfirmed readings. It reads nothing itself.
 - `verifyAndSignWithinNetworkConditions()`: signs only while the miner fee is within `max(2 x reference rate, 5)` sat/vB (and, except for a refund, the committed cap), with the reference read by the wallet from its own chain source; otherwise returns `waitingForNetworkConditions`. A fee above 10% of the input needs a confirmation bound to that exact PSBT. `verifyAndSignEscrowPsbt()` is unchanged and does not apply this.
 - `peers.connectRelay(options?)`: opens the server's blind WebSocket relay with a single-use ticket and resolves only
   after the server's `{"type":"READY"}` frame. Rejects with `SailsTransportError`, closing the socket, on any other first
