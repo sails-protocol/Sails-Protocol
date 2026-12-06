@@ -2812,3 +2812,72 @@ model EscrowPayoutDestination {
   @@unique([escrowId, role, signerPubkey])
   @@map("escrow_payout_destinations")
 }
+
+// ─── Sails Console access (#885, #889) ──────────────────────────────────────
+// Operator access to the Console, separate from the trading identity (`User`): a console account never signs trades,
+// moves funds or rules on disputes. Credentials (passkeys) arrive in the next slice.
+enum ConsoleRole {
+  WALLET_INTEGRATOR
+  ARBITER
+  NODE_OPERATOR
+  TREASURY_VIEW
+  ADMIN
+}
+
+enum ConsoleAccountStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+model ConsoleAccount {
+  id          String               @id @default(uuid())
+  displayName String
+  status      ConsoleAccountStatus @default(ACTIVE)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  grants ConsoleGrant[]
+
+  @@map("console_accounts")
+}
+
+// One role over one scope. scopeId is the integrator, arbiter or node that owns the data; "" only for ADMIN and
+// TREASURY_VIEW (CHECK constraint in the migration).
+model ConsoleGrant {
+  id        String         @id @default(uuid())
+  accountId String
+  account   ConsoleAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  role      ConsoleRole
+  scopeId   String
+  grantedBy String
+  revokedAt DateTime?
+  createdAt DateTime       @default(now())
+
+  @@unique([accountId, role, scopeId])
+  @@map("console_grants")
+}
+
+// Individual, single-use invitation. Only the SHA-256 of the token is stored.
+model ConsoleInvite {
+  id        String      @id @default(uuid())
+  tokenHash String      @unique
+  role      ConsoleRole
+  scopeId   String
+  createdBy String
+  expiresAt DateTime
+  usedAt    DateTime?
+  usedBy    String?
+  createdAt DateTime    @default(now())
+
+  @@map("console_invites")
+}
+
+model ConsoleAuditEvent {
+  id        String   @id @default(uuid())
+  actorId   String
+  action    String
+  targetId  String
+  createdAt DateTime @default(now())
+
+  @@map("console_audit_events")
+}
