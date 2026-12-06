@@ -126,4 +126,22 @@ describe("console access (real PostgreSQL)", () => {
     expect(await bindingAt(`${name}-scope`, 'BTC', 'regtest', new Date(grant.revokedAt.getTime() + 1))).toBeNull()
     expect(await bindingAt(`${name}-scope`, 'BTC', 'regtest', new Date(grant.revokedAt.getTime() - 1))).toMatchObject({ address: `${name}-a` })
   })
+
+  it("a revocation racing a link never leaves a live link for the revoked grant", async () => {
+    const name = `console-rc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const boss = await service.acceptInvite((await service.createInvite(name, { role: 'ADMIN', scopeId: '', ttlHours: 1 })).token, { displayName: `${name}-admin` })
+    const { prisma } = require('../../src/common/database')
+    const { applyBinding } = require('../../src/modules/open-console/console.wallet')
+    for (let n = 0; n < 8; n++) {
+      const scopeId = `${name}-scope-${n}`
+      const person = await service.acceptInvite((await service.createInvite(boss.accountId, { role: 'ARBITER', scopeId, ttlHours: 1 })).token, { displayName: `${name}-p${n}` })
+      const ctx = { accountId: person.accountId, grantId: person.grantId, scopeId, role: 'ARBITER', authAt: Date.now() }
+      await Promise.allSettled([
+        prisma.$transaction((tx: unknown) => applyBinding(tx, ctx, { asset: 'BTC', network: 'regtest', operation: 'LINK', message: 'm' }, { address: `${name}-a${n}`, signature: 's' })),
+        service.revokeGrant(boss.accountId, person.grantId),
+      ])
+      expect(await prisma.consoleWalletBinding.count({ where: { grantId: person.grantId, status: 'ACTIVE' } })).toBe(0)
+      expect((await prisma.consoleGrant.findUnique({ where: { id: person.grantId } })).revokedAt).not.toBeNull()
+    }
+  })
 })

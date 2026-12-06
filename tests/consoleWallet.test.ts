@@ -50,6 +50,7 @@ jest.mock('../src/common/database', () => {
     }
   }
   const real: Row = Object.fromEntries(['consoleAccount', 'consoleGrant', 'consoleWalletBinding', 'consoleAuditEvent'].map((n) => [n, table(n)]))
+  real.$queryRaw = async (_s: unknown, grantId: string) => (mockDb.consoleGrant!.some((g) => g.id === grantId && !g.revokedAt) ? [{ id: grantId }] : [])
   const prisma: Row = new Proxy(real, {
     get(target, prop: string) {
       if (prop === '$transaction') return async (fn: (tx: Row) => unknown) => {
@@ -304,6 +305,18 @@ describe("console wallet link", () => {
       expect(mockDb.consoleWalletBinding).toHaveLength(0)
     } finally { delete (mockConfig as any).settlement }
     expect((await challenge(p, w.address)).statusCode).toBe(200)
+  })
+
+  it("a link is refused for a grant that was revoked after the session read it", async () => {
+    const p = await person(); const w = wallet()
+    const c = (await challenge(p, w.address)).json().data
+    p.grant.revokedAt = new Date() as any
+    const res = await call('POST', '/v1/console/wallet/binding', p.token, { challengeId: c.challengeId, address: w.address, signature: w.sign(c.message) })
+    expect([401, 403]).toContain(res.statusCode)
+    expect(mockDb.consoleWalletBinding).toHaveLength(0)
+    const ctx = { accountId: p.account.id, grantId: p.grant.id, role: 'WALLET_INTEGRATOR', scopeId: 'user-integrator', authAt: Date.now() } as any
+    await expect(prisma.$transaction((tx: any) => applyBinding(tx, ctx, { asset: 'BTC', network: 'regtest', operation: 'LINK', message: 'm' }, { address: w.address, signature: 's' }))).rejects.toMatchObject({ statusCode: 403 })
+    expect(mockDb.consoleWalletBinding).toHaveLength(0)
   })
 
   it("treasury, admin and any unscoped grant cannot link, whatever route reaches the service", async () => {

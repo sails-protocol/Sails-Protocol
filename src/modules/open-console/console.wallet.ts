@@ -82,6 +82,10 @@ type Challenge = { asset: string; network: string; operation: 'LINK' | 'REPLACE'
  */
 export async function applyBinding(tx: Prisma.TransactionClient, ctx: ConsoleContext, c: Challenge, input: { address: string; signature: string }) {
   if (!mayLink(ctx) || isNodeAddress(input.address)) throw new ForbiddenError(REFUSED)
+  // The session read the grant at the start of the request. Lock it now: this waits for a revocation in flight and then
+  // sees it, and a revocation that comes after waits for this transaction and ends the link it creates.
+  const live = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "console_grants" WHERE "id" = ${ctx.grantId} AND "revokedAt" IS NULL FOR UPDATE`
+  if (live.length === 0) throw new ForbiddenError(REFUSED)
   const now = new Date()
   const current = await tx.consoleWalletBinding.findFirst({ where: { scopeId: ctx.scopeId, asset: c.asset, network: c.network, status: 'ACTIVE' } })
   if ((current ? 'REPLACE' : 'LINK') !== c.operation) throw new ForbiddenError(REFUSED)
