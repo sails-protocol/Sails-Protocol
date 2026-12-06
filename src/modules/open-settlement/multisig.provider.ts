@@ -97,6 +97,7 @@ import { boundedFetch } from './bounded-rpc'
 import { SubmissionDefinitelyFailed, BroadcastRejected } from './broadcast-outcome'
 import { roundInputMismatches } from './multisig-round-input-binding'
 import { btcDecimalToSats } from './btc-amount'
+import { loadSignedRulingDecision, requestExternalArbiterSignature } from './arbiter-signer-client'
 
 // docs/TECHNICAL_DEBT_AUDIT.md #51 (F1) — bounded, safe retry for
 // read-only explorer queries only. Never applied to broadcast() (a
@@ -448,6 +449,8 @@ export type MultisigEscrowInput = {
   txLockVout?: number | null
   status?: string
   triggeredBy?: string
+  // The dispute whose ruling this round executes: the external arbiter signer is sent its signed decision.
+  rulingDisputeId?: string | null
   // Missão 11 Fase 4 — the escrow's own immutable fee-policy snapshot.
   // Undefined/null for a legacy escrow — every method below preserves
   // today's exact behavior in that case (see isPolicyAware()).
@@ -563,7 +566,14 @@ export class MultisigProvider implements SettlementProvider {
   // way to call it today; see examples/demo/multisig-testnet-flow.ts's own
   // comment at its call site for the honest scope of what this proves.
   getArbiterPubkeyHex(arbiterId: string): string {
-    return Buffer.from(this.deriveArbiterKey(arbiterId).publicKey).toString('hex')
+    return Buffer.from(this.arbiterPublicKey(arbiterId)).toString('hex')
+  }
+
+  // With an external signer the node holds only the xpub of the arbiter seed's m/0' node: m/0'/0/index is derived
+  // from it, the same key the seed derives. Without one, the seed (today's behaviour).
+  private arbiterPublicKey(arbiterId: string): Uint8Array {
+    if (!config.multisig.arbiterXpub) return this.deriveArbiterKey(arbiterId).publicKey
+    return bip32.fromBase58(config.multisig.arbiterXpub, networkFor(config.multisig.network)).derive(0).derive(keyIndexFor('arbiter', arbiterId)).publicKey
   }
 
   /** The arbiter key a deposit address derived now would use. */
@@ -742,7 +752,7 @@ export class MultisigProvider implements SettlementProvider {
   // cannot diverge by construction.
   async getDepositAddress(tradeId: string, buyerPubkeyHex: string, sellerPubkeyHex: string): Promise<{ address: string; arbiterPubkeyHex: string; arbiterId: string }> {
     const arbiterId = this.defaultArbiterId()
-    const arbiterPubkey = Buffer.from(this.deriveArbiterKey(arbiterId).publicKey)
+    const arbiterPubkey = Buffer.from(this.arbiterPublicKey(arbiterId))
     const parties: MultisigParties = {
       buyerPubkey: this.parsePubkey(buyerPubkeyHex, 'buyer', tradeId),
       sellerPubkey: this.parsePubkey(sellerPubkeyHex, 'seller', tradeId),
@@ -1685,8 +1695,8 @@ export class MultisigProvider implements SettlementProvider {
     // carries the arbiter's signature, so it is added only below, after the gates, when a NEW broadcast is needed.
     const network = networkFor(config.multisig.network)
     const expectedTxId = bitcoin.Transaction.fromBuffer(bitcoin.Psbt.fromBase64(unsignedPsbtBase64, { network }).data.globalMap.unsignedTx.toBuffer()).getId()
-    const buildSigned = () => {
-      const arbiterSig = arbiterAtExecution ? this.signAsArbiterAtExecution(escrow, unsignedPsbtBase64) : null
+    const buildSigned = async () => {
+      const arbiterSig = arbiterAtExecution ? await this.signAsArbiterAtExecution(escrow, unsignedPsbtBase64) : null
       return this.buildFinalizedTransaction(escrow.tradeId, unsignedPsbtBase64, arbiterSig ? [...signedPsbtBase64List, arbiterSig] : signedPsbtBase64List)
     }
     // Sails Core Implementation Program M9 (Recovery) — additive, same
@@ -1740,7 +1750,7 @@ export class MultisigProvider implements SettlementProvider {
       }
       if (beforeFirstBroadcast) await beforeFirstBroadcast()
       // After the gates: the arbiter signs in memory.
-      const tx = buildSigned()
+      const tx = await buildSigned()
       const rawTxHex = tx.toHex()
       // N2: checked BEFORE anything is sent.
       if (tx.getId() !== expectedTxId) throw new EscrowError(`MULTISIG provider: the rebuilt transaction for trade ${escrow.tradeId} does not match its round`)
@@ -1787,7 +1797,7 @@ export class MultisigProvider implements SettlementProvider {
    * a disputed (ruling) round. The signature lives in memory only: it is never persisted, logged or returned. A
    * round whose PSBT already carries a valid arbiter signature gets none added (returns null).
    */
-  signAsArbiterAtExecution(escrow: MultisigEscrowInput, unsignedPsbtBase64: string): string | null {
+  async signAsArbiterAtExecution(escrow: MultisigEscrowInput, unsignedPsbtBase64: string): Promise<string | null> {
     const arbiterPubkey = escrow.arbiterPubkey ? Buffer.from(escrow.arbiterPubkey, 'hex') : null
     if (!arbiterPubkey) throw new EscrowError(`MULTISIG provider: escrow for trade ${escrow.tradeId} has no persisted arbiter public-key commitment`)
     // The identity executing the ruling must still derive the exact committed key (drift fails closed, before anything else).
@@ -1797,7 +1807,18 @@ export class MultisigProvider implements SettlementProvider {
     const stored = this.storedArbiterSignatureState(escrow, unsignedPsbtBase64)
     if (stored === 'invalid') throw new EscrowError(`MULTISIG provider: the stored arbiter signature on trade ${escrow.tradeId}'s round does not verify`)
     if (stored === 'valid') return null
-    const arbiterKey = this.deriveArbiterKey(this.resolveArbiterSigningId(escrow))
+    const arbiterId = this.resolveArbiterSigningId(escrow)
+    if (config.multisig.arbiterSignerUrl) {
+      if (!escrow.rulingDisputeId) throw new EscrowError(`MULTISIG provider: the ruling round for trade ${escrow.tradeId} names no dispute; the external arbiter signer is not asked`)
+      if (!escrow.txLockId || escrow.txLockVout === null || escrow.txLockVout === undefined) throw new EscrowError(`MULTISIG provider: escrow for trade ${escrow.tradeId} has no recorded outpoint; the external arbiter signer is not asked`)
+      return requestExternalArbiterSignature({
+        psbtBase64: unsignedPsbtBase64, outpoint: { txid: escrow.txLockId, vout: escrow.txLockVout }, arbiterId,
+        decision: await loadSignedRulingDecision(escrow.rulingDisputeId),
+      })
+    }
+    // An xpub without a signer URL means the node has no arbiter key: refuse rather than fall back to the seed.
+    if (config.multisig.arbiterXpub) throw new EscrowError('MULTISIG provider: MULTISIG_ARBITER_XPUB is set without MULTISIG_ARBITER_SIGNER_URL; the node holds no arbiter key')
+    const arbiterKey = this.deriveArbiterKey(arbiterId)
     psbt.signInput(0, arbiterKey as unknown as bitcoin.Signer)
     return psbt.toBase64()
   }

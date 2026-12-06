@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/regtest-harness.yml
       - tests/regtest/**
+      - scripts/arbiter-signer/**
   workflow_dispatch:
 
 permissions:
@@ -45,6 +46,8 @@ jobs:
           set -o pipefail
           npx jest --runInBand --testMatch '**/tests/regtest/**/*.regtest.ts' tests/regtest 2>&1 | tee harness.log
           grep -q 'REGTEST HARNESS: PASS' harness.log
+          grep -q 'REGTEST ARBITER SIGNER A1: PASS' harness.log
+          grep -q 'REGTEST ARBITER SIGNER A2 A3: PASS' harness.log
       - name: Mutant without mining must fail
         run: |
           set +e

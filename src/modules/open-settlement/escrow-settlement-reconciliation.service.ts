@@ -351,6 +351,7 @@ async function reconcileUnclaimedFullySignedPending(report: ReconciliationReport
         id: escrow.id, multisigAddr: escrow.multisigAddr, fundedAmount: escrow.fundedAmount,
         status: escrow.status,
         triggeredBy: pending.rulingArbiterId ?? pending.triggeredBy,
+        rulingDisputeId: pending.disputeId,
       }
 
       // Ask chain truth before deciding whether this is merely convergence
@@ -530,6 +531,7 @@ async function reconcileTxReleaseId(escrow: NonNullable<Awaited<ReturnType<typeo
     id: escrow.id, multisigAddr: escrow.multisigAddr, fundedAmount: escrow.fundedAmount,
     status: escrow.status,
     triggeredBy: pending.rulingArbiterId ?? pending.triggeredBy,
+    rulingDisputeId: pending.disputeId,
   }
 
   let result: Awaited<ReturnType<typeof multisigProvider.reconcilePendingSettlement>>
