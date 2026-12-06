@@ -22,7 +22,7 @@ const lib = {
   verifyAuthenticationResponse: jest.fn(),
 }
 
-jest.mock('@simplewebauthn/server', () => lib, { virtual: true })
+jest.mock('@simplewebauthn/server', () => lib)
 jest.mock('../src/config', () => ({ config: mockConfig }))
 jest.mock('../src/common/middleware/redis-rate-limit', () => ({ createSharedRateLimit: () => async () => undefined }))
 jest.mock('../src/common/redis/atomic-consume', () => ({
