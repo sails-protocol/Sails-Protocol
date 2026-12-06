@@ -1,12 +1,6 @@
-/* Typography (2026-11-19, provisional pending PM sign-off; study notes
-   outside the repo): Inter for UI and titles (one family, no display-face
-   mix), IBM Plex Mono only for IDs/keys/hashes/addresses. Must precede
-   every other rule (CSS requires all `@import`s first; `vite build` only
-   warns and drops it otherwise).
-   shortcut: loaded from Google Fonts like the Space Grotesk import it
-   replaces; self-host (Inter v4.1 from rsms/inter, Plex Mono, OFL texts
-   shipped alongside) before production, no third-party font requests. */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
+/* Typography (2026-11-19): Inter for UI and titles (one family, no display-face mix), IBM Plex Mono only for
+   IDs/keys/hashes/addresses. Self-hosted from @fontsource (OFL-1.1), imported in main.tsx: the app makes no
+   third-party font request (CTO privacy directive, 2026-12-05). */
 
 /* Tailwind v4 (Dependabot major-version bump, 2026-07-19) — the old
    `@tailwind base/components/utilities` directives are replaced by a
