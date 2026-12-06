@@ -26,8 +26,7 @@ jest.mock('../src/common/redis', () => ({
   },
 }))
 jest.mock('../src/common/database', () => {
-  const matches = (row: Row, where: Row): boolean => Object.entries(where).every(([k, v]) =>
-    k === 'grant' ? matches(mockDb.consoleGrant!.find((g) => g.id === row.grantId) ?? {}, v as Row) : (row[k] ?? null) === v)
+  const matches = (row: Row, where: Row): boolean => Object.entries(where).every(([k, v]) => (row[k] ?? null) === v)
   const table = (name: string) => {
     const rows = () => mockDb[name]!
     return {
@@ -68,7 +67,9 @@ import { AppError } from '../src/common/errors'
 import { consoleRoutes } from '../src/modules/open-console/console.routes'
 import { consoleWalletRoutes } from '../src/modules/open-console/console.wallet.routes'
 import { createSession } from '../src/modules/open-console/console.session'
-import { activeBinding, bindingAt, FRESH_AUTH_MS } from '../src/modules/open-console/console.wallet'
+import { activeBinding, applyBinding, beginWalletLink, bindingAt, FRESH_AUTH_MS } from '../src/modules/open-console/console.wallet'
+import { revokeGrant } from '../src/modules/open-console/console.service'
+import { prisma } from '../src/common/database'
 
 /** A test wallet: signs messages exactly like the WDK's BIP-84 account (BIP-137, header 39 + recovery id). */
 function wallet(hrp = 'bcrt') {
@@ -278,15 +279,31 @@ describe("console wallet link", () => {
     expect(mockDb.consoleWalletBinding).toHaveLength(0)
   })
 
-  it("a revoked grant stops enabling new payouts, but the link and its history stay", async () => {
+  it("revoking the grant ends its live link in the same transaction, and keeps the history", async () => {
     const p = await person(); const w = wallet()
     await link(p, w)
+    await new Promise((r) => setTimeout(r, 5))
     const at = new Date()
     expect(await activeBinding('user-integrator', 'BTC', 'regtest')).toMatchObject({ address: w.address })
-    p.grant.revokedAt = new Date() as any
+    await new Promise((r) => setTimeout(r, 5))
+    await revokeGrant(randomUUID(), p.grant.id)
     expect(await activeBinding('user-integrator', 'BTC', 'regtest')).toBeNull()
     expect(await bindingAt('user-integrator', 'BTC', 'regtest', at)).toMatchObject({ address: w.address })
     expect(mockDb.consoleWalletBinding).toHaveLength(1)
+    expect(mockDb.consoleWalletBinding![0]).toMatchObject({ status: 'REPLACED' })
+    expect(mockDb.consoleWalletBinding![0]!.replacedAt).toEqual(p.grant.revokedAt)
+  })
+
+  it("treasury, admin and any unscoped grant cannot link, whatever route reaches the service", async () => {
+    for (const role of ['TREASURY_VIEW', 'ADMIN']) {
+      const p = await person(role, '')
+      const ctx = { accountId: p.account.id, grantId: p.grant.id, role, scopeId: '', authAt: Date.now() } as any
+      await expect(beginWalletLink(ctx, { asset: 'BTC', network: 'regtest', address: wallet().address })).rejects.toMatchObject({ statusCode: 403 })
+      await expect(prisma.$transaction((tx: any) => applyBinding(tx, ctx, { asset: 'BTC', network: 'regtest', operation: 'LINK', message: 'm' }, { address: wallet().address, signature: 's' }))).rejects.toMatchObject({ statusCode: 403 })
+    }
+    const scopeless = { accountId: 'a', grantId: 'g', role: 'WALLET_INTEGRATOR', scopeId: '', authAt: Date.now() } as any
+    await expect(beginWalletLink(scopeless, { asset: 'BTC', network: 'regtest', address: wallet().address })).rejects.toMatchObject({ statusCode: 403 })
+    expect(mockDb.consoleWalletBinding).toHaveLength(0)
   })
 
   it("never touches anything outside the console tables", async () => {

@@ -489,7 +489,7 @@ Lets a `WALLET_INTEGRATOR`, `ARBITER` or `NODE_OPERATOR` (each only for its own 
 | `POST /v1/console/wallet/binding` `{ challengeId, address, signature }` | Verifies the BIP-137 signature of `message` (what `account.sign()` of the WDK BTC account produces) and records the link |
 | `GET /v1/console/wallet/bindings` | The scope's links, `ACTIVE` and `REPLACED` |
 
-Every link, the first included, and every replacement needs a passkey presented in the last 5 minutes (`403 REAUTH_REQUIRED` otherwise; switching role does not renew it) and a new proof; the old link is kept as `REPLACED`. One live address per scope, asset and network, and an address live under one scope cannot be linked under another. Every verification failure answers `403 Wallet link refused`. A link whose grant was revoked no longer enables new payouts (`activeBinding` returns null); the row and its history stay. Treasury has no implicit permission on these routes.
+Every link, the first included, and every replacement needs a passkey presented in the last 5 minutes (`403 REAUTH_REQUIRED` otherwise; switching role does not renew it) and a new proof; the old link is kept as `REPLACED`. One live address per scope, asset and network, and an address live under one scope cannot be linked under another. Every verification failure answers `403 Wallet link refused`. Revoking a grant ends its live link in the same transaction (the row stays as `REPLACED`, so past payouts keep their address). Treasury, admin and unscoped grants cannot link: refused in the service, not only by the route roles.
 
 ---
 

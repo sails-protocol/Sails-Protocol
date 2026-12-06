@@ -82,7 +82,11 @@ export async function revokeGrant(actorId: string, grantId: string): Promise<voi
     const grant = await tx.consoleGrant.findUnique({ where: { id: grantId } })
     if (!grant) throw new NotFoundError('ConsoleGrant', grantId)
     if (grant.accountId === actorId) throw new ForbiddenError('You cannot revoke your own role')
-    await tx.consoleGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: new Date() } })
+    const now = new Date()
+    await tx.consoleGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: now } })
+    // The grant's live wallet link leaves in the same transaction: no moment with a revoked grant and a live link. The row
+    // stays as REPLACED, so the history (bindingAt) of payouts already authorized is unchanged.
+    await tx.consoleWalletBinding.updateMany({ where: { grantId, status: 'ACTIVE' }, data: { status: 'REPLACED', replacedAt: now } })
     await tx.consoleAuditEvent.create({ data: { actorId, action: 'GRANT_REVOKED', targetId: grantId } })
   })
 }
