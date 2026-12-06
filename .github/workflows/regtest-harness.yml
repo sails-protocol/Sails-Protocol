@@ -7,6 +7,9 @@ on:
       - .github/workflows/regtest-harness.yml
       - tests/regtest/**
       - scripts/arbiter-signer/**
+      - packages/sails-ui/rehearsal/**
+      - packages/sails-ui/src/lib/releaseProfile.ts
+      - packages/sails-ui/vite.config.ts
   workflow_dispatch:
 
 permissions:
@@ -33,6 +36,15 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Build workspace packages
         run: npm run build -w @sails/core -w @satsails/p2p-schemas -w @satsails/p2p-trading-sdk
+      - name: Release and rehearsal builds differ only in the release profile
+        working-directory: packages/sails-ui
+        run: |
+          npx vite build --minify false --outDir "$RUNNER_TEMP/release"
+          npx vite build --config rehearsal/vite.config.ts --minify false --outDir "$RUNNER_TEMP/rehearsal"
+          node rehearsal/check-dist.mjs "$RUNNER_TEMP/release" "$RUNNER_TEMP/rehearsal"
+          # the minified release build, as shipped
+          npx vite build --outDir "$RUNNER_TEMP/shipped"
+          ! grep -rq 'rehearsal-regtest' "$RUNNER_TEMP/shipped"
       - name: Generate Prisma Client
         run: npm run db:generate
       - name: Start regtest, Esplora, PostgreSQL and Redis
