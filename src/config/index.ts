@@ -442,6 +442,9 @@ export const config = {
     // in this file. Left true, "escrow" is theater — see escrow.service.ts.
     mockEscrow: process.env.MOCK_ESCROW?.toLowerCase() !== 'false',
     mockSettlement: process.env.MOCK_SETTLEMENT?.toLowerCase() !== 'false',
+    // A BTC trade must accept an owner-signed Offer envelope revision (acceptedEnvelopeId). Only the literal "false"
+    // turns it off, and never in production (trade.service.ts signedOfferRequired()).
+    requireSignedOffer: process.env.REQUIRE_SIGNED_OFFER !== 'false',
     // Gates common/events/handlers.ts's reaction to openp2p.trade.created,
     // which calls settlement-orchestrator.ts's executeSettlement() —
     // creates escrow, locks funds, and (once PIX is emulated as received)
