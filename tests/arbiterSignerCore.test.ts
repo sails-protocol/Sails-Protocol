@@ -263,4 +263,13 @@ describe("arbiter signer: outputs must be exactly the authorized destinations (D
   it("SPLIT paying the buyer and the seller the shared split is signed", async () => {
     await expect(checkAndSign(request({ decision: decision({ outcome: 'SPLIT', buyerBps: 3000 }), psbtBase64: splitRound(3000) }), makeDeps())).resolves.toHaveProperty('txid')
   })
+
+  it.each([0, 10000])("a SPLIT decision with buyerBps %i is refused before any split is computed (DECISION_SIGNATURE_INVALID)", async (buyerBps) => {
+    // splitPool is arithmetic only: the signer's buyerBps range comes from the decision check, which must refuse 0 and 10000.
+    const deps = makeDeps()
+    const to = buyerBps === 0 ? SELLER_DEST : BUYER_DEST
+    const req = request({ decision: { ...decision({ outcome: 'SPLIT', buyerBps: 3000 }), buyerBps }, psbtBase64: round({ to }) })
+    expect(await refusal(req, deps)).toBe('DECISION_SIGNATURE_INVALID')
+    expect(deps.ledger.spendFor(`${FUNDING_TXID}:0`)).toBeUndefined()
+  })
 })
