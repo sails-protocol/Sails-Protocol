@@ -85,7 +85,7 @@ export async function checkLogin(
     expectedChallenge,
     expectedOrigin: origin,
     expectedRPID: rpID,
-    credential: { id: stored.credentialId, publicKey: stored.publicKey, counter: stored.counter, transports: stored.transports as any },
+    credential: { id: stored.credentialId, publicKey: new Uint8Array(stored.publicKey), counter: stored.counter, transports: stored.transports as any },
     requireUserVerification: true,
   })
   return result.verified ? result.authenticationInfo.newCounter : null
