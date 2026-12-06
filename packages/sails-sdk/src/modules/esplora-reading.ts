@@ -14,6 +14,8 @@ export async function readEsploraSource(baseUrl: string, fetchImpl: typeof fetch
   }
   try {
     const [genesisHash, tipHash, fees] = await Promise.all([get('/block-height/0'), get('/blocks/tip/hash'), get('/fee-estimates')])
+    // The hash goes into a request path, so only a hash shape may.
+    if (!/^[0-9a-f]{64}$/.test(tipHash)) return null
     // Height and time come from the block the tip hash names, so the tip cannot move between two reads.
     const block = JSON.parse(await get(`/block/${tipHash}`)) as { height: unknown; timestamp: unknown }
     if (typeof block.height !== 'number' || typeof block.timestamp !== 'number') return null

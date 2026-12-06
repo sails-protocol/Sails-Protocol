@@ -71,6 +71,7 @@ describe('readEsploraSource', () => {
     ['no 3-block estimate', { '/fee-estimates': JSON.stringify({ '6': 2 }) }],
     ['fee as text', { '/fee-estimates': JSON.stringify({ '3': '4' }) }],
     ['block without height', { [`/block/${hash}`]: JSON.stringify({ timestamp: 1 }) }],
+    ['tip hash that is not a hash', { '/blocks/tip/hash': '../../tx', '/block/../../tx': JSON.stringify({ height: 900_000, timestamp: 1 }), '/block-height/900000': '../../tx' }],
     ['height unreadable', { '/block-height/900000': 500 }],
   ])('is null when the source is unavailable or malformed: %s', async (_name, override) => {
     expect(await read(override as Record<string, string | number | Error>)).toBeNull()
