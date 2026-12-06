@@ -4817,6 +4817,50 @@ obligation" is defined anywhere in this repository.
     UI/schema/state-machine/QVAC-runtime change; no child issue created
     under #165; no Authority Model Discovery mission started.
 
+    **Status update 2026-11-29 (documentary reconciliation against `main`
+    `3ffb78a0`; a status note, not a normative change; the text above is
+    kept as the 2026-09-15 record).** The "Appeal leaving a prior ruling's
+    pending fund-movement instruction live" decision above is no longer an
+    open architecture question: ADR-005 (Accepted / Frozen, Issue #218)
+    decided it. The gate was implemented in PR #222 (merge `f7010d78`,
+    2026-09-18) and corrected in PR #577 (merge `5f5be8d9`: a pending
+    operation without recorded ruling provenance no longer executes on an
+    escrow that is or was DISPUTED; C8 recovery claims the escrow before its
+    first broadcast). What this does **not** establish: no deploy or
+    homologation (Beta evidence stays under #165; deploy is NO-GO). Rechecked
+    one by one on this `main`:
+    - **Open: ADR-005 §5 marker** (`docs/adr/ADR-005-*.md:116`: durable and
+      inspectable, "for example with a superseded/invalidated marker or
+      equivalent historical record"). `EscrowPendingTransaction`
+      (`prisma/schema.prisma:2309`) keeps the ruling-generation provenance
+      (`rulingAppealRound`, `rulingArbiterId`, `rulingOutcome`,
+      `rulingAuthoritySignature`) and is refused at the commit gate
+      (`economic-disposition-authority.ts:223`), but has no
+      superseded/invalidated field; the `supersededAt` at
+      `prisma/schema.prisma:1266` belongs to another entity.
+      `EscrowPendingRoundRetirement` (Issue #239) retires cooperative rounds
+      a ruling superseded, not a prior-generation *disputed* operation after
+      an appeal. On MULTISIG that state is not reachable: an appeal is refused
+      for an escrow with a script-committed arbiter
+      (`dispute.service.ts:1303-1309`). Decision for the CTO: accept the
+      retained row plus the refusal as equivalent, or open a follow-up.
+    - **Closed: re-broadcast of the same deterministic transaction** (the
+      Gatekeeper residual on #577). `tests/integration/multisigBroadcastOutcome.test.ts`
+      (in `test:integration:postgres`, `package.json:58`) asserts that after
+      an UNKNOWN outcome the next tick sends the same transaction again
+      (`net.posts` is the same txid two and three times, P0-1 and P0-3), that
+      a lost answer converges without sending again (P0-2) and that a lagging
+      node does not roll back (P0-4); PR #596 (merge `6c912440`) made a
+      MULTISIG broadcast failure after the POST an UNKNOWN outcome, never
+      FAILED, and PR #602 (merge `be4a124a`) keeps a dispute opened in the
+      MULTISIG rollback window held, never a second disposition.
+    - **Open, not claimed: LIGHTNING_HODL / SAFE_GUARD_EVM UNKNOWN-outcome
+      and restart semantics** (`docs/PROTOCOL_INVARIANTS.md:1318`).
+    - The Dispute→Escrow crash window is partly covered by Issue #253
+      ruling-finalization recovery (`recoverMissingRulingFinalization()`,
+      reported at `escrow-settlement-reconciliation.service.ts:101`), which is
+      also not homologated.
+
 **BACKLOG DELTA: DETECTED AND SYNCED.**
 
 45. **Authority Backlog Delta — institutional ownership reconciliation,
