@@ -454,6 +454,8 @@ export const config = {
     // shape as mockEscrow/mockSettlement above, for the same reason:
     // moving funds automatically is not a safe default.
     autoSettleOnMatch: process.env.AUTO_SETTLE_ON_MATCH === 'true',
+    // Funding is closed unless the operator opens it: only the literal "true" opens it (see common/funding-gate.ts).
+    fundingOpen: process.env.FUNDING_OPEN === 'true',
     // RFC-014: capability-registry.ts (real since RFC-013) had zero real
     // callers anywhere in the money-moving path — a working permission
     // system nothing ever consults. This flag turns on the two real
