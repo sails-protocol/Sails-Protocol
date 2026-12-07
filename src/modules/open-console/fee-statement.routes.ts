@@ -32,6 +32,11 @@ export async function consoleFeeStatementRoutes(app: FastifyInstance): Promise<v
     if (!await prisma.user.findUnique({ where: { id: scopeId }, select: { id: true } })) {
       throw new ForbiddenError('This role is not bound to an existing participant')
     }
-    return reply.code(200).send({ success: true, data: await getFeeStatement(scopeId, page) })
+    // Without a recipient registered for this participant nothing can ever be recorded for them: that is not a
+    // balance of zero, so no list is returned at all.
+    const data = await prisma.distributionRecipient.findFirst({ where: { identityKey: scopeId }, select: { id: true } })
+      ? { state: 'OK' as const, ...await getFeeStatement(scopeId, page) }
+      : { state: 'NO_RECIPIENT' as const, entries: null, ...page }
+    return reply.code(200).send({ success: true, data })
   })
 }
