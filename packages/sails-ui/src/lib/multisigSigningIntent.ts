@@ -173,8 +173,10 @@ function buildOutputsForKind(
   if (!escrow.snapshotFeeCollectionAddress) {
     throw new MultisigSigningIntentError(`Escrow ${escrow.id} is fee-collectible but has no snapshotFeeCollectionAddress — cannot verify the fee output.`, t('escrow.multisig.noFeeAddress'))
   }
+  // The fee basis is the trade amount T, never the deposit (T + Fmax). The input stays the deposit, so a deposit
+  // other than T + Fmax(T) surfaces as a minerFee mismatch and is refused.
   return buildExpectedFeeAwareReleaseOutputs({
-    lockedAmountSats: inputValueSats,
+    lockedAmountSats: btcToSats(escrow.lockedAmount),
     protocolFeeRate: escrow.snapshotProtocolFeeRate!,
     minerFee,
     buyerAddress: pending.toAddress,
