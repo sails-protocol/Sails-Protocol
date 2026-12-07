@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
-import { blockedKey, checkAcceptable, ownerEnvelope, ownerReadFailure, readFailure, signFirstEnvelope, signNextEnvelope, type AcceptCheck, type OwnerEnvelope, type PublishedOffer } from '../lib/signedOffer'
+import { blockedKey, checkAcceptable, ownerEnvelope, ownerReadFailure, readFailure, toDecimal8, signFirstEnvelope, signNextEnvelope, type AcceptCheck, type OwnerEnvelope, type PublishedOffer } from '../lib/signedOffer'
 import { toast } from '../components/ui/toast'
 import { PaymentMethods } from '../components/ui/PaymentMethods'
 import { PlannedItem } from '../components/ui/PlannedItem'
@@ -106,10 +106,11 @@ export function OfferDetail() {
   const [signed, setSigned] = useState<AcceptCheck | null>(null)
   const needsSigned = !isDemoMode()
   const offer = useMemo(() => {
-    if (!baseOffer || !signed?.ok) return baseOffer
+    // The owner never sees the old signed terms laid over their offer: what Republicar signs is what the screen shows.
+    if (!baseOffer || !signed?.ok || user?.id === baseOffer.seller.id) return baseOffer
     const s = signed.terms
     return { ...baseOffer, priceUsd: Number(s.priceUsd), priceFiat: Number(s.priceUsd), minAmount: Number(s.minAmount), maxAmount: Number(s.maxAmount), paymentMethod: s.paymentMethod, demoPaymentMethods: undefined }
-  }, [baseOffer, signed])
+  }, [baseOffer, signed, user?.id])
   const [loading, setLoading] = useState(true)
   const [startingTrade, setStartingTrade] = useState(false)
   const [method, setMethod] = useState<ReturnType<typeof offerPaymentMethods>[number] | null>(null)
@@ -176,6 +177,9 @@ export function OfferDetail() {
 
   // What the owner signs is the node's own decimal strings for this offer, never the rounded numbers on screen.
   const ownerTerms = (o: OfferDetailView): PublishedOffer => ({ id: o.id, asset: o.asset, side: o.side, paymentMethod: o.paymentMethod, ...o.rawTerms })
+  // The same strings the envelope carries (toDecimal8), so the line shown is the content signed.
+  const termsLine = (asset: OfferDetailView['asset'], x: { priceUsd: string; minAmount: string; maxAmount: string; paymentMethod: OfferDetailView['paymentMethod'] }) =>
+    `${toDecimal8(x.priceUsd)} USD · ${toDecimal8(x.minAmount)}–${toDecimal8(x.maxAmount)} ${ASSET_SHORT_LABELS[asset] ?? asset} · ${PAYMENT_METHOD_LABELS[x.paymentMethod] ?? x.paymentMethod}`
   const isOwner = !!user && !!baseOffer && user.id === baseOffer.seller.id
   useEffect(() => {
     setOwnerState(null)
@@ -195,7 +199,7 @@ export function OfferDetail() {
     setOwnerBusy(true)
     // One signature per step: after a failed send the SAME bytes go again. Signing twice stamps new times on the same
     // revision, and two different signed versions of one revision make the offer unacceptable for good.
-    const step = ownerState.kind === 'pending' ? 'first' : `next:${ownerState.revision}`
+    const step = `${ownerState.kind === 'pending' ? 'first' : `next:${ownerState.revision}`}:${JSON.stringify(baseOffer.rawTerms)}:${baseOffer.paymentMethod}`
     try {
       if (ownerSigned.current?.step !== step) {
         const terms = ownerTerms(baseOffer)
@@ -342,6 +346,12 @@ export function OfferDetail() {
               {needsSigned && ownerState?.kind === 'renew' && <Alert tone="warning" size="sm" className="mt-3">{t(ownerState.why === 'expired' ? 'offer.owner.expired' : 'offer.owner.changed')}</Alert>}
               {needsSigned && ownerState?.kind === 'blocked' && <Alert tone="warning" size="sm" className="mt-3">{t('offer.signed.blocked')}</Alert>}
               {needsSigned && ownerState?.kind === 'error' && <Alert tone="info" size="sm" className="mt-3">{t('offer.signed.error')}</Alert>}
+              {needsSigned && baseOffer && (ownerState?.kind === 'pending' || ownerState?.kind === 'renew') && (
+                <dl className="mt-3 grid gap-1 text-body-sm">
+                  {ownerState.kind === 'renew' && <div><dt className="inline text-brand-text-secondary">{t('offer.owner.wasSigned')}: </dt><dd className="inline">{termsLine(baseOffer.asset, ownerState.signed)}</dd></div>}
+                  <div><dt className="inline text-brand-text-secondary">{t('offer.owner.willSign')}: </dt><dd className="inline font-medium" data-testid="owner-terms-to-sign">{termsLine(baseOffer.asset, ownerTerms(baseOffer))}</dd></div>
+                </dl>
+              )}
               {needsSigned && (ownerState?.kind === 'pending' || ownerState?.kind === 'renew') && (
                 <Button onClick={signOwnerEnvelope} loading={ownerBusy} disabled={!keypair} className="mt-4 w-full min-h-10 touch:min-h-11">
                   {t(ownerState.kind === 'pending' ? 'offer.owner.resend' : 'offer.owner.republish')}

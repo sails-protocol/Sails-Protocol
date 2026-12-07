@@ -83,9 +83,12 @@ export function signNextEnvelope(offer: PublishedOffer, keypair: { publicKey: Ui
 export type OwnerEnvelope =
   | { kind: 'ok' }
   | { kind: 'pending' }
-  | { kind: 'renew'; why: 'expired' | 'changed'; revision: number; createdAt: string }
+  | { kind: 'renew'; why: 'expired' | 'changed'; revision: number; createdAt: string; signed: SignedTerms }
   | { kind: 'blocked' }
   | { kind: 'error' }
+
+/** The terms of the version the node holds now, shown next to the ones about to be signed. */
+export interface SignedTerms { priceUsd: string; minAmount: string; maxAmount: string; paymentMethod: OfferEnvelopeContent['paymentMethod'] }
 
 /** A failed read of the owner's own envelope: 404 -> pending, 409 -> blocked, anything else (offline, 500) -> error. */
 export function ownerReadFailure(err: unknown): OwnerEnvelope {
@@ -95,14 +98,15 @@ export function ownerReadFailure(err: unknown): OwnerEnvelope {
 
 export function ownerEnvelope(latest: LatestOfferEnvelope, offer: PublishedOffer, ownerPublicKey: string, now = new Date()): OwnerEnvelope {
   if (latest.status === 'EQUIVOCATED') return { kind: 'blocked' }
-  const { revision, createdAt } = latest.envelope
+  const { revision, createdAt, priceUsd, minAmount, maxAmount, paymentMethod } = latest.envelope
+  const signed = { priceUsd, minAmount, maxAmount, paymentMethod }
   const verdict = verifyOfferEnvelope(latest.envelope, { offerId: offer.id, ownerPublicKey, now })
-  if (!verdict.valid) return verdict.reason === 'envelope has expired' ? { kind: 'renew', why: 'expired', revision, createdAt } : { kind: 'blocked' }
+  if (!verdict.valid) return verdict.reason === 'envelope has expired' ? { kind: 'renew', why: 'expired', revision, createdAt, signed } : { kind: 'blocked' }
   const c = verdict.content
   if (c.status !== 'ACTIVE') return { kind: 'blocked' }
   const same = c.asset === offer.asset && c.side === offer.side && c.paymentMethod === offer.paymentMethod
     && c.priceUsd === toDecimal8(offer.priceUsd) && c.minAmount === toDecimal8(offer.minAmount) && c.maxAmount === toDecimal8(offer.maxAmount)
-  return same ? { kind: 'ok' } : { kind: 'renew', why: 'changed', revision, createdAt }
+  return same ? { kind: 'ok' } : { kind: 'renew', why: 'changed', revision, createdAt, signed }
 }
 
 export type AcceptCheck =

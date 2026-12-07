@@ -40,6 +40,8 @@ export default defineArea(
     'offer.owner.republish': 'Republicar',
     'offer.owner.done': 'Oferta assinada e enviada.',
     'offer.owner.failed': 'Não foi possível assinar e enviar. Tente de novo.',
+    'offer.owner.wasSigned': 'Assinado antes',
+    'offer.owner.willSign': 'Será assinado agora',
 
     'offer.ticket.youBuy': 'Você compra {asset}',
     'offer.ticket.youSell': 'Você vende {asset}',
@@ -96,6 +98,8 @@ export default defineArea(
       'offer.owner.republish': 'Republish',
       'offer.owner.done': 'Offer signed and sent.',
       'offer.owner.failed': 'Could not sign and send. Try again.',
+      'offer.owner.wasSigned': 'Signed before',
+      'offer.owner.willSign': 'Will be signed now',
 
       'offer.ticket.youBuy': 'You buy {asset}',
       'offer.ticket.youSell': 'You sell {asset}',
@@ -151,6 +155,8 @@ export default defineArea(
       'offer.owner.republish': 'Republicar',
       'offer.owner.done': 'Oferta firmada y enviada.',
       'offer.owner.failed': 'No se pudo firmar y enviar. Inténtalo de nuevo.',
+      'offer.owner.wasSigned': 'Firmado antes',
+      'offer.owner.willSign': 'Se firmará ahora',
 
       'offer.ticket.youBuy': 'Compras {asset}',
       'offer.ticket.youSell': 'Vendes {asset}',
@@ -206,6 +212,8 @@ export default defineArea(
       'offer.owner.republish': 'Republier',
       'offer.owner.done': 'Offre signée et envoyée.',
       'offer.owner.failed': "Impossible de signer et d'envoyer. Réessayez.",
+      'offer.owner.wasSigned': 'Signé avant',
+      'offer.owner.willSign': 'Sera signé maintenant',
 
       'offer.ticket.youBuy': 'Vous achetez {asset}',
       'offer.ticket.youSell': 'Vous vendez {asset}',
@@ -261,6 +269,8 @@ export default defineArea(
       'offer.owner.republish': 'Neu veröffentlichen',
       'offer.owner.done': 'Angebot signiert und gesendet.',
       'offer.owner.failed': 'Signieren und Senden fehlgeschlagen. Versuche es erneut.',
+      'offer.owner.wasSigned': 'Zuvor signiert',
+      'offer.owner.willSign': 'Wird jetzt signiert',
 
       'offer.ticket.youBuy': 'Du kaufst {asset}',
       'offer.ticket.youSell': 'Du verkaufst {asset}',

@@ -111,7 +111,7 @@ describe("the owner's view of the signed version (CTO 2026-12-06)", () => {
 
   it("an expired version asks to republish the NEXT revision, keeping createdAt", () => {
     const state = ownerEnvelope(resolved(), OFFER, owner, LATER)
-    expect(state).toEqual({ kind: 'renew', why: 'expired', revision: 0, createdAt: NOW.toISOString() })
+    expect(state).toMatchObject({ kind: 'renew', why: 'expired', revision: 0, createdAt: NOW.toISOString() })
     const next = nextEnvelopeContent(OFFER, owner, { revision: 0, createdAt: NOW.toISOString() }, LATER)
     expect(next).toMatchObject({ revision: 1, createdAt: NOW.toISOString(), revisedAt: LATER.toISOString(), status: 'ACTIVE' })
     expect(Date.parse(next.expiresAt) - LATER.getTime()).toBe(ENVELOPE_LIFETIME_MS)
@@ -119,7 +119,9 @@ describe("the owner's view of the signed version (CTO 2026-12-06)", () => {
 
   it("changed terms ask to republish too; a republished version verifies for the same offer and owner", () => {
     const changed = { ...OFFER, priceUsd: '66000' }
-    expect(ownerEnvelope(resolved(), changed, owner, NOW)).toMatchObject({ kind: 'renew', why: 'changed', revision: 0 })
+    // The screen shows the signed terms beside the ones about to be signed, so the owner signs only what they saw.
+    expect(ownerEnvelope(resolved(), changed, owner, NOW)).toMatchObject({ kind: 'renew', why: 'changed', revision: 0, signed: { priceUsd: '65000.00000000', minAmount: '0.00100000', maxAmount: '0.50000000', paymentMethod: 'PIX' } })
+    expect(ownerEnvelope(resolved(), OFFER, owner, LATER)).toMatchObject({ kind: 'renew', why: 'expired', signed: { priceUsd: '65000.00000000' } })
     const signed = signNextEnvelope(changed, key, { revision: 0, createdAt: NOW.toISOString() }, NOW)
     expect(ownerEnvelope(resolved(signed), changed, owner, NOW)).toEqual({ kind: 'ok' })
   })
