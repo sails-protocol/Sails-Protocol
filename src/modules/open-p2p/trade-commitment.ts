@@ -266,6 +266,12 @@ export function feePolicyDigest(p: FeePolicyV1 & { version?: unknown }): string 
   return null
 }
 
+/** A fee policy version row as FeePolicyV1, the digest input (the canonical rate spelling: 8 places, no trailing zeros). */
+export function feePolicyOf(v: { protocolFeeRate: { toFixed(places: number): string }; payerModel: string; economicBasis: string; requiredConfirmations: number | null; smallTradeRule: unknown }): FeePolicyV1 {
+  const rate = v.protocolFeeRate.toFixed(8).replace(/\.?0+$/, '')
+  return { protocolFeeRate: rate, payerModel: v.payerModel, economicBasis: v.economicBasis, requiredConfirmations: v.requiredConfirmations as number, smallTradeRule: v.smallTradeRule }
+}
+
 /** `FeePolicyDigestV1`, or null when a field is not in its canonical form. */
 export function feePolicyDigestV1(p: FeePolicyV1): string | null {
   if (!RATE.test(p.protocolFeeRate) || !IDENT.test(p.payerModel) || !IDENT.test(p.economicBasis) || !isInt(p.requiredConfirmations, 0)) return null

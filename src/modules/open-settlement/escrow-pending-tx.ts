@@ -492,8 +492,8 @@ export async function submitTransactionSignature(escrowId: string, participantId
     // ADR-004 gates and the escrow claim above, and is never persisted, logged or returned.
     if (escrow.type === 'MULTISIG' && pending.disputeId) {
       const { buyerPubkey, sellerPubkey, arbiterPubkey } = await loadParticipantPubkeys(escrowId)
-      const arbiterSig = multisigProvider.signAsArbiterAtExecution(
-        { tradeId: escrow.tradeId, lockedAmount: escrow.lockedAmount.toString(), buyerPubkey, sellerPubkey, arbiterPubkey, status: 'DISPUTED', triggeredBy: pending.rulingArbiterId ?? pending.triggeredBy },
+      const arbiterSig = await multisigProvider.signAsArbiterAtExecution(
+        { tradeId: escrow.tradeId, lockedAmount: escrow.lockedAmount.toString(), buyerPubkey, sellerPubkey, arbiterPubkey, status: 'DISPUTED', triggeredBy: pending.rulingArbiterId ?? pending.triggeredBy, rulingDisputeId: pending.disputeId, txLockId: escrow.txLockId, txLockVout: escrow.txLockVout },
         pending.unsignedPsbtBase64
       )
       if (arbiterSig) signedList.push(arbiterSig)
@@ -541,7 +541,7 @@ export async function submitTransactionSignature(escrowId: string, participantId
     // real transaction (persisted at initiate-time above), if any, so the
     // recorded obligation cannot diverge from the actual on-chain output.
     const actualCollection = pending.feeCollectionSats !== null && pending.feeCollectionSats !== undefined
-      ? { feeSats: pending.feeCollectionSats, waived: pending.feeCollectionWaived ?? false }
+      ? { feeSats: pending.feeCollectionSats, waived: pending.feeCollectionWaived ?? false, minerFeeSats: pending.minerFeeSats }
       : undefined
     await feeObligationService.recordObligationForEscrowSettlement(escrow, feeOutcome, pending.buyerBps ?? undefined, actualCollection)
 

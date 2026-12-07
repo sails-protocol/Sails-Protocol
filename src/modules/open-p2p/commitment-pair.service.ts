@@ -17,7 +17,7 @@ import { hashIdempotentPayload, isUniqueConstraintError } from '../../common/ide
 import { offerEnvelopeRepository } from '../open-liquidity/offer-envelope-repository'
 import type { ArbitrationCommitmentV1, ArbitrationPolicyV1, CommitmentPairVerdict } from './arbitration-commitment'
 import { admitCommitmentPair, executionReadiness, type ExecutionReadiness } from './commitment-admission'
-import { verifyDigestSignature, type FeePolicyV1, type PartySignature, type TradeCommitmentV1 } from './trade-commitment'
+import { feePolicyOf, verifyDigestSignature, type FeePolicyV1, type PartySignature, type TradeCommitmentV1 } from './trade-commitment'
 
 export type PairRole = 'maker' | 'taker'
 export type PairState = 'PROPOSED' | 'PARTIALLY_SIGNED' | 'COMMITTED' | 'WITHDRAWN' | 'EXPIRED'
@@ -59,8 +59,7 @@ async function loadFeePolicy(id: string): Promise<FeePolicyV1> {
   if (!v) throw new CommitmentPairRefused('E25_FEE_POLICY_DIGEST_MISMATCH', { field: 'feePolicyVersionId' })
   // A trade commits only to a policy in force: never a draft, never a retired one.
   if (v.status !== 'PUBLISHED') throw new CommitmentPairRefused('E25_FEE_POLICY_DIGEST_MISMATCH', { field: 'feePolicyVersionId.status' })
-  const rate = v.protocolFeeRate.toFixed(8).replace(/\.?0+$/, '')
-  return { protocolFeeRate: rate, payerModel: v.payerModel, economicBasis: v.economicBasis, requiredConfirmations: v.requiredConfirmations as number, smallTradeRule: v.smallTradeRule }
+  return feePolicyOf(v)
 }
 
 /** T3: the offer's CURRENT signed state, read at every operation; an equivocated or missing offer refuses. */

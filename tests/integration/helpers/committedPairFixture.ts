@@ -170,7 +170,7 @@ export async function createCommitmentFixture(prisma: any, opts: CommitmentFixtu
      */
     async createTestEscrow(data: Record<string, unknown> & { type?: string }, bound?: { tradeId: string; pairId: string }) {
       const { tradeId, pairId } = bound ?? (await this.committedPair())
-      return prisma.escrow.create({ data: { lockedAmount: amount, asset, ...data, tradeId, commitmentPairId: pairId } })
+      return prisma.escrow.create({ data: { lockedAmount: amount, asset, payoutRecordsRequired: false, ...data, tradeId, commitmentPairId: pairId } })
     },
   }
 }
