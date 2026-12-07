@@ -132,6 +132,9 @@ PGPASS="$(cat "$SAILS_NODE_HOME/secrets/postgres_password")"
 S3PASS="$(sed -n 's/^EVIDENCE_S3_SECRET_ACCESS_KEY=//p' "$SAILS_NODE_HOME/secrets/server.env" | tail -n1)"
 [ -n "$PGPASS" ] && [ -n "$S3PASS" ] || fail "generated secrets are empty"
 
+# The example is regtest, so the server needs a ruling PUBLIC key (src/config). RFC 8032 test vector 1: published, used here only.
+echo "ARBITER_RULING_PUBLIC_KEY=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a" >>"$SAILS_NODE_HOME/secrets/server.env"
+
 step "Clean install: update t1"
 node_cmd update-t1 0 update "$RUN-t1"
 [ "$(running_image)" = "sails-server:$RUN-t1" ] || fail "the running server is $(running_image)"
