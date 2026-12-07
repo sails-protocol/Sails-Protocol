@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useNavigate, useLocation } from 'react-router'
 import { toast } from '../components/ui/toast'
 import type { Trade as SdkTrade, Escrow as SdkEscrow, EscrowPendingTransaction, WebSocketChannel, Dispute } from '@satsails/p2p-trading-sdk'
-import { encryptChatMessage, SigningIntentVerificationError, SailsNotFoundError } from '@satsails/p2p-trading-sdk'
+import { encryptChatMessage, SigningIntentVerificationError, SailsNotFoundError, type CommitmentPairListing } from '@satsails/p2p-trading-sdk'
 import type { EscrowStatus, Message, User } from '../types'
 import { useAuth, WrongPassphraseError } from '../context/AuthContext'
 import { useEscrowKey } from '../hooks/useEscrowKey'
@@ -14,6 +14,8 @@ import { sailsClient } from '../lib/sailsClient'
 import { toUiMessage, toUiMessageFromEvent } from '../lib/tradeMessages'
 import { EscrowCountdown } from '../components/trade/EscrowCountdown'
 import { CurrentActionCard } from '../components/trade/CurrentActionCard'
+import { CommitmentStep } from '../components/trade/CommitmentStep'
+import { canSignCommitment, committedDestination, livePair, readSigned, destinationLines } from '../lib/commitment'
 import { Alert } from '../components/ui/alert'
 import { SigningRequestCard } from '../components/trade/SigningRequestCard'
 import { TradeHeader } from '../components/trade/TradeHeader'
@@ -313,6 +315,17 @@ export function Trade() {
   const [payoutCheckFailed, setPayoutCheckFailed] = useState(false)
   const [payoutCheckRun, setPayoutCheckRun] = useState(0)
   const [chatOpen, setChatOpen] = useState(false)
+  // The trade whose commitment step is settled (COMMITTED, or the rail does not ask for it).
+  const [committedTradeId, setCommittedTradeId] = useState<string | null>(null)
+  const [committed, setCommitted] = useState<CommitmentPairListing | null>(null)
+  // After the commitment, what to pay comes from the signed pair, never from the offer's free text.
+  useEffect(() => {
+    setCommitted(null)
+    if (!id || !user || !(escrow || committedTradeId) || !canSignCommitment() || isDemoMode()) return
+    let cancelled = false
+    sailsClient.openp2p.getCommitmentPairs(id).then((pairs) => { if (!cancelled) setCommitted(livePair(pairs)) }).catch(() => {})
+    return () => { cancelled = true }
+  }, [id, user, escrow?.id, committedTradeId])
   const disputeTriggerRef = useRef<HTMLButtonElement>(null)
   const restoreDisputeFocusRef = useRef(false)
   // Last escrow status seen; undefined until the first load settles (that load is the baseline, not a change).
@@ -1062,6 +1075,10 @@ export function Trade() {
   )
   const priceItem = { label: t('trade.amounts.price'), value: `${formatUsdExact(trade.priceUsd)} / ${short}`, sub: t('trade.amounts.unitPrice') }
   const actionCardShown = !(escrowStatus === 'DISPUTED' && dispute) && !showDisputeForm
+  const commitmentPending = canSignCommitment() && !isDemoMode() && (isBuyer || isSeller) && !escrow && !trade.escrowId
+    && trade.status !== 'CANCELLED' && trade.status !== 'COMPLETED' && committedTradeId !== trade.id
+  const signedDestination = committed && keypair && counterpartyPublicKeyHex
+    ? committedDestination(committed, readSigned(trade.tradeIntentId ?? ''), messages, trade.sellerId, keypair, counterpartyPublicKeyHex) : null
   // Finished (completed, cancelled, refunded or split): nothing left to pay, so no "Como pagar" or "Copiar dados".
   const finished = trade.status === 'COMPLETED' || trade.status === 'CANCELLED' || TERMINAL_ESCROW_STATUSES.has(escrowStatus)
   const paymentInstructions = (isBuyer || isSeller) && trade.offer && !finished ? (
@@ -1074,7 +1091,9 @@ export function Trade() {
       viewer={isBuyer ? 'buyer' : 'seller'}
       visibility={state.instructions}
       methodLabel={methodLabel ?? PAYMENT_METHOD_LABELS[trade.offer.paymentMethod]}
-      details={trade.offer.userId === trade.sellerId ? trade.offer.paymentDetails : null}
+      details={canSignCommitment() && !isDemoMode() && (committed?.state === 'COMMITTED' || escrow?.type === 'MULTISIG')
+        ? signedDestination && destinationLines(signedDestination).map((l) => `${l.label}: ${l.value}`).join('\n')
+        : trade.offer.userId === trade.sellerId ? trade.offer.paymentDetails : null}
     />
   ) : null
   // While they are an instruction to act on, the payment details sit in the current stage, before its action.
@@ -1186,7 +1205,19 @@ export function Trade() {
           {/* CTO 29, demo: R0 is asked only once an escrow is open (one prompt per page load). */}
           {isDemoMode() && escrow && <EscrowBackupPrompt />}
           {/* An open dispute is the current state: its panel below replaces the action card instead of repeating it. */}
-          {escrowStatus === 'DISPUTED' && dispute ? null : actionCardShown ? (
+          {commitmentPending && keypair && counterpartyPublicKeyHex ? (
+            <CommitmentStep
+              key={trade.id}
+              trade={trade}
+              userId={user!.id}
+              keypair={keypair}
+              counterpartyKey={counterpartyPublicKeyHex}
+              messages={messages}
+              sendSealed={(content) => channelRef.current?.send({ content, msgType: 'ENCRYPTED_TEXT' })}
+              onReady={() => setCommittedTradeId(trade.id)}
+              onCancelTrade={canCancelTrade({ tradeStatus: trade.status, hasEscrow: false, isBuyer, isSeller }) ? () => setConfirmStep('cancelTrade') : undefined}
+            />
+          ) : escrowStatus === 'DISPUTED' && dispute ? null : actionCardShown ? (
             <CurrentActionCard
               view={state.action}
               acting={acting}

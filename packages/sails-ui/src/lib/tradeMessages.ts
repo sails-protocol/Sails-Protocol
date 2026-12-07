@@ -9,6 +9,10 @@ import { decryptChatMessage } from '@satsails/p2p-trading-sdk'
 import type { Message, MessageType, User } from '../types'
 import { t } from '../i18n'
 
+const isPaymentDestination = (plain: string): boolean => {
+  try { return JSON.parse(plain)?.type === 'payment-destination-v1' } catch { return false }
+}
+
 // ENCRYPTED_TEXT's `content` holds JSON.stringify(EncryptedChatMessage) on
 // the wire (types.ts's own comment on MessageType) — opportunistically
 // decrypted here so every read path (REST history + live WS) shows the
@@ -20,7 +24,7 @@ export function decryptIncoming(
   msgType: string | null | undefined,
   myKeypair: Ed25519Keypair | null,
   counterpartyPublicKeyHex: string | undefined
-): { content: string; type: MessageType; decryptionFailed?: boolean } {
+): { content: string; type: MessageType; decryptionFailed?: boolean; sealed?: string } {
   if (msgType !== 'ENCRYPTED_TEXT') {
     return { content, type: (msgType as MessageType) ?? 'TEXT' }
   }
@@ -30,6 +34,8 @@ export function decryptIncoming(
   try {
     const encrypted: EncryptedChatMessage = JSON.parse(content)
     const plain = decryptChatMessage(encrypted, counterpartyPublicKeyHex, myKeypair)
+    // The salt and payment details never reach the chat view or anything that reads it.
+    if (isPaymentDestination(plain)) return { content: t('commitment.destination.sentMessage'), type: 'ENCRYPTED_TEXT', sealed: content }
     return { content: plain, type: 'ENCRYPTED_TEXT' }
   } catch {
     return { content: t('escrow.chat.decryptFailed'), type: 'ENCRYPTED_TEXT', decryptionFailed: true }
