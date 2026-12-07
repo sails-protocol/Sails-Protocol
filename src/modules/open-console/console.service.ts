@@ -18,6 +18,10 @@ export async function createInvite(actorId: string, input: { role: ConsoleRole; 
   if (UNSCOPED_ROLES.includes(input.role) !== (input.scopeId === '')) {
     throw new ValidationError(`${input.role} ${input.scopeId === '' ? 'requires' : 'does not accept'} a scopeId`)
   }
+  // A scope is a participant: its id is the User.id that payouts and statements are keyed by (DistributionRecipient.identityKey).
+  if (input.scopeId !== '' && !(await prisma.user.findUnique({ where: { id: input.scopeId }, select: { id: true } }))) {
+    throw new ValidationError('scopeId is not a registered participant')
+  }
   const token = randomBytes(32).toString('hex')
   const expiresAt = new Date(Date.now() + input.ttlHours * 3_600_000)
   const invite = await prisma.$transaction(async (tx) => {
@@ -82,7 +86,11 @@ export async function revokeGrant(actorId: string, grantId: string): Promise<voi
     const grant = await tx.consoleGrant.findUnique({ where: { id: grantId } })
     if (!grant) throw new NotFoundError('ConsoleGrant', grantId)
     if (grant.accountId === actorId) throw new ForbiddenError('You cannot revoke your own role')
-    await tx.consoleGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: new Date() } })
+    const now = new Date()
+    await tx.consoleGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: now } })
+    // The grant's live wallet link leaves in the same transaction: no moment with a revoked grant and a live link. The row
+    // stays as REPLACED, so the history (bindingAt) of payouts already authorized is unchanged.
+    await tx.consoleWalletBinding.updateMany({ where: { grantId, status: 'ACTIVE' }, data: { status: 'REPLACED', replacedAt: now } })
     await tx.consoleAuditEvent.create({ data: { actorId, action: 'GRANT_REVOKED', targetId: grantId } })
   })
 }

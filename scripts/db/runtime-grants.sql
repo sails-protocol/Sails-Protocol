@@ -54,6 +54,7 @@ BEGIN
     ('fee_distribution_batch_items', 'read'),
     -- append-only / write-once records
     ('offer_envelopes', 'append'),
+    ('escrow_payout_destinations', 'append'),
     ('escrow_pending_round_retirements', 'append'),
     ('entitlement_ledger_entries', 'append'),
     ('distribution_policy_recipients', 'append'),
@@ -87,6 +88,7 @@ BEGIN
     ('console_grants', 'mutable'),
     ('console_invites', 'mutable'),
     ('console_passkeys', 'mutable'),
+    ('console_wallet_bindings', 'mutable'),
     ('offers', 'mutable'),
     ('trades', 'mutable'),
     ('escrows', 'mutable'),

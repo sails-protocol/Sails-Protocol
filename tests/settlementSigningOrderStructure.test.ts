@@ -6,7 +6,7 @@ import * as path from 'path'
 const read = (rel: string) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
 const provider = read('src/modules/open-settlement/multisig.provider.ts')
 const body = (name: string) => {
-  const i = provider.search(new RegExp(`\\n  (?:async )?${name}\\(`))
+  const i = provider.search(new RegExp(`\\n  (?:private )?(?:async )?${name}\\(`))
   if (i < 0) throw new Error(`method ${name} not found`)
   const next = provider.slice(i + 1).search(/\n  (?:async |private |export )?[a-zA-Z]+\(/)
   return provider.slice(i, next < 0 ? undefined : i + 1 + next)
@@ -25,8 +25,8 @@ describe('arbiter signing happens only at execution (structure)', () => {
     expect(b).not.toMatch(/\.signInput\(/)
   })
 
-  it('deriveArbiterKey() is called only to commit the pubkey at creation, to expose it, and to sign at execution', () => {
-    const callers = ['getDepositAddress', 'getArbiterPubkeyHex', 'signAsArbiterAtExecution']
+  it('deriveArbiterKey() is called only for the arbiter public key (no xpub) and to sign at execution (no external signer)', () => {
+    const callers = ['arbiterPublicKey', 'signAsArbiterAtExecution']
     const total = (provider.match(/this\.deriveArbiterKey\(/g) ?? []).length
     const inAllowed = callers.reduce((n, c) => n + (body(c).match(/this\.deriveArbiterKey\(/g) ?? []).length, 0)
     expect(total).toBe(inAllowed)

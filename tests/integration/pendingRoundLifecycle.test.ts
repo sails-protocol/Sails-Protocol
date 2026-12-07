@@ -825,7 +825,7 @@ describe('Issue #239 - cooperative signing-round lifecycle (real PostgreSQL, rea
     const { multisigProvider } = require('../../src/modules/open-settlement/multisig.provider')
     const { loadParticipantPubkeys } = require('../../src/modules/open-settlement/escrow-lifecycle')
     const keys = await loadParticipantPubkeys(c.escrow.id)
-    const arbiterCopy = multisigProvider.signAsArbiterAtExecution({ tradeId: c.trade.id, lockedAmount: '0.001', ...keys, status: 'DISPUTED', triggeredBy: ARBITER_ID }, ruling.unsignedPsbtBase64)
+    const arbiterCopy = await multisigProvider.signAsArbiterAtExecution({ tradeId: c.trade.id, lockedAmount: '0.001', ...keys, status: 'DISPUTED', triggeredBy: ARBITER_ID }, ruling.unsignedPsbtBase64)
     const spend = completeOutsideSails(ruling.unsignedPsbtBase64, [signRound(ruling.unsignedPsbtBase64, c.sellerKey), arbiterCopy])
     chain.spentBy.set(`${c.funding}:0`, spend.txid)
     chain.confirmed.add(spend.txid)
