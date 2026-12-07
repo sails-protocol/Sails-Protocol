@@ -49,7 +49,7 @@ describe('commitment pair routes (real PostgreSQL)', () => {
   const sign = (digest: string, k: nacl.SignKeyPair) => hex(nacl.sign.detached(new Uint8Array(Buffer.from(digest, 'hex')), k.secretKey))
 
   /** A BTC SELL Offer with a signed revision and a capacity, and a trade a taker accepted on that revision. */
-  async function acceptedTrade() {
+  async function acceptedTrade(capacityOver: Record<string, unknown> = {}) {
     const maker = nacl.sign.keyPair(), taker = nacl.sign.keyPair(), stranger = nacl.sign.keyPair()
     const user = (k: nacl.SignKeyPair) => prisma.user.create({ data: { publicKey: hex(k.publicKey), displayName: `u-${randomUUID()}` } })
     const [m, t, s] = [await user(maker), await user(taker), await user(stranger)]
@@ -59,8 +59,9 @@ describe('commitment pair routes (real PostgreSQL)', () => {
       logicalOfferId: offer.id, ownerPublicKey: m.publicKey, asset: 'BTC', side: 'SELL', priceUsd: '100.00000000', minAmount: '0.00100000',
       maxAmount: '1.00000000', paymentMethod: 'PIX', revision: 1, createdAt: now, revisedAt: now, expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status: 'ACTIVE',
     }
-    const { id: envelopeId } = await env.publishOfferEnvelope(m.id, offer.id, { ...content, signature: require('../../src/modules/open-liquidity/offer-envelope').signOfferEnvelope(content, hex(maker.secretKey)) })
-    const decl: any = { ownerPublicKey: m.publicKey, logicalOfferId: offer.id, asset: 'BTC', capacityTotal: '1.00000000', capacityRevision: 1, networkId: 'regtest', issuedAt: new Date().toISOString() }
+    const { id: envelopeId, contentDigest } = await env.publishOfferEnvelope(m.id, offer.id, { ...content, signature: require('../../src/modules/open-liquidity/offer-envelope').signOfferEnvelope(content, hex(maker.secretKey)) })
+    // V2: bound to the revision the taker accepts, exactly its maxAmount.
+    const decl: any = { ownerPublicKey: m.publicKey, logicalOfferId: offer.id, asset: 'BTC', capacityTotal: '1.00000000', capacityRevision: 1, networkId: 'regtest', issuedAt: new Date().toISOString(), offerEnvelopeDigest: contentDigest, offerRevision: 1, ...capacityOver }
     await capSvc.declareOfferCapacity({ sessionPublicKey: m.publicKey, declaration: { ...decl, signature: cap.signOfferCapacity(decl, hex(maker.secretKey)) } })
     const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: t.id, amount: '0.005', acceptedEnvelopeId: envelopeId })
     return { maker, taker, stranger, makerId: m.id, takerId: t.id, strangerId: s.id, tradeId: trade.id as string, envelopeId }
@@ -108,7 +109,8 @@ describe('commitment pair routes (real PostgreSQL)', () => {
     const s = signTerms(await terms.commitmentTerms(f.tradeId, f.takerId), f.taker)
     const { pairId } = await terms.proposeCommitmentPair(f.tradeId, f.takerId, s.body as any)
     await terms.signCommitmentPair(pairId, f.makerId, { idempotencyKey: randomUUID(), tradeSignature: sign(s.cd, f.maker), arbitrationSignature: sign(s.ad, f.maker) } as any)
-    const escrow = await prisma.escrow.create({ data: { tradeId: f.tradeId, type: 'MULTISIG', status: 'DISPUTED', lockedAmount: '0.005', asset: 'BTC', commitmentPairId: pairId, txLockId: 'ab'.repeat(32), txLockVout: 0 } })
+    const txLockId = randomBytes(32).toString('hex') // the outpoint is unique across the shared database
+    const escrow = await prisma.escrow.create({ data: { tradeId: f.tradeId, type: 'MULTISIG', status: 'DISPUTED', lockedAmount: '0.005', asset: 'BTC', commitmentPairId: pairId, txLockId, txLockVout: 0 } })
     const other = nacl.sign.keyPair()
     const arbiter = async (k: nacl.SignKeyPair) => (await prisma.user.create({ data: { publicKey: hex(k.publicKey), displayName: `arb-${randomUUID()}` } })).id
     const [otherId, committedId] = [await arbiter(other), await arbiter(RULING)]
@@ -118,7 +120,7 @@ describe('commitment pair routes (real PostgreSQL)', () => {
     const { signAuthorityDecision } = require('../../src/modules/open-settlement/arbitration-authority')
     const rule = (id: string, k: nacl.SignKeyPair) => {
       const issuedAt = new Date().toISOString()
-      const payload = { disputeId: dispute.id, escrowId: escrow.id, appealRound: 0, authorityId: id, outcome: 'REFUND', buyerBps: null, issuedAt, version: 2, outpoint: `${'ab'.repeat(32)}:0` }
+      const payload = { disputeId: dispute.id, escrowId: escrow.id, appealRound: 0, authorityId: id, outcome: 'REFUND', buyerBps: null, issuedAt, version: 2, outpoint: `${txLockId}:0` }
       return disputeService.resolveDispute(dispute.id, id, 'REFUND', undefined, undefined, undefined, signAuthorityDecision(payload, k.secretKey), issuedAt, 2)
     }
 
@@ -128,6 +130,26 @@ describe('commitment pair routes (real PostgreSQL)', () => {
     await prisma.dispute.update({ where: { id: dispute.id }, data: { arbiterId: committedId } })
     const outcome = await rule(committedId, RULING).catch((e: Error) => e)
     expect(String((outcome as Error)?.message)).not.toMatch(/not the arbiter key committed/)
+  })
+
+  describe("the maker's capacity declaration must be V2, for the accepted revision, exactly its maximum, before the pair concludes", () => {
+    const cases: Array<[string, Record<string, unknown>, string]> = [
+      ["refuses a declaration made for another Offer revision", { offerRevision: 2 }, 'offerRevision'],
+      ["refuses a declaration bound to another envelope digest", { offerEnvelopeDigest: 'ee'.repeat(32) }, 'offerEnvelopeDigest'],
+      ["refuses a capacity above the revision's maxAmount", { capacityTotal: '1.00000001' }, 'capacityTotal'],
+      ["refuses a capacity below the revision's maxAmount", { capacityTotal: '0.99999999' }, 'capacityTotal'],
+      ["refuses a V1 declaration, with no fallback", { offerEnvelopeDigest: undefined, offerRevision: undefined }, 'version'],
+    ]
+    it.each(cases)("%s", async (_title, capacityOver, field) => {
+      pg.requirePostgres('capacity')
+      const f = await acceptedTrade(capacityOver)
+      const s = signTerms(await terms.commitmentTerms(f.tradeId, f.takerId), f.taker)
+      const { pairId } = await terms.proposeCommitmentPair(f.tradeId, f.takerId, s.body as any)
+      await expect(terms.signCommitmentPair(pairId, f.makerId, { idempotencyKey: randomUUID(), tradeSignature: sign(s.cd, f.maker), arbitrationSignature: sign(s.ad, f.maker) } as any))
+        .rejects.toMatchObject({ code: 'E25_OFFER_CAPACITY_UNBOUND', details: { field } })
+      expect(await prisma.commitmentPair.findUnique({ where: { id: pairId } })).toMatchObject({ state: 'PARTIALLY_SIGNED', makerTradeSig: null })
+      expect(await prisma.offerCapacityReservation.count({ where: { commitmentPairId: pairId } })).toBe(0)
+    })
   })
 
   it("only the trade's parties: everyone else reads 404 on terms, list, sign and withdraw", async () => {

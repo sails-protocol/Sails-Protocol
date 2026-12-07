@@ -77,6 +77,7 @@ silently as a side effect of tagging a release candidate.
 ## [Unreleased]
 
 ### Security
+- Offer capacity declaration V2: `signOfferCapacity()` / `offerCapacityDigest()` sign `sails-offer-capacity-v2` when the declaration carries `offerEnvelopeDigest` and `offerRevision` (both or neither; `OFFER_CAPACITY_V2_DOMAIN_TAG`). The commitment pair flow requires V2, made for the revision the pair accepts, with `capacityTotal` exactly its `maxAmount`. Without the two fields the bytes are unchanged (V1).
 - `verifySigningIntent()` (and so `verifyAndSignEscrowPsbt()`) now refuses a miner fee above its own ceiling, computed
   from the PSBT alone (mismatch `minerFeeCeiling`): min(200 sat/vB x (121 + 43 per output), 20% of the input), at least
   10 000 sats, never more than half of the input; a negative fee is refused too. A server configured with higher
