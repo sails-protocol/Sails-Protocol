@@ -6,6 +6,7 @@
 import { randomUUID, randomBytes } from 'crypto'
 import nacl from 'tweetnacl'
 import { createPostgresIntegrationHarness } from './postgresTestHarness'
+import { closeTestRedis } from './identityTestHelpers'
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
 const RULING = nacl.sign.keyPair()
@@ -15,8 +16,9 @@ describe('commitment pair routes (real PostgreSQL)', () => {
   const pg = createPostgresIntegrationHarness()
   const saved = { ...process.env }
   let prisma: any, tradeService: any, terms: typeof import('../../src/modules/open-p2p/commitment-terms')
-  let tc: any, ac: any, env: any, cap: any, capSvc: any, svc: any
+  let tc: any, ac: any, env: any, cap: any, svc: any
   let createdPolicyId: string | undefined
+  let app: any, redis: any
 
   beforeAll(async () => {
     // Set before the product is loaded: config is read at import time.
@@ -32,8 +34,10 @@ describe('commitment pair routes (real PostgreSQL)', () => {
     ac = require('../../src/modules/open-p2p/arbitration-commitment')
     env = require('../../src/modules/open-liquidity/offer-envelope.service')
     cap = require('../../src/modules/open-liquidity/offer-capacity-declaration')
-    capSvc = require('../../src/modules/open-liquidity/offer-capacity.service')
     svc = require('../../src/modules/open-p2p/commitment-pair.service')
+    ;({ redis } = require('../../src/common/redis'))
+    app = await require('../../src/app').buildApp({ registerSwaggerUi: false })
+    await app.ready()
     const { feePolicyService } = require('../../src/modules/open-settlement/fee-policy.service')
     if (!(await feePolicyService.findLivePolicyForRail('MULTISIG'))) {
       createdPolicyId = (await prisma.feePolicyVersion.create({ data: { label: `e25-${randomUUID().slice(0, 8)}`, railScope: 'MULTISIG', status: 'PUBLISHED', publishedAt: new Date(), protocolFeeRate: '0.004', payerModel: 'SELLER_PAYS', economicBasis: 'SELLER_DELIVERED_VALUE', requiredConfirmations: 2, createdBy: 'test' } })).id
@@ -41,9 +45,11 @@ describe('commitment pair routes (real PostgreSQL)', () => {
   })
   afterAll(async () => {
     process.env = saved
+    await app?.close()
     // The lane shares one database: a live MULTISIG policy left behind would be committed to by later suites' escrows.
     if (createdPolicyId) await prisma.feePolicyVersion.update({ where: { id: createdPolicyId }, data: { status: 'RETIRED', retiredAt: new Date() } })
     if (prisma) await prisma.$disconnect()
+    await closeTestRedis()
   })
 
   const sign = (digest: string, k: nacl.SignKeyPair) => hex(nacl.sign.detached(new Uint8Array(Buffer.from(digest, 'hex')), k.secretKey))
@@ -62,7 +68,12 @@ describe('commitment pair routes (real PostgreSQL)', () => {
     const { id: envelopeId, contentDigest } = await env.publishOfferEnvelope(m.id, offer.id, { ...content, signature: require('../../src/modules/open-liquidity/offer-envelope').signOfferEnvelope(content, hex(maker.secretKey)) })
     // V2: bound to the revision the taker accepts, exactly its maxAmount.
     const decl: any = { ownerPublicKey: m.publicKey, logicalOfferId: offer.id, asset: 'BTC', capacityTotal: '1.00000000', capacityRevision: 1, networkId: 'regtest', issuedAt: new Date().toISOString(), offerEnvelopeDigest: contentDigest, offerRevision: 1, ...capacityOver }
-    await capSvc.declareOfferCapacity({ sessionPublicKey: m.publicKey, declaration: { ...decl, signature: cap.signOfferCapacity(decl, hex(maker.secretKey)) } })
+    // Through the real route, as a device does: the route's schema must carry every signed field.
+    const token = `e25-${randomUUID()}`
+    await redis.set(`auth:session:${token}`, m.id, 'EX', 600)
+    const { logicalOfferId: _offerId, ...body } = decl
+    const declared = await app.inject({ method: 'POST', url: `/v1/liquidity/offers/${offer.id}/capacity`, headers: { authorization: `Bearer ${token}` }, payload: { ...body, signature: cap.signOfferCapacity(decl, hex(maker.secretKey)) } })
+    expect(declared.statusCode).toBe(200)
     const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: t.id, amount: '0.005', acceptedEnvelopeId: envelopeId })
     return { maker, taker, stranger, makerId: m.id, takerId: t.id, strangerId: s.id, tradeId: trade.id as string, envelopeId }
   }

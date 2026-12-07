@@ -172,6 +172,8 @@ export async function liquidityRoutes(app: FastifyInstance): Promise<void> {
   const capacityBodySchema = z.object({
     ownerPublicKey: z.string(), asset: z.string(), capacityTotal: z.string(), capacityRevision: z.number().int(),
     networkId: z.string(), issuedAt: z.string(), signature: z.string(),
+    // V2 (sails-offer-capacity-v2): both or neither; dropping them would verify the signature over V1 bytes.
+    offerEnvelopeDigest: z.string().optional(), offerRevision: z.number().int().optional(),
   })
   app.post('/v1/liquidity/offers/:logicalOfferId/capacity', {
     preHandler: requireAuth,
