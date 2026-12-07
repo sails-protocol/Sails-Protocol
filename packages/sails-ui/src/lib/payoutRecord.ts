@@ -58,8 +58,8 @@ export function signingViewer(
     const key = escrow.participantKeys?.find((k) => k.role.toLowerCase() === party)?.publicKeyHex.toLowerCase()
     const record: (NonNullable<Escrow['payoutDestinations']>[number] & { signature?: string }) | undefined =
       escrow.payoutDestinations?.find((d) => d.role === party.toUpperCase() && d.signerPubkey === key)
-    // A node that sends the signature must send one that verifies; one that does not send it only adds refusals.
-    return record && (record.signature === undefined || recordVerifies(escrow, record, key!)) ? record.destination : undefined
+    // No signature, or one that does not verify, is the same as no record: the round is refused.
+    return record && recordVerifies(escrow, record, key!) ? record.destination : undefined
   }
   return {
     role, ownPayoutAddress: storage.getItem(storageKey(escrow.id, role)) ?? verifiedNodeRecord(escrow, role, storage), signedOnDevice: true,
