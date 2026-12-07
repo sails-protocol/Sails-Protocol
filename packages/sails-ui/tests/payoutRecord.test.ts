@@ -1,4 +1,4 @@
-import { payoutRecordPending } from '../src/lib/payoutRecord'
+import { canRecordPayout, payoutRecordFields, payoutRecordPending } from '../src/lib/payoutRecord'
 
 const base = { type: 'MULTISIG', payoutRecordsRequired: true, payoutDestinations: [], multisigAddr: null } as any
 const record = (role: 'BUYER' | 'SELLER') => ({ role })
@@ -17,5 +17,12 @@ describe('payoutRecordPending', () => {
     expect(payoutRecordPending({ ...base, type: 'MOCK' }, 'seller')).toBeNull()
     expect(payoutRecordPending(base, 'other')).toBeNull()
     expect(payoutRecordPending(null, 'buyer')).toBeNull()
+  })
+})
+
+describe('payout record in the release build', () => {
+  it("cannot record or sign a destination while signing is on HOLD", () => {
+    expect(canRecordPayout()).toBe(false)
+    expect(() => payoutRecordFields({ id: 'e1', commitmentPair: { commitmentDigest: 'ab' } }, 'buyer', 'bcrt1qft5p2uhsdcdc3l2ua4ap5qqfg4pjaqlp250x7us7a8qqhrxrxfsqseac85')).toThrow('does not record')
   })
 })

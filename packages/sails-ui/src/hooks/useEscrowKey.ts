@@ -24,7 +24,8 @@
  * integration could derive per-trade keys instead without changing
  * anything on the server side (it only ever sees a pubkey).
  */
-import { generateEscrowKeypair, verifyAndSignEscrowPsbt } from '@satsails/p2p-trading-sdk'
+import { payoutRecordFields } from '../lib/payoutRecord'
+import { signPayoutDestination, MULTISIG_CAPABILITY_PROFILE_V1, generateEscrowKeypair, verifyAndSignEscrowPsbt } from '@satsails/p2p-trading-sdk'
 import type { Escrow, EscrowPendingTransaction } from '@satsails/p2p-trading-sdk'
 import { sailsClient } from '../lib/sailsClient'
 import { encryptBytes, decryptBytes } from '../lib/keyEncryption'
@@ -132,6 +133,16 @@ export function useEscrowKey(encryptionKey: CryptoKey | null) {
     return sailsClient.settlement.submitKey(escrowId, publicKeyHex)
   }
 
+  // The participant's own destination, signed with this device's escrow key and sent with the public key and the
+  // capability profile. Only the signature and public data leave; no transaction is signed here.
+  const recordPayoutDestination = async (escrow: Escrow, role: 'buyer' | 'seller', destination: string) => {
+    const fields = payoutRecordFields(escrow, role, destination)
+    if (!encryptionKey) throw new Error('No encryption key available — user is not authenticated')
+    const { privateKeyHex, publicKeyHex } = await loadOrCreateEscrowKeypair(encryptionKey)
+    const signature = signPayoutDestination(fields, hexToBytes(privateKeyHex))
+    return sailsClient.settlement.submitKey(escrow.id, publicKeyHex, MULTISIG_CAPABILITY_PROFILE_V1, { destination, network: fields.network, signature })
+  }
+
   // CTO 437 step 4 — the explicit, user-confirmed path (SigningRequestCard).
   // MULTISIG only: verifyAndSignEscrowPsbt() refuses to sign unless the PSBT
   // matches the intent built from public data. The caller passes the escrow
@@ -152,5 +163,5 @@ export function useEscrowKey(encryptionKey: CryptoKey | null) {
     return sailsClient.settlement.submitTransactionSignature(escrow.id, signedPsbtBase64, pending.id)
   }
 
-  return { submitEscrowKeyIfNeeded, signVerifiedMultisigPending }
+  return { submitEscrowKeyIfNeeded, signVerifiedMultisigPending, recordPayoutDestination }
 }
