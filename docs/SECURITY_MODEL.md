@@ -62,7 +62,7 @@ actually exercise rather than infer custody from code location alone.
 This document describes both architectural security goals and reference-implementation controls. A statement about one settlement rail must not be generalized to every rail, nor treated as evidence of production deployment. In particular:
 
 - The Bitcoin multisig/PSBT flow described below and the WDK USDT EVM reference path have different signing and custody boundaries (classification in §0). Application-level two-party approval (RFC-015) is **not** on-chain multisig or independently held signing keys.
-- RFC-015 is a feature-flagged application-layer maker-checker gate for ordinary release. The flag `REQUIRE_DUAL_APPROVAL_RELEASE` defaults to disabled (`src/config/index.ts:477`; `docs/rfcs/00-INDEX.md:23`), so the deployed flag state and its effectiveness require environment-specific evidence. Arbitrated release follows a distinct authority path.
+- RFC-015 is a feature-flagged application-layer maker-checker gate for ordinary release. The flag `REQUIRE_DUAL_APPROVAL_RELEASE` defaults to disabled (`src/config/index.ts`, symbol `requireDualApprovalForRelease`; `docs/rfcs/00-INDEX.md:23`), so the deployed flag state and its effectiveness require environment-specific evidence. Arbitrated release follows a distinct authority path.
 - ADR-005 is an accepted/frozen requirement for ruling-generation-bound economic disposition authority. Its own implementation note describes scoped code-level controls (`economic-disposition-authority.ts`), "not independent evidence of all acceptance tests passing, universal provider recovery or production homologation". A passing isolated test or a green CI check must not be presented as production-homologated protection.
 - ADR-003 (rail-scoped arbitration policy) carries the file status "Proposed for CTO Gate" (2026-09-18), while the CTO gate recorded in issue #207 states "IMPLEMENTED / FROZEN" for its first implementation (PR #214, merge `deb4537`). Both records exist and this note changes neither. It does not show that per-rail arbitration is enabled in any production environment; production eligibility per rail is a separate evidence question (issue #220).
 - RFC-022 (arbiterless, decentralized reputation on a Lightning substrate) is a **Draft** open for discussion: it is neither accepted nor implemented, and `docs/rfcs/00-INDEX.md:30` records it as such. The reputation mechanisms described in this document are those of the reference implementation's OpenReputation module. Do not read this document as describing the RFC-022 model as an available feature.
@@ -86,7 +86,7 @@ Funds are locked in a smart contract or multisig *before* fiat is sent.
 
 | Rail | Demonstrated property | Limits |
 | --- | --- | --- |
-| Bitcoin Gen-1 (`MULTISIG`, P2WSH 2-of-3) | Any spend needs 2 of 3 signatures; buyer and seller keys are client-held. | The arbiter key is derived on the node (`MULTISIG_SEED`), so it is under the node operator's control: the operator-held arbiter key plus either participant's key satisfies the script. A single micro-value Bitcoin mainnet rehearsal is recorded in `docs/MAINNET_MULTISIG_PROOF.md`; it is a historical record, not a production authorization. The independent Signing Federation is not implemented (proposal only). |
+| Bitcoin Gen-1 (`MULTISIG`, P2WSH 2-of-3) | Any spend needs 2 of 3 signatures; buyer and seller keys are client-held. | The arbiter key may be node-held (`MULTISIG_SEED`) or held by an external signer (`MULTISIG_ARBITER_XPUB` and `MULTISIG_ARBITER_SIGNER_URL`). In external mode the node derives public keys from the xpub and requests signatures without receiving the arbiter private key. The arbiter key plus either participant's key satisfies the script. A single micro-value Bitcoin mainnet rehearsal is recorded in `docs/MAINNET_MULTISIG_PROOF.md`; it is a historical record, not a production authorization. The independent Signing Federation is not implemented (proposal only). |
 | `WDK_USDT_EVM` (server-seed reference) | None: a single server-held seed can unilaterally move escrowed funds. | Production-ineligible (RFC-019). The node refuses to boot when `NODE_ENV=production`, `MOCK_ESCROW=false`, and `WDK_SEED_PHRASE` is non-empty. Production deployment eligibility is enforced separately. |
 | `LIGHTNING_HODL`, `SAFE_GUARD_EVM` | Testnet implementations of the 2-of-3 model. | Not production-eligible. `LIGHTNING_HODL` is also closed to new admissions for Day 0 (`RAIL_CLOSED`) and derives its arbiter key on the node; `SAFE_GUARD_EVM` is a candidate that is not production-activated and is not homologated infrastructure (RFC-020). |
 | Bitcoin Gen-2 (Taproot / MuSig2) | None yet. | Candidate only: no settlement rail implements it and it is not homologated; only a MuSig2 primitive exists in the SDK custody module. |
@@ -181,7 +181,8 @@ reputation alone does not establish a safe trade size.
 ```mermaid
 flowchart TD
     A["Bitcoin Gen-1 buyer and seller keys"] --> C["P2WSH 2-of-3 spending policy"]
-    B["Node-held arbiter key"] --> C
+    B["Arbiter key: node-held or external signer"] --> C
+    J["External signer mode: node uses arbiter xpub"] -.-> B
     C --> D["Two valid signatures required"]
     E["WDK server-held seed"] --> F["Unilateral movement capability"]
     F --> G["Production-ineligible reference"]
@@ -192,7 +193,7 @@ The threshold does not establish independent arbiter custody, production homolog
 
 ## 2. Six Security Principles
 
-1. **Non-Custodial by Design (normative)** — the protocol must not custody user funds. This is a design requirement, **not a blanket claim about every implementation**: the server-seed `WDK_USDT_EVM` reference provider has a treasury and can unilaterally move escrow funds; it is production-ineligible (RFC-019). Bitcoin Gen-1 uses P2WSH 2-of-3, but its arbiter key remains on the node server; independent Signing Federation is not implemented. See principle 2 below and `docs/architecture/SAILS_SIGNING_FEDERATION/README.md`.
+1. **Non-Custodial by Design (normative)** — the protocol must not custody user funds. This is a design requirement, **not a blanket claim about every implementation**: the server-seed `WDK_USDT_EVM` reference provider has a treasury and can unilaterally move escrow funds; it is production-ineligible (RFC-019). Bitcoin Gen-1 uses P2WSH 2-of-3, but its arbiter key may be node-held or externally held; independent Signing Federation is not implemented. See principle 2 below and `docs/architecture/SAILS_SIGNING_FEDERATION/README.md`.
 2. **Participant Authorization (normative)** — fund-moving actions must follow the selected rail's participant-signature and spending policy; a server must not possess unilateral escrow authority. This is **not** an implementation guarantee: the server-seed EVM reference violates it (RFC-019), and Bitcoin Gen-1 requires separate analysis of its 2-of-3 signer roles. See the gap and rail-specific boundaries below.
 
    **Real-implementation gap found 2026-07-19** (a CTO-directed fidelity
@@ -241,7 +242,7 @@ The threshold does not establish independent arbiter custody, production homolog
 
 Even without custody, disputes are inevitable in any real market. The
 protocol has a planned resolution layer — not custodial arbitration, but
-verifiable, evidence-based mechanisms. The separation of the Resolution Layer from a Signing Federation is planned/proposed, not implemented: in Gen-1 the arbiter key is held by the node server (see the Signing Federation README in `docs/architecture/SAILS_SIGNING_FEDERATION/`).
+verifiable, evidence-based mechanisms. The separation of the Resolution Layer from a Signing Federation is planned/proposed, not implemented: in Gen-1 the arbiter key may be node-held or held by an external arbiter signer (see the Signing Federation README in `docs/architecture/SAILS_SIGNING_FEDERATION/`).
 
 Residual risks (arbiter unavailability, recovery, key compromise): see #237 and the Delivery A residuals in `docs/architecture/SAILS_SIGNING_FEDERATION/`; no guarantee is claimed.
 
@@ -306,7 +307,7 @@ arbitration outcomes) — reviews the evidence in the chat history. Their
 decision is recorded as the `Dispute` primitive's `ruling` and may
 initiate a settlement request; the ruling alone is **not** a Bitcoin
 signature or authorization to spend. Gen-1 P2WSH still requires the
-applicable 2-of-3 signatures, and its node-held arbiter key is not an
+applicable 2-of-3 signatures, and neither implemented arbiter signer mode establishes an
 independent Signing Federation. **Corrected 2026-07-19 (consolidation audit):**
 this scenario previously described a permissionless "community volunteer
 holding a reputation bond, fee drawn from bonded collateral" model — an
@@ -340,7 +341,7 @@ model itself, no closed-form solution — is disclosed in RFC-021's own
 "Known Risks — Mitigated, Not Solved" section, not implied fixed by this
 correction.
 
-**Day-0 boundary — reconciliation of the 2026-10-26 note:** the historical trusted-list direction does not homologate operator-curated arbitration or the node-held signing key. Market-mode implementation does not establish production eligibility or economically backed collateral (RFC-021, ADR-003, historical Issue #255). Current Bitcoin MULTISIG does not promise appeal or liveness (BACKLOG, CTO 104; Issue #121). The 0.40% protocol fee is a Day-0 launch requirement, not an active charge today. Historical arbitration-reserve and remuneration proposals do not authorize distribution or extra user charges. Treasury revenue and user escrow are distinct; treasury authority does not confer escrow signing or adjudication authority. Applicable technical, security and legal gates remain open.
+**Day-0 boundary — reconciliation of the 2026-10-26 note:** the historical trusted-list direction does not homologate operator-curated arbitration or either arbiter signing mode. Market-mode implementation does not establish production eligibility or economically backed collateral (RFC-021, ADR-003, historical Issue #255). Current Bitcoin MULTISIG does not promise appeal or liveness (BACKLOG, CTO 104; Issue #121). The 0.40% protocol fee is a Day-0 launch requirement, not an active charge today. Historical arbitration-reserve and remuneration proposals do not authorize distribution or extra user charges. Treasury revenue and user escrow are distinct; treasury authority does not confer escrow signing or adjudication authority. Applicable technical, security and legal gates remain open.
 
 **Evidence and execution are separate (explanatory view of disputed settlement):**
 
@@ -359,7 +360,7 @@ An advisory signal is neither proof of payment nor a ruling. The ruling alone is
 ### Resolution Principles
 
 - QVAC provides bounded advisory analysis in the configured runtime. This does not demonstrate participant-device-only processing, operator-blind confidentiality, payment-proof verification or autonomous adjudication.
-- Bitcoin Gen-1 P2WSH 2-of-3 prevents spending with a single key, but any two authorized signers can spend; the arbiter key is currently node-held. This is not an EVM guarantee or proof of independent federation.
+- Bitcoin Gen-1 P2WSH 2-of-3 prevents spending with a single key, but any two authorized signers can spend; the arbiter key may be node-held or held by an external signer. This is not an EVM guarantee or proof of independent federation.
 - Reputation penalties depend on the implemented outcome/event and appeal
   paths; a disputed or allegedly bad-faith claim alone is not proof that a
   penalty was applied.
