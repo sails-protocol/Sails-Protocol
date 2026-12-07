@@ -245,6 +245,29 @@ describe('Distribution & Entitlement Accounting Foundation (Missão 11 Fase 6.3A
     })
   })
 
+  describe('fee statement access with two accounts (#888, real query)', () => {
+    it('each account reads only its own entitlements; none is shown as paid or carrying a TXID', async () => {
+      requirePostgres('fee statement two accounts')
+      const { getFeeStatement } = require('../../src/modules/open-settlement/fee-statement.service')
+      const account = async (label: string) => {
+        const identityKey = `user-${label}-${suffix()}`
+        const recipient = await distributionRecipientRepository.create({ class: `WALLET_${suffix().toUpperCase().replace(/[^A-Z0-9]/g, '')}`, label, identityKey })
+        return { identityKey, recipient }
+      }
+      const a = await account('a')
+      const b = await account('b')
+      await fixturePublishedPolicy([{ recipientId: a.recipient.id, weightPct: '25' }, { recipientId: b.recipient.id, weightPct: '75' }])
+      await entitlementAllocationService.allocate((await fixtureCollectedObligation('0.00000100')).obligationId)
+
+      for (const [who, sats] of [[a, '25'], [b, '75']] as const) {
+        const { entries } = await getFeeStatement(who.identityKey, { limit: 20, offset: 0 })
+        expect(entries.map((e: { amount: string }) => e.amount)).toEqual([sats])
+        expect(entries[0]).toMatchObject({ status: 'RECEIVABLE', txid: null, batch: null, confirmations: { current: null } })
+      }
+      expect((await getFeeStatement(`user-nobody-${suffix()}`, { limit: 20, offset: 0 })).entries).toEqual([])
+    })
+  })
+
   // ─── Allocation fail-closed ────────────────────────────────────────────
   describe('Allocation fails closed', () => {
     it('allocate() throws when the obligation is not COLLECTED', async () => {
