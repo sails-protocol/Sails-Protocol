@@ -1,7 +1,7 @@
 import nacl from 'tweetnacl'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { signOfferEnvelope, type LatestOfferEnvelope } from '@satsails/p2p-trading-sdk'
-import { blockedKey, checkAcceptable, ENVELOPE_LIFETIME_MS, firstEnvelopeContent, nextEnvelopeContent, ownerEnvelope, ownerReadFailure, readFailure, signNextEnvelope, toDecimal8, type PublishedOffer } from '../src/lib/signedOffer'
+import { afterRefusal, blockedKey, checkAcceptable, ENVELOPE_LIFETIME_MS, firstEnvelopeContent, nextEnvelopeContent, ownerEnvelope, ownerReadFailure, readFailure, signNextEnvelope, toDecimal8, type PublishedOffer } from '../src/lib/signedOffer'
 
 const key = nacl.sign.keyPair()
 const owner = bytesToHex(key.publicKey)
@@ -131,5 +131,25 @@ describe("the owner's view of the signed version (CTO 2026-12-06)", () => {
     expect(ownerReadFailure({ statusCode: 409 })).toEqual({ kind: 'blocked' })
     expect(ownerReadFailure(new Error('offline'))).toEqual({ kind: 'error' })
     expect(ownerEnvelope({ status: 'EQUIVOCATED', revision: 0 } as unknown as LatestOfferEnvelope, OFFER, owner, NOW)).toEqual({ kind: 'blocked' })
+  })
+})
+
+describe("afterRefusal (a page left open while the signed version changed)", () => {
+  const refused = { statusCode: 400 }
+  const ok = (envelopeId: string) => ({ ok: true as const, envelopeId, terms: firstEnvelopeContent(OFFER, owner, NOW) })
+
+  it("says the version expired and blocks", () => {
+    expect(afterRefusal(refused, 'e0', { ok: false, kind: 'expired' })).toEqual({ signed: { ok: false, kind: 'expired' }, key: 'offer.signed.expired' })
+  })
+  it("shows the new version when the owner republished", () => {
+    expect(afterRefusal(refused, 'e0', ok('e1'))?.key).toBe('offer.signed.updated')
+  })
+  it("keeps the node's own error when the version is the same or cannot be read", () => {
+    expect(afterRefusal(refused, 'e0', ok('e0'))).toBeNull()
+    expect(afterRefusal(refused, 'e0', { ok: false, kind: 'error' })).toBeNull()
+  })
+  it("reinterprets nothing when the trade may exist (timeout or 5xx)", () => {
+    expect(afterRefusal(new Error('timeout'), 'e0', ok('e1'))).toBeNull()
+    expect(afterRefusal({ statusCode: 500 }, 'e0', ok('e1'))).toBeNull()
   })
 })

@@ -127,6 +127,18 @@ export function blockedKey(c: Extract<AcceptCheck, { ok: false }>): 'offer.signe
   return c.kind === 'expired' ? 'offer.signed.expired' : 'offer.signed.blocked'
 }
 
+/**
+ * After the node refused an accept: why, according to its latest signed version. A page left open can hold a version
+ * that has since expired or been replaced. null: nothing to add, show the node's own error.
+ */
+export function afterRefusal(err: unknown, sentId: string, fresh: AcceptCheck): { signed: AcceptCheck; key: 'offer.signed.updated' | ReturnType<typeof blockedKey> } | null {
+  // Only a definite refusal (4xx): after a timeout or 5xx the trade may exist, so nothing is reinterpreted.
+  const status = (err as { statusCode?: number } | null)?.statusCode
+  if (!status || status < 400 || status >= 500) return null
+  if (fresh.ok) return fresh.envelopeId === sentId ? null : { signed: fresh, key: 'offer.signed.updated' }
+  return fresh.kind === 'error' ? null : { signed: fresh, key: blockedKey(fresh) }
+}
+
 /** The taker's gate: the offer can be accepted only with a signed version that verifies for this offer and owner. */
 export function checkAcceptable(latest: LatestOfferEnvelope, offer: { id: string; ownerPublicKey: string }, now = new Date()): AcceptCheck {
   if (latest.status === 'EQUIVOCATED') return { ok: false, kind: 'equivocated' }

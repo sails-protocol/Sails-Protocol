@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
-import { blockedKey, checkAcceptable, ownerEnvelope, ownerReadFailure, readFailure, toDecimal8, signFirstEnvelope, signNextEnvelope, type AcceptCheck, type OwnerEnvelope, type PublishedOffer } from '../lib/signedOffer'
+import { afterRefusal, blockedKey, checkAcceptable, ownerEnvelope, ownerReadFailure, readFailure, toDecimal8, signFirstEnvelope, signNextEnvelope, type AcceptCheck, type OwnerEnvelope, type PublishedOffer } from '../lib/signedOffer'
 import { toast } from '../components/ui/toast'
 import { PaymentMethods } from '../components/ui/PaymentMethods'
 import { PlannedItem } from '../components/ui/PlannedItem'
@@ -163,15 +163,16 @@ export function OfferDetail() {
     return () => { cancelled = true }
   }, [id, reloadKey])
 
+  const readAcceptable = (): Promise<AcceptCheck> => sailsClient.liquidity
+    .getOfferEnvelope(baseOffer!.id)
+    .then((latest) => checkAcceptable(latest, { id: baseOffer!.id, ownerPublicKey: baseOffer!.seller.publicKey }))
+    .catch(readFailure)
+
   useEffect(() => {
     setSigned(null)
     if (!baseOffer || !user || !needsSigned) return
     let cancelled = false
-    sailsClient.liquidity
-      .getOfferEnvelope(baseOffer.id)
-      .then((latest) => checkAcceptable(latest, { id: baseOffer.id, ownerPublicKey: baseOffer.seller.publicKey }))
-      .catch(readFailure)
-      .then((result) => { if (!cancelled) setSigned(result) })
+    readAcceptable().then((result) => { if (!cancelled) setSigned(result) })
     return () => { cancelled = true }
   }, [baseOffer?.id, baseOffer?.seller.publicKey, user, needsSigned])
 
@@ -297,7 +298,11 @@ export function OfferDetail() {
       toast.success(t('offer.toast.started'))
       navigate(`/trade/${trade.id}`, { state: { offer, amount: amountNum } })
     } catch (err) {
-      toast.error(errorMessage(err, t('offer.toast.startFailed')))
+      // The version on screen may have expired or been replaced since the page loaded: ask the node again.
+      const sentId = needsSigned && signed?.ok ? signed.envelopeId : null
+      const why = sentId ? afterRefusal(err, sentId, await readAcceptable()) : null
+      if (why) setSigned(why.signed)
+      toast.error(why ? t(why.key) : errorMessage(err, t('offer.toast.startFailed')))
     } finally {
       setStartingTrade(false)
     }
