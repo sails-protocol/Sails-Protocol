@@ -86,7 +86,7 @@ describe('Issue #244 - stale dispute-pending cleanup vs a concurrent signature (
     const fx = await createCommitmentFixture(prisma, { asset: 'BTC', rail: 'MULTISIG', maker: { id: seller.id, secretKey: Buffer.from(sellerKey.secretKey).toString('hex') }, taker: { id: buyer.id, secretKey: Buffer.from(buyerKey.secretKey).toString('hex') } })
     const { tradeId, pairId } = await fx.committedPair()
     const trade = { id: tradeId }
-    const escrow = await prisma.escrow.create({ data: { tradeId: trade.id, type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001', status: 'DISPUTED', commitmentPairId: pairId } })
+    const escrow = await prisma.escrow.create({ data: { tradeId: trade.id, type: 'MULTISIG', payoutRecordsRequired: false, asset: 'BTC', lockedAmount: '0.001', status: 'DISPUTED', commitmentPairId: pairId } })
     await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: escrow.id } })
     const dispute = await prisma.dispute.create({
       data: { tradeId: trade.id, escrowId: escrow.id, openedBy: buyer.id, reason: '#244', arbiterId: arbiter.id, status: 'RESOLVED', ruling: 'RELEASE', resolvedAt: new Date() },
