@@ -102,6 +102,34 @@ describe('commitment pair routes (real PostgreSQL)', () => {
       .rejects.toMatchObject({ code: 'E25_ANCHOR_ALREADY_COMMITTED' })
   })
 
+  it("a correctly signed ruling from another registered arbiter is refused on a pair-bound escrow; the committed arbiter key passes that check", async () => {
+    pg.requirePostgres('arbiterRef')
+    const f = await acceptedTrade()
+    const s = signTerms(await terms.commitmentTerms(f.tradeId, f.takerId), f.taker)
+    const { pairId } = await terms.proposeCommitmentPair(f.tradeId, f.takerId, s.body as any)
+    await terms.signCommitmentPair(pairId, f.makerId, { idempotencyKey: randomUUID(), tradeSignature: sign(s.cd, f.maker), arbitrationSignature: sign(s.ad, f.maker) } as any)
+    const escrow = await prisma.escrow.create({ data: { tradeId: f.tradeId, type: 'MULTISIG', status: 'DISPUTED', lockedAmount: '0.005', asset: 'BTC', commitmentPairId: pairId, txLockId: 'ab'.repeat(32), txLockVout: 0 } })
+    const other = nacl.sign.keyPair()
+    const arbiter = async (k: nacl.SignKeyPair) => (await prisma.user.create({ data: { publicKey: hex(k.publicKey), displayName: `arb-${randomUUID()}` } })).id
+    const [otherId, committedId] = [await arbiter(other), await arbiter(RULING)]
+    const dispute = await prisma.dispute.create({ data: { tradeId: f.tradeId, escrowId: escrow.id, openedBy: f.takerId, reason: 'r', arbiterId: otherId } })
+    const { DisputeService } = require('../../src/modules/open-settlement/dispute.service')
+    const disputeService = new DisputeService({} as any) // resolveDispute reads no provider before the checks under test
+    const { signAuthorityDecision } = require('../../src/modules/open-settlement/arbitration-authority')
+    const rule = (id: string, k: nacl.SignKeyPair) => {
+      const issuedAt = new Date().toISOString()
+      const payload = { disputeId: dispute.id, escrowId: escrow.id, appealRound: 0, authorityId: id, outcome: 'REFUND', buyerBps: null, issuedAt, version: 2, outpoint: `${'ab'.repeat(32)}:0` }
+      return disputeService.resolveDispute(dispute.id, id, 'REFUND', undefined, undefined, undefined, signAuthorityDecision(payload, k.secretKey), issuedAt, 2)
+    }
+
+    await expect(rule(otherId, other)).rejects.toThrow(/not the arbiter key committed/)
+    expect(await prisma.dispute.findUnique({ where: { id: dispute.id } })).toMatchObject({ status: 'OPENED', ruling: null, authoritySignature: null })
+
+    await prisma.dispute.update({ where: { id: dispute.id }, data: { arbiterId: committedId } })
+    const outcome = await rule(committedId, RULING).catch((e: Error) => e)
+    expect(String((outcome as Error)?.message)).not.toMatch(/not the arbiter key committed/)
+  })
+
   it("only the trade's parties: everyone else reads 404 on terms, list, sign and withdraw", async () => {
     pg.requirePostgres('parties only')
     const f = await acceptedTrade()

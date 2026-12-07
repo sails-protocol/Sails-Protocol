@@ -111,6 +111,9 @@ affected.
 - `arbiterRef` is the Ed25519 public key that verifies arbitration rulings (`ARBITER_RULING_PUBLIC_KEY`), not the
   Bitcoin co-signing key. Its private key never lives on the node. In production, an enabled rail without a valid key
   refuses to boot.
+- On an escrow bound to a V2 pair, a ruling is accepted only from the arbiter whose registered key is the pair's
+  `arbiterRef`: a correctly signed ruling from any other registered arbiter is refused (403). An external ruling signer
+  must therefore sign with the key configured as `ARBITER_RULING_PUBLIC_KEY`.
 
 ## Storage
 
