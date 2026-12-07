@@ -31,7 +31,7 @@ it.each([
   ['one sat more than r = 5 gives', { breakEven }, 3786, 1035, true],
   ['a miner fee that is no whole rate', { breakEven }, 3785, 1036, true],
   ['a rate above the cap, r = 26', { breakEven }, 2882, 5382, true],
-  ['an unknown miner fee', { breakEven }, 2925, null, true],
+  ['an unknown miner fee, even at the nominal fee', { breakEven }, 4000, null, true],
   ['any difference without breakEven', {}, 3800, 1035, true],
   ['the nominal fee without breakEven', {}, 4000, 1035, false],
 ])("%s: alarm raised = %s", async (_name, rule, builtSats, minerFeeSats, alarm) => {
