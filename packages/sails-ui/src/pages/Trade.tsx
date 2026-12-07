@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useNavigate, useLocation } from 'react-router'
-import { toast } from '../components/ui/toast'
+import { toast as appToast } from '../components/ui/toast'
 import type { Trade as SdkTrade, Escrow as SdkEscrow, EscrowPendingTransaction, WebSocketChannel, Dispute } from '@satsails/p2p-trading-sdk'
 import { encryptChatMessage, SigningIntentVerificationError, SailsNotFoundError } from '@satsails/p2p-trading-sdk'
 import type { EscrowStatus, Message, User } from '../types'
@@ -15,7 +15,7 @@ import { toUiMessage, toUiMessageFromEvent } from '../lib/tradeMessages'
 import { EscrowCountdown } from '../components/trade/EscrowCountdown'
 import { CurrentActionCard } from '../components/trade/CurrentActionCard'
 import { Alert } from '../components/ui/alert'
-import { errorFor, runTradeAction, type ActionError } from '../lib/tradeAction'
+import { runTradeAction, toastWhile } from '../lib/tradeAction'
 import { SigningRequestCard } from '../components/trade/SigningRequestCard'
 import { TradeHeader } from '../components/trade/TradeHeader'
 import { TradeAmountsStrip } from '../components/trade/TradeAmountsStrip'
@@ -164,8 +164,18 @@ async function fetchParticipantUser(participantId: string): Promise<User> {
   return toParticipantUser(p, rep)
 }
 
+/** One screen per trade: whatever an action returns late lands on an unmounted screen, never on another trade. */
 export function Trade() {
   const { id } = useParams()
+  return <TradeScreen key={id} />
+}
+
+function TradeScreen() {
+  const { id } = useParams()
+  const shown = useRef(true)
+  useEffect(() => { shown.current = true; return () => { shown.current = false } }, [])
+  // Every toast of this screen goes through this: a late success or failure of a trade left behind says nothing.
+  const toast = useMemo(() => toastWhile(() => shown.current, appToast), [])
   const navigate = useNavigate()
   const location = useLocation()
   const { user, keypair, encryptionKey } = useAuth()
@@ -176,7 +186,6 @@ export function Trade() {
   const [submittingRating, setSubmittingRating] = useState(false)
   const [ratingError, setRatingError] = useState<string | null>(null)
   useEffect(() => { setRated(id ? readRated(sessionStore(), id) : null); setRatingError(null) }, [id])
-  useEffect(() => { setActionError(null) }, [id])
 
   // P3-F04 (Pre-M3 Reality Gate, 2026-09-13) — corrected. These two call
   // sites are speculative/idempotent background calls, and a genuine
@@ -235,9 +244,7 @@ export function Trade() {
   const [reloadKey, setReloadKey] = useState(0)
   const [acting, setActing] = useState(false)
   // The last failed action stays on the card (a toast alone vanishes and leaves the card unexplained); cleared on the next try or when the trade changes.
-  const [actionError, setActionError] = useState<ActionError | null>(null)
-  const idRef = useRef(id)
-  idRef.current = id
+  const [actionError, setActionError] = useState<string | null>(null)
   const [confirmRelease, setConfirmRelease] = useState(false)
   // The other one-way steps with a confirmation (release has its own flag above).
   const [confirmStep, setConfirmStep] = useState<'markPaid' | 'contest' | 'appeal' | 'cancelTrade' | 'refund' | null>(null)
@@ -585,8 +592,7 @@ export function Trade() {
     setActing(true)
     try {
       await runTradeAction({
-        tradeId: id,
-        currentTradeId: () => idRef.current,
+        stillShown: () => shown.current,
         action: fn,
         setError: setActionError,
         notify: (m) => toast.error(m),
@@ -1196,7 +1202,7 @@ export function Trade() {
               onRefund={isSeller && escrow?.type === 'MULTISIG' && escrowStatus === 'FUNDS_LOCKED' && pending.status === 'none' ? () => setConfirmStep('refund') : undefined}
             >
               {countdown}
-              {errorFor(actionError, id) && <Alert tone="danger" size="sm" live title={t('trade.actionError.title')} className="mt-3">{errorFor(actionError, id)}</Alert>}
+              {actionError && <Alert tone="danger" size="sm" live title={t('trade.actionError.title')} className="mt-3">{actionError}</Alert>}
               {fundingView && <FundingInstructionCard view={fundingView} />}
               {escrow && depositsReadShown(escrow) && <EscrowDepositsSection escrowId={escrow.id} escrowStatus={escrowStatus} />}
               {state.payoutStep === 'checkFailed' && (
