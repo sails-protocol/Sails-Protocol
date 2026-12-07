@@ -17,7 +17,7 @@ import { hashIdempotentPayload, isUniqueConstraintError } from '../../common/ide
 import { offerEnvelopeRepository } from '../open-liquidity/offer-envelope-repository'
 import type { ArbitrationCommitmentV1, ArbitrationPolicyV1, CommitmentPairVerdict } from './arbitration-commitment'
 import { admitCommitmentPair, executionReadiness, type ExecutionReadiness } from './commitment-admission'
-import { verifyDigestSignature, type FeePolicyV1, type PartySignature, type TradeCommitmentV1 } from './trade-commitment'
+import { feePolicyOf, verifyDigestSignature, type FeePolicyV1, type PartySignature, type TradeCommitmentV1 } from './trade-commitment'
 
 export type PairRole = 'maker' | 'taker'
 export type PairState = 'PROPOSED' | 'PARTIALLY_SIGNED' | 'COMMITTED' | 'WITHDRAWN' | 'EXPIRED'
@@ -54,13 +54,12 @@ async function databaseNow(tx: Prisma.TransactionClient): Promise<Date> {
 }
 
 /** A fee policy version as FeePolicyV1 (the digest input); an unusable row simply fails the digest check, fail-closed. */
-async function loadFeePolicy(id: string): Promise<FeePolicyV1> {
+export async function loadFeePolicy(id: string): Promise<FeePolicyV1> {
   const v = await prisma.feePolicyVersion.findUnique({ where: { id } })
   if (!v) throw new CommitmentPairRefused('E25_FEE_POLICY_DIGEST_MISMATCH', { field: 'feePolicyVersionId' })
   // A trade commits only to a policy in force: never a draft, never a retired one.
   if (v.status !== 'PUBLISHED') throw new CommitmentPairRefused('E25_FEE_POLICY_DIGEST_MISMATCH', { field: 'feePolicyVersionId.status' })
-  const rate = v.protocolFeeRate.toFixed(8).replace(/\.?0+$/, '')
-  return { protocolFeeRate: rate, payerModel: v.payerModel, economicBasis: v.economicBasis, requiredConfirmations: v.requiredConfirmations as number, smallTradeRule: v.smallTradeRule }
+  return feePolicyOf(v)
 }
 
 /** T3: the offer's CURRENT signed state, read at every operation; an equivocated or missing offer refuses. */
@@ -89,7 +88,8 @@ const capabilityReason = (v: { reason?: string }): string | null => (v.reason &&
 const stampOf = (sig: string | null, at: Date | null): PartySignature | undefined => (sig && at ? { signature: sig, receivedAt: at.toISOString() } : undefined)
 
 export class CommitmentPairService {
-  constructor(private readonly opts: { enabledRails: () => ReadonlySet<string> } = { enabledRails: () => new Set() }) {}
+  /** maxPendingMs: when set, a new pair must have proposedAt not after the database clock and expire at most this long after it. */
+  constructor(private readonly opts: { enabledRails: () => ReadonlySet<string>; maxPendingMs?: number } = { enabledRails: () => new Set() }) {}
 
   /** The same key + body returns the pair as it is NOW (re-read); the same key with another body is refused. */
   private async replay(op: string, participantId: string, key: string, requestHash: string): Promise<PairView | null> {
@@ -122,6 +122,10 @@ export class CommitmentPairService {
     try {
       return await prisma.$transaction(async (tx) => {
         const t = await databaseNow(tx)
+        const max = this.opts.maxPendingMs
+        if (max !== undefined && !(Date.parse(c.proposedAt) <= t.getTime() && Date.parse(c.expiresAt) - Date.parse(c.proposedAt) <= max)) {
+          throw new CommitmentPairRefused('E25_NONCANONICAL_FIELD', { field: 'expiresAt' })
+        }
         const v = admitCommitmentPair({
           envelope, now: t,
           trade: { commitment: c, declaredDigest: i.trade.declaredDigest, feePolicy, enabledRails: this.opts.enabledRails(), taker: { signature: i.trade.takerSignature, receivedAt: t.toISOString() } },
@@ -179,8 +183,9 @@ export class CommitmentPairService {
         const mine = (sig: string): PartySignature => ({ signature: sig, receivedAt: t.toISOString() })
         const trade = { maker: stampOf(row.makerTradeSig, row.makerReceivedAt), taker: stampOf(row.takerTradeSig, row.takerReceivedAt) }
         const arbitration = { maker: stampOf(row.makerArbitrationSig, row.makerReceivedAt), taker: stampOf(row.takerArbitrationSig, row.takerReceivedAt) }
-        trade[i.role] = mine(i.tradeSignature)
-        arbitration[i.role] = mine(i.arbitrationSignature)
+        // Explicit slots: the role is server-derived, never an index chosen by a request.
+        if (i.role === 'maker') { trade.maker = mine(i.tradeSignature); arbitration.maker = mine(i.arbitrationSignature) }
+        else { trade.taker = mine(i.tradeSignature); arbitration.taker = mine(i.arbitrationSignature) }
         const v = admitCommitmentPair({
           envelope, now: t,
           trade: { commitment: c, declaredDigest: row.commitmentDigest, feePolicy, enabledRails: this.opts.enabledRails(), ...trade },

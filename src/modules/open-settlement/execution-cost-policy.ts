@@ -104,18 +104,17 @@
  */
 import { config } from '../../config'
 import { createHash } from 'crypto'
+import { estimatedVBytesForOutputCount } from './spend-vbytes'
 
 /**
  * Conservative, documented vByte estimate for a 2-of-3 P2WSH spend — the
  * EXACT formula `multisig.provider.ts`'s own (private, pre-M8.6)
- * `estimateFeeSats()` has always used. Moved here so both the real
- * transaction construction AND this file's independent bound share one
- * canonical source (INV-OP-9's own "exactly one normative algorithm"
- * principle) rather than two copies that could silently drift.
+ * `estimateFeeSats()` has always used. Lives in spend-vbytes.ts so the
+ * real transaction construction, this file's independent bound and the
+ * external arbiter signer share one canonical source (INV-OP-9's own
+ * "exactly one normative algorithm" principle).
  */
-export function estimatedVBytesForOutputCount(outputCount: number): number {
-  return 11 + 110 + 43 * outputCount
-}
+export { estimatedVBytesForOutputCount } from './spend-vbytes'
 
 /**
  * The hard ceiling: no legitimate MULTISIG execution cost may ever

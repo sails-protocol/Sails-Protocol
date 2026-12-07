@@ -54,6 +54,7 @@ BEGIN
     ('fee_distribution_batch_items', 'read'),
     -- append-only / write-once records
     ('offer_envelopes', 'append'),
+    ('escrow_payout_destinations', 'append'),
     ('escrow_pending_round_retirements', 'append'),
     ('entitlement_ledger_entries', 'append'),
     ('distribution_policy_recipients', 'append'),
@@ -82,11 +83,16 @@ BEGIN
     ('console_audit_events', 'append'),  -- Sails Console access trail
     ('commitment_pairs', 'append'),     -- E25/E26 F3: + UPDATE of the signing/withdraw columns only; the pair itself is immutable (trigger)
     -- mutable state (write-once columns are still guarded by triggers)
+    ('payout_batches', 'mutable'),
+    ('payout_batch_items', 'append'),
+    ('payout_batch_entries', 'mutable'),
+    ('payout_carries', 'mutable'),
     ('users', 'mutable'),
     ('console_accounts', 'mutable'),
     ('console_grants', 'mutable'),
     ('console_invites', 'mutable'),
     ('console_passkeys', 'mutable'),
+    ('console_wallet_bindings', 'mutable'),
     ('offers', 'mutable'),
     ('trades', 'mutable'),
     ('escrows', 'mutable'),

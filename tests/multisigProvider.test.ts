@@ -206,12 +206,12 @@ describe('MultisigProvider — Missão 11 Fase 5.2 arbiter-commitment drift dete
     // reach this new provider instance on the next request/process.
     const { multisigProvider: driftedProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-2' })
 
-    expect(() =>
+    await expect(
       driftedProvider.signAsArbiterAtExecution(
         { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey: persistedCommitment, lockedAmount: '0.001', txLockId: 'bb'.repeat(32), status: 'DISPUTED', triggeredBy: 'arb-2' },
         'not-reached: the identity check comes first'
       )
-    ).toThrow('does not match the arbiter public key committed')
+    ).rejects.toThrow('does not match the arbiter public key committed')
   })
 
   it('MULTISIG_SEED rotated after creation (same arbiter id): the persisted commitment no longer matches the new live key — fails closed', async () => {
@@ -247,12 +247,12 @@ describe('MultisigProvider — Missão 11 Fase 5.2 arbiter-commitment drift dete
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: 5 }) })
     ;(global as any).fetch = fetchMock
 
-    expect(() =>
+    await expect(
       driftedProvider.signAsArbiterAtExecution(
         { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, lockedAmount: '0.001', txLockId: 'dd'.repeat(32), status: 'DISPUTED', triggeredBy: 'arb-2' },
         'not-reached: the identity check comes first'
       )
-    ).toThrow(/no persisted arbiter public-key commitment/)
+    ).rejects.toThrow(/no persisted arbiter public-key commitment/)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -298,12 +298,12 @@ describe('MultisigProvider — Missão 11 Fase 5.2 arbiter-commitment drift dete
     const { multisigProvider: creationTimeProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1,arb-2' })
     const { arbiterPubkeyHex: persistedCommitment } = await creationTimeProvider.getDepositAddress('trade-1', buyerPubkeyHex, sellerPubkeyHex)
 
-    expect(() =>
+    await expect(
       creationTimeProvider.signAsArbiterAtExecution(
         { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey: persistedCommitment, lockedAmount: '0.001', txLockId: 'ff'.repeat(32), status: 'DISPUTED', triggeredBy: 'arb-2' },
         'not-reached: the identity check comes first'
       )
-    ).toThrow('does not match the arbiter public key committed')
+    ).rejects.toThrow('does not match the arbiter public key committed')
   })
 })
 
@@ -692,10 +692,10 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     await expect(multisigProvider.finalizeRelease({ tradeId: 't1' }, psbtBase64, [buyerCopy.toBase64()])).rejects.toThrow('failed to combine/finalize')
 
     // At execution (after the commit gates, in escrow-pending-tx.ts) the arbiter signs in memory, SIGHASH_ALL only.
-    const arbiterCopy = multisigProvider.signAsArbiterAtExecution(
+    const arbiterCopy = (await multisigProvider.signAsArbiterAtExecution(
       { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' },
       psbtBase64
-    )!
+    ))!
     const arbiterSig = bitcoin.Psbt.fromBase64(arbiterCopy, { network }).data.inputs[0].partialSig![0].signature
     expect(arbiterSig[arbiterSig.length - 1]).toBe(bitcoin.Transaction.SIGHASH_ALL)
 
@@ -722,7 +722,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       expect(requiredSigners).toEqual(['buyer-1'])
       const buyerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
       buyerCopy.signInput(0, buyerKey)
-      const arbiterCopy = multisigProvider.signAsArbiterAtExecution(escrow, psbtBase64)!
+      const arbiterCopy = (await multisigProvider.signAsArbiterAtExecution(escrow, psbtBase64))!
       expect(multisigProvider.storedArbiterSignatureState(escrow, arbiterCopy)).toBe('valid')
       fetchMock.mockResolvedValueOnce({ ok: true, text: async () => 'c'.repeat(64) })
       const result = await multisigProvider.finalizeRelease({ tradeId: 't1' }, psbtBase64, [buyerCopy.toBase64(), arbiterCopy])
@@ -739,7 +739,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       expect(requiredSigners).toEqual(['seller-1'])
       const sellerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
       sellerCopy.signInput(0, sellerKey)
-      const arbiterCopy = multisigProvider.signAsArbiterAtExecution(escrow, psbtBase64)!
+      const arbiterCopy = (await multisigProvider.signAsArbiterAtExecution(escrow, psbtBase64))!
       fetchMock.mockResolvedValueOnce({ ok: true, text: async () => 'd'.repeat(64) })
       const result = await multisigProvider.finalizeRefund({ tradeId: 't1' }, psbtBase64, [sellerCopy.toBase64(), arbiterCopy])
       expect(result.txId).toBe(bitcoin.Transaction.fromHex(result.rawTxHex).getId())
@@ -757,12 +757,12 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
   it('disputed release: the arbiter signature is refused for an identity that is not the committed arbiter (checked before signing)', async () => {
     const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
     const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
-    expect(() =>
+    await expect(
       multisigProvider.signAsArbiterAtExecution(
         { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: 'x'.repeat(64), status: 'DISPUTED', triggeredBy: 'not-the-arbiter' },
         'not-reached: the identity check comes first'
       )
-    ).toThrow('does not match')
+    ).rejects.toThrow('does not match')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -909,7 +909,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
 
     const sellerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
     sellerCopy.signInput(0, sellerKey)
-    const arbiterSig = multisigProvider.signAsArbiterAtExecution(disputedRefund, psbtBase64)
+    const arbiterSig = await multisigProvider.signAsArbiterAtExecution(disputedRefund, psbtBase64)
     expect(arbiterSig).not.toBeNull()
 
     // R6 — same deliberately-wrong-provider-response proof as above.
@@ -957,7 +957,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       const buyerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
       buyerCopy.signInput(0, buyerKey)
       expect(() => bitcoin.Psbt.fromBase64(buyerCopy.toBase64(), { network }).finalizeAllInputs()).toThrow()
-      const arbiterCopy = multisigProvider.signAsArbiterAtExecution({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }, psbtBase64)!
+      const arbiterCopy = (await multisigProvider.signAsArbiterAtExecution({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }, psbtBase64))!
       const merged = bitcoin.Psbt.fromBase64(buyerCopy.toBase64(), { network }).combine(bitcoin.Psbt.fromBase64(arbiterCopy, { network }))
       expect(() => merged.finalizeAllInputs()).not.toThrow()
     })
@@ -980,7 +980,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
 
       // R6 — same deliberately-wrong-provider-response proof as above.
       fetchMock.mockResolvedValueOnce({ ok: true, text: async () => 'bb'.repeat(32) })
-      const arbiterCopy = multisigProvider.signAsArbiterAtExecution({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }, psbtBase64)!
+      const arbiterCopy = (await multisigProvider.signAsArbiterAtExecution({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }, psbtBase64))!
       const result = await multisigProvider.finalizeSplit({ tradeId: 't1' }, psbtBase64, [buyerCopy.toBase64(), arbiterCopy])
       expect(result.txId).not.toBe('bb'.repeat(32))
       expect(result.txId).toBe(bitcoin.Transaction.fromHex(result.rawTxHex).getId())
@@ -998,7 +998,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
         5000
       )
 
-      const arbiterCopy = multisigProvider.signAsArbiterAtExecution({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }, psbtBase64)!
+      const arbiterCopy = (await multisigProvider.signAsArbiterAtExecution({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }, psbtBase64))!
       await expect(
         multisigProvider.finalizeSplit({ tradeId: 't1' }, psbtBase64, [arbiterCopy])
       ).rejects.toThrow('failed to combine/finalize')

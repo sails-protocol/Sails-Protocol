@@ -520,6 +520,9 @@ model Escrow {
   commitmentPair                        CommitmentPair?   @relation(fields: [commitmentPairId], references: [id], onDelete: Restrict)
   legacyPreCommitmentAt                 DateTime?         @db.Timestamptz(3)
   addressPresentAtCutAt                 DateTime?         @db.Timestamptz(3)
+  // Migration 20261206120000: party-signed payout destinations are required before the deposit address is committed.
+  // false on every row that existed then; the database default is true; write-once (trigger).
+  payoutRecordsRequired                 Boolean           @default(true)
 
   events             EscrowEvent[]
   disputes           Dispute[]
@@ -533,6 +536,7 @@ model Escrow {
   // EscrowPendingTransaction.escrowId's own @unique.
   releaseApprovals   EscrowReleaseApproval[]
   participantKeys    EscrowParticipantKey[]
+  payoutDestinations EscrowPayoutDestination[]
   pendingTransaction EscrowPendingTransaction?
   // Missão 11 Fase 9.1 §1 — the durable funding-evidence trail (see that
   // model's own header comment).
@@ -1205,6 +1209,8 @@ model DistributionRecipient {
   policyRecipients    DistributionPolicyRecipient[]
   ledgerEntries       EntitlementLedgerEntry[]
   custodyAttestations CustodyAttestation[]
+  payoutBatchItems    PayoutBatchItem[]
+  payoutCarries       PayoutCarry[]
 
   @@index([class])
   @@map("distribution_recipients")
@@ -1414,6 +1420,7 @@ model EntitlementLedgerEntry {
   reversalOfId String?
   reversalOf   EntitlementLedgerEntry?  @relation("Reversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
   reversedBy   EntitlementLedgerEntry[] @relation("Reversal")
+  payoutBatchEntries PayoutBatchEntry[]
 
   createdAt DateTime @default(now())
 
@@ -1430,6 +1437,91 @@ model EntitlementLedgerEntry {
   @@index([feeObligationId])
   @@index([recipientId, asset, rail])
   @@map("entitlement_ledger_entries")
+}
+
+// Issue #887(c) S1 - payout batch PLANNING only (no signing, no key, no
+// transmission; those are S2/S3). A batch groups the unpaid ALLOCATION
+// entries of recipients with a proven destination address. Money-safety
+// guards live in the DB: an ALLOCATION entry can belong to at most one
+// ACTIVE batch entry (partial unique index, raw SQL in the migration), and
+// the address is frozen into the item at plan time.
+enum PayoutBatchStatus {
+  PLANNED
+  WAITING_NETWORK_COST // treasury reserve does not cover the estimated network fee; never discounts the beneficiary
+  VOID // replanned before signing; entries are released
+  SIGNING
+  BROADCAST
+  CONFIRMED
+  MANUAL_REVIEW
+}
+
+model PayoutBatch {
+  id               String            @id @default(uuid())
+  asset            AssetType
+  status           PayoutBatchStatus
+  estimatedFeeSats BigInt
+  feeRateSatPerVb  Decimal           @db.Decimal(12, 4)
+  voidReason       String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  items           PayoutBatchItem[]
+  entries         PayoutBatchEntry[]
+  carriesCreated  PayoutCarry[]      @relation("CarryCreatedBy")
+  carriesConsumed PayoutCarry[]      @relation("CarryConsumedBy")
+
+  @@index([status])
+  @@map("payout_batches")
+}
+
+model PayoutBatchItem {
+  id                 String                @id @default(uuid())
+  batchId            String
+  batch              PayoutBatch           @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  recipientId        String
+  recipient          DistributionRecipient @relation(fields: [recipientId], references: [id], onDelete: Restrict)
+  destinationAddress String
+  amountSats         BigInt
+  createdAt          DateTime              @default(now())
+
+  entries PayoutBatchEntry[]
+
+  @@unique([batchId, recipientId])
+  @@map("payout_batch_items")
+}
+
+model PayoutBatchEntry {
+  id      String                 @id @default(uuid())
+  batchId String
+  batch   PayoutBatch            @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  itemId  String
+  item    PayoutBatchItem        @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  entryId String
+  entry   EntitlementLedgerEntry @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  // false once the batch is VOID (same transaction); the partial unique index covers active rows only.
+  active  Boolean                @default(true)
+
+  @@index([batchId])
+  @@index([entryId])
+  @@map("payout_batch_entries")
+}
+
+// Sub-satoshi remainder of a recipient's floored sum: still OWED to the beneficiary, carried to the next batch
+// (never rounded up, never extracted). Usable only once its creating batch is CONFIRMED, so voiding an unsigned
+// batch can never leave a later batch spending a fraction whose source entries were released.
+model PayoutCarry {
+  id                String                @id @default(uuid())
+  recipientId       String
+  recipient         DistributionRecipient @relation(fields: [recipientId], references: [id], onDelete: Restrict)
+  amount            Decimal               @db.Decimal(48, 8)
+  createdByBatchId  String
+  createdByBatch    PayoutBatch           @relation("CarryCreatedBy", fields: [createdByBatchId], references: [id], onDelete: Restrict)
+  consumedByBatchId String?
+  consumedByBatch   PayoutBatch?          @relation("CarryConsumedBy", fields: [consumedByBatchId], references: [id], onDelete: Restrict)
+  createdAt         DateTime              @default(now())
+
+  @@index([recipientId, consumedByBatchId])
+  @@map("payout_carries")
 }
 
 // Dispute primitive — PROTOCOL_SPECIFICATION.md §1.9. First real
@@ -1521,6 +1613,8 @@ model Dispute {
   authoritySignature String?
   authorityIssuedAt  DateTime?
   authorityBuyerBps  Int?
+  // NULL: the original decision format; 2: the decision bound to the funding outpoint (arbitration-authority.ts).
+  authorityDecisionVersion Int?
 
   moduleId        String   @default("opensettlement")
   protocolVersion String   @default("0.1")
@@ -2789,6 +2883,24 @@ model OfferCapacityReservation {
   @@map("offer_capacity_reservations")
 }
 
+/// Migration 20261206120000: a party-signed payout destination (payout-destination.ts). Append-only (trigger); the
+/// record whose signerPubkey is the party's key when the deposit address is committed is the one that counts.
+model EscrowPayoutDestination {
+  id               String   @id @default(uuid())
+  escrowId         String
+  escrow           Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role             String
+  destination      String
+  network          String
+  commitmentDigest String
+  signerPubkey     String
+  signature        String
+  createdAt        DateTime @default(now())
+
+  @@unique([escrowId, role, signerPubkey])
+  @@map("escrow_payout_destinations")
+}
+
 // ─── Sails Console access (#885, #889) ──────────────────────────────────────
 // Operator access to the Console, separate from the trading identity (`User`): a console account never signs trades,
 // moves funds or rules on disputes. Credentials are passkeys only.
@@ -2829,6 +2941,8 @@ model ConsoleGrant {
   grantedBy String
   revokedAt DateTime?
   createdAt DateTime       @default(now())
+
+  wallets ConsoleWalletBinding[]
 
   @@unique([accountId, role, scopeId])
   @@map("console_grants")
@@ -2874,4 +2988,32 @@ model ConsolePasskey {
 
   @@index([accountId])
   @@map("console_passkeys")
+}
+
+// ─── Console wallet link (#885, J1) ─────────────────────────────────────────
+// The receiving address a console grant has proven it controls (a message signed by the address's own key). Only the public
+// address, the signed message and the signature are stored; never a seed or a key. One ACTIVE row per (scope, asset, network)
+// and one ACTIVE row per address on the node: partial unique indexes in the migration (not representable here). A replaced
+// link is kept as REPLACED, never deleted.
+enum ConsoleBindingStatus {
+  ACTIVE
+  REPLACED
+}
+
+model ConsoleWalletBinding {
+  id         String               @id @default(uuid())
+  grantId    String
+  grant      ConsoleGrant         @relation(fields: [grantId], references: [id], onDelete: Restrict)
+  scopeId    String
+  asset      String
+  network    String
+  address    String
+  status     ConsoleBindingStatus @default(ACTIVE)
+  message    String
+  signature  String
+  provedAt   DateTime             @default(now())
+  replacedAt DateTime?
+
+  @@index([scopeId, asset, network])
+  @@map("console_wallet_bindings")
 }
