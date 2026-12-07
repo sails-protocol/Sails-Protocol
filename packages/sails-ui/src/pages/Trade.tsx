@@ -458,6 +458,15 @@ export function Trade() {
   // shown. Other client-signing types have no verification -> never signable here.
   const viewerRole = isBuyer ? 'buyer' : isSeller ? 'seller' : 'other'
   const payoutPending = payoutRecordPending(escrow, viewerRole)
+  // A destination recorded by the other party sends no live frame: ask until the deposit address exists.
+  useEffect(() => {
+    if (!escrow || !payoutPending) return
+    const timer = setInterval(async () => {
+      const fresh = await sailsClient.settlement.get(escrow.id).catch(() => null)
+      if (fresh) setEscrow((prev) => (prev?.id === fresh.id ? fresh : prev))
+    }, 15_000)
+    return () => clearInterval(timer)
+  }, [escrow?.id, payoutPending])
   const verification = useMemo<SigningVerification>(() => {
     if (!pendingTx || !escrow || escrow.type !== 'MULTISIG') return { status: 'unsupported' }
     try {
@@ -604,7 +613,8 @@ export function Trade() {
 
   const handleCreateEscrow = () => trade && withGuard(async () => {
     const e = await sailsClient.settlement.create({ tradeId: trade.id, lockedAmount: trade.amount, asset: trade.asset })
-    setEscrow(e)
+    // The create answer lacks the commitment pair the signed destination binds to: read the escrow back.
+    setEscrow(await sailsClient.settlement.get(e.id).catch(() => e))
     toast.success(t('trade.toast.escrowCreated'))
   })
 
