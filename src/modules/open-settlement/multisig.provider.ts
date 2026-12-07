@@ -250,30 +250,39 @@ export interface TransactionExistence {
   confirmed: boolean
 }
 
-// Missão 11 Fase 9.6 — CONC-03 crash-recovery. The one query
-// reconcilePendingSettlement() below actually needs that
-// fetchTransactionConfirmationStatus() above can't answer safely: "is
-// ANY transaction with this exact txid known to the network at all" —
-// distinguishing a genuine 404 (never broadcast, or broadcast then
-// evicted/never relayed) from every other failure mode, which must keep
-// failing loud rather than being silently read as "doesn't exist."
-// Esplora/mempool.space's own convention (same REST family every other
-// explorer call in this file already relies on): `GET /tx/{txid}/status`
-// 404s only when the txid is genuinely unknown; a known-but-unconfirmed
-// (mempool) tx 200s with `confirmed: false`.
+// Missão 11 Fase 9.6 — CONC-03 crash-recovery: "does this source know a transaction with this exact txid". Only
+// GET /tx/{txid}/hex answers that: GET /tx/{txid}/status replies 200 {"confirmed":false} to a txid it never saw, so it
+// only says whether a known transaction is confirmed. A 404 on /hex is "not found on this source", not a final
+// rejection; anything else that is not a valid answer throws (indeterminate, never success).
+// /hex alone is not enough: Esplora keeps serving a transaction a reorg removed. An unconfirmed one only counts while
+// the same source still shows its first input spent by it.
 const BROADCAST_BODY_LIMIT = 500
 
 export async function fetchTransactionExistence(txid: string): Promise<TransactionExistence> {
-  const res = await boundedFetch(`${config.multisig.explorerApiUrl}/tx/${txid}/status`, {}, {
+  const get = (path: 'hex' | 'status') => boundedFetch(`${config.multisig.explorerApiUrl}/tx/${txid}/${path}`, {}, {
     timeoutMs: config.multisig.explorerRequestTimeoutMs,
     retry: EXPLORER_READ_RETRY,
   })
-  if (res.status === 404) return { exists: false, confirmed: false }
-  if (!res.ok) {
-    throw new EscrowError(`MULTISIG provider: explorer API returned ${res.status} checking existence for ${txid}`)
+  const invalid = (what: string) => new EscrowError(`MULTISIG provider: explorer API ${what} checking existence for ${txid}`)
+  const raw = await get('hex')
+  if (raw.status === 404) return { exists: false, confirmed: false }
+  if (!raw.ok) throw invalid(`returned ${raw.status}`)
+  const hex = (await raw.text()).trim()
+  if (!/^(?:[0-9a-f]{2})+$/i.test(hex)) throw invalid('returned no transaction bytes')
+  const res = await get('status')
+  if (!res.ok) throw invalid(`returned ${res.status}`)
+  const body = (await res.json()) as { confirmed?: unknown } | null
+  if (typeof body?.confirmed !== 'boolean') throw invalid('returned an invalid status')
+  if (body.confirmed) return { exists: true, confirmed: true }
+  let tx: bitcoin.Transaction
+  try {
+    tx = bitcoin.Transaction.fromHex(hex)
+  } catch {
+    throw invalid('returned unreadable transaction bytes')
   }
-  const body = (await res.json()) as { confirmed: boolean }
-  return { exists: true, confirmed: !!body.confirmed }
+  if (tx.getId() !== txid) throw invalid('returned the bytes of another transaction')
+  const spend = await fetchOutpointSpendStatus(Buffer.from(tx.ins[0].hash).reverse().toString('hex'), tx.ins[0].index)
+  return { exists: spend.spent && spend.spendingTxid === txid, confirmed: false }
 }
 
 // Missão 11 Fase 5 §7 — the one real chain query the confirmation-
@@ -1114,7 +1123,12 @@ export class MultisigProvider implements SettlementProvider {
     } catch (err) {
       throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, no answer: ${err instanceof Error ? err.message : String(err)}`)
     }
-    if (res.ok) return (await res.text()).trim()
+    if (res.ok) {
+      // The node answers a broadcast with the txid; anything else (a proxy page, an empty body) proves nothing.
+      const reply = (await res.text()).trim()
+      if (/^[0-9a-f]{64}$/i.test(reply)) return reply
+      throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${res.status} without a txid`)
+    }
     // Bounded (GK S4): the remote body reaches error messages, manual-review reasons and logs.
     const body = await res.text()
     const answer = `${res.status}: ${body.length > BROADCAST_BODY_LIMIT ? `${body.slice(0, BROADCAST_BODY_LIMIT)}... [${body.length - BROADCAST_BODY_LIMIT} more chars]` : body}`

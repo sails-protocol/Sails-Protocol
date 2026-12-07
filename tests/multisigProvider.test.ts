@@ -1123,8 +1123,9 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     const { escrow, unsignedPsbtBase64, signedList, expectedTxId, networkHex } = await buildRealSignedRelease(multisigProvider, txid)
     fetchMock.mockClear() // discard buildUnsignedRelease()'s own setup fetches — only reconcilePendingSettlement()'s own calls should count below
 
-    // Two fetch calls expected: the existence check, then the network's own bytes of that transaction (never re-signed
-    // locally to reconstruct them). No UTXO lookup, no broadcast — this is the whole point of asking the chain first.
+    // Three reads: does the source have it (/hex), is it confirmed (/status), then the network's own bytes (never
+    // re-signed locally). No UTXO lookup, no broadcast — this is the whole point of asking the chain first.
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => networkHex })
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ confirmed: true }) })
     fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => networkHex })
 
@@ -1133,9 +1134,7 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     expect(result.outcome).toBe('ALREADY_BROADCAST')
     expect(result.txId).toBe(expectedTxId)
     expect((result as { rawTxHex: string }).rawTxHex).toBe(networkHex)
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(String(fetchMock.mock.calls[0][0])).toContain(`/tx/${expectedTxId}/status`)
-    expect(String(fetchMock.mock.calls[1][0])).toContain(`/tx/${expectedTxId}/hex`)
+    expect(fetchMock.mock.calls.map(([url]) => String(url).split(`/tx/${expectedTxId}/`)[1])).toEqual(['hex', 'status', 'hex'])
   })
 
   it('Estado A (funds never moved) — reconstructed transaction unknown to the network, funding outpoint still unspent — broadcasts it for the first time', async () => {
@@ -1193,6 +1192,36 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     expect(result.outcome).toBe('NEWLY_BROADCAST')
     expect(result.txId).toBe(expectedTxId)
     expect(result.txId).not.toBe('ff'.repeat(32))
+  })
+
+  // An explorer answer that is not a valid one is indeterminate: no convergence, no broadcast.
+  it.each([
+    ["a 429 on /hex", [{ ok: false, status: 429 }]],
+    ["a 503 on /hex", [{ ok: false, status: 503 }]],
+    ["a page instead of transaction bytes", [{ ok: true, status: 200, text: async () => '<html>busy</html>' }]],
+    ["a 404 on /status for a transaction /hex returned", [{ ok: true, status: 200, text: async () => '00' }, { ok: false, status: 404 }]],
+    ["a status without a confirmed flag", [{ ok: true, status: 200, text: async () => '00' }, { ok: true, status: 200, json: async () => ({}) }]],
+  ])("reconciliation treats %s as indeterminate", async (_name, answers) => {
+    const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+    const { escrow, unsignedPsbtBase64, signedList } = await buildRealSignedRelease(multisigProvider, 'a8'.repeat(32))
+    fetchMock.mockReset()
+    for (const answer of answers) fetchMock.mockResolvedValueOnce(answer)
+    fetchMock.mockResolvedValue(answers[answers.length - 1])
+
+    await expect(multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList)).rejects.toThrow(/checking existence/)
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true)
+  })
+
+  it("a 200 answer to the broadcast that carries no txid is an unknown outcome, never a send", async () => {
+    const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+    const txid = 'a9'.repeat(32)
+    const { escrow, unsignedPsbtBase64, signedList } = await buildRealSignedRelease(multisigProvider, txid)
+    fetchMock.mockClear()
+    fetchMock.mockResolvedValueOnce({ status: 404, ok: false })
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: 100_000, status: { confirmed: true } }] })
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => '<html>ok</html>' })
+
+    await expect(multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList)).rejects.toThrow(/without a txid/)
   })
 
   it('anomaly — reconstructed transaction unknown to the network AND the funding outpoint is no longer unspent — fails closed, no broadcast attempted', async () => {

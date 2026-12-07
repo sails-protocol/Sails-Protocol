@@ -173,6 +173,7 @@ describe('M9-F — release-leg reorg closure (C18): real Postgres + real Bitcoin
 
     global.fetch = jest.fn(async (url: string) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '150' } as any
+      if (url.includes(`/tx/${txReleaseId}/hex`)) return { ok: true, text: async () => '00' } as any
       if (url.includes(`/tx/${txReleaseId}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 120 }) } as any
       return { ok: true, json: async () => ({}) } as any
     }) as any
@@ -194,6 +195,7 @@ describe('M9-F — release-leg reorg closure (C18): real Postgres + real Bitcoin
     // First sweep: real baseline observation (World A).
     global.fetch = jest.fn(async (url: string) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '150' } as any
+      if (url.includes(`/tx/${txReleaseId}/hex`)) return { ok: true, text: async () => '00' } as any
       if (url.includes(`/tx/${txReleaseId}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 120 }) } as any
       return { ok: true, json: async () => ({}) } as any
     }) as any
@@ -205,7 +207,7 @@ describe('M9-F — release-leg reorg closure (C18): real Postgres + real Bitcoin
     // the ORIGINAL funding outpoint is reported still unspent (World C).
     global.fetch = jest.fn(async (url: string) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '160' } as any
-      if (url.includes(`/tx/${txReleaseId}/status`)) return { status: 404, ok: false } as any
+      if (url.includes(`/tx/${txReleaseId}/hex`)) return { status: 404, ok: false } as any
       if (url.includes(`/tx/${txLockId}/outspend/${txLockVout}`)) return { ok: true, json: async () => ({ spent: false }) } as any
       return { ok: true, json: async () => ({}) } as any
     }) as any
@@ -238,6 +240,7 @@ describe('M9-F — release-leg reorg closure (C18): real Postgres + real Bitcoin
 
     global.fetch = jest.fn(async (url: string) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '150' } as any
+      if (url.includes(`/tx/${txReleaseId}/hex`)) return { ok: true, text: async () => '00' } as any
       if (url.includes(`/tx/${txReleaseId}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 120 }) } as any
       return { ok: true, json: async () => ({}) } as any
     }) as any

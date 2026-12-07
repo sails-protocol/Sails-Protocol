@@ -71,7 +71,7 @@ describe('M9-R — C8 recovery: all signatures persisted, transition never claim
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '100' } as any
       if (url.includes(`/tx/${txid}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 100 }) } as any
       // Any other transaction is unknown to this explorer until it is broadcast.
-      if (/\/tx\/[0-9a-f]{64}\/status/.test(url)) return { ok: false, status: 404 } as any
+      if (/\/tx\/[0-9a-f]{64}\/hex/.test(url)) return { ok: false, status: 404 } as any
       if (url.includes('/fee-estimates')) return { ok: true, json: async () => ({ '3': 5 }) } as any
       return { ok: true, json: async () => [{ txid, vout, value: valueSats, status: { confirmed: true } }] } as any
     }) as any
@@ -219,7 +219,7 @@ describe('M9-R — C8 recovery: all signatures persisted, transition never claim
     // From here the release transaction is unknown to the network and the funding outpoint unspent: PASS 0 would broadcast.
     const funded = global.fetch
     global.fetch = jest.fn(async (url: string, init?: unknown) =>
-      /\/tx\/[0-9a-f]{64}\/status/.test(url) && !url.includes(fundingTxid) ? ({ ok: false, status: 404 } as any) : (funded as any)(url, init)) as any
+      /\/tx\/[0-9a-f]{64}\/hex/.test(url) && !url.includes(fundingTxid) ? ({ ok: false, status: 404 } as any) : (funded as any)(url, init)) as any
     await escrowService.markPaymentSent(escrow.id, buyer.id)
     await payoutAddressService.setPayoutAddress(buyer.id, 'BTC', testnetAddress(`${label}-buyer-dest`))
     await escrowService.initiateRelease(escrow.id, undefined, seller.id)
@@ -304,6 +304,7 @@ describe('M9-R — C8 recovery: all signatures persisted, transition never claim
     global.fetch = jest.fn(async (url: string, init?: unknown) =>
       url.includes(`/tx/${releaseTxid}/status`) ? ({ ok: true, status: 200, json: async () => ({ confirmed: false }) } as any)
         : url.includes(`/tx/${releaseTxid}/hex`) ? ({ ok: true, status: 200, text: async () => releaseHex } as any)
+        : url.includes('/outspend/') ? ({ ok: true, status: 200, json: async () => ({ spent: true, txid: releaseTxid }) } as any)
         : (unknown as any)(url, init)) as any
     broadcast.mockClear()
     await reconcilePendingSettlements()
