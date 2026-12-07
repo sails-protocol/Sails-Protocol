@@ -1,6 +1,6 @@
 # Proposta: Linear como ferramenta de acompanhamento do trabalho, com PRD por funcionalidade
 
-> **Status: APROVADA pelo dono do repositório (`alan-schramm`) em 2026-12-07 (D1 a D6, [registro](https://github.com/sails-protocol/Sails-Protocol/pull/876#issuecomment-7495897700)).** A preparação começa em 2026-12-11. Até a virada, o GitHub Project #3 e `docs/GITHUB_PROJECT.md` continuam valendo sem alteração.
+> **Status: APROVADA pelo dono do repositório (`alan-schramm`) em 2026-12-07 (D1 a D6, [registro](https://github.com/sails-protocol/Sails-Protocol/pull/876#issuecomment-7495897700)), com a D1 alterada por ele no mesmo dia: os dois quadros são mantidos.** O Linear é o quadro do dia a dia do time; o GitHub Project #3 continua, como acompanhamento do dono do projeto. A preparação começa em 2026-12-11.
 >
 > Data: 2026-12-05. Base: `main@a2d078f1`.
 
@@ -9,7 +9,7 @@
 Duas mudanças ligadas:
 
 1. **PRD por funcionalidade.** Cada funcionalidade de produto ganha um documento curto em `docs/product/prd/`, que agrupa os requisitos `UX-NNN` do registro, descreve a jornada, define o que fica de fora e lista as decisões em aberto. O dono aprova o PRD no PR dele, por escrito. Só depois a funcionalidade vira trabalho. Template: [`docs/product/prd/PRD_TEMPLATE.md`](../product/prd/PRD_TEMPLATE.md).
-2. **Linear no lugar do GitHub Project #3** para acompanhar o trabalho do dia a dia: o que está em andamento, com quem e em qual ordem.
+2. **Linear para o trabalho do dia a dia** (o que está em andamento, com quem e em qual ordem), mantendo o GitHub Project #3 para o dono acompanhar o projeto.
 
 O que **não** muda:
 
@@ -39,7 +39,7 @@ As seis foram aprovadas em 2026-12-07:
 
 | # | Decisão |
 |---|---|
-| D1 | Linear substitui o Project #3, que não é apagado. Preparação a partir de 2026-12-11; a virada não é automática. |
+| D1 | Mantêm-se os dois quadros. O Linear é onde o time trabalha e onde o status muda; o Project #3 continua ativo para o dono acompanhar, atualizado pelo EPM a partir do Linear e do GitHub. |
 | D2 | Opção A: GitHub Issues segue como entrada pública; o trabalho interno nasce no Linear. |
 | D3 | O dono do repositório assume a administração e a propriedade do workspace antes da virada. |
 | D4 | Todo merge vai para Validation; uma pessoa move para Done. |
@@ -48,7 +48,7 @@ As seis foram aprovadas em 2026-12-07:
 
 Abaixo, o texto avaliado em cada decisão.
 
-**D1. Adotar o Linear no lugar do GitHub Project #3?**
+**D1. Adotar o Linear no lugar do GitHub Project #3?** (o texto abaixo é o que foi avaliado; a decisão final, na tabela acima, mantém os dois)
 Recomendação: **sim, substituindo o Project #3**. Rodar os dois em paralelo cria duas fontes de status que divergem. O Project #3 fica congelado em modo leitura e **não é apagado**, para preservar o histórico e permitir voltar atrás (§8).
 
 **D2. O que acontece com as GitHub Issues?** O repositório é **público**, e `GOVERNANCE.md` §6C restringe o que pode ser publicado.
@@ -98,7 +98,7 @@ O Project #3 é citado em 23 arquivos. A maior parte é histórica e **não deve
 
 | Arquivo | Mudança |
 |---|---|
-| `docs/GITHUB_PROJECT.md` | Status "histórico até 2026-12-xx", com ponteiro para o novo documento do Linear. As seções 7 e 8 (labels e proteção de branch) continuam válidas. |
+| `docs/GITHUB_PROJECT.md` | Passa a ser o quadro de acompanhamento do dono, com ponteiro para o documento do Linear. As seções 7 e 8 (labels e proteção de branch) continuam válidas. |
 | `docs/LINEAR_WORKSPACE.md` (novo) | Configuração aplicada e verificada, no mesmo padrão de `GITHUB_PROJECT.md` §1. |
 | `docs/ENGINEERING_GOVERNANCE.md` §2 | "Linear explains the work" no lugar de "GitHub Project explains the work". |
 | `docs/engineering/AI_SESSION_ONBOARDING.md` §3 e `AGENTS.md` item 5 | Consultar o Linear como estado vivo do trabalho. |
@@ -112,7 +112,7 @@ Parte do time que já existe no Linear. O Linear acompanha o trabalho; aprovaç�
 1. **Conferência:** os desenvolvedores conferem os cards em andamento no Linear.
 2. **Cruzamento:** o EPM cruza os cards com o Project #3, vincula o que já existe e importa só o que falta, preservando responsáveis, dependências e HOLDs. Há 81 issues abertas no repositório e os itens do Project #3 ainda não foram contados.
 3. **Workspace:** o dono do repositório assume a administração e a propriedade; completar status, grupos de labels, template de issue e views (§5) sobre o time existente e ativar a integração só com `sails-protocol/Sails-Protocol`.
-4. **Congelamento:** só depois de conferir que nada em execução ficou de fora, o Project #3 fica em modo leitura, sem ser apagado, com uma nota apontando para o Linear.
+4. **Project #3:** continua ativo. O EPM o atualiza a partir do Linear e do GitHub nas mudanças de status dos itens que o dono acompanha. Onde os dois divergirem, vale o Linear para o andamento e o GitHub para PR, CI e aprovações.
 5. **Documentos:** um PR com as mudanças de §6.
 6. **Primeiro PRD** no fluxo novo, como teste real do processo.
 
@@ -122,7 +122,7 @@ Parte do time que já existe no Linear. O Linear acompanha o trabalho; aprovaç�
 
 ## 8. Como voltar atrás
 
-Se em 30 dias o Linear não estiver funcionando melhor que o Project #3, ou se o dono decidir voltar, o Project #3 é reativado (ele não foi apagado). As issues criadas no Linear nesse período são exportadas para GitHub Issues, e os documentos de §6 são revertidos.
+Se em 30 dias o Linear não estiver ajudando o time, ou se o dono decidir voltar, o Project #3, que continua ativo, volta a ser o quadro principal. As issues criadas no Linear nesse período são exportadas para GitHub Issues, e os documentos de §6 são revertidos.
 
 ## 9. Fora do escopo desta proposta
 
