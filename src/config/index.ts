@@ -455,6 +455,9 @@ export const config = {
   },
 
   features: {
+    // Test-only: new MULTISIG escrows skip the party-signed payout destinations (payout-destination-records.ts). Never
+    // honored in production (payoutRecordsOptional() checks isProduction); tests/setup/payout-records-optional.js sets it.
+    payoutRecordsOptional: process.env.PAYOUT_RECORDS_OPTIONAL === 'true',
     // RED_TEAM_REVIEW.md RT-001: this is the single most important line
     // in this file. Left true, "escrow" is theater — see escrow.service.ts.
     mockEscrow: process.env.MOCK_ESCROW?.toLowerCase() !== 'false',
@@ -730,6 +733,10 @@ export const config = {
   // keys, single-arbiter limitation).
   multisig: {
     seed: process.env.MULTISIG_SEED ?? '',
+    // External arbiter signer: with both set, the node derives arbiter public keys from the xpub (the m/0' node of the
+    // arbiter seed) and asks the signer for every arbiter signature; the arbiter key never reaches the node.
+    arbiterXpub: process.env.MULTISIG_ARBITER_XPUB ?? '',
+    arbiterSignerUrl: process.env.MULTISIG_ARBITER_SIGNER_URL ?? '',
     network: resolvedMultisigNetwork,
     explorerApiUrl: process.env.MULTISIG_EXPLORER_API_URL ?? 'https://mempool.space/testnet/api',
     requiredConfirmations: resolveMultisigRequiredConfirmations(),
