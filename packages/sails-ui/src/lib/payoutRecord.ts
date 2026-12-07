@@ -10,13 +10,20 @@ const storageKey = (escrowId: string, role: 'buyer' | 'seller') => `sails-signed
  * address this person signed on this device; none stored means the round is refused. Elsewhere, the node registration.
  */
 export function signingViewer(
-  escrow: Pick<Escrow, 'id' | 'type' | 'payoutRecordsRequired'>,
+  escrow: Pick<Escrow, 'id' | 'type' | 'payoutRecordsRequired' | 'participantKeys' | 'payoutDestinations'>,
   role: 'buyer' | 'seller' | 'other',
   registered: string | null | undefined,
   storage: KeyValueStore = localStorage,
 ): SigningViewer {
   if (escrow.type !== 'MULTISIG' || !escrow.payoutRecordsRequired || role === 'other') return { role, ownPayoutAddress: registered }
-  return { role, ownPayoutAddress: storage.getItem(storageKey(escrow.id, role)), signedOnDevice: true }
+  const recordedFor = (party: 'buyer' | 'seller') => {
+    const key = escrow.participantKeys?.find((k) => k.role.toLowerCase() === party)?.publicKeyHex.toLowerCase()
+    return escrow.payoutDestinations?.find((d) => d.role === party.toUpperCase() && d.signerPubkey === key)?.destination
+  }
+  return {
+    role, ownPayoutAddress: storage.getItem(storageKey(escrow.id, role)), signedOnDevice: true,
+    recorded: { buyer: recordedFor('buyer'), seller: recordedFor('seller') },
+  }
 }
 
 /**

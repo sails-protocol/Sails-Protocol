@@ -4,6 +4,7 @@ jest.mock('../src/lib/releaseProfile', () => jest.requireActual('../rehearsal/re
 import { generateEscrowKeypair } from '@satsails/p2p-trading-sdk'
 import { signingViewer, submitPayoutRecord } from '../src/lib/payoutRecord'
 import { assertOwnDestination } from '../src/lib/signingDestination'
+import { checkMultisigPending } from '../src/lib/multisigSigningIntent'
 import { t } from '../src/i18n'
 
 const MINE = 'bcrt1qft5p2uhsdcdc3l2ua4ap5qqfg4pjaqlp250x7us7a8qqhrxrxfsqseac85'
@@ -54,6 +55,24 @@ describe('own destination on an escrow with signed payout records', () => {
     // A later, different address that the node refuses does not replace the one that may be recorded.
     await expect(record(lost, jest.fn().mockRejectedValue({ statusCode: 409 }), 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080')).rejects.toBeDefined()
     expect(refusal(MINE, lost)).toBe('')
+  })
+
+  const recorded = {
+    ...escrow,
+    participantKeys: [{ role: 'buyer', publicKeyHex: '02AA' }, { role: 'seller', publicKeyHex: '03bb' }],
+    payoutDestinations: [{ role: 'BUYER', destination: MINE, signerPubkey: '02aa' }],
+  }
+  const asSeller = (toAddress: string, from = recorded) => () =>
+    assertOwnDestination({ kind: 'release', toAddress }, signingViewer(from, 'seller', null, memory()))
+
+  it("refuses the co-signer a release that does not pay the buyer's record, or when there is none", () => {
+    expect(asSeller(MINE)).not.toThrow()
+    expect(asSeller(OTHER)).toThrow('recorded for the other party')
+    expect(asSeller(MINE, { ...recorded, payoutDestinations: [] })).toThrow('recorded for the other party')
+  })
+
+  it("never signs a split: its outputs cannot be verified on the device", () => {
+    expect(checkMultisigPending({ ...recorded, multisigAddr: MINE }, { kind: 'split' } as any).status).toBe('cannotVerify')
   })
 
   it("keeps the node registration for escrows without signed records", () => {
