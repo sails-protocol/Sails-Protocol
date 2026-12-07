@@ -11,7 +11,7 @@ This directory separates public-facing legal instruments from technical specific
 - [Operator responsibility matrix and conceptual diagrams](OPERATOR_RESPONSIBILITY_MATRIX.md)
 - [Data processing verification inventory](DATA_PROCESSING_INVENTORY.md)
 
-Proposed Safety Center routes: /terms-of-use and /privacy-policy. Confirm actual routing and translations before giving UI a production link. Canonical English drafts; Portuguese and Spanish translations after legal approval. Preserve version, effective date and previous versions. No private legal advice or personal data in this public repository.
+Safety Center publishes non-effective v0.7 previews in EN, PT-BR and ES at /terms-of-use, /privacy-policy and /risk-disclosure (localized routes in the handoff). The repository's v0.8 privacy review candidates are not the published preview. Final legal and linguistic approvals remain pending. Preserve version, effective date and previous versions. No private legal advice or personal data in this public repository.
 
 Publication gates: identify contracting entity and controller(s), contact and jurisdictions; document actual key control, arbiter powers, fee recipients, enabled rails, data inventory, processors, retention, transfers, rights and deployment configuration; obtain qualified legal review by jurisdiction, PO approval, CTO technical verification and independent review; merge under normal governance, publish synchronized pages, verify URLs, acceptance UX and version records. No implied regulatory exemption or approval.
 
@@ -66,4 +66,8 @@ Package status: **ready for initial counsel review; not publication-ready**. Out
 
 ## Site integration
 
-See [Safety Center publication handoff](SAFETY_CENTER_HANDOFF.md) for proposed localized routes, site-specific checks and release sequence. No publication authorization.
+See [Safety Center publication handoff](SAFETY_CENTER_HANDOFF.md) for localized routes, completed preview publication evidence and the separate effective-release gates. No new publication authorization.
+
+## Version reconciliation — 2026-12-06
+
+The v0.7 tables above are historical review snapshots, not a manifest of the latest branch or production. The public non-effective v0.7 preview was published through Safety Center #41. The educational privacy guide was published separately through #42. Neither action establishes effective instruments. Current v0.8 privacy draft baseline `62e6715723a8e2079c36732fa6660a2bbd36c3dd`: EN blob `86cfec5ca4ab917d09333ffa05c77f791f9a4bb1`, PT-BR `9c80be3c3f49f3360243cc17bb19b652cc7d3663`, ES `6e3fcddde3fe7ca8f2a7fda53381119121834f7f`. These are review candidates only, with no authorization to replace the public preview. Remaining effective-release checklist applies unchanged. The v0.8 additional transparency section still requires editorial consolidation and independent review.
