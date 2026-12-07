@@ -3,12 +3,11 @@ import Fastify, { type FastifyInstance } from 'fastify'
 
 const mockConfig = { isProduction: false }
 const findUser = jest.fn()
-const findRecipient = jest.fn()
 const getFeeStatement = jest.fn()
 let mockContext: { role: string; scopeId: string }
 
 jest.mock('../src/config', () => ({ config: mockConfig }))
-jest.mock('../src/common/database', () => ({ prisma: { user: { findUnique: findUser }, distributionRecipient: { findFirst: findRecipient } } }))
+jest.mock('../src/common/database', () => ({ prisma: { user: { findUnique: findUser } } }))
 jest.mock('../src/modules/open-settlement/fee-statement.service', () => ({ getFeeStatement }))
 const mockRequireConsole = jest.fn()
 jest.mock('../src/modules/open-console/console.session', () => ({
@@ -38,8 +37,7 @@ beforeEach(() => {
   mockConfig.isProduction = false
   mockContext = { role: 'WALLET_INTEGRATOR', scopeId: 'user-1' }
   findUser.mockResolvedValue({ id: 'user-1' })
-  findRecipient.mockResolvedValue({ id: 'recipient-1' })
-  getFeeStatement.mockResolvedValue({ entries: [], limit: 50, offset: 0 })
+  getFeeStatement.mockResolvedValue({ state: 'OK', entries: [], limit: 50, offset: 0 })
 })
 
 const get = (query = '') => app.inject({ method: 'GET', url: `/v1/console/fee-statement${query}` })
@@ -67,15 +65,10 @@ it('is closed on a production node until possession of the key is proven', async
   expect(getFeeStatement).not.toHaveBeenCalled()
 })
 
-it('says there is no recipient instead of answering an empty statement', async () => {
-  findRecipient.mockResolvedValue(null)
+it('answers what the statement service says, including that there is no recipient', async () => {
+  const answer = { state: 'NO_RECIPIENT', entries: null, limit: 5, offset: 0 }
+  getFeeStatement.mockResolvedValue(answer)
   const res = await get('?limit=5')
   expect(res.statusCode).toBe(200)
-  expect(res.json().data).toEqual({ state: 'NO_RECIPIENT', entries: null, limit: 5, offset: 0 })
-  expect(findRecipient.mock.calls[0][0].where).toEqual({ identityKey: 'user-1' })
-  expect(getFeeStatement).not.toHaveBeenCalled()
-})
-
-it('answers OK with an empty list only when the participant is a registered recipient', async () => {
-  expect((await get()).json().data).toEqual({ state: 'OK', entries: [], limit: 50, offset: 0 })
+  expect(res.json().data).toEqual(answer)
 })
