@@ -732,7 +732,7 @@ export const config = {
     // "excessive fee as a skim" attack (a translator or compromised
     // explorer response claiming an absurd fee to divert value):
     // multisig.provider.ts's own real fee-rate lookup
-    // (fetchFeeRateSatsPerVByte(), mempool.space's `/v1/fees/recommended`)
+    // (fetchFeeRateSatsPerVByte(), Esplora's `/fee-estimates`)
     // has never had any ceiling at all before this. 200 sat/vB is a
     // deliberately generous default — well above any historically
     // observed real-world Bitcoin fee spike — so this never rejects a

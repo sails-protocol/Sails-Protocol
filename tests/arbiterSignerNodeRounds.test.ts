@@ -126,7 +126,7 @@ describe("arbiter signer: every round the node builds under the committed fee te
             })
             const build = async (outcome: Outcome, bps: number | null): Promise<string> => {
               fetchMock.mockImplementation(async (url: string) => ({
-                ok: true, json: async () => (url.endsWith('/v1/fees/recommended') ? { halfHourFee: market } : [{ txid: escrow.txLockId, vout: 0, value: R, status: { confirmed: true } }]),
+                ok: true, json: async () => (url.endsWith('/fee-estimates') ? { '3': market } : [{ txid: escrow.txLockId, vout: 0, value: R, status: { confirmed: true } }]),
               }))
               if (outcome === 'RELEASE') return (await provider.buildUnsignedRelease(escrow, buyerDest)).psbtBase64
               if (outcome === 'REFUND') return (await provider.buildUnsignedRefund(escrow, sellerDest)).psbtBase64
