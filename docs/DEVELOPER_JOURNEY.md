@@ -112,7 +112,7 @@ await sails.settlement.markPaymentSent(escrow.id) // buyer
 await sails.settlement.release(escrow.id) // seller
 ```
 
-This step coordinates settlement through the selected provider. Non-custody is a normative protocol requirement, not a guarantee of every reference implementation. Bitcoin Gen-1 MULTISIG uses participant-held signing keys and a node-held arbiter key in a 2-of-3 script. `WDK_USDT_EVM` is a server-custodial reference and production-ineligible; `SAFE_GUARD_EVM` is not production-activated. See `SECURITY_MODEL.md` section 1.1 and RFC-019/RFC-020.
+This step coordinates settlement through the selected provider. Non-custody is a normative protocol requirement, not a guarantee of every reference implementation. Bitcoin Gen-1 MULTISIG uses participant-held signing keys and an arbiter key held by the node (`MULTISIG_SEED`) or by an external arbiter signer (`MULTISIG_ARBITER_XPUB` and `MULTISIG_ARBITER_SIGNER_URL`) in a 2-of-3 script. `WDK_USDT_EVM` is a server-custodial reference and production-ineligible; `SAFE_GUARD_EVM` is not production-activated. See `SECURITY_MODEL.md` section 1.1 and RFC-019/RFC-020.
 
 **Providers with client-held keys (`MULTISIG`, `SAFE_GUARD_EVM`) do not use the direct `release()` call above**: the `MULTISIG` provider rejects it, and settlement goes through `submitKey()`, external funding, `initiateRelease()` and `submitTransactionSignature()` (signature collection). `examples/demo/multisig-testnet-flow.ts` runs that flow end to end on testnet, and `GETTING_STARTED.md` ("Settlement providers") lists what each provider needs and its limits. `LIGHTNING_HODL` is closed to new admissions.
 
