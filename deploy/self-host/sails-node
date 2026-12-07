@@ -88,14 +88,14 @@ default_tag() {
 }
 
 server_ready() { # is the running server answering /health/ready with 200?
-  compose exec -T server "$NODE_BIN" -e "require('http').get('http://127.0.0.1:3000/health/ready',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))" >/dev/null 2>&1
+  timeout 15 docker compose "${COMPOSE_ARGS[@]}" exec -T server "$NODE_BIN" -e "setTimeout(()=>process.exit(1),5000);require('http').get('http://127.0.0.1:3000/health/ready',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))" >/dev/null 2>&1
 }
 
 wait_ready() {
-  local waited=0
-  while [ "$waited" -lt "$READY_TIMEOUT" ]; do
+  local deadline=$((SECONDS + READY_TIMEOUT))
+  while [ "$SECONDS" -lt "$deadline" ]; do
     server_ready && return 0
-    sleep 2; waited=$((waited + 2))
+    sleep 2
   done
   return 1
 }
@@ -220,12 +220,33 @@ start_evidence_store() {
   fi
 }
 
+# May the quiesced previous server be started again once the migration job has run? Every migration STARTED since the transition snapshot
+# counts, finished or not. Anything on contract-migrations.list refuses; for a version that ran as the administrator any new migration does.
+# An unreadable state or list is a refusal.
+resume_is_safe() { # legacy|new
+  local has now before delta listed
+  has="$(compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -Atc "select to_regclass('public._prisma_migrations')" 2>/dev/null)" || return 1
+  [ -n "$has" ] || return 0
+  now="$(compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -Atc "select migration_name from _prisma_migrations where rolled_back_at is null order by 1" 2>/dev/null)" || return 1
+  [ -r "$APPLIED_BEFORE_FILE.next" ] && [ -r "$HERE/contract-migrations.list" ] || return 1
+  listed="$(grep -v '^[[:space:]]*#' "$HERE/contract-migrations.list" | grep -v '^[[:space:]]*$' || true)"
+  [ -n "$listed" ] || return 1
+  before="$(grep -v '^[[:space:]]*#' "$APPLIED_BEFORE_FILE.next" || true)"
+  delta="$(comm -23 <(printf '%s\n' "$now" | sort) <(printf '%s\n' "$before" | sort) | grep -v '^$' || true)"
+  [ -n "$delta" ] || return 0
+  [ "$1" != legacy ] || return 1
+  ! printf '%s\n' "$delta" | grep -qFx -f <(printf '%s\n' "$listed")
+}
+
 # EXIT trap of `update` while the server is quiesced: start the previous image again (never the new one).
 QUIESCED_PREVIOUS=""
+MIGRATION_STARTED=""
 resume_quiesced_server() {
   local rc=$?
   trap - EXIT
-  if [ -n "$QUIESCED_PREVIOUS" ]; then
+  if [ -n "$QUIESCED_PREVIOUS" ] && [ -n "$MIGRATION_STARTED" ] && ! resume_is_safe "$MIGRATION_STARTED"; then
+    say "the previous server $QUIESCED_PREVIOUS is NOT started: the database may have changed in a way it cannot write to. Fix the cause and run update again, or restore the pre-update backup (docs/SELF_HOSTING.md, Roll back)"
+  elif [ -n "$QUIESCED_PREVIOUS" ]; then
     with_images "$QUIESCED_PREVIOUS"
     if compose up -d --no-deps server && wait_ready; then say "the previous server $QUIESCED_PREVIOUS is running again"; else say "the previous server $QUIESCED_PREVIOUS did NOT come back: inspect 'docker compose logs server'"; fi
   fi
@@ -279,20 +300,22 @@ cmd_update() {  need_init
     say "empty database: nothing to back up"
   fi
   # What is applied BEFORE this update changes anything: rollback judges only the migrations this update adds (see effective_contract_check).
-  write_applied_snapshot "$APPLIED_BEFORE_FILE.next" "$tag" || die "could not record the applied migrations before the update: the server was NOT updated${previous:+ (still $previous)}."
+  # applied-before.next belongs to the transition FROM the current version: a retry keeps it; it is removed once a server is ready on it.
+  if [ "$(head -n1 "$APPLIED_BEFORE_FILE.next" 2>/dev/null)" != "# migrations applied before the update from ${previous:-none}" ]; then
+    write_applied_snapshot "$APPLIED_BEFORE_FILE.next" "the update from ${previous:-none}" || die "could not record the applied migrations before the update: the server was NOT updated${previous:+ (still $previous)}."
+  fi
 
   say "creating the database roles"
   run_bootstrap_job || die "the role bootstrap FAILED: the server was NOT updated${previous:+ (still $previous)}."
   say "running the migration job for $tag"
+  MIGRATION_STARTED="$cred_state"
   if ! run_migration_job; then
     die "MIGRATION FAILED or unknown: the server was NOT updated${previous:+ (still $previous)}. Fix the cause (docs/DEPLOYMENT.md 6.1), then run update again."
   fi
   # Same rule as the rollback target below: re-running update for the version already deployed must NOT replace the snapshot of the update that
   # actually installed it (its delta is what a rollback to the previous version is judged by); the new one is discarded.
   if [ "$previous" != "$tag" ]; then
-    mv -f "$APPLIED_BEFORE_FILE.next" "$APPLIED_BEFORE_FILE" || die "could not record the applied-before snapshot of $tag: the server was NOT started"
-  else
-    rm -f "$APPLIED_BEFORE_FILE.next"
+    cp -p "$APPLIED_BEFORE_FILE.next" "$APPLIED_BEFORE_FILE.tmp" && mv -f "$APPLIED_BEFORE_FILE.tmp" "$APPLIED_BEFORE_FILE" || die "could not record the applied-before snapshot of $tag: the server was NOT started"
   fi
   if [ "$cred_state" = legacy ]; then
     legacy_roles_commit "$creds" || die "the roles exist and the migrations are confirmed, but db.env could not be replaced: the server was NOT started (the staged credential is $creds/db.env.next)"
@@ -309,16 +332,18 @@ cmd_update() {  need_init
   say "migration confirmed; starting the server $tag"
   if compose up -d server && wait_ready; then
     state_set current "$tag"; state_set current_creds new
+    rm -f "$APPLIED_BEFORE_FILE.next"
     say "server $tag is ready"
+    case ",${COMPOSE_PROFILES:-}," in *,tls,*) compose up -d --no-deps caddy || die "the server is ready but the TLS proxy (caddy) did not start" ;; esac
   else
     say "server $tag did not become ready within ${READY_TIMEOUT}s"
     if [ -n "$previous" ] && [ "$previous" != "none" ]; then
       say "rolling back to $previous"
       compose stop server || true
       if [ "$prev_creds" = legacy ]; then
-        if rollback_legacy_by_restore "$previous"; then state_set current "$previous"; state_set current_creds legacy; else say "ROLLBACK FAILED: the server is stopped; see above and docs/SELF_HOSTING.md (Roll back)"; fi
+        if rollback_legacy_by_restore "$previous"; then state_set current "$previous"; state_set current_creds legacy; rm -f "$APPLIED_BEFORE_FILE.next"; else say "ROLLBACK FAILED: the server is stopped; see above and docs/SELF_HOSTING.md (Roll back)"; fi
       else
-        if rollback_new_creds "$previous"; then state_set current "$previous"; state_set current_creds new; else say "ROLLBACK REFUSED or FAILED: the server is stopped; see above"; fi
+        if rollback_new_creds "$previous"; then state_set current "$previous"; state_set current_creds new; rm -f "$APPLIED_BEFORE_FILE.next"; else say "ROLLBACK REFUSED or FAILED: the server is stopped; see above"; fi
       fi
     fi
     return 1
@@ -340,7 +365,7 @@ write_applied_snapshot() {
   local dest="$1" has names=""
   has="$(compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -Atc "select to_regclass('public._prisma_migrations')" 2>/dev/null)" || return 1
   if [ -n "$has" ]; then names="$(applied_now)" || return 1; fi
-  { echo "# migrations applied before the update to $2"; if [ -n "$names" ]; then printf '%s\n' "$names"; fi; } >"$dest.tmp" || return 1
+  { echo "# migrations applied before $2"; if [ -n "$names" ]; then printf '%s\n' "$names"; fi; } >"$dest.tmp" || return 1
   mv -f "$dest.tmp" "$dest"
 }
 effective_contract_check() {
@@ -399,7 +424,8 @@ cmd_rollback() {
   say "starting the previous server $previous after checking the applied migrations against deploy/self-host/contract-migrations.list."
   rollback_new_creds "$previous" || die "the previous server was not restarted"
   # After a rollback every migration applied now is known to the version that runs: a later `rollback` (forward again) is not judged against the old snapshot.
-  write_applied_snapshot "$APPLIED_BEFORE_FILE" "$previous" || say "warning: could not refresh the applied-before snapshot; the next rollback will judge against the older one (stricter, never looser)"
+  write_applied_snapshot "$APPLIED_BEFORE_FILE" "the rollback to $previous" || say "warning: could not refresh the applied-before snapshot; the next rollback will judge against the older one (stricter, never looser)"
+  rm -f "$APPLIED_BEFORE_FILE.next"
   state_set previous "$(state_get current)"; state_set previous_creds "$(state_get current_creds)"
   state_set current "$previous"; state_set current_creds new
 }
@@ -547,6 +573,11 @@ cmd_restore() {
   # not user data), so a database that was only emptied of its tables still counts as fresh; any other schema holding a table is data and refuses the restore.
   local tables; tables="$(compose exec -T postgres psql -h 127.0.0.1 -U sails -d sails -Atc "select count(*) from information_schema.tables where table_schema not in ('pg_catalog', 'information_schema', 'sails_meta')")"
   [ "$tables" = "0" ] || die "the target database is not empty ($tables tables): restore only into a fresh database (docs/SELF_HOSTING.md)"
+  if [ -f "$SAILS_NODE_HOME/secrets/admin.env" ]; then
+    say "creating the database roles the backup grants to"
+    run_bootstrap_job || die "the role bootstrap FAILED: nothing was restored"
+  fi
+  rm -f "$APPLIED_BEFORE_FILE.next"
   say "restoring $file (one transaction: a failed restore leaves the database empty)"
   # --single-transaction --exit-on-error: everything is restored or nothing is. Without them a failed restore
   # leaves a partial database that then blocks every retry as "not empty".
@@ -669,6 +700,19 @@ cmd_verify_evidence() {
   evidence_verify_all "$tag" || die "evidence verification FAILED"
 }
 
+# EXIT trap of the key rotation: the server comes back only when the evidence store it would write to is whole.
+ROTATE_RESUME=""
+resume_after_rotation() {
+  local rc=$?
+  trap - EXIT
+  if [ "$ROTATE_RESUME" = yes ]; then
+    if compose up -d --no-deps server && wait_ready; then say "the server is running again"; else say "the server did NOT come back: inspect 'docker compose logs server'"; fi
+  elif [ -n "$ROTATE_RESUME" ]; then
+    say "the server stays STOPPED until the evidence store is repaired"
+  fi
+  exit "$rc"
+}
+
 # Controlled rotation of the evidence encryption key. SeaweedFS cannot re-key in place, so this COPIES every object into
 # a second store that uses the NEW key (objects are encrypted at rest on both sides; the copy is verified by the content
 # hash in each key), and only then swaps. Every step before the swap leaves the running store untouched; after the swap a
@@ -681,6 +725,13 @@ cmd_rotate_evidence_key() {
   [ ! -e "$next" ] || die "$next exists: a previous rotation did not finish. Inspect it, remove it and the volume ${PROJECT}_seaweedfs-next-data, then retry"
   compose up -d seaweedfs
   evidence_verify_all "$tag" || die "the current store does not verify: refusing to rotate (fix or restore it first)"
+  with_images "$tag"
+  if [ -n "$(compose ps -q --status running server 2>/dev/null)" ]; then
+    say "stopping the server for the rotation: no evidence may be written while the objects are copied and swapped"
+    compose stop server
+    ROTATE_RESUME=yes
+    trap resume_after_rotation EXIT
+  fi
   cmd_backup_evidence
   local safety; safety="$(ls -t "$SAILS_NODE_HOME"/backups/evidence-*.tar.gz | head -n1)"
   # The backup restarted the running store: wait until it answers again (bounded) before copying from it.
@@ -726,6 +777,7 @@ cmd_rotate_evidence_key() {
     die "rotation ABORTED before the swap (exit $rc): the running store, its key and its data are untouched"
   fi
   say "copy verified; swapping the stores"
+  [ -z "$ROTATE_RESUME" ] || ROTATE_RESUME=hold
   COMPOSE_PROFILES="${COMPOSE_PROFILES},evidence-rotate" compose stop seaweedfs seaweedfs-next
   docker run --rm -v "$EVIDENCE_VOLUME:/old" -v "${PROJECT}_seaweedfs-next-data:/new:ro" --entrypoint sh "$TOOLS_IMAGE" \
     -c 'find /old -mindepth 1 -delete && cp -a /new/. /old/' || die "the swap failed halfway: restore with 'sails-node restore-evidence $safety' into a fresh volume and put back secrets/seaweedfs.env"
@@ -738,9 +790,10 @@ cmd_rotate_evidence_key() {
     compose stop seaweedfs
     docker run --rm -v "$EVIDENCE_VOLUME:/data" --entrypoint sh "$TOOLS_IMAGE" -c 'find /data -mindepth 1 -delete'
     cp "$env.prev-$ts" "$env"
-    evidence_unpack "$(dirname "$safety")" "$(basename "$safety")" && compose up -d seaweedfs
+    if evidence_unpack "$(dirname "$safety")" "$(basename "$safety")" && compose up -d seaweedfs; then [ -z "$ROTATE_RESUME" ] || ROTATE_RESUME=yes; fi
     die "rotation FAILED and was rolled back (old key and snapshot restored from $(basename "$safety"))"
   fi
+  [ -z "$ROTATE_RESUME" ] || ROTATE_RESUME=yes
   say "evidence key rotated: every object re-encrypted under the new key and verified. The OLD key is in $env.prev-$ts: keep it while old evidence backups may still be restored, then destroy it. Back up the new secrets/ now."
 }
 

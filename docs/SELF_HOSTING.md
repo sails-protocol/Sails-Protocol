@@ -114,6 +114,8 @@ universal guarantee:
   added any migration on `deploy/self-host/contract-migrations.list` (exactly the migrations the lint
   extension reviewed as destructive or potentially destructive). It then names them and tells you to
   restore the backup. A missing list, a missing snapshot or an unreadable migration table is a refusal too.
+  The same rule decides whether the previous server is started again after a failed or unfinished migration job, and
+  a retried update is judged against the snapshot of its first attempt.
   Everything else (a migration that is not on the list) is still your review; the tests prove it for an
   additive migration only.
 - A version that ran as the database administrator (an installation created before the separate database
@@ -177,7 +179,8 @@ SHA-256 in its name; it fails if the store runs with the wrong key, if an object
 cannot list or read.
 
 **Rotating the evidence key.** `sails-node rotate-evidence-key` copies every object into a second store that uses a
-NEW key (each copy verified), then swaps the stores and verifies again; any failure before the swap leaves the
+NEW key (each copy verified), then swaps the stores and verifies again. The server is stopped from the safety
+snapshot until the store verifies (and stays stopped if the swap itself fails); any failure before the swap leaves the
 running store untouched, and a failure after it restores the pre-rotation snapshot and the old key. The old key is
 kept in `secrets/seaweedfs.env.prev-<timestamp>`: keep it while old evidence archives may still need restoring,
 then destroy it, and copy the new `secrets/` off the host at once.

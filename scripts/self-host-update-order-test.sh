@@ -28,6 +28,13 @@ case "$*" in
   *to_regclass*) [ "${HAS_DB:-0}" = 1 ] && echo public._prisma_migrations ;;
   *pg_dump*) case "${DUMP:-ok}" in ok) echo PGDMP-complete ;; fail) echo PGDMP-partial; exit 1 ;; empty) ;; unreadable) echo garbage ;; esac ;;
   *"pg_restore --list"*) [ "${DUMP:-ok}" != unreadable ] || exit 1 ;;
+  *"information_schema.tables"*) echo 0 ;;
+  *"tar czf"*) # the evidence snapshot: write a real, empty archive where the kit expects it
+    dir=""; name=""; prev=""
+    for a in "$@"; do case "$a" in *:/backup) dir="${a%:/backup}" ;; evidence-*.tar.gz) name="$a" ;; esac; done
+    mkdir -p "$dir/.empty" && tar czf "$dir/$name" -C "$dir/.empty" . ;;
+  *NEW_ENDPOINT*) [ -z "${COPY_FAIL:-}" ] || exit 1 ;;
+  *"find /old"*) [ -z "${SWAP_FAIL:-}" ] || exit 1 ;;
   *"run --rm"*"$FAIL_ON"*) [ -n "$FAIL_ON" ] && exit 1 ;;
 esac
 exit 0
@@ -114,4 +121,32 @@ for notsuper in f none; do
   grep -q 'stop server\|run --rm' "$LOG" && fail "something was stopped or run for a non-superuser"
   pass "legacy db.env user not confirmed as superuser (got '$notsuper'): refused, nothing staged, nothing stopped"
 done
+# ---- restore: the roles exist before pg_restore, and ownership is handed over after it ------------------------------------------------
+mkdir -p "$S"; rm -f "$S"/db.env*; echo "A=1" >"$S/admin.env"; echo "MIGRATION_DATABASE_URL=postgresql://sails_migrator:m@postgres:5432/sails" >"$S/migrate.env"; echo "DATABASE_URL=postgresql://sails_runtime:r@postgres:5432/sails" >"$S/db.env"
+echo "current=old1" >"$WORK/home/state"; echo PGDMP >"$WORK/some.dump"; : >"$LOG"
+( PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" FAIL_ON="" SAILS_RESTORE_UNVERIFIED=1 SAILS_NODE_HOME="$WORK/home" bash deploy/self-host/sails-node restore "$WORK/some.dump" ) >"$WORK/out" 2>&1 || fail "restore failed: $(tail -5 "$WORK/out")"
+boot="$(line_of 'run --rm .*bootstrap')"; rest="$(line_of 'pg_restore -h')"; again="$(grep -n 'run --rm .*bootstrap' "$LOG" | tail -1 | cut -d: -f1)"
+[ -n "$boot" ] && [ -n "$rest" ] && [ "$boot" -lt "$rest" ] && [ "$again" -gt "$rest" ] || fail "restore order is wrong: bootstrap=$boot pg_restore=$rest bootstrap-after=$again"
+pass "restore: roles created, then pg_restore, then ownership handed back"
+
+# ---- the TLS proxy is started with the tls profile, and only then ---------------------------------------------------------------------
+run_update "" 0 || fail "update failed"
+grep -q 'up -d --no-deps caddy' "$LOG" && fail "caddy was started without the tls profile"
+COMPOSE_PROFILES=evidence-store,tls run_update "" 0 || fail "update with the tls profile failed: $(tail -5 "$WORK/out")"
+up="$(line_of 'up -d server')"; caddy="$(line_of 'up -d --no-deps caddy')"
+[ -n "$caddy" ] && [ "$up" -lt "$caddy" ] || fail "caddy was not started after the server: server=$up caddy=$caddy"
+pass "tls profile: caddy started after the server is ready"
+
+# ---- evidence key rotation: the server is stopped before the snapshot and returns only when the store is whole ----------------------
+echo "WEED_S3_SSE_KEK=00" >"$S/seaweedfs.env"
+rotate() { rm -f "$S"/seaweedfs.next.env; : >"$LOG"; echo "current=old1" >"$WORK/home/state"
+  ( PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" FAIL_ON="" SERVER_RUNNING=1 COPY_FAIL="${1:-}" SWAP_FAIL="${2:-}" COMPOSE_PROFILES=evidence-store SAILS_NODE_HOME="$WORK/home" SAILS_READY_TIMEOUT=4 bash deploy/self-host/sails-node rotate-evidence-key ) >"$WORK/out" 2>&1; }
+rotate || fail "rotation failed: $(tail -5 "$WORK/out")"
+stop="$(line_of 'stop server')"; snap="$(line_of 'tar czf')"; swap="$(line_of 'find /old')"; up="$(line_of 'up -d --no-deps server')"
+[ -n "$stop" ] && [ "$stop" -lt "$snap" ] && [ "$snap" -lt "$swap" ] && [ -n "$up" ] && [ "$up" -gt "$swap" ] || fail "rotation order is wrong: stop=$stop snapshot=$snap swap=$swap start=$up"
+rotate 1 && fail "rotation succeeded although the copy failed"
+grep -q 'up -d --no-deps server' "$LOG" || fail "the server was not started again after an aborted copy"
+rotate "" 1 && fail "rotation succeeded although the swap failed"
+grep -q 'up -d --no-deps server' "$LOG" && fail "the server was started over a half-swapped store"
+pass "rotation: server stopped throughout; back after success or abort, stopped after a failed swap"
 echo "PASS: self-host update quiescence (K2) and legacy upgrade (K4)"
