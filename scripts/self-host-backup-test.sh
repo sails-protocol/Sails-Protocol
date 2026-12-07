@@ -89,6 +89,8 @@ fi
 step "G5 init: the operator is told, once, to back up secrets/ off the host"
 node_cmd init 0 init
 expect_in_log "copy .*secrets somewhere OFF this host"
+# The example is regtest, so the server needs a ruling PUBLIC key (src/config). RFC 8032 test vector 1: published, used by tests only.
+echo "ARBITER_RULING_PUBLIC_KEY=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a" >>"$SAILS_NODE_HOME/secrets/server.env"
 KEK_OLD="$(sed -n 's/^WEED_S3_SSE_KEK=//p' "$SAILS_NODE_HOME/secrets/seaweedfs.env")"
 PGPASS="$(cat "$SAILS_NODE_HOME/secrets/postgres_password")"
 S3PASS="$(sed -n 's/^EVIDENCE_S3_SECRET_ACCESS_KEY=//p' "$SAILS_NODE_HOME/secrets/server.env" | tail -n1)"

@@ -87,6 +87,8 @@ PROD_ENV=(
   -e PORT=3000
   -e HOST=0.0.0.0
   -e MULTISIG_NETWORK=regtest
+  # regtest needs a ruling PUBLIC key (src/config). RFC 8032 test vector 1: published, used by tests only.
+  -e ARBITER_RULING_PUBLIC_KEY=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
   -e MOCK_ESCROW=false
   -e MOCK_SETTLEMENT=false
   -e ENFORCE_CAPABILITIES=true
