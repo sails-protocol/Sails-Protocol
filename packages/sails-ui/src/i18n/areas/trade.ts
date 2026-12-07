@@ -112,6 +112,8 @@ export default defineArea(
     // Toasts
     'trade.toast.stateChanged': 'O estado do trade mudou. Revise antes de continuar.',
     'trade.toast.actionFailed': 'Não foi possível concluir a ação. Tente novamente.',
+    'trade.actionError.title': 'A ação não foi concluída',
+    'trade.actionError.noCommitments': 'O nó Sails recusou criar o escrow: este trade ainda não tem o par de compromissos das duas partes (E25_COMMITMENT_MISSING). Nenhum fundo foi movido.',
     'trade.toast.escrowCreated': 'Escrow criado no nó Sails',
     'trade.toast.escrowLocked': 'Bloqueio dos fundos registrado',
     'trade.toast.paymentMarkedSent': 'Pagamento marcado como enviado',
@@ -412,6 +414,8 @@ export default defineArea(
 
       'trade.toast.stateChanged': 'The trade state changed. Review it before continuing.',
       'trade.toast.actionFailed': 'Could not complete the action. Try again.',
+      'trade.actionError.title': 'The action was not completed',
+      'trade.actionError.noCommitments': 'The Sails node refused to create the escrow: this trade does not have the commitment pair of both parties yet (E25_COMMITMENT_MISSING). No funds were moved.',
       'trade.toast.escrowCreated': 'Escrow created on the Sails node',
       'trade.toast.escrowLocked': 'Funds lock recorded',
       'trade.toast.paymentMarkedSent': 'Payment marked as sent',
@@ -705,6 +709,8 @@ export default defineArea(
 
       'trade.toast.stateChanged': 'El estado del trade cambió. Revísalo antes de continuar.',
       'trade.toast.actionFailed': 'No se pudo completar la acción. Inténtalo de nuevo.',
+      'trade.actionError.title': 'La acción no se completó',
+      'trade.actionError.noCommitments': 'El nodo Sails rechazó crear el escrow: este trade aún no tiene el par de compromisos de ambas partes (E25_COMMITMENT_MISSING). No se movió ningún fondo.',
       'trade.toast.escrowCreated': 'Escrow creado en el nodo Sails',
       'trade.toast.escrowLocked': 'Bloqueo de los fondos registrado',
       'trade.toast.paymentMarkedSent': 'Pago marcado como enviado',
@@ -998,6 +1004,8 @@ export default defineArea(
 
       'trade.toast.stateChanged': 'L’état du trade a changé. Vérifiez-le avant de continuer.',
       'trade.toast.actionFailed': 'Impossible de terminer l’action. Réessayez.',
+      'trade.actionError.title': 'L’action n’a pas été terminée',
+      'trade.actionError.noCommitments': 'Le nœud Sails a refusé de créer l’escrow, car ce trade n’a pas encore la paire d’engagements des deux parties (E25_COMMITMENT_MISSING). Aucun fonds n’a été déplacé.',
       'trade.toast.escrowCreated': 'Escrow créé sur le nœud Sails',
       'trade.toast.escrowLocked': 'Blocage des fonds enregistré',
       'trade.toast.paymentMarkedSent': 'Paiement marqué comme envoyé',
@@ -1291,6 +1299,8 @@ export default defineArea(
 
       'trade.toast.stateChanged': 'Der Stand des Trades hat sich geändert. Prüfe ihn, bevor du fortfährst.',
       'trade.toast.actionFailed': 'Die Aktion konnte nicht abgeschlossen werden. Versuch es noch einmal.',
+      'trade.actionError.title': 'Die Aktion wurde nicht abgeschlossen',
+      'trade.actionError.noCommitments': 'Der Sails-Knoten hat das Anlegen des Escrows abgelehnt: Für diesen Trade fehlt noch das Verpflichtungspaar beider Seiten (E25_COMMITMENT_MISSING). Es wurden keine Gelder bewegt.',
       'trade.toast.escrowCreated': 'Escrow auf dem Sails-Knoten erstellt',
       'trade.toast.escrowLocked': 'Sperrung der Mittel erfasst',
       'trade.toast.paymentMarkedSent': 'Zahlung als gesendet markiert',
