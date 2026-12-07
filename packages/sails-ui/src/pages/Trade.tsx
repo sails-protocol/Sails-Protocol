@@ -6,6 +6,7 @@ import { encryptChatMessage, SigningIntentVerificationError, SailsNotFoundError 
 import type { EscrowStatus, Message, User } from '../types'
 import { useAuth, WrongPassphraseError } from '../context/AuthContext'
 import { useEscrowKey } from '../hooks/useEscrowKey'
+import { payoutRecordPending } from '../lib/payoutRecord'
 import { classifySigningWatchError, classifyPendingTransactionError } from '../lib/escrowErrorClassification'
 import { checkMultisigPending, MultisigSigningIntentError } from '../lib/multisigSigningIntent'
 import { assertOwnDestination } from '../lib/signingDestination'
@@ -361,7 +362,8 @@ export function Trade() {
         // and requires an authenticated session, so only attempted for a
         // logged-in counterparty, not every visitor who opens this page.
         if (user && (user.id === t.buyerId || user.id === t.sellerId)) {
-          await submitEscrowKeyIfNeeded(e.type, e.id).catch(ignoreExceptWrongPassphrase)
+          // A key alone is refused while a signed payout destination is missing: the screen says so instead.
+          if (!payoutRecordPending(e, user.id === t.buyerId ? 'buyer' : 'seller')) await submitEscrowKeyIfNeeded(e.type, e.id).catch(ignoreExceptWrongPassphrase)
           // CTO 437 step 4 — never sign on page load. Only READ the
           // pending round; signing needs the user's explicit review in
           // SigningRequestCard + ConfirmActionDialog.
@@ -454,6 +456,7 @@ export function Trade() {
   // MULTISIG: verified against the trade terms before any sign button is
   // shown. Other client-signing types have no verification -> never signable here.
   const viewerRole = isBuyer ? 'buyer' : isSeller ? 'seller' : 'other'
+  const payoutPending = payoutRecordPending(escrow, viewerRole)
   const verification = useMemo<SigningVerification>(() => {
     if (!pendingTx || !escrow || escrow.type !== 'MULTISIG') return { status: 'unsupported' }
     try {
@@ -1200,6 +1203,7 @@ export function Trade() {
             >
               {countdown}
               {actionError && <Alert tone="danger" size="sm" live title={t('trade.actionError.title')} className="mt-3">{actionError}</Alert>}
+              {payoutPending && <Alert tone="warning" size="sm" title={t('trade.payoutRecord.title')} className="mt-3">{t(`trade.payoutRecord.${payoutPending}`)}</Alert>}
               {fundingView && <FundingInstructionCard view={fundingView} />}
               {escrow && depositsReadShown(escrow) && <EscrowDepositsSection escrowId={escrow.id} escrowStatus={escrowStatus} />}
               {state.payoutStep === 'checkFailed' && (
