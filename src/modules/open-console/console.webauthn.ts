@@ -32,6 +32,7 @@ export function relyingParty(): { rpID: string; origin: string } {
 export type ChallengeRecord =
   | { kind: 'register'; challenge: string; tokenHash: string; displayName: string }
   | { kind: 'login'; challenge: string }
+  | { kind: 'wallet'; accountId: string; grantId: string; asset: string; network: string; address: string; operation: 'LINK' | 'REPLACE'; message: string }
 
 /** One use only: the Redis read and delete are one atomic step, so a replayed or raced challengeId finds nothing. */
 export async function storeChallenge(record: ChallengeRecord): Promise<string> {

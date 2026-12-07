@@ -41,6 +41,7 @@ import {
   assertExecutionMatchesAuthorization,
   type AuthorityDecisionPayload,
 } from './arbitration-authority'
+import { payoutRecordsApply } from './payout-destination-records'
 import { Prisma } from '@prisma/client'
 import { commitAuthoritativeDisputeRuling, revertDisputeRulingRecord } from './dispute-outcome'
 import { economicDispositionLockKey } from './economic-disposition-authority'
@@ -639,7 +640,7 @@ export class DisputeService {
         // authority decision attached to a dispute that in fact never
         // settled; the arbiter must re-submit (their real decision may
         // legitimately change once the underlying failure is understood).
-        ...(authority ? { authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null } : {}),
+        ...(authority ? { authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null } : {}),
       },
     })
     // #585 P1-B - set once the escrow helper has reverted this ruling with its claim: the catch below must not revert
@@ -884,7 +885,7 @@ export class DisputeService {
             appealRound: dispute.appealRound,
             authoritySignature,
           },
-          data: { status: dispute.status as DisputeStatus, ruling: null, resolvedAt: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null },
+          data: { status: dispute.status as DisputeStatus, ruling: null, resolvedAt: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
         })
       })
       await revertDisputeRulingRecord(dispute.escrowId, dispute.appealRound)
@@ -967,7 +968,10 @@ export class DisputeService {
     // separately because it must be supplied verbatim to reconstruct the
     // canonical string that was actually signed.
     authoritySignature: string,
-    authorityIssuedAt: string
+    authorityIssuedAt: string,
+    // 2: the decision is bound to the escrow's funding outpoint (arbitration-authority.ts). Required, and only accepted,
+    // for an escrow with signed payout destinations; omitted keeps the original decision for every other escrow.
+    authorityDecisionVersion?: 2
   ) {
     const dispute = await prisma.dispute.findUnique({ where: { id: disputeId } })
     if (!dispute) throw new NotFoundError('Dispute', disputeId)
@@ -990,6 +994,19 @@ export class DisputeService {
     const authority = await prisma.user.findUnique({ where: { id: arbiterId } })
     if (!authority) throw new NotFoundError('User', arbiterId)
 
+    const escrowForBranch = await this.repo.findById(dispute.escrowId)
+    if (!escrowForBranch) throw new NotFoundError('Escrow', dispute.escrowId)
+    // No fallback between versions: a new escrow takes only a v2 decision naming its own funding outpoint.
+    const v2 = payoutRecordsApply(escrowForBranch)
+    if (v2 !== (authorityDecisionVersion === 2)) {
+      throw new ValidationError(v2
+        ? `Escrow ${dispute.escrowId} requires an authority decision v2 bound to its funding outpoint`
+        : `Authority decision v2 applies only to escrows with signed payout destinations; escrow ${dispute.escrowId} has none`)
+    }
+    if (v2 && (!escrowForBranch.txLockId || escrowForBranch.txLockVout === null || escrowForBranch.txLockVout === undefined)) {
+      throw new ValidationError(`Escrow ${dispute.escrowId} has no recorded funding outpoint: no decision can bind to it yet`)
+    }
+
     const payload: AuthorityDecisionPayload = {
       disputeId,
       escrowId: dispute.escrowId,
@@ -998,6 +1015,7 @@ export class DisputeService {
       outcome: ruling,
       buyerBps: ruling === 'SPLIT' ? splitBuyerBps! : null,
       issuedAt: authorityIssuedAt,
+      ...(v2 ? { version: 2 as const, outpoint: `${escrowForBranch.txLockId}:${escrowForBranch.txLockVout}` } : {}),
     }
     const sigValid = verifyAuthorityDecisionSignature(payload, authoritySignature, authority.publicKey)
     if (!sigValid) {
@@ -1022,9 +1040,6 @@ export class DisputeService {
     // but as of M8-R2 (2026-09-11) both branches now equally ignore any
     // caller-supplied releaseToAddress/refundToAddress for destination
     // purposes — see applyRuling()'s own updated header comment.
-    const escrowForBranch = await this.repo.findById(dispute.escrowId)
-    if (!escrowForBranch) throw new NotFoundError('Escrow', dispute.escrowId)
-
     let updated
     if (escrowForBranch.type === 'MULTISIG') {
       const trade = await tradeRepository.findById(dispute.tradeId)

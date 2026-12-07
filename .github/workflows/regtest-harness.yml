@@ -6,6 +6,20 @@ on:
     paths:
       - .github/workflows/regtest-harness.yml
       - tests/regtest/**
+      - scripts/arbiter-signer/**
+      # Files the payout destination / decision v2 mutant step mutates: an edit to any of them re-runs that gate.
+      - src/modules/open-settlement/payout-destination.ts
+      - src/modules/open-settlement/arbitration-authority.ts
+      - src/modules/open-settlement/arbiter-signer-client.ts
+      - src/modules/open-settlement/payout-destination-records.ts
+      # Imported by the signer's protocol fee check: an edit to any of them re-runs A5/A6 and the fee mutants.
+      - src/modules/open-p2p/trade-commitment.ts
+      - src/modules/open-settlement/fee-break-even.ts
+      - src/modules/open-settlement/spend-vbytes.ts
+      - src/modules/open-settlement/bitcoin-dust-policy.ts
+      - src/modules/open-settlement/split-allocation.ts
+      - src/modules/open-settlement/fee-obligation.service.ts
+      - packages/sails-sdk/src/modules/payout-destination.ts
       - packages/sails-ui/rehearsal/**
       - packages/sails-ui/src/lib/releaseProfile.ts
       - packages/sails-ui/vite.config.ts
@@ -57,6 +71,11 @@ jobs:
           set -o pipefail
           npx jest --runInBand --testMatch '**/tests/regtest/**/*.regtest.ts' tests/regtest 2>&1 | tee harness.log
           grep -q 'REGTEST HARNESS: PASS' harness.log
+          grep -q 'REGTEST ARBITER SIGNER A1: PASS' harness.log
+          grep -q 'REGTEST ARBITER SIGNER A2 A3: PASS' harness.log
+          grep -q 'REGTEST ARBITER SIGNER A4: PASS' harness.log
+          grep -q 'REGTEST ARBITER SIGNER A5 FEE COLLECTED: PASS' harness.log
+          grep -q 'REGTEST ARBITER SIGNER A6 NO FEE COLLECTED: PASS' harness.log
       - name: Mutant without mining must fail
         run: |
           set +e
@@ -68,12 +87,68 @@ jobs:
           grep -q 'No funding UTXO of EXACTLY 100000 sats' mutant.log || { echo 'REGTEST MUTANT: FAIL (failed for another reason)'; exit 1; }
           if grep -q 'REGTEST HARNESS: PASS' mutant.log; then echo 'REGTEST MUTANT: FAIL (PASS line printed)'; exit 1; fi
           echo 'REGTEST MUTANT no-mine: FAILED AS REQUIRED'
+      - name: Payout destination, decision v2 and protocol fee mutants must be killed
+        # Each check is removed in turn; its named test must then fail (and the failure must be that test, not a compile
+        # error). The file is restored from git after each mutant.
+        run: |
+          python3 - <<'PY' 2>&1 | tee mutants.log
+          import subprocess, sys
+          C, D, A, K, S = 'scripts/arbiter-signer/core.ts', 'src/modules/open-settlement/payout-destination.ts', 'src/modules/open-settlement/arbitration-authority.ts', 'src/modules/open-settlement/arbiter-signer-client.ts', 'packages/sails-sdk/src/modules/payout-destination.ts'
+          R = 'src/modules/open-settlement/payout-destination-records.ts'
+          E, O = 'src/modules/open-settlement/fee-break-even.ts', 'src/modules/open-settlement/fee-obligation.service.ts'
+          F = 'tests/arbiterSignerCore.test.ts'
+          M = [
+            ('decision-version', C, "if (decision.version !== 2 || typeof decision.outpoint !== 'string') refuse(", 'if (false) refuse(', 'tests/arbiterSignerCore.test.ts', 'DECISION_VERSION: a version 1 decision'),
+            ('outpoint-not-decided', C, 'if (decision.outpoint !== outpoint) refuse(', 'if (false) refuse(', 'tests/arbiterSignerCore.test.ts', 'OUTPOINT_NOT_DECIDED: a valid decision'),
+            ('record-signature', C, 'if (!verifyPayoutDestinationSignature(r, r.signature, r.signerPubkey)) refuse(', 'if (false) refuse(', 'tests/arbiterSignerCore.test.ts', 'RECORD_INVALID: a record whose destination was changed after signing'),
+            ('record-arbiter-key', C, 'if (r.signerPubkey === arbiterHex || !scriptKeys.includes(r.signerPubkey))', 'if (!scriptKeys.includes(r.signerPubkey))', 'tests/arbiterSignerCore.test.ts', 'RECORD_INVALID: a record by the arbiter key'),
+            ('record-network', C, "if (r.network !== deps.network) refuse(", 'if (false) refuse(', 'tests/arbiterSignerCore.test.ts', 'RECORD_INVALID: a record for another network'),
+            ('destination', C, 'outs[i].script.equals(destinationScript(destination, deps.network))', "(outs[i].script.length > 0 || destination === '')", 'tests/arbiterSignerCore.test.ts', 'DESTINATION_MISMATCH: RELEASE paying a destination the node chose'),
+            ('split-amounts', C, ' || outs[0].value !== split.buyer || outs[1].value !== split.seller', '', 'tests/arbiterSignerCore.test.ts', 'DESTINATION_MISMATCH: SPLIT with other amounts'),
+            ('tagged-hash', D, '.update(tag).update(tag).update(canonicalizePayoutDestination(f)', '.update(canonicalizePayoutDestination(f)', 'tests/payoutDestination.test.ts', 'both sides canonicalize and hash to the vector digest'),
+            ('low-s-server', D, "Buffer.from(signatureHex, 'hex'), true)", "Buffer.from(signatureHex, 'hex'), false)", 'tests/payoutDestination.test.ts', 'the high-S form of a valid signature is refused'),
+            ('low-s-sdk', S, '{ prehash: false, lowS: true }', '{ prehash: false, lowS: false }', 'tests/payoutDestination.test.ts', 'the high-S form of a valid signature is refused'),
+            ('v2-outpoint-signed', A, '...(v2 ? [payload.outpoint!] : []),', '', 'tests/authorityDecisionV2.test.ts', 'a v2 signature does not verify for another outpoint'),
+            ('v2-canonical-issuedAt', A, 'if (Number.isNaN(Date.parse(payload.issuedAt)) || new Date(payload.issuedAt).toISOString() !== payload.issuedAt) {', 'if (Number.isNaN(Date.parse(payload.issuedAt))) {', 'tests/authorityDecisionV2.test.ts', 'G1: v2 refuses a non-canonical issuedAt'),
+            ('split-bps-range', A, 'payload.buyerBps === null || !Number.isInteger(payload.buyerBps) || payload.buyerBps < 1 || payload.buyerBps > 9999', 'payload.buyerBps === null || !Number.isInteger(payload.buyerBps)', 'tests/arbiterSignerCore.test.ts', 'a SPLIT decision validly signed with buyerBps'),
+            ('client-v2-only', K, 'if (d.authorityDecisionVersion !== 2 || ', 'if (', 'tests/arbiterSignerClient.test.ts', 'a version 1 decision (D5: no fallback)'),
+            ('fee-commitment-bound', C, 'hashTradeCommitment(c) === buyer.commitmentDigest', 'true', F, 'a commitment other than the one the records bind'),
+            ('fee-policy-digest', C, 'if (digest === null || digest !== c.feePolicyDigest) unverifiable(', 'if (false) unverifiable(', F, 'a fee policy other than the one the commitment holds'),
+            ('fee-payer-model', C, "if (p.payerModel !== 'SELLER_PAYS' || ", 'if (', F, 'a payer model the signer does not compute'),
+            ('fee-deposit', C, "if (!reserve && value !== T) refuse('FEE_POLICY_MISMATCH'", "if (false) refuse('FEE_POLICY_MISMATCH'", F, 'FEE_POLICY_MISMATCH: a deposit that is neither'),
+            ('fee-not-authorized', C, "if (outs.length === beneficiaries + 1 && collects(beneficiaries)) refuse('FEE_NOT_AUTHORIZED'", "if (false) refuse('FEE_NOT_AUTHORIZED'", F, 'FEE_NOT_AUTHORIZED: under a zero-rate policy'),
+            ('fee-release-missing', C, "if (outs.length === 1) refuse('FEE_OUTPUT_MISSING'", "if (false) refuse('FEE_OUTPUT_MISSING'", F, 'FEE_OUTPUT_MISSING: a RELEASE that drops'),
+            ('fee-amount-exact', C, '} else if (outs[1].value !== fmax) {', '} else if (false) {', F, 'FEE_AMOUNT_MISMATCH: a collection one sat short'),
+            ('fee-rate-cap', C, "if (r === null || outs[0].value !== T - r * vbytes(1) || outs[1].value !== fmax - collectionOutputCostAt(r) || outs[1].value < BigInt(be.collectionDustSats)) amountMismatch(", 'if (false) amountMismatch(', F, 'FEE_AMOUNT_MISMATCH: a RELEASE built above the committed rate cap'),
+            ('fee-split-waiver', C, "if (gross > 0n && gross - collectionOutputCostAt(r!) >= BigInt(be.collectionDustSats)) refuse(", 'if (false) refuse(', F, 'FEE_OUTPUT_MISSING: a SPLIT returning a collectible fee'),
+            ('fee-v2-destination', C, 'collection = destinationScript(d!.value as string, deps.network)', 'collection = null', F, 'the collection to the committed V2 destination is signed'),
+            ('client-fee-terms', K, 'const pair = escrow?.commitmentPair', "const pair = escrow?.commitmentPair ?? { trade: {}, feePolicyVersionId: '' }", 'tests/arbiterSignerClient.test.ts', 'an escrow with no commitment pair'),
+            ('node-whole-rate', E, 'Math.min(Math.ceil(marketSatPerVb), be.fMaxSatPerVb)', 'Math.min(marketSatPerVb, be.fMaxSatPerVb)', 'tests/multisigFeeBreakEven.test.ts', 'creation rule: a reserve only from Fmax'),
+            ('obligation-exact', O, 'if (!waived && (!builtFeeBtc.equals(expectedFee) || (breakEven && r === null))) {', 'if (!waived && !builtFeeBtc.equals(expectedFee)) {', 'tests/feeObligationBreakEvenLog.test.ts', 'an unknown miner fee'),
+            ('records-optional-production', R, '!config.isProduction && config.features', 'config.features', 'tests/payoutRecordsOptionalProduction.test.ts', 'NODE_ENV=production with PAYOUT_RECORDS_OPTIONAL=true'),
+          ]
+          failed = 0
+          for name, path, old, new, test, title in M:
+              src = open(path, 'rb').read()
+              if src.count(old.encode()) != 1:
+                  print(f'MUTANT {name}: NOT APPLIED (pattern count {src.count(old.encode())})'); failed += 1; continue
+              open(path, 'wb').write(src.replace(old.encode(), new.encode()))
+              r = subprocess.run(['npx', 'jest', '--runInBand', test], capture_output=True, text=True)
+              subprocess.run(['git', '-c', 'gc.auto=0', 'checkout', '--', path], check=True)
+              out = r.stdout + r.stderr
+              killed = r.returncode != 0 and any(l.strip().startswith('✕') and title in l for l in out.splitlines())
+              print(f'MUTANT {name}: {"KILLED" if killed else "SURVIVED"} (rc={r.returncode}, test: {title})')
+              if not killed: failed += 1; print(out[-3000:])
+          print(f'MUTANTS: {len(M) - failed}/{len(M)} killed')
+          sys.exit(1 if failed else 0)
+          PY
+          grep -q 'MUTANTS: 28/28 killed' mutants.log
       - name: Container logs
         if: always()
         run: docker compose -f tests/regtest/docker-compose.yml logs --no-color >stack.log 2>&1 || true
       - name: Hash the raw logs
         if: always()
-        run: for f in harness.log mutant.log stack.log; do [ -f "$f" ] && echo "$(sha256sum "$f") $(stat -c %s "$f") bytes"; done | tee manifest.txt || true
+        run: for f in harness.log mutant.log mutants.log stack.log; do [ -f "$f" ] && echo "$(sha256sum "$f") $(stat -c %s "$f") bytes"; done | tee manifest.txt || true
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -82,5 +157,6 @@ jobs:
           path: |
             harness.log
             mutant.log
+            mutants.log
             stack.log
             manifest.txt

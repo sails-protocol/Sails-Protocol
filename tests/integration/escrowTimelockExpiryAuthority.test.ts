@@ -127,7 +127,7 @@ describe('Sails Core Implementation Program M4 (Retry) — real sweepExpiredEscr
     const offer = await prisma.offer.findUniqueOrThrow({ where: { id: trade.offerId } })
     const boundPairId = await bound.commit()
     const historicalEscrow = await prisma.escrow.create({
-      data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', status: 'COMPLETED', asset: 'BTC', lockedAmount: '0.001' },
+      data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', payoutRecordsRequired: false, status: 'COMPLETED', asset: 'BTC', lockedAmount: '0.001' },
     })
 
     await escrowService.sweepExpiredEscrows()

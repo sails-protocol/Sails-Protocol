@@ -52,7 +52,7 @@ describe('Generation-1 expiry-recovery state machine (Missão 11 Fase 7.3.3, rea
     const boundPairId = await bound.commit()
     const escrow = await prisma.escrow.create({
       data: {
-        tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', status: 'FUNDS_LOCKED', asset: 'BTC', lockedAmount: '0.001',
+        tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', payoutRecordsRequired: false, status: 'FUNDS_LOCKED', asset: 'BTC', lockedAmount: '0.001',
         timelockHours: 1, expiresAt: new Date(Date.now() - 60_000), // already expired
       },
     })

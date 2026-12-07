@@ -520,6 +520,9 @@ model Escrow {
   commitmentPair                        CommitmentPair?   @relation(fields: [commitmentPairId], references: [id], onDelete: Restrict)
   legacyPreCommitmentAt                 DateTime?         @db.Timestamptz(3)
   addressPresentAtCutAt                 DateTime?         @db.Timestamptz(3)
+  // Migration 20261206120000: party-signed payout destinations are required before the deposit address is committed.
+  // false on every row that existed then; the database default is true; write-once (trigger).
+  payoutRecordsRequired                 Boolean           @default(true)
 
   events             EscrowEvent[]
   disputes           Dispute[]
@@ -533,6 +536,7 @@ model Escrow {
   // EscrowPendingTransaction.escrowId's own @unique.
   releaseApprovals   EscrowReleaseApproval[]
   participantKeys    EscrowParticipantKey[]
+  payoutDestinations EscrowPayoutDestination[]
   pendingTransaction EscrowPendingTransaction?
   // Missão 11 Fase 9.1 §1 — the durable funding-evidence trail (see that
   // model's own header comment).
@@ -1521,6 +1525,8 @@ model Dispute {
   authoritySignature String?
   authorityIssuedAt  DateTime?
   authorityBuyerBps  Int?
+  // NULL: the original decision format; 2: the decision bound to the funding outpoint (arbitration-authority.ts).
+  authorityDecisionVersion Int?
 
   moduleId        String   @default("opensettlement")
   protocolVersion String   @default("0.1")
@@ -2789,6 +2795,24 @@ model OfferCapacityReservation {
   @@map("offer_capacity_reservations")
 }
 
+/// Migration 20261206120000: a party-signed payout destination (payout-destination.ts). Append-only (trigger); the
+/// record whose signerPubkey is the party's key when the deposit address is committed is the one that counts.
+model EscrowPayoutDestination {
+  id               String   @id @default(uuid())
+  escrowId         String
+  escrow           Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role             String
+  destination      String
+  network          String
+  commitmentDigest String
+  signerPubkey     String
+  signature        String
+  createdAt        DateTime @default(now())
+
+  @@unique([escrowId, role, signerPubkey])
+  @@map("escrow_payout_destinations")
+}
+
 // ─── Sails Console access (#885, #889) ──────────────────────────────────────
 // Operator access to the Console, separate from the trading identity (`User`): a console account never signs trades,
 // moves funds or rules on disputes. Credentials are passkeys only.
@@ -2829,6 +2853,8 @@ model ConsoleGrant {
   grantedBy String
   revokedAt DateTime?
   createdAt DateTime       @default(now())
+
+  wallets ConsoleWalletBinding[]
 
   @@unique([accountId, role, scopeId])
   @@map("console_grants")
@@ -2874,4 +2900,32 @@ model ConsolePasskey {
 
   @@index([accountId])
   @@map("console_passkeys")
+}
+
+// ─── Console wallet link (#885, J1) ─────────────────────────────────────────
+// The receiving address a console grant has proven it controls (a message signed by the address's own key). Only the public
+// address, the signed message and the signature are stored; never a seed or a key. One ACTIVE row per (scope, asset, network)
+// and one ACTIVE row per address on the node: partial unique indexes in the migration (not representable here). A replaced
+// link is kept as REPLACED, never deleted.
+enum ConsoleBindingStatus {
+  ACTIVE
+  REPLACED
+}
+
+model ConsoleWalletBinding {
+  id         String               @id @default(uuid())
+  grantId    String
+  grant      ConsoleGrant         @relation(fields: [grantId], references: [id], onDelete: Restrict)
+  scopeId    String
+  asset      String
+  network    String
+  address    String
+  status     ConsoleBindingStatus @default(ACTIVE)
+  message    String
+  signature  String
+  provedAt   DateTime             @default(now())
+  replacedAt DateTime?
+
+  @@index([scopeId, asset, network])
+  @@map("console_wallet_bindings")
 }
