@@ -26,7 +26,7 @@ import { FundingInstructionCard } from '../components/trade/FundingInstructionCa
 import { EscrowDepositsSection } from '../components/trade/EscrowDepositsSection'
 import { depositsReadShown } from '../lib/depositStatus'
 import { deriveFundingInstruction, deriveFundingRecordRows, lockRefusalMessage } from '../lib/fundingInstruction'
-import { batonLabel, canCancelTrade, custodyModelLabel, deriveTradeState, ESCROW_STATE_LABEL, payoutTxLabel } from '../lib/tradeState'
+import { batonLabel, awaitsEscrow, canCancelTrade, custodyModelLabel, deriveTradeState, ESCROW_STATE_LABEL, payoutTxLabel } from '../lib/tradeState'
 import { TradeParties } from '../components/trade/TradeParties'
 import { TradeDisputePanel } from '../components/trade/TradeDisputePanel'
 import type { DisputeNotice } from '../components/trade/DisputeAppealBlock'
@@ -429,6 +429,17 @@ export function Trade() {
       channelRef.current = null
     }
   }, [id, user, keypair, reloadKey])
+
+  // Creating the escrow sends no live frame, so the buyer's open page asks until it appears.
+  const waitingForEscrow = !!trade && !escrow && awaitsEscrow(trade, user?.id)
+  useEffect(() => {
+    if (!waitingForEscrow || !trade) return
+    const timer = setInterval(async () => {
+      const fresh = await sailsClient.openp2p.getTrade(trade.id).catch(() => null)
+      if (fresh?.escrowId) setReloadKey((n) => n + 1)
+    }, 15_000)
+    return () => clearInterval(timer)
+  }, [waitingForEscrow, trade?.id])
 
   useEffect(() => {
     if (loading) return
