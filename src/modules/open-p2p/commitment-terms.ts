@@ -175,10 +175,10 @@ async function pairForParty(pairId: string, participantId: string): Promise<Pair
 
 export async function signCommitmentPair(pairId: string, participantId: string, body: { idempotencyKey: string; tradeSignature: string; arbitrationSignature: string }) {
   const role = await pairForParty(pairId, participantId)
-  return pairService().signPair({ participantId, pairId, role, ...body })
+  return pairService().signPair({ ...body, participantId, pairId, role })
 }
 
 export async function withdrawCommitmentPair(pairId: string, participantId: string, body: { idempotencyKey: string; proof: string }) {
   const role = await pairForParty(pairId, participantId)
-  return pairService().withdrawPair({ participantId, pairId, role, ...body })
+  return pairService().withdrawPair({ ...body, participantId, pairId, role })
 }

@@ -183,8 +183,9 @@ export class CommitmentPairService {
         const mine = (sig: string): PartySignature => ({ signature: sig, receivedAt: t.toISOString() })
         const trade = { maker: stampOf(row.makerTradeSig, row.makerReceivedAt), taker: stampOf(row.takerTradeSig, row.takerReceivedAt) }
         const arbitration = { maker: stampOf(row.makerArbitrationSig, row.makerReceivedAt), taker: stampOf(row.takerArbitrationSig, row.takerReceivedAt) }
-        trade[i.role] = mine(i.tradeSignature)
-        arbitration[i.role] = mine(i.arbitrationSignature)
+        // Explicit slots: the role is server-derived, never an index chosen by a request.
+        if (i.role === 'maker') { trade.maker = mine(i.tradeSignature); arbitration.maker = mine(i.arbitrationSignature) }
+        else { trade.taker = mine(i.tradeSignature); arbitration.taker = mine(i.arbitrationSignature) }
         const v = admitCommitmentPair({
           envelope, now: t,
           trade: { commitment: c, declaredDigest: row.commitmentDigest, feePolicy, enabledRails: this.opts.enabledRails(), ...trade },
