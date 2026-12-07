@@ -1144,11 +1144,12 @@ export function Trade() {
         tradeId={trade.id}
         createdAtLabel={formatDateTime(trade.createdAt)}
         asset={<AssetNetworkLabel asset={trade.asset} />}
-        leading={(
+        leading={(<>
           <Link to="/" className="inline-flex min-h-11 items-center gap-1.5 text-sm text-brand-text-secondary hover:text-brand-text">
             <ArrowLeft className="h-4 w-4" aria-hidden="true" /> {t('trade.page.back')}
           </Link>
-        )}
+          <Link to={`/trade/${trade.id}/record`} className="ml-4 inline-flex min-h-11 items-center text-sm text-brand-text-secondary underline hover:text-brand-text">{t('record.open')}</Link>
+        </>)}
       />
 
       {/* The counterparty is in its own block (with presence and the chat), not in the amounts. */}
