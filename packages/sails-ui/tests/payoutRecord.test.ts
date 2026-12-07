@@ -1,4 +1,4 @@
-import { canRecordPayout, payoutRecordFields, payoutRecordPending } from '../src/lib/payoutRecord'
+import { canRecordPayout, payoutRecordPending, submitPayoutRecord } from '../src/lib/payoutRecord'
 
 const base = { type: 'MULTISIG', payoutRecordsRequired: true, payoutDestinations: [], multisigAddr: null } as any
 const record = (role: 'BUYER' | 'SELLER') => ({ role })
@@ -21,8 +21,13 @@ describe('payoutRecordPending', () => {
 })
 
 describe('payout record in the release build', () => {
-  it("cannot record or sign a destination while signing is on HOLD", () => {
+  it("never loads the key, signs or declares the capability profile while signing is on HOLD", async () => {
     expect(canRecordPayout()).toBe(false)
-    expect(() => payoutRecordFields({ id: 'e1', commitmentPair: { commitmentDigest: 'ab' } }, 'buyer', 'bcrt1qft5p2uhsdcdc3l2ua4ap5qqfg4pjaqlp250x7us7a8qqhrxrxfsqseac85')).toThrow('does not record')
+    const loadKey = jest.fn()
+    const submitKey = jest.fn()
+    const escrow = { id: 'e1', commitmentPair: { commitmentDigest: 'ab' } }
+    await expect(submitPayoutRecord({ escrow, role: 'buyer', destination: 'bcrt1qft5p2uhsdcdc3l2ua4ap5qqfg4pjaqlp250x7us7a8qqhrxrxfsqseac85', loadKey, submitKey })).rejects.toThrow('does not record')
+    expect(loadKey).not.toHaveBeenCalled()
+    expect(submitKey).not.toHaveBeenCalled()
   })
 })

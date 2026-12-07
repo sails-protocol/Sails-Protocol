@@ -1,4 +1,4 @@
-import { decodeBitcoinAddressNetwork, type Escrow, type PayoutDestinationFields } from '@satsails/p2p-trading-sdk'
+import { MULTISIG_CAPABILITY_PROFILE_V1, decodeBitcoinAddressNetwork, signPayoutDestination, type Escrow, type PayoutDestinationFields, type SailsClient } from '@satsails/p2p-trading-sdk'
 import { releaseProfile } from './releaseProfile'
 
 /**
@@ -35,4 +35,21 @@ export function payoutRecordFields(
   const commitmentDigest = escrow.commitmentPair?.commitmentDigest
   if (!commitmentDigest) throw new Error(`Escrow ${escrow.id} has no commitment to bind the destination to`)
   return { commitmentDigest, escrowId: escrow.id, role: role === 'buyer' ? 'BUYER' : 'SELLER', destination, network: 'regtest' }
+}
+
+/**
+ * Signs the record with the escrow private key and sends it with the public key and the capability profile. The key is
+ * loaded only after every check passed; the private key never leaves this function's caller.
+ */
+export async function submitPayoutRecord(input: {
+  escrow: Pick<Escrow, 'id' | 'commitmentPair'>
+  role: 'buyer' | 'seller'
+  destination: string
+  loadKey: () => Promise<{ privateKey: Uint8Array; publicKeyHex: string }>
+  submitKey: SailsClient['settlement']['submitKey']
+}) {
+  const fields = payoutRecordFields(input.escrow, input.role, input.destination)
+  const { privateKey, publicKeyHex } = await input.loadKey()
+  const signature = signPayoutDestination(fields, privateKey)
+  return input.submitKey(input.escrow.id, publicKeyHex, MULTISIG_CAPABILITY_PROFILE_V1, { destination: fields.destination, network: fields.network, signature })
 }
