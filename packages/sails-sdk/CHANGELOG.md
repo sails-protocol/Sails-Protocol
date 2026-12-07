@@ -77,6 +77,7 @@ silently as a side effect of tagging a release candidate.
 ## [Unreleased]
 
 ### Security
+- `Escrow.payoutDestinations[]` gains optional `signature` (present for the trade's parties, absent for the assigned arbiter), so a co-signer can check each record with `verifyPayoutDestination()` before signing. On escrows with signed destinations the server now pays exactly those records in release, refund and split, and refuses a different `toAddress`.
 - `verifySigningIntent()` (and so `verifyAndSignEscrowPsbt()`) now refuses a miner fee above its own ceiling, computed
   from the PSBT alone (mismatch `minerFeeCeiling`): min(200 sat/vB x (121 + 43 per output), 20% of the input), at least
   10 000 sats, never more than half of the input; a negative fee is refused too. A server configured with higher
