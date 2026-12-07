@@ -174,6 +174,25 @@ node_cmd update-after-restore 0 update "$TAG"
 pass "update after restore: exit 0"
 pass "SAILS_RESTORE_UNVERIFIED=1 restores a sidecar-less backup with a warning; only a MISSING sidecar is overridable"
 
+step "New host: a fresh PostgreSQL cluster with no roles, only secrets/ and the backup"
+kit_compose rm -sf server postgres >/dev/null 2>&1
+docker volume rm "${RUN}_postgres-data" >/dev/null || fail "cannot remove the database volume"
+rm -f "$SAILS_NODE_HOME/applied-before" "$SAILS_NODE_HOME/applied-before.next"
+echo "current=$TAG" >"$SAILS_NODE_HOME/state"   # the version the operator is bringing back
+kit_compose up -d --wait postgres >/dev/null 2>&1 || fail "the fresh cluster did not start"
+[ "$(sql "select count(*) from pg_roles where rolname like 'sails\_%'")" = "0" ] || fail "the cluster is not fresh: the kit roles already exist"
+# Control: without the roles this dump does not restore, so the step below really depends on the kit creating them.
+sql "create database control_noroles" >/dev/null
+if docker exec -i "$PG" pg_restore -h 127.0.0.1 -U sails -d control_noroles --no-owner --single-transaction --exit-on-error <"$DUMP" >"$LOGS/control-noroles.log" 2>&1; then fail "the dump restored without its roles: the control proves nothing"; fi
+grep -q 'role "sails_' "$LOGS/control-noroles.log" || fail "the control failed for another reason: $(tail -n 3 "$LOGS/control-noroles.log")"
+sql "drop database control_noroles" >/dev/null
+node_cmd restore-new-host 0 restore "$DUMP"
+[ "$(sql "select id from selfhost_fixture.backup_sentinel")" = "7" ] || fail "the sentinel was not restored on the new host"
+[ "$(sql "select count(*) from pg_tables where schemaname='public' and tableowner <> 'sails_migrator'")" = "0" ] || fail "restored tables are not owned by the migration role"
+node_cmd update-new-host 0 update "$TAG"
+node_cmd status-new-host 0 status; expect_in_log "server: ready"
+pass "new host: the dump needs the roles (control), the kit creates them, restores, hands ownership to the migration role, and the server is ready"
+
 step "Evidence: store objects, back up, verify-evidence"
 for i in 1 2 3; do evidence_store_one "bk-$i" >>"$WORK/uris"; done
 [ "$(wc -l <"$WORK/uris" | tr -d ' ')" = "3" ] || fail "could not store the evidence objects"
@@ -221,6 +240,7 @@ pass "refused; the running store was not touched"
 
 step "G4 rotate-evidence-key: copy, verify, swap under a NEW key"
 node_cmd rotate 0 rotate-evidence-key; expect_in_log "evidence key rotated"
+expect_in_log "stopping the server for the rotation"; expect_in_log "the server is running again"
 KEK_NEW="$(sed -n 's/^WEED_S3_SSE_KEK=//p' "$SAILS_NODE_HOME/secrets/seaweedfs.env")"
 [ -n "$KEK_NEW" ] && [ "$KEK_NEW" != "$KEK_OLD" ] || fail "the key did not change"
 PREV="$(ls "$SAILS_NODE_HOME"/secrets/seaweedfs.env.prev-* | head -n1)"

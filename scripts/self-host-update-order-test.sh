@@ -29,6 +29,7 @@ case "$*" in
   *pg_dump*) case "${DUMP:-ok}" in ok) echo PGDMP-complete ;; fail) echo PGDMP-partial; exit 1 ;; empty) ;; unreadable) echo garbage ;; esac ;;
   *"pg_restore --list"*) [ "${DUMP:-ok}" != unreadable ] || exit 1 ;;
   *"information_schema.tables"*) echo 0 ;;
+  "image inspect "*) [ -z "${NO_IMAGE:-}" ] || exit 1 ;;
   *"tar czf"*) # the evidence snapshot: write a real, empty archive where the kit expects it
     dir=""; name=""; prev=""
     for a in "$@"; do case "$a" in *:/backup) dir="${a%:/backup}" ;; evidence-*.tar.gz) name="$a" ;; esac; done
@@ -128,6 +129,11 @@ echo "current=old1" >"$WORK/home/state"; echo PGDMP >"$WORK/some.dump"; : >"$LOG
 boot="$(line_of 'run --rm .*bootstrap')"; rest="$(line_of 'pg_restore -h')"; again="$(grep -n 'run --rm .*bootstrap' "$LOG" | tail -1 | cut -d: -f1)"
 [ -n "$boot" ] && [ -n "$rest" ] && [ "$boot" -lt "$rest" ] && [ "$again" -gt "$rest" ] || fail "restore order is wrong: bootstrap=$boot pg_restore=$rest bootstrap-after=$again"
 pass "restore: roles created, then pg_restore, then ownership handed back"
+: >"$LOG"
+( PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" FAIL_ON="" NO_IMAGE=1 SAILS_RESTORE_UNVERIFIED=1 SAILS_NODE_HOME="$WORK/home" bash deploy/self-host/sails-node restore "$WORK/some.dump" ) >"$WORK/out" 2>&1 || fail "restore without images failed: $(tail -5 "$WORK/out")"
+build="$(line_of 'build --target')"; boot="$(line_of 'run --rm .*bootstrap')"
+[ -n "$build" ] && [ "$build" -lt "$boot" ] || fail "restore on a host without images did not build them first: build=$build bootstrap=$boot"
+pass "restore on a host without images builds them first"
 
 # ---- the TLS proxy is started with the tls profile, and only then ---------------------------------------------------------------------
 run_update "" 0 || fail "update failed"

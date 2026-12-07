@@ -567,6 +567,8 @@ cmd_restore() {
   [ -s "$file" ] || die "no such backup: $file"
   sidecar_verify "$file"; backup_structure_check "$file"
   local tag; tag="$(state_get current)"; [ -n "$tag" ] || tag="$(default_tag)"
+  # A new host has no images yet, and the role bootstrap below runs from the migration image.
+  docker image inspect "sails-server:$tag" >/dev/null 2>&1 && docker image inspect "sails-migrate:$tag" >/dev/null 2>&1 || cmd_build "$tag"
   with_images "$tag"
   compose up -d --wait postgres
   # Empty = no table in any schema but the system ones and sails_meta. sails_meta is the privilege classification the grant step creates in every database (rebuilt by the grant step,
