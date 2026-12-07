@@ -221,12 +221,12 @@ describe("the REAL extension file is pinned: any edit fails this suite and needs
     '20261122120000_escrow_type_drop_default', '20261122121000_deployment_mode', '20261122122000_f4_escrow_commitment_binding',
     '20261122130000_offer_capacity', '20261122131000_offer_capacity_wire', '20261122132000_offer_capacity_release',
     '20261122133000_offer_capacity_block_unblock', '20261122134000_offer_capacity_closure', '20261128160000_fee_policy_signed_document',
-    '20261205120000_escrow_client_key_addr_unique',
+    '20261205120000_escrow_client_key_addr_unique', '20261207120000_commitment_pairs_v2_tag',
   ]
-  it("lists exactly the 26 migrations, count 26, bound to main 0d0c6cb1", () => {
+  it("lists exactly the 27 migrations, count 27, bound to main fdd66eb8", () => {
     expect(Object.keys(real.migrations).sort()).toEqual([...NAMES].sort())
-    expect(real.expectedCount).toBe(26)
-    expect(real.source.main).toBe('0d0c6cb1283c912f88db11f6f557ff5a5346882f')
+    expect(real.expectedCount).toBe(27)
+    expect(real.source.main).toBe('fdd66eb8987ef803808946b37e0a20b8e09eb075')
   })
   it("tolerates only the identified duplicate pair, bound to the entries of the extension", () => {
     expect(real.allowedDuplicateTimestamps).toHaveLength(1)
