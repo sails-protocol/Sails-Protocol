@@ -276,9 +276,24 @@ describe('config/index.ts — production boot gates (Missão 06.5)', () => {
     })
 
     it("accepts 'regtest' explicitly", () => {
-      const load = loadConfig({ ...REQUIRED_PROD_ENV, MULTISIG_NETWORK: 'regtest' })
+      const load = loadConfig({ ...REQUIRED_PROD_ENV, MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: 'ab'.repeat(32) })
       expect(load).not.toThrow()
       expect(load().multisig.network).toBe('regtest')
+    })
+
+    it("arbiter ruling key: production on regtest without it refuses to boot; an invalid one refuses everywhere; no key is generated", () => {
+      expect(loadConfig({ ...REQUIRED_PROD_ENV, MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: undefined })).toThrow(/ARBITER_RULING_PUBLIC_KEY is not set/)
+      expect(loadConfig({ ...REQUIRED_PROD_ENV, MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: 'AB'.repeat(32) })).toThrow(/ARBITER_RULING_PUBLIC_KEY must be/)
+      expect(loadConfig({ NODE_ENV: 'development', MULTISIG_NETWORK: 'testnet', ARBITER_RULING_PUBLIC_KEY: 'zz' })).toThrow(/ARBITER_RULING_PUBLIC_KEY must be/)
+    })
+
+    it("arbiter ruling key: outside production on regtest it may be absent (the flow stays off)", () => {
+      const dev = loadConfig({ NODE_ENV: 'development', DATABASE_URL: undefined, REDIS_URL: undefined, ENFORCE_CAPABILITIES: undefined, MOCK_ESCROW: undefined, MOCK_SETTLEMENT: undefined, MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: undefined })
+      expect(dev().settlement.arbiterRulingPublicKey).toBeUndefined()
+    })
+
+    it("arbiter ruling key: a valid one is carried as configured", () => {
+      expect(loadConfig({ ...REQUIRED_PROD_ENV, MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: 'ab'.repeat(32) })().settlement.arbiterRulingPublicKey).toBe('ab'.repeat(32))
     })
 
     it('boots in development with MULTISIG_NETWORK unset — defaults to testnet, preserving existing dev/CI ergonomics', () => {
