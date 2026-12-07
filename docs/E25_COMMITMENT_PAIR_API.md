@@ -68,7 +68,7 @@ one), `E25_FEE_POLICY_NOT_PUBLISHED`.
 
 The node supplies the arbitration policy itself; the commitment must carry its digest. Checked, besides every rule
 of the pure verification: `commitmentVersion` 2; `anchorRef` is this trade; `offerEnvelopeDigest` is the accepted
-revision; `feePolicyVersionId` is the rail's live policy; `arbiterRef` is the node's configured ruling key;
+revision; `network` is the node's (`MULTISIG_NETWORK`); `feePolicyVersionId` is the rail's live policy; `arbiterRef` is the node's configured ruling key;
 `proposedAt` is not in the future and `expiresAt` is at most 15 minutes after it (database clock).
 Returns 201 with the pair view: `{ pairId, anchorRef, state, executable, reason, commitmentDigest,
 arbitrationCommitmentDigest }`.

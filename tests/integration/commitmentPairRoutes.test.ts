@@ -16,6 +16,7 @@ describe('commitment pair routes (real PostgreSQL)', () => {
   const saved = { ...process.env }
   let prisma: any, tradeService: any, terms: typeof import('../../src/modules/open-p2p/commitment-terms')
   let tc: any, ac: any, env: any, cap: any, capSvc: any, svc: any
+  let createdPolicyId: string | undefined
 
   beforeAll(async () => {
     // Set before the product is loaded: config is read at import time.
@@ -35,11 +36,13 @@ describe('commitment pair routes (real PostgreSQL)', () => {
     svc = require('../../src/modules/open-p2p/commitment-pair.service')
     const { feePolicyService } = require('../../src/modules/open-settlement/fee-policy.service')
     if (!(await feePolicyService.findLivePolicyForRail('MULTISIG'))) {
-      await prisma.feePolicyVersion.create({ data: { label: `e25-${randomUUID().slice(0, 8)}`, railScope: 'MULTISIG', status: 'PUBLISHED', publishedAt: new Date(), protocolFeeRate: '0.004', payerModel: 'SELLER_PAYS', economicBasis: 'SELLER_DELIVERED_VALUE', requiredConfirmations: 2, createdBy: 'test' } })
+      createdPolicyId = (await prisma.feePolicyVersion.create({ data: { label: `e25-${randomUUID().slice(0, 8)}`, railScope: 'MULTISIG', status: 'PUBLISHED', publishedAt: new Date(), protocolFeeRate: '0.004', payerModel: 'SELLER_PAYS', economicBasis: 'SELLER_DELIVERED_VALUE', requiredConfirmations: 2, createdBy: 'test' } })).id
     }
   })
   afterAll(async () => {
     process.env = saved
+    // The lane shares one database: a live MULTISIG policy left behind would be committed to by later suites' escrows.
+    if (createdPolicyId) await prisma.feePolicyVersion.update({ where: { id: createdPolicyId }, data: { status: 'RETIRED', retiredAt: new Date() } })
     if (prisma) await prisma.$disconnect()
   })
 
@@ -111,7 +114,7 @@ describe('commitment pair routes (real PostgreSQL)', () => {
     ]) await expect(call()).rejects.toMatchObject({ statusCode: 404 })
   })
 
-  it("refuses a V1 commitment, a pending window over 15 minutes, another arbiter key, the maker as proposer, and writes nothing", async () => {
+  it("refuses a V1 commitment, a pending window over 15 minutes, another arbiter key, another network than the node's, the maker as proposer, and writes nothing", async () => {
     pg.requirePostgres('refusals')
     const f = await acceptedTrade()
     const x: any = await terms.commitmentTerms(f.tradeId, f.takerId)
@@ -123,6 +126,9 @@ describe('commitment pair routes (real PostgreSQL)', () => {
       [signTerms(x, f.taker, {}, { arbiterRef: hex(nacl.sign.keyPair().publicKey) }).body, 'E26_ARBITER_REF_INVALID'],
     ]
     for (const [body, code] of cases) await expect(terms.proposeCommitmentPair(f.tradeId, f.takerId, body)).rejects.toMatchObject({ code })
+    // Another network than the node's, even signed by the taker over a well-formed commitment.
+    await expect(terms.proposeCommitmentPair(f.tradeId, f.takerId, signTerms(x, f.taker, { network: 'bitcoin-testnet' }).body as any))
+      .rejects.toMatchObject({ code: 'E25_NONCANONICAL_FIELD', details: { field: 'network' } })
     await expect(terms.proposeCommitmentPair(f.tradeId, f.makerId, signTerms(x, f.maker).body as any)).rejects.toMatchObject({ code: 'E25_NOT_A_PARTY' })
     const anchor = (await prisma.trade.findUnique({ where: { id: f.tradeId } })).tradeIntentId
     expect(await prisma.commitmentPair.count({ where: { anchorRef: anchor } })).toBe(0)
@@ -141,6 +147,25 @@ describe('commitment pair routes (real PostgreSQL)', () => {
     const c: any = { ...require('../../src/modules/open-liquidity/offer-envelope-repository').offerEnvelopeRepository.reconstructSignedEnvelope(row), revision: 2 }
     delete c.signature
     await env.publishOfferEnvelope(f.makerId, row.logicalOfferId, { ...c, signature: require('../../src/modules/open-liquidity/offer-envelope').signOfferEnvelope(c, hex(f.maker.secretKey)) })
+    await expect(terms.commitmentTerms(f.tradeId, f.takerId)).rejects.toMatchObject({ code: 'E25_OFFER_ENVELOPE_INVALID' })
+  })
+
+  it("a revision published after the proposal and before COMMITTED: the maker's signature cannot close the pair on the old revision", async () => {
+    pg.requirePostgres('republish before COMMITTED')
+    const f = await acceptedTrade()
+    const x: any = await terms.commitmentTerms(f.tradeId, f.takerId)
+    const s = signTerms(x, f.taker)
+    const { pairId } = await terms.proposeCommitmentPair(f.tradeId, f.takerId, s.body as any)
+
+    const row = await prisma.offerEnvelope.findUnique({ where: { id: f.envelopeId } })
+    const c: any = { ...require('../../src/modules/open-liquidity/offer-envelope-repository').offerEnvelopeRepository.reconstructSignedEnvelope(row), revision: 2 }
+    delete c.signature
+    await env.publishOfferEnvelope(f.makerId, row.logicalOfferId, { ...c, signature: require('../../src/modules/open-liquidity/offer-envelope').signOfferEnvelope(c, hex(f.maker.secretKey)) })
+
+    await expect(terms.signCommitmentPair(pairId, f.makerId, { idempotencyKey: randomUUID(), tradeSignature: sign(s.cd, f.maker), arbitrationSignature: sign(s.ad, f.maker) }))
+      .rejects.toMatchObject({ statusCode: 409 })
+    expect((await prisma.commitmentPair.findUnique({ where: { id: pairId } })).state).not.toBe('COMMITTED')
+    // Going on needs a new explicit acceptance: the trade's terms stay refused, so nothing signed is carried over.
     await expect(terms.commitmentTerms(f.tradeId, f.takerId)).rejects.toMatchObject({ code: 'E25_OFFER_ENVELOPE_INVALID' })
   })
 

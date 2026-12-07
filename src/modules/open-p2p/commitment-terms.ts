@@ -136,6 +136,7 @@ export async function proposeCommitmentPair(tradeId: string, participantId: stri
   if (!isTradeCommitmentV2(c) || c.commitmentVersion !== 2) throw new CommitmentPairRefused('E25_COMMITMENT_VERSION_REQUIRED', { field: 'commitmentVersion' })
   if (c.anchorRef !== trade.tradeIntentId) throw new CommitmentPairRefused('E25_ANCHOR_MISMATCH')
   if (c.rail !== rail) throw new CommitmentPairRefused('E25_RAIL_NOT_ENABLED')
+  if (c.network !== config.multisig.network) throw new CommitmentPairRefused('E25_NONCANONICAL_FIELD', { field: 'network' })
   const envelope = await acceptedRevision(trade)
   if (c.offerEnvelopeDigest !== envelope.contentDigest) throw new CommitmentPairRefused('E25_OFFER_ENVELOPE_INVALID', { field: 'offerEnvelopeDigest' })
   if (c.feePolicyVersionId !== await liveFeePolicyId(rail)) throw new CommitmentPairRefused('E25_FEE_POLICY_DIGEST_MISMATCH', { field: 'feePolicyVersionId' })
