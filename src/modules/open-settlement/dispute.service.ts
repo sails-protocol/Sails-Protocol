@@ -42,6 +42,8 @@ import {
   type AuthorityDecisionPayload,
 } from './arbitration-authority'
 import { payoutRecordsApply } from './payout-destination-records'
+import { isTradeCommitmentV2, type TradeCommitmentV1 } from '../open-p2p/trade-commitment'
+import type { ArbitrationCommitmentV1 } from '../open-p2p/arbitration-commitment'
 import { Prisma } from '@prisma/client'
 import { commitAuthoritativeDisputeRuling, revertDisputeRulingRecord } from './dispute-outcome'
 import { economicDispositionLockKey } from './economic-disposition-authority'
@@ -1005,6 +1007,17 @@ export class DisputeService {
     }
     if (v2 && (!escrowForBranch.txLockId || escrowForBranch.txLockVout === null || escrowForBranch.txLockVout === undefined)) {
       throw new ValidationError(`Escrow ${dispute.escrowId} has no recorded funding outpoint: no decision can bind to it yet`)
+    }
+    // A V2 commitment pair names the ruling key both parties signed (arbiterRef): no other registered arbiter can rule.
+    // V1 pairs are refused at creation; they exist only as earlier records and keep the arbiter assignment alone.
+    const pair = escrowForBranch.commitmentPairId
+      ? await prisma.commitmentPair.findUnique({ where: { id: escrowForBranch.commitmentPairId }, select: { trade: true, arbitration: true } })
+      : null
+    if (pair && isTradeCommitmentV2(pair.trade as unknown as TradeCommitmentV1)) {
+      const arbiterRef = (pair.arbitration as unknown as ArbitrationCommitmentV1).arbiterRef
+      if (!authority.publicKey || authority.publicKey.toLowerCase() !== arbiterRef) {
+        throw new ForbiddenError(`${arbiterId}'s ruling key is not the arbiter key committed in escrow ${dispute.escrowId}'s commitment pair`)
+      }
     }
 
     const payload: AuthorityDecisionPayload = {

@@ -267,7 +267,7 @@ class PrismaEscrowRepository implements EscrowRepository {
         disputes: true,
         participantKeys: true,
         // Party-signed payout destinations (payout-destination-records.ts) and the commitment digest a record signs over.
-        payoutDestinations: { select: { role: true, destination: true, network: true, signerPubkey: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
+        payoutDestinations: { select: { role: true, destination: true, network: true, signerPubkey: true, signature: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
         commitmentPair: { select: { commitmentDigest: true } },
         feeObligation: {
           include: {
@@ -290,7 +290,7 @@ class PrismaEscrowRepository implements EscrowRepository {
         disputes: true,
         participantKeys: true,
         // Party-signed payout destinations (payout-destination-records.ts) and the commitment digest a record signs over.
-        payoutDestinations: { select: { role: true, destination: true, network: true, signerPubkey: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
+        payoutDestinations: { select: { role: true, destination: true, network: true, signerPubkey: true, signature: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
         commitmentPair: { select: { commitmentDigest: true } },
         feeObligation: {
           include: {

@@ -94,3 +94,24 @@ export function verifyOfferEnvelope(
   }
   return { valid: true, contentDigest: bytesToHex(digest), content }
 }
+
+/**
+ * The owner's capacity declaration for a logical Offer (`sails-offer-capacity-v1`, same bytes as the node). A pair reaches
+ * COMMITTED only against declared capacity. `networkId` must be the node's MULTISIG network (e.g. "regtest");
+ * `capacityTotal` has exactly 8 decimals; `capacityRevision` strictly increases per Offer; `issuedAt` is ISO with ms.
+ */
+export const OFFER_CAPACITY_DOMAIN_TAG = 'sails-offer-capacity-v1'
+export interface OfferCapacityDeclarationContent {
+  ownerPublicKey: string; logicalOfferId: string; asset: string; capacityTotal: string
+  capacityRevision: number; networkId: string; issuedAt: string
+}
+export interface SignedOfferCapacityDeclaration extends OfferCapacityDeclarationContent { signature: string }
+
+export function offerCapacityDigest(c: OfferCapacityDeclarationContent): string {
+  return bytesToHex(sha256(utf8ToBytes([OFFER_CAPACITY_DOMAIN_TAG, c.ownerPublicKey, c.logicalOfferId, c.asset, c.capacityTotal, String(c.capacityRevision), c.networkId, c.issuedAt].join('\x1f'))))
+}
+
+/** Signs locally with the owner's own Ed25519 secret key; the key never leaves the device. */
+export function signOfferCapacity(c: OfferCapacityDeclarationContent, secretKey: Uint8Array): SignedOfferCapacityDeclaration {
+  return { ...c, signature: bytesToHex(nacl.sign.detached(hexToBytes(offerCapacityDigest(c)), secretKey)) }
+}
