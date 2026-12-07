@@ -325,6 +325,8 @@ export async function settlementRoutes(app: FastifyInstance): Promise<void> {
     if (!isParty && !isAssignedArbiter) {
       throw new ForbiddenError(`${callerId} is not authorized to view escrow ${id}`)
     }
+    // The signed destination records are the parties' own copy; the assigned arbiter reads them without signatures.
+    if (!isParty) return { ...escrow, payoutDestinations: escrow.payoutDestinations.map(({ signature: _signature, ...r }: { signature: string }) => r) }
     return escrow
   }
   app.get('/v1/settlement/escrow/:id', {

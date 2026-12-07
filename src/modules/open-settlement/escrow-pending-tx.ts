@@ -20,6 +20,7 @@ import {
   type TrustedActorId,
 } from './escrow-lifecycle'
 import { randomUUID } from 'crypto'
+import { payoutRecordsApply, signedPayoutDestination } from './payout-destination-records'
 import { fetchOutpointSpendStatus, multisigProvider } from './multisig.provider'
 import { verifySignerPartialSignature, RoundSignatureRejected } from './multisig-round-proofs'
 import { SubmissionDefinitelyFailed } from './broadcast-outcome'
@@ -265,6 +266,11 @@ async function initiateSignatureCollectionCore(
   }
 }
 
+// An escrow with signed payout destinations pays each party's record (no fallback to the PayoutAddress); any other escrow
+// keeps resolvePayoutAddress().
+const payoutDestinationFor = (escrow: NonNullable<Awaited<ReturnType<typeof escrowRepository.findById>>>, role: 'buyer' | 'seller', requested: string | undefined, participantId: string): Promise<string> =>
+  payoutRecordsApply(escrow) ? signedPayoutDestination(prisma, escrow, role, requested) : resolvePayoutAddress(requested, participantId, escrow.asset)
+
 export async function initiateRelease(escrowId: string, toAddress: string | undefined, triggeredBy: string, supersession?: RulingSupersessionGrant) {
   // Capability check (RFC-014) now lives in initiateSignatureCollectionCore()
   // above, shared by release/refund/split (Missão 06.9) — this file used
@@ -283,7 +289,7 @@ export async function initiateRelease(escrowId: string, toAddress: string | unde
   }
   const trade = await tradeRepository.findById(escrow.tradeId)
   if (!trade) throw new NotFoundError('Trade', escrow.tradeId)
-  const resolvedToAddress = await resolvePayoutAddress(toAddress, trade.buyerId, escrow.asset)
+  const resolvedToAddress = await payoutDestinationFor(escrow, 'buyer', toAddress, trade.buyerId)
 
   return initiateSignatureCollectionCore(
     escrowId, 'release', 'COMPLETED', triggeredBy,
@@ -318,7 +324,7 @@ export async function initiateRefund(escrowId: string, triggeredBy: string, toAd
   if (!escrow) throw new NotFoundError('Escrow', escrowId)
   const trade = await tradeRepository.findById(escrow.tradeId)
   if (!trade) throw new NotFoundError('Trade', escrow.tradeId)
-  const resolvedToAddress = await resolvePayoutAddress(toAddress, trade.sellerId, escrow.asset)
+  const resolvedToAddress = await payoutDestinationFor(escrow, 'seller', toAddress, trade.sellerId)
 
   return initiateSignatureCollectionCore(
     escrowId, 'refund', 'REFUNDED', triggeredBy,
@@ -335,8 +341,8 @@ export async function initiateSplit(escrowId: string, buyerAddress: string | und
   if (!escrow) throw new NotFoundError('Escrow', escrowId)
   const trade = await tradeRepository.findById(escrow.tradeId)
   if (!trade) throw new NotFoundError('Trade', escrow.tradeId)
-  const resolvedBuyerAddress = await resolvePayoutAddress(buyerAddress, trade.buyerId, escrow.asset)
-  const resolvedSellerAddress = await resolvePayoutAddress(sellerAddress, trade.sellerId, escrow.asset)
+  const resolvedBuyerAddress = await payoutDestinationFor(escrow, 'buyer', buyerAddress, trade.buyerId)
+  const resolvedSellerAddress = await payoutDestinationFor(escrow, 'seller', sellerAddress, trade.sellerId)
 
   return initiateSignatureCollectionCore(
     escrowId, 'split', 'SPLIT', triggeredBy,
