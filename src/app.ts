@@ -24,6 +24,7 @@ import { intentRoutes } from './core/intent.routes'
 import { identityRoutes } from './modules/open-identity/identity.routes'
 import { liquidityRoutes } from './modules/open-liquidity/liquidity.routes'
 import { tradeRoutes } from './modules/open-p2p/trade.routes'
+import { commitmentPairRoutes } from './modules/open-p2p/commitment-pair.routes'
 import { chatRoutes } from './modules/open-p2p/chat.routes'
 import { settlementRoutes } from './modules/open-settlement/settlement.routes'
 import { peerRoutes } from './infrastructure/p2p/pear.routes'
@@ -33,6 +34,8 @@ import { reputationRoutes } from './modules/open-reputation/reputation.routes'
 import { capabilityRoutes } from './modules/open-agents/capability.routes'
 import { agentRoutes } from './modules/open-agents/agent.routes'
 import { proofRoutes } from './modules/open-proof/proof.routes'
+import { consoleRoutes } from './modules/open-console/console.routes'
+import { consoleAuthRoutes } from './modules/open-console/console.auth.routes'
 import { escrowService } from './modules/open-settlement/escrow.service'
 import { reconcilePendingSettlements } from './modules/open-settlement/escrow-settlement-reconciliation.service'
 import { recoverUnpublishedIntentEvents } from './core/intent-publication-recovery'
@@ -407,12 +410,15 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   app.addHook('onClose', async () => { relayRedis.disconnect() })
   await app.register(liquidityRoutes)
   await app.register(tradeRoutes)
+  await app.register(commitmentPairRoutes)
   await app.register(chatRoutes)
   await app.register(settlementRoutes)
   await app.register(reputationRoutes)
   await app.register(capabilityRoutes)
   await app.register(agentRoutes)
   await app.register(proofRoutes)
+  await app.register(consoleRoutes)
+  await app.register(consoleAuthRoutes)
 
   // ── Register event handlers (Coordination Protocol) ──────────────────────
   registerEventHandlers()

@@ -955,6 +955,16 @@ Contraste: `warning-fg` 7.09 (claro) / 9.78 (escuro), o mesmo do número do tril
 como em 5.3. Specimen em `/dev/design-system` → "Prazo do escrow" (normal,
 atenção, encerrado, sem total; claro e escuro).
 
+### 5.7 Registro, recibo e extratos (#746, #885, **provisório**, 2026-12-05)
+- **Padrão:** lista com filtros → detalhe com linha do tempo → recibo ou CSV.
+- **Eventos separados:** pagamento entre as partes, depósito no escrow e liberação ou devolução; em disputa, decisão e execução são etapas diferentes.
+- **TXID** (`lib/explorerLinks.ts`): copiável; link montado por rede, nunca por ativo, sem chamar API de explorador; regtest e rede desconhecida sem link. TXID não é confirmação nem prova do pagamento fiat.
+- **Desconhecido:** "Indisponível" ou "Pendente", nunca zero. Sem data registrada, nenhuma data é mostrada.
+- **Downloads** (`lib/tradeRecord.ts`): recibo só de negociação concluída; CSV por período, com as em andamento; sem chat, dados bancários nem evidências de disputa.
+- **Repasse:** quatro estados, nesta ordem: a receber, programado, enviado, confirmado.
+- **Validação pendente:** o extrato da Console só foi visto com dados simulados; o registro da negociação ainda não foi visto com backend real.
+- **Idiomas:** os textos `record.*` em en, es, fr e de aguardam revisão nativa.
+
 ## 6. Guarda e exceções
 
 `tests/designSystemGuard.test.ts` varre `src/**/*.ts(x)` e falha em:

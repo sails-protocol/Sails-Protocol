@@ -57,7 +57,8 @@ describe('smallTradeRule.breakEven: strict validation', () => {
     expect(reserveRequired(BE, 1404)).toBe(false)
     expect(reserveRequired(BE, 1405)).toBe(true)
     expect(effectiveFeeRate(BE, 80)).toBe(25)
-    expect(effectiveFeeRate(BE, 12.5)).toBe(12.5)
+    expect(effectiveFeeRate(BE, 12.5)).toBe(13) // a whole rate, so node, signer and reconciliation read the same r from the miner fee
+    expect(effectiveFeeRate(BE, 24.01)).toBe(25)
     expect(effectiveFeeRate(null, 80)).toBe(80)
   })
 })
@@ -131,7 +132,7 @@ describe('break-even property over the transaction actually built', () => {
         const reserve = reserveRequired(BE, fmaxCandidate) && dustOf(collection) <= BE.collectionDustSats
         const fmax = reserve ? fmaxCandidate : 0
         for (const market of MARKET) {
-          const f = Math.min(market, BE.fMaxSatPerVb)
+          const f = Math.min(Math.ceil(market), BE.fMaxSatPerVb)
           for (const [i, buyerType] of TYPES.entries()) {
             const sellerType = TYPES[(i + 1) % 3]
             const buyerAddress = addressOf(buyerType, `buyer-${T}-${market}-${buyerType}`)
