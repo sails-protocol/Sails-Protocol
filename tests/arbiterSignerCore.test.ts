@@ -404,7 +404,8 @@ describe("arbiter signer: the protocol fee is checked against the committed fee 
       return [{ address: BUYER_DEST, value: Number(b) }, { address: SELLER_DEST, value: DEPOSIT - minerAt(2, 2) - Number(b) }]
     }
 
-    it.each([1, 2, 7.5, 10])("RELEASE built at %s sat/vB is signed", (r) => signs({ feePolicy: BREAK_EVEN, outs: releaseAt(r) }))
+    it.each([1, 2, 10])("RELEASE built at %s sat/vB is signed", (r) => signs({ feePolicy: BREAK_EVEN, outs: releaseAt(r) }))
+    it("FEE_AMOUNT_MISMATCH: a RELEASE built at a fractional rate (the node builds at a whole rate)", () => refuses({ feePolicy: BREAK_EVEN, outs: releaseAt(7.5) }, 'FEE_AMOUNT_MISMATCH'))
     it("SPLIT collecting the net fee is signed", () => signs({ feePolicy: BREAK_EVEN, outcome: 'SPLIT', bps: 3000, outs: splitAt2 }))
     it("SPLIT whose fee is below the collection dust returns it to the seller and is signed", () => signs({ feePolicy: BREAK_EVEN, outcome: 'SPLIT', bps: 9990, outs: splitWaived(9990) }))
     it("FEE_AMOUNT_MISMATCH: a RELEASE built above the committed rate cap", () => refuses({ feePolicy: BREAK_EVEN, outs: releaseAt(11) }, 'FEE_AMOUNT_MISMATCH'))

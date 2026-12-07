@@ -18,6 +18,7 @@ on:
       - src/modules/open-settlement/spend-vbytes.ts
       - src/modules/open-settlement/bitcoin-dust-policy.ts
       - src/modules/open-settlement/split-allocation.ts
+      - src/modules/open-settlement/fee-obligation.service.ts
       - packages/sails-sdk/src/modules/payout-destination.ts
       - packages/sails-ui/rehearsal/**
       - packages/sails-ui/src/lib/releaseProfile.ts
@@ -94,6 +95,7 @@ jobs:
           import subprocess, sys
           C, D, A, K, S = 'scripts/arbiter-signer/core.ts', 'src/modules/open-settlement/payout-destination.ts', 'src/modules/open-settlement/arbitration-authority.ts', 'src/modules/open-settlement/arbiter-signer-client.ts', 'packages/sails-sdk/src/modules/payout-destination.ts'
           R = 'src/modules/open-settlement/payout-destination-records.ts'
+          E, O = 'src/modules/open-settlement/fee-break-even.ts', 'src/modules/open-settlement/fee-obligation.service.ts'
           F = 'tests/arbiterSignerCore.test.ts'
           M = [
             ('decision-version', C, "if (decision.version !== 2 || typeof decision.outpoint !== 'string') refuse(", 'if (false) refuse(', 'tests/arbiterSignerCore.test.ts', 'DECISION_VERSION: a version 1 decision'),
@@ -117,10 +119,12 @@ jobs:
             ('fee-not-authorized', C, "if (outs.length === beneficiaries + 1 && collects(beneficiaries)) refuse('FEE_NOT_AUTHORIZED'", "if (false) refuse('FEE_NOT_AUTHORIZED'", F, 'FEE_NOT_AUTHORIZED: under a zero-rate policy'),
             ('fee-release-missing', C, "if (outs.length === 1) refuse('FEE_OUTPUT_MISSING'", "if (false) refuse('FEE_OUTPUT_MISSING'", F, 'FEE_OUTPUT_MISSING: a RELEASE that drops'),
             ('fee-amount-exact', C, '} else if (outs[1].value !== fmax) {', '} else if (false) {', F, 'FEE_AMOUNT_MISMATCH: a collection one sat short'),
-            ('fee-rate-cap', C, "if (!window.ok || outs[1].value < BigInt(be.collectionDustSats)) amountMismatch(", 'if (false) amountMismatch(', F, 'FEE_AMOUNT_MISMATCH: a RELEASE built above the committed rate cap'),
-            ('fee-split-waiver', C, "if (gross > 0n && gross - costAtHighest >= BigInt(be.collectionDustSats)) refuse(", 'if (false) refuse(', F, 'FEE_OUTPUT_MISSING: a SPLIT returning a collectible fee'),
+            ('fee-rate-cap', C, "if (r === null || outs[0].value !== T - r * vbytes(1) || outs[1].value !== fmax - collectionOutputCostAt(r) || outs[1].value < BigInt(be.collectionDustSats)) amountMismatch(", 'if (false) amountMismatch(', F, 'FEE_AMOUNT_MISMATCH: a RELEASE built above the committed rate cap'),
+            ('fee-split-waiver', C, "if (gross > 0n && gross - collectionOutputCostAt(r!) >= BigInt(be.collectionDustSats)) refuse(", 'if (false) refuse(', F, 'FEE_OUTPUT_MISSING: a SPLIT returning a collectible fee'),
             ('fee-v2-destination', C, 'collection = destinationScript(d!.value as string, deps.network)', 'collection = null', F, 'the collection to the committed V2 destination is signed'),
             ('client-fee-terms', K, 'const pair = escrow?.commitmentPair', "const pair = escrow?.commitmentPair ?? { trade: {}, feePolicyVersionId: '' }", 'tests/arbiterSignerClient.test.ts', 'an escrow with no commitment pair'),
+            ('node-whole-rate', E, 'Math.min(Math.ceil(marketSatPerVb), be.fMaxSatPerVb)', 'Math.min(marketSatPerVb, be.fMaxSatPerVb)', 'tests/multisigFeeBreakEven.test.ts', 'creation rule: a reserve only from Fmax'),
+            ('obligation-exact', O, 'if (!waived && (!builtFeeBtc.equals(expectedFee) || (breakEven && r === null))) {', 'if (!waived && !builtFeeBtc.equals(expectedFee)) {', 'tests/feeObligationBreakEvenLog.test.ts', 'an unknown miner fee'),
             ('records-optional-production', R, '!config.isProduction && config.features', 'config.features', 'tests/payoutRecordsOptionalProduction.test.ts', 'NODE_ENV=production with PAYOUT_RECORDS_OPTIONAL=true'),
           ]
           failed = 0
@@ -138,7 +142,7 @@ jobs:
           print(f'MUTANTS: {len(M) - failed}/{len(M)} killed')
           sys.exit(1 if failed else 0)
           PY
-          grep -q 'MUTANTS: 26/26 killed' mutants.log
+          grep -q 'MUTANTS: 28/28 killed' mutants.log
       - name: Container logs
         if: always()
         run: docker compose -f tests/regtest/docker-compose.yml logs --no-color >stack.log 2>&1 || true

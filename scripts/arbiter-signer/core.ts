@@ -30,7 +30,7 @@ import {
 } from '../../src/modules/open-settlement/payout-destination'
 import { splitPool } from '../../src/modules/open-settlement/split-allocation'
 import { feePolicyDigest, hashTradeCommitment, validateTradeCommitmentFields, type FeePolicyV1, type TradeCommitmentV1 } from '../../src/modules/open-p2p/trade-commitment'
-import { parseBreakEven, reserveRequired, type BreakEven } from '../../src/modules/open-settlement/fee-break-even'
+import { parseBreakEven, reserveRequired, breakEvenRateOf, collectionOutputCostAt, type BreakEven } from '../../src/modules/open-settlement/fee-break-even'
 import { dustThresholdSats } from '../../src/modules/open-settlement/bitcoin-dust-policy'
 import { estimatedVBytesForOutputCount } from '../../src/modules/open-settlement/spend-vbytes'
 
@@ -110,25 +110,8 @@ function checkRecords(records: SignedPayoutDestination[], escrowId: string, deps
 }
 
 type Out = { script: Buffer; value: bigint }
-type Frac = [bigint, bigint] // numerator, denominator > 0
-const below = (a: Frac, b: Frac) => a[0] * b[1] < b[0] * a[1]
 const vbytes = (outputs: number) => BigInt(estimatedVBytesForOutputCount(outputs))
 const RATE = /^(0|[1-9]\d*)(\.\d{0,7}[1-9])?$/ // the canonical rate spelling of a fee policy digest
-
-/**
- * The node builds a spend at one fee rate r (sat/vB), unknown here: the miner fee of an n-output spend is
- * ceil(r * vbytes(n)). True when some r in (0, cap] gives every [vbytes, fee] pair; also returns the largest such r.
- */
-function rateWindow(pairs: [bigint, bigint][], cap: number): { ok: boolean; highest: Frac } {
-  let low: Frac = [0n, 1n]
-  let high: Frac = [BigInt(cap), 1n]
-  for (const [v, fee] of pairs) {
-    if (fee < 1n) return { ok: false, highest: high }
-    if (below(low, [fee - 1n, v])) low = [fee - 1n, v]
-    if (below([fee, v], high)) high = [fee, v]
-  }
-  return { ok: below(low, high), highest: high }
-}
 
 /**
  * The protocol fee, checked apart from the miner fee, from what both parties signed: the trade commitment whose digest
@@ -138,7 +121,8 @@ function rateWindow(pairs: [bigint, bigint][], cap: number): { ok: boolean; high
  *   - the deposit is the trade amount T (no reserve: no collection output may exist) or T + Fmax; anything else refused;
  *   - REFUND never collects (the reserve returns to the seller);
  *   - RELEASE with a reserve: the buyer and the collection output; with break-even, the buyer gets the no-fee spend and
- *     the collection pays its own vbytes at a rate within the committed cap; without, the collection is Fmax;
+ *     the collection pays its own vbytes at the whole rate r (<= the committed cap) the miner fee shows, exactly as the
+ *     node and the reconciliation compute it (fee-break-even.ts); without, the collection is Fmax;
  *   - SPLIT with a reserve: the fee is on the seller's share; collected, or returned to the seller exactly when the
  *     committed rule says so; the buyer's share is the decided split of the no-fee pool.
  * A policy it cannot verify, an unknown payer model or basis, or any divergence is refused.
@@ -203,8 +187,8 @@ function checkProtocolFee(
     if (outs.length === 1) refuse('FEE_OUTPUT_MISSING', 'the committed fee terms require the collection output')
     if (outs.length !== 2 || !pays(0, buyer.destination) || !collects(1)) refuse('DESTINATION_MISMATCH', 'a RELEASE round must pay exactly the buyer destination and the fee collection')
     if (be) {
-      const window = rateWindow([[vbytes(1), T - outs[0].value], [vbytes(2), miner]], be.fMaxSatPerVb)
-      if (!window.ok || outs[1].value < BigInt(be.collectionDustSats)) amountMismatch('the buyer and the collection are not the committed break-even amounts')
+      const r = breakEvenRateOf(miner, 2, be.fMaxSatPerVb)
+      if (r === null || outs[0].value !== T - r * vbytes(1) || outs[1].value !== fmax - collectionOutputCostAt(r) || outs[1].value < BigInt(be.collectionDustSats)) amountMismatch('the buyer and the collection are not the committed break-even amounts')
     } else if (outs[1].value !== fmax) {
       amountMismatch(`the collection must be the committed fee ${fmax}`)
     }
@@ -225,10 +209,9 @@ function checkProtocolFee(
     if (!collects(2)) refuse('DESTINATION_MISMATCH', 'the third output of a SPLIT round must be the fee collection')
     const collected = outs[2].value
     if (be) {
-      const fee2 = miner - gross + collected // the miner fee of the same split without the collection output
-      const window = rateWindow([[vbytes(2), fee2], [vbytes(3), miner]], be.fMaxSatPerVb)
-      if (gross <= 0n || !window.ok || collected < BigInt(be.collectionDustSats)) amountMismatch('the collection is not the committed break-even amount')
-      if (outs[0].value !== splitPool(T - fee2, bps).buyer) splitMismatch()
+      const r = breakEvenRateOf(miner, 3, be.fMaxSatPerVb)
+      if (r === null || gross <= 0n || collected !== gross - collectionOutputCostAt(r) || collected < BigInt(be.collectionDustSats)) amountMismatch('the collection is not the committed break-even amount')
+      if (outs[0].value !== splitPool(T - r! * vbytes(2), bps).buyer) splitMismatch()
     } else {
       if (gross <= 0n || gross < dustThresholdSats(collection!) || collected !== gross) amountMismatch(`the collection must be the committed fee ${gross}`)
       if (outs[0].value !== splitPool(value - miner - fmax, bps).buyer) splitMismatch()
@@ -238,11 +221,9 @@ function checkProtocolFee(
   if (outs.length !== 2) splitMismatch()
   // No collection: allowed only when the committed rule returns this fee to the seller.
   if (be) {
-    const window = rateWindow([[vbytes(2), miner]], be.fMaxSatPerVb)
-    if (!window.ok) amountMismatch('the miner fee is above the committed rate cap')
-    const [n, d] = window.highest
-    const costAtHighest = (n * vbytes(3) + d - 1n) / d - miner
-    if (gross > 0n && gross - costAtHighest >= BigInt(be.collectionDustSats)) refuse('FEE_OUTPUT_MISSING', 'the committed fee terms require the collection output')
+    const r = breakEvenRateOf(miner, 2, be.fMaxSatPerVb)
+    if (r === null) amountMismatch('the miner fee is not a whole rate within the committed cap')
+    if (gross > 0n && gross - collectionOutputCostAt(r!) >= BigInt(be.collectionDustSats)) refuse('FEE_OUTPUT_MISSING', 'the committed fee terms require the collection output')
     if (outs[0].value !== splitPool(T - miner, bps).buyer) splitMismatch()
   } else {
     if (gross > 0n) {

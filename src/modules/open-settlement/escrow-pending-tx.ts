@@ -541,7 +541,7 @@ export async function submitTransactionSignature(escrowId: string, participantId
     // real transaction (persisted at initiate-time above), if any, so the
     // recorded obligation cannot diverge from the actual on-chain output.
     const actualCollection = pending.feeCollectionSats !== null && pending.feeCollectionSats !== undefined
-      ? { feeSats: pending.feeCollectionSats, waived: pending.feeCollectionWaived ?? false }
+      ? { feeSats: pending.feeCollectionSats, waived: pending.feeCollectionWaived ?? false, minerFeeSats: pending.minerFeeSats }
       : undefined
     await feeObligationService.recordObligationForEscrowSettlement(escrow, feeOutcome, pending.buyerBps ?? undefined, actualCollection)
 

@@ -143,10 +143,8 @@ describe("arbiter signer: every round the node builds under the committed fee te
               const altered: { address: string; value: number }[][] = []
               if (c >= 0) {
                 counts.collected++
-                // The rate is a market input, not a committed term: with break-even, two rates within the cap that give the
-                // same miner fee can move one sat between the first party and the collection (both are the node's rule).
-                // Two sats never can; without break-even the collection is exact.
-                const d = policy.smallTradeRule ? 2 : 1
+                // One sat either way is refused: with break-even the node builds at a whole rate the miner fee reveals.
+                const d = 1
                 altered.push(outs.map((o, i) => (i === c ? { ...o, value: o.value - d } : i === 0 ? { ...o, value: o.value + d } : o)))
                 altered.push(outs.map((o, i) => (i === c ? { ...o, value: o.value + d } : i === 0 ? { ...o, value: o.value - d } : o)))
                 altered.push(outs.filter((_, i) => i !== c).map((o, i) => (i === outs.length - 2 ? { ...o, value: o.value + outs[c].value } : o))) // dropped

@@ -131,7 +131,7 @@ async function lastKnownStatus(escrowId: string, fallback: string): Promise<stri
 type PendingRow = {
   id: string; kind: string
   feeCollectionSats: number | null; feeCollectionWaived: boolean | null
-  buyerBps: number | null; unsignedPsbtBase64: string
+  buyerBps: number | null; unsignedPsbtBase64: string; minerFeeSats?: number | null
 } | null
 
 // Missão 11 Fase 9.7 — the ONE shared downstream-completion-effects
@@ -193,7 +193,7 @@ async function applyDownstreamCompletionEffects(
     })
   } else {
     const actualCollection = pending?.feeCollectionSats !== null && pending?.feeCollectionSats !== undefined
-      ? { feeSats: pending.feeCollectionSats, waived: pending.feeCollectionWaived ?? false }
+      ? { feeSats: pending.feeCollectionSats, waived: pending.feeCollectionWaived ?? false, minerFeeSats: pending.minerFeeSats }
       : undefined
     await feeObligationService.recordObligationForEscrowSettlement(escrowRow, feeOutcome, pending?.buyerBps ?? undefined, actualCollection)
 
@@ -1008,7 +1008,7 @@ async function reconcileMissingCompletionEffects(escrow: NonNullable<Awaited<Ret
   const targetStatus = escrow.status as 'COMPLETED' | 'REFUNDED' | 'SPLIT'
   const pendingRow = await prisma.escrowPendingTransaction.findUnique({
     where: { escrowId: escrow.id },
-    select: { id: true, kind: true, feeCollectionSats: true, feeCollectionWaived: true, buyerBps: true, unsignedPsbtBase64: true, triggeredBy: true },
+    select: { id: true, kind: true, feeCollectionSats: true, feeCollectionWaived: true, buyerBps: true, unsignedPsbtBase64: true, minerFeeSats: true, triggeredBy: true },
   })
   // triggeredBy fallback: for a direct-call-rail escrow with no pending
   // row, the original triggeredBy was never durably persisted anywhere
