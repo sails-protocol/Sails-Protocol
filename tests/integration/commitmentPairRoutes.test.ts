@@ -76,7 +76,7 @@ describe('commitment pair routes (real PostgreSQL)', () => {
     return { cd, ad, body: { idempotencyKey: randomUUID(), trade: { commitment, declaredDigest: cd, takerSignature: sign(cd, k) }, arbitration: { commitment: arbitration, declaredDigest: ad, takerSignature: sign(ad, k) } } }
   }
 
-  it("the journey: terms, the taker proposes, the maker signs, COMMITTED; an escrow binds to the pair", async () => {
+  it("the journey: terms, the taker proposes, the maker signs (a role in the body cannot override the session's), COMMITTED; an escrow binds to the pair", async () => {
     pg.requirePostgres('journey')
     const f = await acceptedTrade()
     const x: any = await terms.commitmentTerms(f.tradeId, f.takerId)
@@ -93,7 +93,9 @@ describe('commitment pair routes (real PostgreSQL)', () => {
 
     const [listed] = await terms.listCommitmentPairs(f.tradeId, f.makerId)
     expect(listed).toMatchObject({ pairId: proposed.pairId, signed: { maker: false, taker: true }, expiresAt: x.trade.expiresAt })
-    const committed = await terms.signCommitmentPair(proposed.pairId, f.makerId, { idempotencyKey: randomUUID(), tradeSignature: sign(s.cd, f.maker), arbitrationSignature: sign(s.ad, f.maker) })
+    // A role or participant smuggled into the body never overrides the server-derived ones (the route's schema refuses them too).
+    const smuggled = { role: 'taker', participantId: f.takerId, pairId: 'another' }
+    const committed = await terms.signCommitmentPair(proposed.pairId, f.makerId, { ...smuggled, idempotencyKey: randomUUID(), tradeSignature: sign(s.cd, f.maker), arbitrationSignature: sign(s.ad, f.maker) } as any)
     expect(committed).toMatchObject({ state: 'COMMITTED', executable: true })
     expect((await prisma.escrow.create({ data: { tradeId: f.tradeId, type: 'MULTISIG', lockedAmount: '0.005', asset: 'BTC', commitmentPairId: proposed.pairId } })).id).toBeTruthy()
     await expect(terms.withdrawCommitmentPair(proposed.pairId, f.takerId, { idempotencyKey: randomUUID(), proof: sign(svc.withdrawProofDigest(s.cd, s.ad), f.taker) }))
