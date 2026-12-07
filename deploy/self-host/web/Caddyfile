@@ -1,0 +1,30 @@
+# Serves the built Sails Market (static) and proxies the API and WebSockets of the node, all on one origin.
+# SAILS_DOMAIN: public name (automatic certificates) or localhost (Caddy's own CA). SAILS_API_UPSTREAM: host:port of the node.
+{
+	admin off
+}
+
+{$SAILS_DOMAIN:localhost} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# The two Google hosts are for the fonts src/index.css imports; drop them when the fonts are self-hosted.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		-Server
+	}
+
+	# /metrics is deliberately not proxied.
+	@api path /v1/* /api/* /ws /ws/* /health /health/*
+	handle @api {
+		reverse_proxy {$SAILS_API_UPSTREAM:server:3000}
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

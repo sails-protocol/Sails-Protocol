@@ -171,6 +171,18 @@ COPY --from=migrate-deps --chown=node:node /app/scripts/db ./scripts/db
 USER node
 ENTRYPOINT ["sh", "scripts/migrate-deploy.sh"]
 
+# ---- Web: the built Sails Market behind Caddy (`docker build --target web`) ----
+# One origin for page, API and WebSocket (deploy/self-host/web/Caddyfile). VITE_API_BASE_URL is empty on purpose: the app uses the page's own origin,
+# so the same image serves any domain. No secret goes into a static bundle.
+FROM builder AS web-build
+RUN npm ci --ignore-scripts && VITE_API_BASE_URL= npm run build -w @sails/ui
+
+FROM caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f AS web
+COPY --from=web-build /app/packages/sails-ui/dist /srv
+COPY deploy/self-host/web/Caddyfile /etc/caddy/Caddyfile
+RUN chown -R 1000:1000 /data /config
+USER 1000:1000
+
 # ---- syntax=docker/dockerfile:1.6
 FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS runtime
 

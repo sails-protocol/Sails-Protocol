@@ -52,7 +52,7 @@ cleanup() {
   docker rm -f "${RUN}-migrate-job" >/dev/null 2>&1 || true
   docker compose -p "$RUN" down -v --remove-orphans >/dev/null 2>&1 || true
   docker rm -f "${RUN}-caddy-1" >/dev/null 2>&1 || true
-  for t in t1 t2 t3 t4 t6 t7; do docker rmi -f "sails-server:$RUN-$t" "sails-migrate:$RUN-$t" >/dev/null 2>&1 || true; done
+  for t in t1 t2 t3 t4 t6 t7; do docker rmi -f "sails-server:$RUN-$t" "sails-migrate:$RUN-$t" "sails-web:$RUN-$t" >/dev/null 2>&1 || true; done
   docker rmi -f "sails-build-pruned:$RUN-t1" "sails-build-migdeps:$RUN-t1" >/dev/null 2>&1 || true
   rm -rf "$WORK"
   exit "$status"
@@ -93,6 +93,7 @@ if [ -n "${SAILS_SELF_HOST_TEST_TAG:-}" ]; then
   step "Use sails-server:$SAILS_SELF_HOST_TEST_TAG and sails-migrate:$SAILS_SELF_HOST_TEST_TAG as the base version t1"
   docker tag "sails-server:$SAILS_SELF_HOST_TEST_TAG" "sails-server:$RUN-t1"
   docker tag "sails-migrate:$SAILS_SELF_HOST_TEST_TAG" "sails-migrate:$RUN-t1"
+  docker tag "sails-web:$SAILS_SELF_HOST_TEST_TAG" "sails-web:$RUN-t1"
   pass "reusing the images already built"
 else
   step "Build the base version t1 with sails-node build (the images an operator builds from source)"
@@ -212,6 +213,33 @@ if [ "${SAILS_TEST_TLS:-}" = 1 ]; then # opt-in: the profile publishes ports 80 
   [ "$rc" -eq 60 ] || fail "without Caddy's CA the certificate must be rejected (curl exit 60), got $rc"
   docker rm -f "${RUN}-caddy-1" >/dev/null
   pass "HTTPS answers through Caddy with a verified certificate chain (local CA; a public certificate is NOT exercised)"
+
+  step "Web image: the Sails Market and the node on one HTTPS origin, with the security headers"
+  web_compose() {
+    ( export COMPOSE_PROFILES=evidence-store,web SAILS_DOMAIN=localhost SAILS_WEB_IMAGE="sails-web:$RUN-t1" SAILS_SERVER_IMAGE="sails-server:$RUN-t1" SAILS_MIGRATE_IMAGE="sails-migrate:$RUN-t1" SAILS_HOME_HOST="$(host_path "$SAILS_NODE_HOME")"
+      docker compose -f "$(host_path "$PWD/deploy/self-host/compose.yml")" "$@" )
+  }
+  web_compose up -d --no-deps web >"$LOGS/web.log" 2>&1 || fail "web did not start: $(tail -n 3 "$LOGS/web.log")"
+  web_get() { curl -sS --max-time 5 --cacert "$CA" -D "$WORK/headers" -o "$WORK/body" -w '%{http_code}' "https://localhost$1"; }
+  rm -f "$CA"; UP=0
+  for _ in $(seq 1 30); do
+    docker cp "${RUN}-web-1:/data/caddy/pki/authorities/local/root.crt" "$CA" >/dev/null 2>&1 && [ "$(web_get / 2>>"$LOGS/web.log")" = 200 ] && { UP=1; break; }
+    sleep 2
+  done
+  [ "$UP" -eq 1 ] || { docker logs "${RUN}-web-1" 2>&1 | tail -n 20; fail "https://localhost/ did not answer"; }
+  grep -q '<div id="root">' "$WORK/body" || fail "/ is not the app"
+  for h in strict-transport-security x-content-type-options x-frame-options referrer-policy content-security-policy; do
+    grep -qi "^$h:" "$WORK/headers" || fail "missing security header $h"
+  done
+  ! grep -q '<script>' "$WORK/body" || fail "the page has an inline script the Content-Security-Policy would block"
+  ASSET="$(grep -o '/assets/[^"]*\.js' "$WORK/body" | head -n1)"
+  [ -n "$ASSET" ] && [ "$(web_get "$ASSET")" = 200 ] && grep -qi '^content-type:.*javascript' "$WORK/headers" || fail "the app bundle is not served ($ASSET)"
+  ! grep -q 'localhost:3000' "$WORK/body" || fail "the bundle still points at the development API"
+  [ "$(web_get /offer/abc)" = 200 ] && grep -q '<div id="root">' "$WORK/body" || fail "a page route does not fall back to the app"
+  [ "$(web_get /health/ready)" = 200 ] && grep -q '"status":"ready"' "$WORK/body" || fail "the node is not reachable through the web origin"
+  web_get /metrics >/dev/null; grep -q '<div id="root">' "$WORK/body" || fail "/metrics must not be proxied to the node"
+  web_compose rm -sf web >>"$LOGS/web.log" 2>&1
+  pass "app, bundle, page routes and /health/ready on one HTTPS origin; security headers present; /metrics not proxied"
 fi
 
 step "Update to t2 (additive migration): data persists"

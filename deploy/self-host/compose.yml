@@ -141,7 +141,22 @@ secrets:
   postgres_password:
     file: ${SAILS_HOME_HOST:?}/secrets/postgres_password
 
+  # The Sails Market and the node behind one HTTPS origin (COMPOSE_PROFILES=web, instead of tls: both publish 80/443).
+  web:
+    profiles: [web]
+    image: ${SAILS_WEB_IMAGE:-sails-web:unset}
+    environment:
+      SAILS_DOMAIN: ${SAILS_DOMAIN:-localhost}
+      SAILS_API_UPSTREAM: ${SAILS_API_UPSTREAM:-server:3000}
+    ports: ["80:80", "443:443"]
+    volumes: [web-data:/data]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE] # the caddy binary carries this file capability; without it the exec is refused
+    restart: unless-stopped
+
 volumes:
+  web-data:
   postgres-data:
   redis-data:
   seaweedfs-data:

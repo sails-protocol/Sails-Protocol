@@ -25,7 +25,7 @@
 #
 # Environment: SAILS_NODE_HOME (default ~/.sails-node), SAILS_PORT (3000), COMPOSE_PROJECT_NAME
 # (sails-node), SAILS_MIGRATE_TIMEOUT seconds (600), SAILS_READY_TIMEOUT seconds (120),
-# COMPOSE_PROFILES (evidence-store, tls), SAILS_DOMAIN (with the tls profile).
+# COMPOSE_PROFILES (evidence-store, tls, web), SAILS_DOMAIN (with the tls or web profile), SAILS_API_UPSTREAM (web).
 
 set -euo pipefail
 
@@ -55,7 +55,7 @@ host_path() {
 export SAILS_HOME_HOST="$(host_path "$SAILS_NODE_HOME")"
 # ...and a Windows client only sees WSL environment variables that WSLENV names.
 if command -v wslpath >/dev/null 2>&1 && [ "$(docker version -f '{{.Client.Os}}' 2>/dev/null)" = windows ]; then
-  export WSLENV="${WSLENV:+$WSLENV:}SAILS_HOME_HOST:SAILS_IMAGE_NODE:SAILS_SERVER_IMAGE:SAILS_MIGRATE_IMAGE:SAILS_PORT:SAILS_DOMAIN:COMPOSE_PROFILES:COMPOSE_PROJECT_NAME"
+  export WSLENV="${WSLENV:+$WSLENV:}SAILS_HOME_HOST:SAILS_IMAGE_NODE:SAILS_SERVER_IMAGE:SAILS_MIGRATE_IMAGE:SAILS_WEB_IMAGE:SAILS_API_UPSTREAM:SAILS_PORT:SAILS_DOMAIN:COMPOSE_PROFILES:COMPOSE_PROJECT_NAME"
 fi
 COMPOSE_FILE_HOST="$(host_path "$HERE/compose.yml")"
 REPO_HOST="$(host_path "$REPO")"
@@ -78,7 +78,7 @@ state_set() { # key value
   echo "$1=$2" >>"$STATE.tmp"; mv "$STATE.tmp" "$STATE"
 }
 with_images() { # tag -> exports the image variables for compose
-  export SAILS_SERVER_IMAGE="sails-server:$1" SAILS_MIGRATE_IMAGE="sails-migrate:$1"
+  export SAILS_SERVER_IMAGE="sails-server:$1" SAILS_MIGRATE_IMAGE="sails-migrate:$1" SAILS_WEB_IMAGE="sails-web:$1"
 }
 need_init() { [ -f "$SAILS_NODE_HOME/secrets/server.env" ] || die "not initialised: run 'sails-node init' first"; }
 
@@ -147,6 +147,11 @@ cmd_build() {
     docker build --target runtime -t "sails-server:$tag" "$REPO_HOST"
     docker build --target migrate -t "sails-migrate:$tag" "$REPO_HOST"
   fi
+  docker build --target web -t "sails-web:$tag" "$REPO_HOST"
+}
+# Stateless, so it follows the server's version; a failure here is reported and never undoes a healthy server.
+start_web() {
+  case ",${COMPOSE_PROFILES:-}," in *,web,*) compose up -d --no-deps web || say "WARNING: the web container did not start: inspect 'docker compose logs web'" ;; esac
 }
 
 # Creates or updates the database roles (sails_migrator, sails_runtime, sails_capacity_reviewer); idempotent. The only container that
@@ -331,6 +336,7 @@ cmd_update() {  need_init
   if [ "$previous" != "$tag" ]; then state_set previous "${previous:-none}"; state_set previous_creds "$prev_creds"; fi
   say "migration confirmed; starting the server $tag"
   if compose up -d server && wait_ready; then
+    start_web
     state_set current "$tag"; state_set current_creds new
     rm -f "$APPLIED_BEFORE_FILE.next"
     say "server $tag is ready"
@@ -395,6 +401,7 @@ rollback_new_creds() { # previous
   fi
   with_images "$1"
   compose up -d --no-deps server && wait_ready || { say "the previous server $1 did not become ready"; return 1; }
+  start_web
 }
 
 # A previous version that ran as the administrator is never started on the upgraded database: the database goes back to the exact state
