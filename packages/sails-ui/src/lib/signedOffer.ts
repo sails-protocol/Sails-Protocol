@@ -63,7 +63,9 @@ const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).pad
 
 /** The node echoes the offer back and that echo is what gets signed: refuse any term the owner did not type. */
 export function assertPublishedAsTyped(published: PublishedOffer, typed: Omit<PublishedOffer, 'id'>): void {
-  const terms = (o: Omit<PublishedOffer, 'id'>) => [o.asset, o.side, o.paymentMethod, toDecimal8(o.priceUsd), toDecimal8(o.minAmount), toDecimal8(o.maxAmount)].join('|')
+  // An amount field may give ".5"; the node writes it back as "0.5".
+  const amount = (v: string) => toDecimal8(v.startsWith('.') ? `0${v}` : v)
+  const terms = (o: Omit<PublishedOffer, 'id'>) => [o.asset, o.side, o.paymentMethod, amount(o.priceUsd), amount(o.minAmount), amount(o.maxAmount)].join('|')
   if (terms(published) !== terms(typed)) throw new Error('The node answered with terms other than the ones published')
 }
 

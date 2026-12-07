@@ -155,6 +155,10 @@ describe("afterRefusal (a page left open while the signed version changed)", () 
 })
 
 describe("terms the owner did not choose", () => {
+  it("accept an amount typed without the leading zero, which the node writes back with it", () => {
+    const { id: _id, ...typed } = OFFER
+    expect(() => assertPublishedAsTyped(OFFER, { ...typed, minAmount: ".001", maxAmount: ".5" })).not.toThrow()
+  })
   it("are never signed after a publish: any changed term refuses", () => {
     const { id: _id, ...typed } = OFFER
     expect(() => assertPublishedAsTyped(OFFER, typed)).not.toThrow()
