@@ -24,6 +24,7 @@ import { intentRoutes } from './core/intent.routes'
 import { identityRoutes } from './modules/open-identity/identity.routes'
 import { liquidityRoutes } from './modules/open-liquidity/liquidity.routes'
 import { tradeRoutes } from './modules/open-p2p/trade.routes'
+import { commitmentPairRoutes } from './modules/open-p2p/commitment-pair.routes'
 import { chatRoutes } from './modules/open-p2p/chat.routes'
 import { settlementRoutes } from './modules/open-settlement/settlement.routes'
 import { peerRoutes } from './infrastructure/p2p/pear.routes'
@@ -409,6 +410,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   app.addHook('onClose', async () => { relayRedis.disconnect() })
   await app.register(liquidityRoutes)
   await app.register(tradeRoutes)
+  await app.register(commitmentPairRoutes)
   await app.register(chatRoutes)
   await app.register(settlementRoutes)
   await app.register(reputationRoutes)
