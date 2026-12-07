@@ -251,7 +251,8 @@ export interface Escrow {
   // Party-signed payout destinations (MULTISIG escrows created with them; see submitKey()). Only getEscrow()/
   // getEscrowByTrade() populate these. An escrow that requires them has no `multisigAddr` until both roles have one.
   payoutRecordsRequired?: boolean
-  payoutDestinations?: { role: "BUYER" | "SELLER"; destination: string; network: "mainnet" | "testnet" | "regtest"; signerPubkey: string; createdAt: string }[]
+  // `signature` reaches only the trade's parties (to verify the record on the device); the assigned arbiter reads it without.
+  payoutDestinations?: { role: "BUYER" | "SELLER"; destination: string; network: "mainnet" | "testnet" | "regtest"; signerPubkey: string; signature?: string; createdAt: string }[]
   /** The commitment digest each payout destination record signs over. */
   commitmentPair?: { commitmentDigest: string } | null
 }
