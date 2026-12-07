@@ -1114,7 +1114,7 @@ export class MultisigProvider implements SettlementProvider {
   // and the caller keeps its claim. Two answers are told apart: a 400 for a transaction the explorer already has is
   // success (positive evidence, locally-derived txid), and a 400 carrying an identifiable RPC rejection is
   // BroadcastRejected, so PASS 1 can route it to manual review instead of retrying blindly.
-  private async broadcast(txHex: string): Promise<string> {
+  private async broadcast(txHex: string): Promise<void> {
     let res: Response
     try {
       res = await boundedFetch(`${config.multisig.explorerApiUrl}/tx`, { method: 'POST', body: txHex }, {
@@ -1123,16 +1123,16 @@ export class MultisigProvider implements SettlementProvider {
     } catch (err) {
       throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, no answer: ${err instanceof Error ? err.message : String(err)}`)
     }
+    const txid = bitcoin.Transaction.fromHex(txHex).getId()
     if (res.ok) {
-      // The node answers a broadcast with the txid; anything else (a proxy page, an empty body) proves nothing.
-      const reply = (await res.text()).trim()
-      if (/^[0-9a-f]{64}$/i.test(reply)) return reply
-      throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${res.status} without a txid`)
+      // The node answers a broadcast with the txid of what it accepted; anything else (another txid, a proxy page, an
+      // empty body) proves nothing about these bytes.
+      if ((await res.text()).trim().toLowerCase() === txid) return
+      throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${res.status} without the txid ${txid}`)
     }
     // Bounded (GK S4): the remote body reaches error messages, manual-review reasons and logs.
     const body = await res.text()
     const answer = `${res.status}: ${body.length > BROADCAST_BODY_LIMIT ? `${body.slice(0, BROADCAST_BODY_LIMIT)}... [${body.length - BROADCAST_BODY_LIMIT} more chars]` : body}`
-    const txid = bitcoin.Transaction.fromHex(txHex).getId()
     if (res.status !== 400 || !/sendrawtransaction RPC error/i.test(answer)) {
       throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${answer}`)
     }
@@ -1142,7 +1142,7 @@ export class MultisigProvider implements SettlementProvider {
     } catch (err) {
       throw new EscrowError(`MULTISIG provider: broadcast of ${txid} rejected with ${answer}, and the explorer could not be read back - outcome unknown: ${err instanceof Error ? err.message : String(err)}`)
     }
-    if (known) return txid
+    if (known) return
     throw new BroadcastRejected(`MULTISIG provider: broadcast of ${txid} rejected with ${answer} - not visible on this explorer, outcome unknown (another node may have it)`)
   }
 
@@ -1600,26 +1600,10 @@ export class MultisigProvider implements SettlementProvider {
   private async finalizeSpend(escrow: MultisigEscrowInput, unsignedPsbtBase64: string, signedPsbtBase64List: string[]): Promise<{ txId: string; rawTxHex: string }> {
     const tx = this.buildFinalizedTransaction(escrow.tradeId, unsignedPsbtBase64, signedPsbtBase64List)
     const rawTxHex = tx.toHex()
-    // Sails Core Implementation Program M9-R (R6, provider txid
-    // integrity) — a Bitcoin txid is the hash of the exact bytes that
-    // were broadcast; Sails itself constructed `tx` and computed its id
-    // BEFORE ever calling the provider, so that id is what gets
-    // persisted, unconditionally. The explorer's own POST /tx response
-    // body is never treated as the source of truth for what was
-    // broadcast — a provider must not be able to make Sails persist a
-    // different id than the one Sails itself derived from the
-    // transaction it constructed and sent. A disagreement is logged as a
-    // loud diagnostic (it would indicate something is wrong with the
-    // explorer integration itself) but never allowed to override the
-    // locally-derived value.
+    // M9-R (R6, provider txid integrity): the id persisted is the one Sails derived from the bytes it built; broadcast()
+    // treats an answer naming anything else as an unknown outcome.
     const locallyDerivedTxId = tx.getId()
-    const providerReturnedTxId = await this.broadcast(rawTxHex)
-    if (providerReturnedTxId !== locallyDerivedTxId) {
-      log.error({
-        msg: 'MULTISIG provider: broadcast response txid disagrees with the locally-derived txid of the exact transaction that was sent — ignoring the provider-reported value, persisting the locally-derived one',
-        locallyDerivedTxId, providerReturnedTxId,
-      })
-    }
+    await this.broadcast(rawTxHex)
     // Sails Core Implementation Program M8.6 — additive: the raw,
     // finalized transaction hex is what dispute-correspondence.ts needs
     // to independently decode real delivered outputs for the live
@@ -1759,18 +1743,7 @@ export class MultisigProvider implements SettlementProvider {
       // N2: checked BEFORE anything is sent.
       if (tx.getId() !== expectedTxId) throw new EscrowError(`MULTISIG provider: the rebuilt transaction for trade ${escrow.tradeId} does not match its round`)
 
-      // Sails Core Implementation Program M9-R (R6, provider txid
-      // integrity) — same discipline as finalizeSpend(): `expectedTxId`
-      // was already independently derived from `tx` before this
-      // broadcast; the provider's own response text is never persisted
-      // as the txid, only compared against it as a diagnostic.
-      const providerReturnedTxId = await this.broadcast(tx.toHex())
-      if (providerReturnedTxId !== expectedTxId) {
-        log.error({
-          msg: 'MULTISIG provider: reconciliation broadcast response txid disagrees with the locally-derived txid of the exact transaction that was sent — ignoring the provider-reported value, persisting the locally-derived one',
-          escrowId: escrow.tradeId, expectedTxId, providerReturnedTxId,
-        })
-      }
+      await this.broadcast(tx.toHex())
       return {
         outcome: 'NEWLY_BROADCAST', txId: expectedTxId, rawTxHex,
         detail: `Funding outpoint ${escrow.txLockId}:${escrow.txLockVout ?? '(no vout)'} was still unspent — broadcast the deterministically-reconstructed transaction for the first time.`,

@@ -77,7 +77,7 @@ describe('Issue #303 - Capability Authority enforced end to end (real Postgres +
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '100' } as any
       if (url.includes(`/tx/${txid}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 100 }) } as any
       if (url.includes('/fee-estimates')) return { ok: true, json: async () => ({ '3': 5 }) } as any
-      if (init?.method === 'POST') return { ok: true, text: async () => createHash('sha256').update(String(init.body)).digest('hex') } as any
+      if (init?.method === 'POST') return { ok: true, text: async () => require('bitcoinjs-lib').Transaction.fromHex(String(init.body)).getId() } as any
       return { ok: true, json: async () => [{ txid, vout, value: valueSats, status: { confirmed: true } }] } as any
     }) as any
   }
