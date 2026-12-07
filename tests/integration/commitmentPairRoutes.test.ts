@@ -55,7 +55,8 @@ describe('commitment pair routes (real PostgreSQL)', () => {
   const sign = (digest: string, k: nacl.SignKeyPair) => hex(nacl.sign.detached(new Uint8Array(Buffer.from(digest, 'hex')), k.secretKey))
 
   /** A BTC SELL Offer with a signed revision and a capacity, and a trade a taker accepted on that revision. */
-  async function acceptedTrade(capacityOver: Record<string, unknown> = {}) {
+  /** A BTC SELL Offer with a signed revision 1 (maxAmount 1). */
+  async function signedOffer() {
     const maker = nacl.sign.keyPair(), taker = nacl.sign.keyPair(), stranger = nacl.sign.keyPair()
     const user = (k: nacl.SignKeyPair) => prisma.user.create({ data: { publicKey: hex(k.publicKey), displayName: `u-${randomUUID()}` } })
     const [m, t, s] = [await user(maker), await user(taker), await user(stranger)]
@@ -66,14 +67,25 @@ describe('commitment pair routes (real PostgreSQL)', () => {
       maxAmount: '1.00000000', paymentMethod: 'PIX', revision: 1, createdAt: now, revisedAt: now, expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status: 'ACTIVE',
     }
     const { id: envelopeId, contentDigest } = await env.publishOfferEnvelope(m.id, offer.id, { ...content, signature: require('../../src/modules/open-liquidity/offer-envelope').signOfferEnvelope(content, hex(maker.secretKey)) })
-    // V2: bound to the revision the taker accepts, exactly its maxAmount.
-    const decl: any = { ownerPublicKey: m.publicKey, logicalOfferId: offer.id, asset: 'BTC', capacityTotal: '1.00000000', capacityRevision: 1, networkId: 'regtest', issuedAt: new Date().toISOString(), offerEnvelopeDigest: contentDigest, offerRevision: 1, ...capacityOver }
-    // Through the real route, as a device does: the route's schema must carry every signed field.
+    return { maker, taker, stranger, m, t, s, offer, envelopeId, contentDigest }
+  }
+
+  /**
+   * The owner declares capacity through the real HTTP route, as a device does. V2 by default: bound to revision 1, exactly
+   * its maxAmount. `capacityOver` changes signed fields; `extraBody` adds unsigned keys to the request body.
+   */
+  async function declareCapacity(o: Awaited<ReturnType<typeof signedOffer>>, capacityOver: Record<string, unknown> = {}, extraBody: Record<string, unknown> = {}) {
+    const decl: any = { ownerPublicKey: o.m.publicKey, logicalOfferId: o.offer.id, asset: 'BTC', capacityTotal: '1.00000000', capacityRevision: 1, networkId: 'regtest', issuedAt: new Date().toISOString(), offerEnvelopeDigest: o.contentDigest, offerRevision: 1, ...capacityOver }
     const token = `e25-${randomUUID()}`
-    await redis.set(`auth:session:${token}`, m.id, 'EX', 600)
+    await redis.set(`auth:session:${token}`, o.m.id, 'EX', 600)
     const { logicalOfferId: _offerId, ...body } = decl
-    const declared = await app.inject({ method: 'POST', url: `/v1/liquidity/offers/${offer.id}/capacity`, headers: { authorization: `Bearer ${token}` }, payload: { ...body, signature: cap.signOfferCapacity(decl, hex(maker.secretKey)) } })
-    expect(declared.statusCode).toBe(200)
+    return app.inject({ method: 'POST', url: `/v1/liquidity/offers/${o.offer.id}/capacity`, headers: { authorization: `Bearer ${token}` }, payload: { ...body, signature: cap.signOfferCapacity(decl, hex(o.maker.secretKey)), ...extraBody } })
+  }
+
+  async function acceptedTrade(capacityOver: Record<string, unknown> = {}) {
+    const o = await signedOffer()
+    const { maker, taker, stranger, m, t, s, offer, envelopeId } = o
+    expect((await declareCapacity(o, capacityOver)).statusCode).toBe(200)
     const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: t.id, amount: '0.005', acceptedEnvelopeId: envelopeId })
     return { maker, taker, stranger, makerId: m.id, takerId: t.id, strangerId: s.id, tradeId: trade.id as string, envelopeId }
   }
@@ -160,6 +172,38 @@ describe('commitment pair routes (real PostgreSQL)', () => {
         .rejects.toMatchObject({ code: 'E25_OFFER_CAPACITY_UNBOUND', details: { field } })
       expect(await prisma.commitmentPair.findUnique({ where: { id: pairId } })).toMatchObject({ state: 'PARTIALLY_SIGNED', makerTradeSig: null })
       expect(await prisma.offerCapacityReservation.count({ where: { commitmentPairId: pairId } })).toBe(0)
+    })
+  })
+
+  describe("POST /v1/liquidity/offers/:logicalOfferId/capacity", () => {
+    const stored = (o: Awaited<ReturnType<typeof signedOffer>>) =>
+      prisma.offerCapacity.findUnique({ where: { ownerPublicKey_logicalOfferId: { ownerPublicKey: o.m.publicKey, logicalOfferId: o.offer.id } } })
+
+    it("accepts a signed V2 declaration and persists its offerEnvelopeDigest and offerRevision", async () => {
+      pg.requirePostgres('capacity route')
+      const o = await signedOffer()
+      const res = await declareCapacity(o)
+      expect(res.statusCode).toBe(200)
+      expect((await stored(o))?.declaration).toMatchObject({ offerEnvelopeDigest: o.contentDigest, offerRevision: 1, capacityTotal: '1.00000000' })
+    })
+
+    it("refuses a V2 body with an unknown key, and one with only one of the two V2 fields; nothing is stored", async () => {
+      pg.requirePostgres('capacity route')
+      const o = await signedOffer()
+      expect((await declareCapacity(o, {}, { note: 'x' })).statusCode).toBe(400)
+      expect((await declareCapacity(o, { offerRevision: undefined })).statusCode).toBe(400)
+      expect(await stored(o)).toBeNull()
+    })
+
+    it("keeps V1 as before: a V1 declaration is accepted, an unknown key is still ignored, and no V2 field is stored", async () => {
+      pg.requirePostgres('capacity route')
+      const o = await signedOffer()
+      const res = await declareCapacity(o, { offerEnvelopeDigest: undefined, offerRevision: undefined }, { note: 'x' })
+      expect(res.statusCode).toBe(200)
+      const declaration = (await stored(o))?.declaration as Record<string, unknown>
+      expect(declaration).toMatchObject({ capacityTotal: '1.00000000', capacityRevision: 1 })
+      expect(declaration).not.toHaveProperty('offerEnvelopeDigest')
+      expect(declaration).not.toHaveProperty('note')
     })
   })
 

@@ -172,15 +172,16 @@ export async function liquidityRoutes(app: FastifyInstance): Promise<void> {
   const capacityBodySchema = z.object({
     ownerPublicKey: z.string(), asset: z.string(), capacityTotal: z.string(), capacityRevision: z.number().int(),
     networkId: z.string(), issuedAt: z.string(), signature: z.string(),
-    // V2 (sails-offer-capacity-v2): both or neither; dropping them would verify the signature over V1 bytes.
-    offerEnvelopeDigest: z.string().optional(), offerRevision: z.number().int().optional(),
   })
+  // V2 (sails-offer-capacity-v2): strict, both fields required. V1 keeps the schema above unchanged (unknown keys ignored).
+  const capacityV2BodySchema = capacityBodySchema.extend({ offerEnvelopeDigest: z.string(), offerRevision: z.number().int() }).strict()
+  const isCapacityV2Body = (b: unknown): boolean => typeof b === 'object' && b !== null && ('offerEnvelopeDigest' in b || 'offerRevision' in b)
   app.post('/v1/liquidity/offers/:logicalOfferId/capacity', {
     preHandler: requireAuth,
-    ...docsOnlySchema({ tags: ['open-liquidity'], params: capacityParamsSchema, body: capacityBodySchema }),
+    ...docsOnlySchema({ tags: ['open-liquidity'], params: capacityParamsSchema, body: capacityBodySchema.extend({ offerEnvelopeDigest: z.string().optional(), offerRevision: z.number().int().optional() }) }),
   }, async (request, reply) => {
     const { logicalOfferId } = capacityParamsSchema.parse(request.params)
-    const body = capacityBodySchema.parse(request.body)
+    const body = isCapacityV2Body(request.body) ? capacityV2BodySchema.parse(request.body) : capacityBodySchema.parse(request.body)
     const user = await prisma.user.findUnique({ where: { id: (request as AuthenticatedRequest).participantId }, select: { publicKey: true } })
     if (!user) throw new ForbiddenError('unknown session identity')
     const result = await declareOfferCapacity({ sessionPublicKey: user.publicKey, declaration: { ...body, logicalOfferId } })
