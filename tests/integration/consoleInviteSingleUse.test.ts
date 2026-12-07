@@ -39,6 +39,22 @@ describe("console access (real PostgreSQL)", () => {
     expect(audit.n).toBe(1)
   })
 
+  it("lets exactly one of several concurrent logins advance a passkey counter, and keeps a credential id unique", async () => {
+    const name = `console-pk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const { token } = await service.createInvite(name, { role: 'ADMIN', scopeId: '', ttlHours: 1 })
+    const { accountId } = await service.acceptInvite(token, { displayName: name })
+    const { prisma } = require('../../src/common/database')
+    const credentialId = `cred-${name}`
+    await prisma.consolePasskey.create({ data: { accountId, credentialId, publicKey: Buffer.from([1, 2, 3]), counter: 0, transports: ['internal'] } })
+
+    const moves = await Promise.all([1, 2, 3, 4, 5].map((n) =>
+      prisma.consolePasskey.updateMany({ where: { credentialId, counter: 0 }, data: { counter: n } })))
+    expect(moves.filter((m: { count: number }) => m.count === 1)).toHaveLength(1)
+
+    await expect(prisma.consolePasskey.create({ data: { accountId, credentialId, publicKey: Buffer.from([4]), counter: 0, transports: [] } }))
+      .rejects.toMatchObject({ code: 'P2002' })
+  })
+
   it.each([
     ['ADMIN', 'some-scope'],
     ['ARBITER', ''],

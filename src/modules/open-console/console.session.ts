@@ -12,7 +12,7 @@ import { AppError, AuthError, ForbiddenError } from '../../common/errors'
 import { sha256Hex, type ConsoleRole } from './console.service'
 
 const PREFIX = 'console:session:'
-/** Switching INTO these needs a fresh passkey assertion, which does not exist yet: refused until it does. */
+/** Switching INTO these needs a fresh passkey assertion: the person signs in again, choosing that role. */
 const STEP_UP_ROLES: readonly ConsoleRole[] = ['TREASURY_VIEW', 'ADMIN']
 
 export interface ConsoleContext {
@@ -33,7 +33,7 @@ async function activeGrant(accountId: string, grantId: string): Promise<ConsoleC
   return { accountId, grantId, role: grant.role as ConsoleRole, scopeId: grant.scopeId }
 }
 
-/** Not exposed by any route: only a verified login may call it. */
+/** Only a verified passkey login or registration may call it; no route creates a session otherwise. */
 export async function createSession(accountId: string, grantId: string): Promise<{ token: string; expiresIn: number }> {
   if (!await activeGrant(accountId, grantId)) throw new ForbiddenError('Role is not available')
   const token = randomBytes(32).toString('hex')
