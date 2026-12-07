@@ -39,7 +39,7 @@ export interface PublishedOffer {
   paymentMethod: OfferEnvelopeContent['paymentMethod']
 }
 
-/** First revision of an Offer just published. shortcut: revision 0 only, no renewal or cancel until a later lot. */
+/** First revision of an Offer just published. A later revision (renewal) is `nextEnvelopeContent`; there is no cancel in this lot. */
 export function firstEnvelopeContent(offer: PublishedOffer, ownerPublicKey: string, now = new Date()): OfferEnvelopeContent {
   const at = now.toISOString()
   return {
@@ -64,6 +64,45 @@ const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).pad
 /** The owner's first signed version of a just-published Offer. The secret key stays in this call. */
 export function signFirstEnvelope(offer: PublishedOffer, keypair: { publicKey: Uint8Array; secretKey: Uint8Array }, now = new Date()): SignedOfferEnvelope {
   return signOfferEnvelope(firstEnvelopeContent(offer, hexOf(keypair.publicKey), now), keypair.secretKey)
+}
+
+/** A renewal (CTO, 2026-12-06): the next revision of the SAME Offer, same createdAt, new life. Past deals stay on the old revision. */
+export function nextEnvelopeContent(offer: PublishedOffer, ownerPublicKey: string, prev: { revision: number; createdAt: string }, now = new Date()): OfferEnvelopeContent {
+  return { ...firstEnvelopeContent(offer, ownerPublicKey, now), revision: prev.revision + 1, createdAt: prev.createdAt }
+}
+
+export function signNextEnvelope(offer: PublishedOffer, keypair: { publicKey: Uint8Array; secretKey: Uint8Array }, prev: { revision: number; createdAt: string }, now = new Date()): SignedOfferEnvelope {
+  return signOfferEnvelope(nextEnvelopeContent(offer, hexOf(keypair.publicKey), prev, now), keypair.secretKey)
+}
+
+/**
+ * What the owner sees about the signed version of their own Offer.
+ * pending: the node holds none (Assinatura pendente -> Reenviar assinatura). renew: it expired or the terms changed
+ * (Republicar signs the next revision). blocked: equivocated/unavailable, nothing the screen can fix.
+ */
+export type OwnerEnvelope =
+  | { kind: 'ok' }
+  | { kind: 'pending' }
+  | { kind: 'renew'; why: 'expired' | 'changed'; revision: number; createdAt: string }
+  | { kind: 'blocked' }
+  | { kind: 'error' }
+
+/** A failed read of the owner's own envelope: 404 -> pending, 409 -> blocked, anything else (offline, 500) -> error. */
+export function ownerReadFailure(err: unknown): OwnerEnvelope {
+  const status = (err as { statusCode?: number } | null)?.statusCode
+  return status === 404 ? { kind: 'pending' } : status === 409 ? { kind: 'blocked' } : { kind: 'error' }
+}
+
+export function ownerEnvelope(latest: LatestOfferEnvelope, offer: PublishedOffer, ownerPublicKey: string, now = new Date()): OwnerEnvelope {
+  if (latest.status === 'EQUIVOCATED') return { kind: 'blocked' }
+  const { revision, createdAt } = latest.envelope
+  const verdict = verifyOfferEnvelope(latest.envelope, { offerId: offer.id, ownerPublicKey, now })
+  if (!verdict.valid) return verdict.reason === 'envelope has expired' ? { kind: 'renew', why: 'expired', revision, createdAt } : { kind: 'blocked' }
+  const c = verdict.content
+  if (c.status !== 'ACTIVE') return { kind: 'blocked' }
+  const same = c.asset === offer.asset && c.side === offer.side && c.paymentMethod === offer.paymentMethod
+    && c.priceUsd === toDecimal8(offer.priceUsd) && c.minAmount === toDecimal8(offer.minAmount) && c.maxAmount === toDecimal8(offer.maxAmount)
+  return same ? { kind: 'ok' } : { kind: 'renew', why: 'changed', revision, createdAt }
 }
 
 export type AcceptCheck =

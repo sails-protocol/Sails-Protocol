@@ -1,7 +1,7 @@
 import nacl from 'tweetnacl'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { signOfferEnvelope, type LatestOfferEnvelope } from '@satsails/p2p-trading-sdk'
-import { blockedKey, checkAcceptable, ENVELOPE_LIFETIME_MS, firstEnvelopeContent, readFailure, toDecimal8, type PublishedOffer } from '../src/lib/signedOffer'
+import { blockedKey, checkAcceptable, ENVELOPE_LIFETIME_MS, firstEnvelopeContent, nextEnvelopeContent, ownerEnvelope, ownerReadFailure, readFailure, signNextEnvelope, toDecimal8, type PublishedOffer } from '../src/lib/signedOffer'
 
 const key = nacl.sign.keyPair()
 const owner = bytesToHex(key.publicKey)
@@ -99,5 +99,35 @@ describe("readFailure", () => {
     expect(blockedKey({ ok: false, kind: 'error' })).toBe('offer.signed.error')
     for (const kind of ['equivocated', 'missing', 'unavailable'] as const) expect(blockedKey({ ok: false, kind })).toBe('offer.signed.blocked')
     expect(blockedKey({ ok: false, kind: 'invalid', reason: 'signature does not verify' })).toBe('offer.signed.blocked')
+  })
+})
+
+describe("the owner's view of the signed version (CTO 2026-12-06)", () => {
+  const LATER = new Date(NOW.getTime() + ENVELOPE_LIFETIME_MS + 1000)
+
+  it("ok while the signed terms are the offer's terms and the life has not run out", () => {
+    expect(ownerEnvelope(resolved(), OFFER, owner, NOW)).toEqual({ kind: 'ok' })
+  })
+
+  it("an expired version asks to republish the NEXT revision, keeping createdAt", () => {
+    const state = ownerEnvelope(resolved(), OFFER, owner, LATER)
+    expect(state).toEqual({ kind: 'renew', why: 'expired', revision: 0, createdAt: NOW.toISOString() })
+    const next = nextEnvelopeContent(OFFER, owner, { revision: 0, createdAt: NOW.toISOString() }, LATER)
+    expect(next).toMatchObject({ revision: 1, createdAt: NOW.toISOString(), revisedAt: LATER.toISOString(), status: 'ACTIVE' })
+    expect(Date.parse(next.expiresAt) - LATER.getTime()).toBe(ENVELOPE_LIFETIME_MS)
+  })
+
+  it("changed terms ask to republish too; a republished version verifies for the same offer and owner", () => {
+    const changed = { ...OFFER, priceUsd: '66000' }
+    expect(ownerEnvelope(resolved(), changed, owner, NOW)).toMatchObject({ kind: 'renew', why: 'changed', revision: 0 })
+    const signed = signNextEnvelope(changed, key, { revision: 0, createdAt: NOW.toISOString() }, NOW)
+    expect(ownerEnvelope(resolved(signed), changed, owner, NOW)).toEqual({ kind: 'ok' })
+  })
+
+  it("a missing version is pending, an equivocated or unavailable one is blocked, an outage is an error", () => {
+    expect(ownerReadFailure({ statusCode: 404 })).toEqual({ kind: 'pending' })
+    expect(ownerReadFailure({ statusCode: 409 })).toEqual({ kind: 'blocked' })
+    expect(ownerReadFailure(new Error('offline'))).toEqual({ kind: 'error' })
+    expect(ownerEnvelope({ status: 'EQUIVOCATED', revision: 0 } as unknown as LatestOfferEnvelope, OFFER, owner, NOW)).toEqual({ kind: 'blocked' })
   })
 })
