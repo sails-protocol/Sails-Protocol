@@ -87,9 +87,17 @@ derived_images() { # <tag> <from-tag> <migrations-dir or ""> <migrate-entrypoint
   docker build -q -t "sails-migrate:$RUN-$tag" -f "$(rel "$ctx")/Dockerfile.migrate" "$(rel "$ctx")" >/dev/null
 }
 
-step "Build the base version t1 with sails-node build (the images an operator builds from source)"
-node_cmd build-t1 0 build "$RUN-t1"
-pass "images built from the checkout"
+# SAILS_SELF_HOST_TEST_TAG=<tag>: use images already built, so the images tested are the ones the job audits and scans.
+if [ -n "${SAILS_SELF_HOST_TEST_TAG:-}" ]; then
+  step "Use sails-server:$SAILS_SELF_HOST_TEST_TAG and sails-migrate:$SAILS_SELF_HOST_TEST_TAG as the base version t1"
+  docker tag "sails-server:$SAILS_SELF_HOST_TEST_TAG" "sails-server:$RUN-t1"
+  docker tag "sails-migrate:$SAILS_SELF_HOST_TEST_TAG" "sails-migrate:$RUN-t1"
+  pass "reusing the images already built"
+else
+  step "Build the base version t1 with sails-node build (the images an operator builds from source)"
+  node_cmd build-t1 0 build "$RUN-t1"
+  pass "images built from the checkout"
+fi
 
 step "Derive t2 (additive migration), t3 (invalid SQL), t4 (migration job never finishes)"
 mkdir -p "$WORK/m2/99990101000001_selfhost_marker" "$WORK/m3/99990101000002_selfhost_broken"
