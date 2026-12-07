@@ -286,6 +286,13 @@ export const config = {
       : required('REDIS_URL', 'redis://localhost:6379'),
   },
 
+  // Sails Console (#885). In production the Console refuses every request until both are set (passkeys are bound to them).
+  // Outside production they default to the local development UI; the definitive domain is configuration, not code.
+  console: {
+    rpId: process.env.CONSOLE_RP_ID ?? (isProductionEnv ? '' : 'localhost'),
+    origin: process.env.CONSOLE_ORIGIN ?? (isProductionEnv ? '' : 'http://localhost:5173'),
+  },
+
   auth: {
     // RED_TEAM_REVIEW.md RT-002: this is the field that matters most in
     // this whole file. Challenge tokens expire fast on purpose.
@@ -431,10 +438,16 @@ export const config = {
   },
 
   features: {
+    // Test-only: new MULTISIG escrows skip the party-signed payout destinations (payout-destination-records.ts). Never
+    // honored in production (payoutRecordsOptional() checks isProduction); tests/setup/payout-records-optional.js sets it.
+    payoutRecordsOptional: process.env.PAYOUT_RECORDS_OPTIONAL === 'true',
     // RED_TEAM_REVIEW.md RT-001: this is the single most important line
     // in this file. Left true, "escrow" is theater — see escrow.service.ts.
     mockEscrow: process.env.MOCK_ESCROW?.toLowerCase() !== 'false',
     mockSettlement: process.env.MOCK_SETTLEMENT?.toLowerCase() !== 'false',
+    // A BTC trade must accept an owner-signed Offer envelope revision (acceptedEnvelopeId). Only the literal "false"
+    // turns it off, and never in production (trade.service.ts signedOfferRequired()).
+    requireSignedOffer: process.env.REQUIRE_SIGNED_OFFER !== 'false',
     // Gates common/events/handlers.ts's reaction to openp2p.trade.created,
     // which calls settlement-orchestrator.ts's executeSettlement() —
     // creates escrow, locks funds, and (once PIX is emulated as received)
@@ -448,6 +461,8 @@ export const config = {
     // shape as mockEscrow/mockSettlement above, for the same reason:
     // moving funds automatically is not a safe default.
     autoSettleOnMatch: process.env.AUTO_SETTLE_ON_MATCH === 'true',
+    // Funding is closed unless the operator opens it: only the literal "true" opens it (see common/funding-gate.ts).
+    fundingOpen: process.env.FUNDING_OPEN === 'true',
     // RFC-014: capability-registry.ts (real since RFC-013) had zero real
     // callers anywhere in the money-moving path — a working permission
     // system nothing ever consults. This flag turns on the two real
@@ -700,6 +715,10 @@ export const config = {
   // keys, single-arbiter limitation).
   multisig: {
     seed: process.env.MULTISIG_SEED ?? '',
+    // External arbiter signer: with both set, the node derives arbiter public keys from the xpub (the m/0' node of the
+    // arbiter seed) and asks the signer for every arbiter signature; the arbiter key never reaches the node.
+    arbiterXpub: process.env.MULTISIG_ARBITER_XPUB ?? '',
+    arbiterSignerUrl: process.env.MULTISIG_ARBITER_SIGNER_URL ?? '',
     network: resolvedMultisigNetwork,
     explorerApiUrl: process.env.MULTISIG_EXPLORER_API_URL ?? 'https://mempool.space/testnet/api',
     requiredConfirmations: resolveMultisigRequiredConfirmations(),

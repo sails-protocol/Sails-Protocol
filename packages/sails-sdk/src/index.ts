@@ -46,6 +46,8 @@ export {
   type PublicOfferDetail,
   type PublicOfferSeller,
 } from './modules/liquidity'
+export { canonicalizeOfferEnvelope, signOfferEnvelope, verifyOfferEnvelope, type OfferEnvelopeVerification, type OfferEnvelopeContent, type SignedOfferEnvelope } from './modules/offer-envelope'
+export type { LatestOfferEnvelope } from './modules/liquidity'
 export {
   SailsOpenP2PModule,
   WebSocketChannel,
@@ -62,6 +64,7 @@ export {
   parseSafeGuardBundle,
   type ReleaseApproval,
   type ReleaseApprovalsResult,
+  type EscrowDeposits,
   MULTISIG_CAPABILITY_PROFILE_V1,
   type AuthorityDecisionOutcome,
   type AuthorityDecisionInput,
@@ -85,6 +88,10 @@ export {
 } from './modules/agents'
 export type { Proof, Verification } from './types'
 export { generateEscrowKeypair, signEscrowPsbt, type EscrowKeypair } from './modules/escrow-key'
+export {
+  canonicalizePayoutDestination, payoutDestinationDigest, signPayoutDestination, verifyPayoutDestination,
+  type PayoutDestinationFields, type PayoutRole, type PayoutNetwork,
+} from './modules/payout-destination'
 // G3 + G4: verify the signed fee policy and a fee-aware MULTISIG PSBT before signing it (signEscrowPsbt does not).
 export { verifySignedFeePolicy, type SignedFeePolicy, type FeePolicyV2, type VerificationContext as FeePolicyVerificationContext } from './modules/fee-policy'
 export { verifyFeeAwarePsbt, type Outcome as FeeAwareOutcome } from './modules/fee-outputs'
@@ -129,6 +136,9 @@ export {
 // already applies to SailsTransport above — still exported from its own
 // source file for this monorepo's own tests, just not from this barrel.
 export { type EscrowKeyIndexStore, type EscrowKeyIndexScope } from './modules/escrow-key-index-store'
+export { agreeChainReadings, FEE_TARGET_BLOCKS, MAX_READING_AGE_MS, MAX_INDEXER_LAG_BLOCKS, type NodeReading, type ExplorerReading, type ChainReadingsVerdict } from './modules/chain-readings'
+export { verifyAndSignWithinNetworkConditions, type MinerFeeConditions, type OperationalSigningResult } from './modules/operational-fee'
+
 // Pre-signature PSBT verification (Missão 10, Fase 6-9) — decodes the
 // real PSBT and compares it against the caller's own expectation before
 // any signature is produced. verifyAndSignEscrowPsbt() is the

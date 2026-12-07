@@ -14,8 +14,8 @@ const DOT: Record<NodeConnectionStatus, string> = {
 
 /**
  * Bottom bar from 600 px (PO 2026-11-29; the common trading-app status bar): the real connection to the Sails node on the left
- * (the same status as Configurações → Rede; the demo has no node and says so), links on the right. Support, Terms
- * and Privacy don't exist yet, so they show "Em breve" (no fake page). Below 600 px the bottom nav takes this
+ * (the same status as Configurações → Rede; the demo has no node and says so), links on the right. Support doesn't
+ * exist yet ("Em breve", no fake page); Terms, Privacy and Risk disclosure open the Safety Center in the user's language. Below 600 px the bottom nav takes this
  * place; the same links live in Configurações → Ajuda e Sobre. Pinned to the bottom only from 1024 px: on a tablet
  * it wraps to 2 lines (and more at 200% text), so there it sits at the end of the page instead of covering it.
  */
@@ -45,8 +45,11 @@ export function StatusFooter() {
           {t('shell.safetyCenter.label')}<SafetyCenterNewTab />
         </a>
         {soon(t('shell.footer.support'))}
-        {soon(t('shell.footer.terms'))}
-        {soon(t('shell.footer.privacy'))}
+        {(['terms', 'privacy', 'riskDisclosure'] as const).map((page) => (
+          <a key={page} href={safetyCenterHref(page)} {...SAFETY_CENTER_LINK_PROPS} className={link}>
+            {t(`shell.footer.${page}`)}<SafetyCenterNewTab />
+          </a>
+        ))}
       </div>
     </footer>
   )

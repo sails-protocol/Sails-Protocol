@@ -78,6 +78,7 @@ MOCK_ESCROW=true
 MOCK_SETTLEMENT=true
 DEFAULT_TIMELOCK_HOURS=24
 AUTO_SETTLE_ON_MATCH=false
+FUNDING_OPEN=false   # closed by default: only the literal "true" opens funding (409 FUNDING_CLOSED otherwise)
 TRUSTED_ARBITRATORS=
 WDK_SEED_PHRASE=
 WDK_RPC_URL=https://sepolia.drpc.org

@@ -116,7 +116,7 @@ describe('MULTISIG disputed settlement signing order (real PostgreSQL, real PSBT
     const r = await round(f.escrow.id)
     // A stored round whose PSBT already carries the arbiter's signature.
     const keys = await loadParticipantPubkeys(f.escrow.id)
-    const withSig = multisigProvider.signAsArbiterAtExecution(
+    const withSig = await multisigProvider.signAsArbiterAtExecution(
       { tradeId: f.trade.id, lockedAmount: '0.001', ...keys, status: 'DISPUTED', triggeredBy: ARBITER_ID }, r.unsignedPsbtBase64)
     await prisma.$executeRaw`UPDATE escrow_pending_transactions SET "unsignedPsbtBase64" = ${withSig} WHERE id = ${r.id}`
     const stored = await round(f.escrow.id)

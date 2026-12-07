@@ -268,7 +268,7 @@ describe('FeePolicyVersion / Escrow fee-snapshot immutability (Missão 11 Fase 2
     const { buyer, seller, trade } = bound
     const offer = await prisma.offer.findUniqueOrThrow({ where: { id: trade.offerId } })
     const boundPairId = await bound.commit()
-    const escrow = await prisma.escrow.create({ data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.01' } })
+    const escrow = await prisma.escrow.create({ data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', payoutRecordsRequired: false, asset: 'BTC', lockedAmount: '0.01' } })
 
     const policy = await prisma.feePolicyVersion.create({
       data: { ...fixturePolicyData(), status: 'PUBLISHED', publishedAt: new Date() },

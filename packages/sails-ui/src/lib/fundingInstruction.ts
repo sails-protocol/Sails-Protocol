@@ -10,9 +10,10 @@
  * record carries. It never says a deposit was seen, is confirming or is
  * confirmed: the platform does not report that before lock.
  *
- * Amount rule, exactly as the provider checks it:
- * - legacy escrow (no fee-policy snapshot): one confirmed output of AT
- *   LEAST lockedAmount at the address;
+ * Amount rule, exactly as the provider checks it (since the exact-funding
+ * change, #864):
+ * - escrow without a fee-policy snapshot: one confirmed output of EXACTLY
+ *   lockedAmount at the address;
  * - fee-policy escrow: one confirmed output of EXACTLY lockedAmount + the
  *   maximum Protocol Fee reserve (Fmax), which is derived from the Escrow's
  *   own snapshot exactly as the provider's requiredFundingSats() does:
@@ -40,7 +41,7 @@ export interface FundingInstructionView {
   copyLabel: string
 }
 
-export type FundingAmountRule = 'atLeast' | 'exact' | 'exactUnavailable'
+export type FundingAmountRule = 'exact' | 'exactUnavailable'
 
 // Same predicate as multisig.provider.ts isPolicyAware().
 function policyAware(e: FundingEscrow): boolean {
@@ -48,14 +49,13 @@ function policyAware(e: FundingEscrow): boolean {
 }
 
 /**
- * The exact deposit a fee-policy escrow requires, in sats: T + Fmax (provider requiredFundingSats()).
- * null for a legacy escrow (its rule is "at least T") or when the amounts cannot be read exactly.
+ * The exact deposit the escrow requires, in sats: T + Fmax (provider requiredFundingSats()); Fmax = 0 without a fee
+ * policy or when waived before funding. null when the amounts cannot be read exactly.
  */
 export function expectedFundingSats(e: FundingEscrow): bigint | null {
-  if (!policyAware(e)) return null
   try {
     const locked = btcToSats(e.lockedAmount)
-    const reserve = e.snapshotFeeCollectionWaivedPreFunding ? 0n : computeProtocolFeeSatsExact(locked, e.snapshotProtocolFeeRate!)
+    const reserve = !policyAware(e) || e.snapshotFeeCollectionWaivedPreFunding ? 0n : computeProtocolFeeSatsExact(locked, e.snapshotProtocolFeeRate!)
     return locked + reserve
   } catch {
     return null
@@ -70,7 +70,6 @@ export function satsToBtcString(sats: bigint): string {
 }
 
 function amountRule(e: FundingEscrow): FundingAmountRule {
-  if (!policyAware(e)) return 'atLeast'
   return expectedFundingSats(e) === null ? 'exactUnavailable' : 'exact'
 }
 
@@ -114,16 +113,14 @@ export function deriveFundingInstruction(i: { escrow: FundingEscrow; isBuyer: bo
   const exactAmount = total === null ? amount : `${satsToBtcString(total)} ${i.assetLabel}`
   const reserveIncluded = total !== null && total > btcToSats(e.lockedAmount)
   const title = !e.multisigAddr ? t('escrow.funding.titleNoAddress')
-    : rule === 'atLeast' ? t('escrow.funding.titleAtLeast', { amount })
     : rule === 'exact' ? t('escrow.funding.titleExact', { amount: exactAmount })
     : t('escrow.funding.titleExactUnavailable')
-  const amountFact: FundingFact = rule === 'atLeast' ? { label: t('escrow.funding.minAmount'), value: amount }
-    : rule === 'exact' ? { label: t('escrow.funding.exactAmount'), value: exactAmount }
+  const amountFact: FundingFact = rule === 'exact' ? { label: t('escrow.funding.exactAmount'), value: exactAmount }
     : { label: t('escrow.funding.exactAmount'), value: t('escrow.funding.unavailableHere') }
 
   const requirements = [
-    t(rule === 'atLeast' ? 'escrow.funding.reqSingle' : 'escrow.funding.reqExact'),
-    ...(rule === 'exactUnavailable' ? [t('escrow.funding.reqReserve', { amount })] : []),
+    t('escrow.funding.reqExact'),
+    ...(rule === 'exactUnavailable' && policyAware(e) ? [t('escrow.funding.reqReserve', { amount })] : []),
     ...(reserveIncluded ? [t('escrow.funding.reqReserveIncluded', { amount })] : []),
     t('escrow.funding.reqConfirmations'),
   ]

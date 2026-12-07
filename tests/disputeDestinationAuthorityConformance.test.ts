@@ -334,7 +334,7 @@ describe('LIGHTNING_HODL — disputed RELEASE (signature-collection binding)', (
     // update() by id alone.
     expect(mockDisputeUpdate).toHaveBeenLastCalledWith({
       where: { id: DISPUTE_ID, status: 'RESOLVED', ruling: 'RELEASE', arbiterId: ARBITER_ID, appealRound: 0, authoritySignature: sig },
-      data: { status: 'OPENED', ruling: null, resolvedAt: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null },
+      data: { status: 'OPENED', ruling: null, resolvedAt: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
     })
   })
 

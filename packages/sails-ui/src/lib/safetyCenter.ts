@@ -13,6 +13,10 @@ export const SAFETY_CENTER_PAGES = {
   escrowLimits: 'guides/negociacoes/limites-do-escrow',
   evidence: 'guides/disputas/preservar-evidencias',
   arbitration: 'guides/seguranca-arbitragem',
+  // Legal pages, published on the Safety Center (PO, 2026-12-05). The UI writes no legal text, only links here.
+  terms: 'terms-of-use',
+  privacy: 'privacy-policy',
+  riskDisclosure: 'risk-disclosure',
 } as const
 export type SafetyCenterPage = keyof typeof SAFETY_CENTER_PAGES
 

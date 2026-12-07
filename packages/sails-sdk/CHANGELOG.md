@@ -76,16 +76,30 @@ silently as a side effect of tagging a release candidate.
 
 ## [Unreleased]
 
+### Security
+- `verifySigningIntent()` (and so `verifyAndSignEscrowPsbt()`) now refuses a miner fee above its own ceiling, computed
+  from the PSBT alone (mismatch `minerFeeCeiling`): min(200 sat/vB x (121 + 43 per output), 20% of the input), at least
+  10 000 sats, never more than half of the input; a negative fee is refused too. A server configured with higher
+  `MULTISIG_MAX_FEE_*` limits than the defaults will have such transactions refused by the wallet. No option loosens it.
+
 ### Added
+- `signPayoutDestination()` / `verifyPayoutDestination()` / `payoutDestinationDigest()`: the party-signed payout destination record (`sails-payout-destination-v1`), signed with the private key of the party's 2-of-3 escrow key over a tagged hash of { commitmentDigest, escrowId, role, destination, network }; compact low-S ECDSA, hex. `settlement.submitKey()` takes it as an optional 4th parameter `payoutDestination`; MULTISIG escrows created with signed payout destinations require it and get no deposit address until both parties sent theirs. `Escrow` gains optional `payoutRecordsRequired`, `payoutDestinations` and `commitmentPair.commitmentDigest`.
+- Authority decision version 2: `canonicalizeAuthorityDecision()` / `hashAuthorityDecision()` accept optional `version: 2` and `outpoint` ("txid:vout", the escrow's funding outpoint; issuedAt must be canonical). `resolveDispute()` takes an optional trailing `authorityDecisionVersion`; `resolveDisputeWithWallet()` takes an optional trailing `fundingOutpoint` and then signs and sends a version 2 decision. Escrows with signed payout destinations accept only version 2; every other escrow is unchanged.
+- `agreeChainReadings()`: the reference fee rate from the wallet's own Bitcoin Core node and an Esplora indexer (3-block target), refusing stale, diverging, lagging or unconfirmed readings. It reads nothing itself.
+- `verifyAndSignWithinNetworkConditions()`: signs only while the miner fee is within `max(2 x reference rate, 5)` sat/vB (and, except for a refund, the committed cap), with the reference read by the wallet from its own chain source; otherwise returns `waitingForNetworkConditions`. A fee above 10% of the input needs a confirmation bound to that exact PSBT. `verifyAndSignEscrowPsbt()` is unchanged and does not apply this.
 - `peers.connectRelay(options?)`: opens the server's blind WebSocket relay with a single-use ticket and resolves only
   after the server's `{"type":"READY"}` frame. Rejects with `SailsTransportError`, closing the socket, on any other first
   frame, on close or error before READY, after `timeoutMs` (default 10 s) or when `signal` aborts (#307). The server does
   not deliver participant-to-participant messages yet. Not in any published version before this one.
+- `settlement.getDeposits(escrowId)` → `EscrowDeposits`: the read-only deposits view of a MULTISIG escrow
+  (`GET /v1/settlement/escrow/:id/deposits`, session required, trade parties and the assigned arbiter). `expectedSats`
+  comes from the server; `source.available: false` means the explorer could not be read, never "no deposits".
 - `decodeBitcoinAddressNetwork(address)` → `'mainnet' | 'testnet' | 'regtest' | null` and the type `DecodedBitcoinNetwork`
   (STG-001-C). The network comes from a full bitcoinjs decode (checksum, bech32 HRP or base58 version), never
   from the prefix; `null` for an address that decodes on no Bitcoin network. Base58 test addresses report `'testnet'`
   (regtest shares their version bytes); only bech32 `bcrt1…` reports `'regtest'`.
-
+- `signOfferEnvelope()`, `canonicalizeOfferEnvelope()`, `liquidity.publishOfferEnvelope()` and `liquidity.getOfferEnvelope()`.
+- `verifyOfferEnvelope()`: the taker's check of an Offer's signed envelope (offer, owner key, signature, ACTIVE, not expired), returning the content digest and the signed fields.
 - `openp2p.trade()` accepts an optional trailing `acceptedEnvelopeId` (the signed Offer envelope revision being accepted); `Trade` gains optional `tradeIntentId` and `acceptedEnvelopeId`.
 - TradeCommitmentV2 (`docs/TRADE_COMMITMENT_V2.md`): `checkCommitmentVersionPolicy`, `verifyPaymentDestination`,
   `validatePaymentInstruction`, `paymentDestinationDigestV1` and `newPaymentDestinationSalt`. V1 commitments are unchanged.

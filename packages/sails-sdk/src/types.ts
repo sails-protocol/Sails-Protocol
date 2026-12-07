@@ -248,6 +248,12 @@ export interface Escrow {
   // as "no disclosed custody model," never assume either full-custody or
   // non-custody from its absence.
   custodyModel?: string | null
+  // Party-signed payout destinations (MULTISIG escrows created with them; see submitKey()). Only getEscrow()/
+  // getEscrowByTrade() populate these. An escrow that requires them has no `multisigAddr` until both roles have one.
+  payoutRecordsRequired?: boolean
+  payoutDestinations?: { role: "BUYER" | "SELLER"; destination: string; network: "mainnet" | "testnet" | "regtest"; signerPubkey: string; createdAt: string }[]
+  /** The commitment digest each payout destination record signs over. */
+  commitmentPair?: { commitmentDigest: string } | null
 }
 
 // Sails OpenProof (RFC-006, PROTOCOL_SPECIFICATION.md §1.8) — real as of
