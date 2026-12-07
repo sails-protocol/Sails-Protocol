@@ -1,0 +1,110 @@
+name: Release image (private GHCR)
+
+# NOT ENABLED. Publishes the distroless server and migration images to private GHCR packages (DEP-022, CTO 31 P-2).
+# It runs only by hand, only from main, only when the repository variable GHCR_PUBLISH_ENABLED is "true" (set by the PO)
+# and only inside the `release` environment. No pull_request or push trigger: no PR or branch job ever gets packages: write.
+# Build, test and push happen in ONE job, so what is published is the image that was tested: nothing is rebuilt and no
+# image travels through an artifact. Publishing is not deploying; Coolify is pinned by hand to the digest in the summary.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit SHA on main to build, test and publish
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-image
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: ${{ github.ref == 'refs/heads/main' && vars.GHCR_PUBLISH_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SAILS_IMAGE_FLAVOR: distroless
+      RELEASE_SHA: ${{ inputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Refuse anything that is not a full SHA of main with a blocking image gate
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be the full 40-character commit SHA"; exit 1; }
+          git merge-base --is-ancestor "$RELEASE_SHA" origin/main || { echo "$RELEASE_SHA is not on main"; exit 1; }
+          [ "$(node -p "require('./security/trivy-gate.json').mode")" = enforce ] || { echo "Trivy gate is not in enforce mode"; exit 1; }
+
+      - name: Build the distroless server and migration images
+        run: |
+          set -euo pipefail
+          bash ./deploy/self-host/sails-node build ci
+          docker image inspect --format '{{.Id}}' sails-server:ci > "$RUNNER_TEMP/id-server"
+          docker image inspect --format '{{.Id}}' sails-migrate:ci > "$RUNNER_TEMP/id-migrate"
+
+      - name: Image checks inside the server image
+        run: |
+          EXPECTED_NODE="$(bash scripts/distroless-expected-node.sh deploy/self-host/distroless/node-base.pin deploy/self-host/distroless/Dockerfile sails-server:ci)"
+          [ -n "$EXPECTED_NODE" ] || { echo "expected Node is empty"; exit 1; }
+          docker run --rm -i -e "EXPECTED_NODE=${EXPECTED_NODE}" -e REQUIRE_BARE_EXECUTABLE=1 --entrypoint /nodejs/bin/node sails-server:ci - < scripts/runtime-image-checks.js
+
+      - name: Blocking audit of the packages shipped in both images
+        run: |
+          set -euo pipefail
+          npm audit --omit=dev --json > npm-audit.json || true
+          for name in server migrate; do
+            docker run --rm -i --entrypoint /nodejs/bin/node "sails-$name:ci" - < scripts/image-package-inventory.js > "inventory-$name.tsv"
+            node scripts/production-image-audit.js npm-audit.json "inventory-$name.tsv" scripts/production-image-audit.exceptions.json
+          done
+
+      - name: Install, update, failed update, rollback, restore
+        run: bash ./scripts/self-host-test.sh
+
+      - name: Backup integrity, atomic restore, key rotation
+        run: SAILS_BACKUP_TEST_TAG=ci bash ./scripts/self-host-backup-test.sh
+
+      - name: Trivy scan and SBOM (blocking)
+        run: bash ./scripts/trivy-scan-image.sh sails-server:ci sails-migrate:ci trivy-report-release
+
+      - name: Upload the Trivy report and the SBOMs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trivy-report-release
+          path: trivy-report-release/
+          if-no-files-found: warn
+
+      - name: Publish the tested images, pull them back by digest, record identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Fail closed: both packages must ALREADY exist and be private. The workflow never creates one.
+          for name in server migrate; do
+            visibility="$(gh api "/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/sails-$name" --jq .visibility)"
+            [ "$visibility" = private ] || { echo "package sails-$name is '$visibility', not private"; exit 1; }
+          done
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          echo "source $RELEASE_SHA | run $GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          for name in server migrate; do
+            tested="$(cat "$RUNNER_TEMP/id-$name")"
+            [ "$(docker image inspect --format '{{.Id}}' "sails-$name:ci")" = "$tested" ] || { echo "sails-$name:ci changed after the build"; exit 1; }
+            repo="ghcr.io/${GITHUB_REPOSITORY_OWNER}/sails-$name"
+            docker tag "$tested" "$repo:sha-$RELEASE_SHA"
+            digest="$(docker push "$repo:sha-$RELEASE_SHA" | tee /dev/stderr | grep -o 'digest: sha256:[0-9a-f]\{64\}' | cut -d' ' -f2)"
+            docker pull "$repo@$digest"
+            [ "$(docker image inspect --format '{{.Id}}' "$repo@$digest")" = "$tested" ] || { echo "pulled $name is not the tested image"; exit 1; }
+            platform="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$tested")"
+            echo "- $name: $repo@$digest | ImageID $tested | $platform" >> "$GITHUB_STEP_SUMMARY"
+          done
