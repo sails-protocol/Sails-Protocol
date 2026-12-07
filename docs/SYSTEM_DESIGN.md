@@ -693,7 +693,9 @@ flowchart LR
   ES["Optional client escrow seed and local derivation metadata<br/>Implemented"]
   EK["Buyer and seller escrow keys, random or derived from the escrow seed<br/>Implemented"]
   AK["Arbiter Ed25519 decision attribution key<br/>Implemented"]
-  SK["Node-side MULTISIG settlement execution key<br/>Implemented"]
+  SK["MULTISIG arbiter settlement execution key<br/>Node-held or external signer: Implemented"]
+  SX["External signer mode: node holds arbiter xpub, not private key<br/>Implemented"]
+  SX -.->|"external signing mode"| SK
   PKN["Pear transport key, in the node, new on each start<br/>Implemented"]
   PKI["Pear transport key per installation, on the client<br/>Approved (direction)"]
   PR["Pubky identity, held by the user's signer<br/>Approved (direction)"]
@@ -708,7 +710,7 @@ flowchart LR
   PKI -.->|"transport only: Approved (direction)"| N
 ```
 
-The wallet seed has no outgoing edge. Pubky does not derive or hold any of the other keys. The SDK supports random escrow keys and deterministic recovery with seed plus local metadata; seed-only discovery is deferred. Key recovery is not a guarantee of settlement recovery. The attributed Ed25519 decision and node-side MULTISIG execution key are distinct: see `src/modules/open-settlement/arbitration-authority.ts` and `packages/sails-sdk/src/modules/escrow-key-derivation.ts`. MULTISIG attribution is Target 1 (detectable divergence), not Target 2 (cryptographic impossibility of divergence).
+The wallet seed has no outgoing edge. Pubky does not derive or hold any of the other keys. The SDK supports random escrow keys and deterministic recovery with seed plus local metadata; seed-only discovery is deferred. Key recovery is not a guarantee of settlement recovery. The attributed Ed25519 decision and MULTISIG settlement execution key are distinct. The execution key may be node-held (`MULTISIG_SEED`) or held by an external arbiter signer (`MULTISIG_ARBITER_XPUB` and `MULTISIG_ARBITER_SIGNER_URL`); in the external mode the node derives arbiter public keys from the xpub and requests signatures, without receiving the arbiter private key. See `src/config/index.ts`, `scripts/arbiter-signer`, `src/modules/open-settlement/arbitration-authority.ts` and `packages/sails-sdk/src/modules/escrow-key-derivation.ts`. MULTISIG attribution is Target 1 (detectable divergence), not Target 2 (cryptographic impossibility of divergence).
 
 #### Diagram 2 - Activation (two user actions)
 
