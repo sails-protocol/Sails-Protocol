@@ -94,3 +94,33 @@ export function verifyOfferEnvelope(
   }
   return { valid: true, contentDigest: bytesToHex(digest), content }
 }
+
+/**
+ * The owner's capacity declaration for a logical Offer (`sails-offer-capacity-v1`, same bytes as the node). A pair reaches
+ * COMMITTED only against declared capacity. `networkId` must be the node's MULTISIG network (e.g. "regtest");
+ * `capacityTotal` has exactly 8 decimals; `capacityRevision` strictly increases per Offer; `issuedAt` is ISO with ms.
+ * V2 (`sails-offer-capacity-v2`, required by the commitment pair flow) adds `offerEnvelopeDigest` and `offerRevision` of the
+ * Offer revision the pair accepts, and `capacityTotal` must be exactly that revision's `maxAmount`. Declare again on every
+ * new revision.
+ */
+export const OFFER_CAPACITY_DOMAIN_TAG = 'sails-offer-capacity-v1'
+export const OFFER_CAPACITY_V2_DOMAIN_TAG = 'sails-offer-capacity-v2'
+export interface OfferCapacityDeclarationContent {
+  ownerPublicKey: string; logicalOfferId: string; asset: string; capacityTotal: string
+  capacityRevision: number; networkId: string; issuedAt: string
+  /** V2: both or neither. The envelope's `contentDigest` (from verifyOfferEnvelope) and its `revision`. */
+  offerEnvelopeDigest?: string; offerRevision?: number
+}
+export interface SignedOfferCapacityDeclaration extends OfferCapacityDeclarationContent { signature: string }
+
+export function offerCapacityDigest(c: OfferCapacityDeclarationContent): string {
+  const v1 = [c.ownerPublicKey, c.logicalOfferId, c.asset, c.capacityTotal, String(c.capacityRevision), c.networkId, c.issuedAt]
+  const v2 = c.offerEnvelopeDigest !== undefined || c.offerRevision !== undefined
+  const fields = v2 ? [OFFER_CAPACITY_V2_DOMAIN_TAG, ...v1, c.offerEnvelopeDigest, String(c.offerRevision)] : [OFFER_CAPACITY_DOMAIN_TAG, ...v1]
+  return bytesToHex(sha256(utf8ToBytes(fields.join('\x1f'))))
+}
+
+/** Signs locally with the owner's own Ed25519 secret key; the key never leaves the device. */
+export function signOfferCapacity(c: OfferCapacityDeclarationContent, secretKey: Uint8Array): SignedOfferCapacityDeclaration {
+  return { ...c, signature: bytesToHex(nacl.sign.detached(hexToBytes(offerCapacityDigest(c)), secretKey)) }
+}
