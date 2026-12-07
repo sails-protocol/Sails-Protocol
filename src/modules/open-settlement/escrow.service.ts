@@ -1,6 +1,7 @@
 import { prisma } from '../../common/database'
 import { NotFoundError, EscrowError, ForbiddenError, ValidationError, SettlementExecutedError, AppError } from '../../common/errors'
 import { assertRailOpen } from '../../common/day0-closed-rails'
+import { assertFundingOpen } from '../../common/funding-gate'
 import { EscrowType } from '../../common/types/trade'
 import type { AssetType } from '../../common/types'
 import type { CreateEscrowInput } from '@satsails/p2p-schemas'
@@ -73,6 +74,7 @@ import { parseBreakEven, assertPayoutTypeAllowed } from './fee-break-even'
 import { networkFor, multisigProvider, type DepositsView } from './multisig.provider'
 import { escrowFundingEvidenceRepository } from './escrow-funding-evidence-repository'
 import { assertKnownCapabilityProfile, findCapabilityCommitBlocker } from './capability-profile'
+import { payoutRecordsApply, payoutRecordsFor, payoutRecordsOptional, recordPayoutDestination, type SubmittedPayoutDestination } from './payout-destination-records'
 
 /**
  * Sails OpenSettlement — Reference Implementation
@@ -437,6 +439,7 @@ export class EscrowService {
   // trade-mutating method in this file already enforces (see e.g.
   // submitParticipantKey()'s identical check a few lines below).
   async createEscrow(input: CreateEscrowInput, participantId: string) {
+    assertFundingOpen('create escrow')
     // Reads Trade only to validate existence — this is a read, not a write,
     // so it does not violate the module boundary (OpenSettlement may read
     // cross-module state; it must never WRITE to another module's tables).
@@ -498,6 +501,7 @@ export class EscrowService {
         network: input.network,
         timelockHours: input.timelockHours ?? config.trade.defaultTimelockHours,
         ...(commitmentPairId ? { commitmentPairId } : {}),
+        ...(type === 'MULTISIG' && payoutRecordsOptional() ? { payoutRecordsRequired: false } : {}),
         ...(feeSnapshot ? { feeSnapshot } : {}),
       }, tx)
     })
@@ -522,7 +526,8 @@ export class EscrowService {
   // above. Once both buyer and seller rows exist, derives and persists
   // the real deposit address — this is the only place that now happens,
   // replacing createEscrow()'s old immediate-population branch.
-  async submitParticipantKey(escrowId: string, participantId: string, pubkey: string, capabilityProfile?: string) {
+  async submitParticipantKey(escrowId: string, participantId: string, pubkey: string, capabilityProfile?: string, payoutDestination?: SubmittedPayoutDestination) {
+    assertFundingOpen('deposit address')
     const escrow = await this.repo.findById(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
 
@@ -568,6 +573,8 @@ export class EscrowService {
       // Refused before it is stored. The check on the derived address stays: the arbitrator configuration can change in between.
       const arbiterKey = config.features.mockEscrow ? undefined : provider.defaultArbiterPubkeyHex?.()
       if (arbiterKey) assertDistinctKey([{ pubkey: arbiterKey }], pubkey)
+      // A new MULTISIG escrow takes the party's signed payout destination with its key, in this transaction.
+      if (payoutRecordsApply(escrow)) await recordPayoutDestination(tx, escrow, role, pubkey, payoutDestination)
       const row = await tx.escrowParticipantKey.upsert({
         where: { escrowId_role: { escrowId, role } },
         update: submitted,
@@ -613,6 +620,8 @@ export class EscrowService {
         const unchanged = [buyerKey, sellerKey].every((used) => current.some((k) =>
           k.role === used.role && samePubkey(k.pubkey, used.pubkey) && k.capabilityProfile === used.capabilityProfile))
         if (!unchanged) return null
+        // No deposit address before both current keys have their signed payout destination, neither paying the address.
+        if (payoutRecordsApply(escrow)) await payoutRecordsFor(tx, escrowId, { buyer: buyerKey.pubkey, seller: sellerKey.pubkey }, address)
 
         // Missão 11 Fase 5.2 §2/§3 — persist the escrow-specific, immutable
         // arbiter public-key commitment, using the EXACT bytes
@@ -656,6 +665,8 @@ export class EscrowService {
   async lockFunds(escrowId: string, triggeredBy: string) {
     const escrow = await this.repo.findById(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
+    // A custodial lock moves the funds itself; a non-custodial lock only records a deposit already sent.
+    if (!NON_CUSTODIAL_PROVIDERS[escrow.type]) assertFundingOpen('custodial lock')
     assertEscrowTransition(escrow.status, 'FUNDS_LOCKED')
 
     // Locking collateral is the seller's own action — see isPartyOrAgent()'s

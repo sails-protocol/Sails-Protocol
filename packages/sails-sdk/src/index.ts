@@ -47,6 +47,11 @@ export {
   type PublicOfferSeller,
 } from './modules/liquidity'
 export {
+  canonicalizeOfferEnvelope, signOfferEnvelope, verifyOfferEnvelope, type OfferEnvelopeVerification, type OfferEnvelopeContent, type SignedOfferEnvelope,
+  offerCapacityDigest, signOfferCapacity, type OfferCapacityDeclarationContent, type SignedOfferCapacityDeclaration,
+} from './modules/offer-envelope'
+export type { LatestOfferEnvelope } from './modules/liquidity'
+export {
   SailsOpenP2PModule,
   WebSocketChannel,
   type ChatFrame,
@@ -86,6 +91,10 @@ export {
 } from './modules/agents'
 export type { Proof, Verification } from './types'
 export { generateEscrowKeypair, signEscrowPsbt, type EscrowKeypair } from './modules/escrow-key'
+export {
+  canonicalizePayoutDestination, payoutDestinationDigest, signPayoutDestination, verifyPayoutDestination,
+  type PayoutDestinationFields, type PayoutRole, type PayoutNetwork,
+} from './modules/payout-destination'
 // G3 + G4: verify the signed fee policy and a fee-aware MULTISIG PSBT before signing it (signEscrowPsbt does not).
 export { verifySignedFeePolicy, type SignedFeePolicy, type FeePolicyV2, type VerificationContext as FeePolicyVerificationContext } from './modules/fee-policy'
 export { verifyFeeAwarePsbt, type Outcome as FeeAwareOutcome } from './modules/fee-outputs'
@@ -94,6 +103,12 @@ export {
   checkCommitmentVersionPolicy, verifyPaymentDestination, validatePaymentInstruction, paymentDestinationDigestV1, newPaymentDestinationSalt,
   type TradeCommitmentV2, type PaymentInstruction,
 } from './modules/trade-commitment'
+// E25/E26 commitment pair: complete the node's terms and sign both digests with the identity key (never a Bitcoin key).
+export {
+  prepareCommitmentPair, signCommitmentDigest, withdrawProofDigest,
+  sealPaymentDestination, openPaymentDestination, PaymentDestinationRefused, type PaymentDestinationRefusal,
+  type CommitmentTerms, type CommitmentPairView, type CommitmentPairListing, type PreparedCommitmentPair,
+} from './modules/commitment-pair'
 // Deterministic, recoverable participant-key derivation (Missão 10,
 // Fase 6-9) — ADDITIVE to generateEscrowKeypair() above, which is
 // unchanged and remains the default (fresh random, non-recoverable) key
@@ -130,6 +145,7 @@ export {
 // already applies to SailsTransport above — still exported from its own
 // source file for this monorepo's own tests, just not from this barrel.
 export { type EscrowKeyIndexStore, type EscrowKeyIndexScope } from './modules/escrow-key-index-store'
+export { agreeChainReadings, FEE_TARGET_BLOCKS, MAX_READING_AGE_MS, MAX_INDEXER_LAG_BLOCKS, type NodeReading, type ExplorerReading, type ChainReadingsVerdict } from './modules/chain-readings'
 export { verifyAndSignWithinNetworkConditions, type MinerFeeConditions, type OperationalSigningResult } from './modules/operational-fee'
 
 // Pre-signature PSBT verification (Missão 10, Fase 6-9) — decodes the

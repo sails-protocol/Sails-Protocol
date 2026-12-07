@@ -24,6 +24,7 @@ import { intentRoutes } from './core/intent.routes'
 import { identityRoutes } from './modules/open-identity/identity.routes'
 import { liquidityRoutes } from './modules/open-liquidity/liquidity.routes'
 import { tradeRoutes } from './modules/open-p2p/trade.routes'
+import { commitmentPairRoutes } from './modules/open-p2p/commitment-pair.routes'
 import { chatRoutes } from './modules/open-p2p/chat.routes'
 import { settlementRoutes } from './modules/open-settlement/settlement.routes'
 import { peerRoutes } from './infrastructure/p2p/pear.routes'
@@ -33,6 +34,9 @@ import { reputationRoutes } from './modules/open-reputation/reputation.routes'
 import { capabilityRoutes } from './modules/open-agents/capability.routes'
 import { agentRoutes } from './modules/open-agents/agent.routes'
 import { proofRoutes } from './modules/open-proof/proof.routes'
+import { consoleRoutes } from './modules/open-console/console.routes'
+import { consoleAuthRoutes } from './modules/open-console/console.auth.routes'
+import { consoleWalletRoutes } from './modules/open-console/console.wallet.routes'
 import { escrowService } from './modules/open-settlement/escrow.service'
 import { reconcilePendingSettlements } from './modules/open-settlement/escrow-settlement-reconciliation.service'
 import { recoverUnpublishedIntentEvents } from './core/intent-publication-recovery'
@@ -41,6 +45,7 @@ import { assertMarketArbitrationCollateralProductionEligible } from './modules/o
 import { getDisputeService } from './modules/open-settlement/dispute.service'
 import { sweepMultisigFeeConfirmations } from './modules/open-settlement/multisig-fee-confirmation-job'
 import { sweepMultisigFeeReorgs } from './modules/open-settlement/multisig-fee-reorg-sweep'
+import { sweepEntitlementAllocations } from './modules/open-settlement/entitlement-allocation-sweep'
 import { sweepMultisigFundingReorgs } from './modules/open-settlement/multisig-funding-reorg-sweep'
 import { sweepMultisigReleaseReorgs } from './modules/open-settlement/multisig-release-reorg-sweep'
 import { metricsRegistry, httpRequestsTotal, httpRequestDurationSeconds } from './common/metrics'
@@ -406,12 +411,16 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   app.addHook('onClose', async () => { relayRedis.disconnect() })
   await app.register(liquidityRoutes)
   await app.register(tradeRoutes)
+  await app.register(commitmentPairRoutes)
   await app.register(chatRoutes)
   await app.register(settlementRoutes)
   await app.register(reputationRoutes)
   await app.register(capabilityRoutes)
   await app.register(agentRoutes)
   await app.register(proofRoutes)
+  await app.register(consoleRoutes)
+  await app.register(consoleAuthRoutes)
+  await app.register(consoleWalletRoutes)
 
   // ── Register event handlers (Coordination Protocol) ──────────────────────
   registerEventHandlers()
@@ -630,6 +639,15 @@ export async function startServer() {
         .catch((err) => app.log.error({ msg: 'MULTISIG fee reorg sweep failed', module: 'multisig-fee-reorg-sweeper', err: err instanceof Error ? err.message : err }))
     }, config.trade.multisigFeeReorgSweepIntervalMs)
     feeReorgInterval.unref()
+  }
+
+  // Issue #887: the entitlement ledger follows collection and reorgs, so it runs whenever either sweeper above does.
+  if (config.features.multisigFeeConfirmationSweeper || config.features.multisigFeeReorgSweeper) {
+    const entitlementInterval = setInterval(() => {
+      sweepEntitlementAllocations()
+        .catch((err) => app.log.error({ msg: 'entitlement allocation sweep failed', module: 'entitlement-allocation-sweep', err: err instanceof Error ? err.message : err }))
+    }, config.trade.multisigFeeConfirmationSweepIntervalMs)
+    entitlementInterval.unref()
   }
 
   // Missão 11 Fase 8.1 LB-08(A) — off by default, same reasoning. Detects

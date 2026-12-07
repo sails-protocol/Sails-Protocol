@@ -12,6 +12,7 @@ import { config } from '../../config'
 import { qvacDetectionInvocationsTotal, qvacDetectionFailuresTotal } from '../../common/metrics'
 import { withIdempotency, isUniqueConstraintError } from '../../common/idempotency'
 import { assertRailOpen } from '../../common/day0-closed-rails'
+import { signedOfferRequired } from './signed-offer-policy'
 
 const log = childLogger('liquidity')
 
@@ -280,6 +281,27 @@ function buildOfferWhere(asset: AssetType, side: TradeSide, filters?: OfferFilte
   }
 }
 
+// BTC Day 0: a taker is shown only Offers whose current owner-signed revision is resolved, ACTIVE, unexpired and carries
+// the Offer's own terms (the conditions trades_accepted_envelope_guard checks at admission). The owner still sees every
+// own Offer (getOffersByUser). shortcut: listing does not re-verify signatures (admission and the client do) and loads
+// the ids of one asset/side; move to a SQL join if that set grows large.
+async function signedOfferGate(asset: AssetType, side: TradeSide): Promise<Prisma.OfferWhereInput> {
+  if (asset !== 'BTC' || !signedOfferRequired()) return {}
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT f."id" FROM "offers" f JOIN "users" u ON u."id" = f."userId"
+    WHERE f."asset"::text = ${asset} AND f."side"::text = ${side} AND f."status"::text = 'ACTIVE'
+      AND EXISTS (SELECT 1 FROM "offer_envelopes" e
+        WHERE e."logicalOfferId" = f."id" AND e."ownerPublicKey" = u."publicKey"
+          AND e."status"::text = 'ACTIVE' AND e."expiresAt" > clock_timestamp()
+          AND e."asset"::text = f."asset"::text AND e."side"::text = f."side"::text
+          AND e."paymentMethod"::text = f."paymentMethod"::text AND e."priceUsd" = f."priceUsd"
+          AND e."minAmount" = f."minAmount" AND e."maxAmount" = f."maxAmount"
+          AND NOT EXISTS (SELECT 1 FROM "offer_envelopes" x
+            WHERE x."ownerPublicKey" = e."ownerPublicKey" AND x."logicalOfferId" = e."logicalOfferId"
+              AND (x."revision" > e."revision" OR (x."revision" = e."revision" AND x."contentDigest" <> e."contentDigest"))))`
+  return { id: { in: rows.map((r) => r.id) } }
+}
+
 // ─── Internal P2P Order Book ──────────────────────────────────────────────────
 class InternalOrderBook implements LiquidityProvider {
   name = 'internal'
@@ -291,7 +313,7 @@ class InternalOrderBook implements LiquidityProvider {
   async getOffers(asset: AssetType, side: TradeSide, pagination?: OfferPagination, filters?: OfferFilters): Promise<LiquidityOffer[]> {
     const { limit, offset } = normalizePagination(pagination, MAX_PROVIDER_FETCH)
     const offers = await prisma.offer.findMany({
-      where: buildOfferWhere(asset, side, filters),
+      where: { ...buildOfferWhere(asset, side, filters), ...(await signedOfferGate(asset, side)) },
       orderBy: { priceUsd: side === 'SELL' ? 'asc' : 'desc' },
       take: limit,
       skip: offset,
@@ -301,7 +323,7 @@ class InternalOrderBook implements LiquidityProvider {
   }
 
   async countOffers(asset: AssetType, side: TradeSide, filters?: OfferFilters): Promise<number> {
-    return prisma.offer.count({ where: buildOfferWhere(asset, side, filters) })
+    return prisma.offer.count({ where: { ...buildOfferWhere(asset, side, filters), ...(await signedOfferGate(asset, side)) } })
   }
 
   async matchOrder(asset: AssetType, side: TradeSide, amount: string): Promise<LiquidityOffer | null> {
@@ -314,6 +336,7 @@ class InternalOrderBook implements LiquidityProvider {
         status: 'ACTIVE',
         minAmount: { lte: amount },
         maxAmount: { gte: amount },
+        ...(await signedOfferGate(asset, counterSide)),
       },
       orderBy: { priceUsd: counterSide === 'SELL' ? 'asc' : 'desc' },
       include: { user: { select: { reputationScore: true } } },
