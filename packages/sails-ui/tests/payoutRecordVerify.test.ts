@@ -71,6 +71,20 @@ describe('own destination on an escrow with signed payout records', () => {
     expect(asSeller(MINE, { ...recorded, payoutDestinations: [] })).toThrow('recorded for the other party')
   })
 
+  it("refuses the co-signer a record whose signature does not verify, and accepts one that does", () => {
+    const buyer = generateEscrowKeypair()
+    const signed = signPayoutDestination({ commitmentDigest: 'c'.repeat(64), escrowId: 'e1', role: 'BUYER', destination: MINE, network: 'regtest' }, buyer.privateKey)
+    const from = (signature: string, destination = MINE) => ({
+      ...escrow,
+      participantKeys: [{ role: 'buyer', publicKeyHex: buyer.publicKeyHex }, { role: 'seller', publicKeyHex: '03bb' }],
+      payoutDestinations: [{ role: 'BUYER', destination, network: 'regtest', signerPubkey: buyer.publicKeyHex.toLowerCase(), signature }],
+    })
+    expect(asSeller(MINE, from(signed))).not.toThrow()
+    // The node swapped the address and kept the signature: the swapped one is not signed for.
+    expect(asSeller(OTHER, from(signed, OTHER))).toThrow('recorded for the other party')
+    expect(asSeller(MINE, from(''))).toThrow('recorded for the other party')
+  })
+
   it("never signs a split: its outputs cannot be verified on the device", () => {
     expect(checkMultisigPending({ ...recorded, multisigAddr: MINE }, { kind: 'split' } as any).status).toBe('cannotVerify')
   })
