@@ -510,7 +510,7 @@ describe('DisputeService — Task 2 raiseDispute/resolveDispute', () => {
       // committed before reverting it — never a bare update() by id alone.
       expect(mockDisputeUpdateMany).toHaveBeenLastCalledWith({
         where: { id: 'dispute-1', status: 'RESOLVED', ruling: 'SPLIT', arbiterId: 'arbiter-1', appealRound: undefined, authoritySignature: sig6 },
-        data: { status: 'OPENED', ruling: null, resolvedAt: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null },
+        data: { status: 'OPENED', ruling: null, resolvedAt: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
       })
     })
 
@@ -545,7 +545,7 @@ describe('DisputeService — Task 2 raiseDispute/resolveDispute', () => {
       // not a silent skip of the attempt itself.
       expect(mockDisputeUpdateMany).toHaveBeenLastCalledWith({
         where: { id: 'dispute-1', status: 'RESOLVED', ruling: 'SPLIT', arbiterId: 'arbiter-1', appealRound: undefined, authoritySignature: sig7 },
-        data: { status: 'OPENED', ruling: null, resolvedAt: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null },
+        data: { status: 'OPENED', ruling: null, resolvedAt: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
       })
       expect(mockDisputeUpdateMany).toHaveBeenCalledTimes(2)
     })

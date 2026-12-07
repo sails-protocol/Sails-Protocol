@@ -95,7 +95,7 @@ describe("SDK expected outputs == the PSBT the provider builds", () => {
               : await multisigProvider.buildUnsignedSplit(recordedAddress(escrow), buyer, seller, (o as any).buyerBps)
             const psbt = bitcoin.Psbt.fromBase64(built.psbtBase64, { network })
             const actual = psbt.txOutputs.map((x: any) => ({ address: bitcoin.address.fromOutputScript(x.script, network), value: BigInt(x.value) }))
-            const f = withBreakEven ? Math.min(market, BE.fMaxSatPerVb) : market
+            const f = withBreakEven ? Math.min(Math.ceil(market), BE.fMaxSatPerVb) : market
             expect(buildExpectedFeeAwareOutputs(sdkEscrow, o, f, network)).toEqual(actual)
             // The fee rate is derived from the PSBT itself; the node never tells it.
             expect(checkFeeAwarePsbt(built.psbtBase64, sdkEscrow, o, network, CAP)).toMatchObject({ ok: true })
