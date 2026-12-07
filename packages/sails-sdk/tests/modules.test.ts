@@ -858,7 +858,7 @@ describe('SailsSettlementModule — RFC-021 settlement gaps', () => {
   })
 
   it('getFeeStatement() hits GET /v1/settlement/fee-statement WITH auth and the requested page', async () => {
-    const data = { entries: [], limit: 10, offset: 20 }
+    const data = { state: 'NO_RECIPIENT', entries: null, limit: 10, offset: 20 }
     const fetchImpl = fakeFetch(200, { success: true, data })
     const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
 

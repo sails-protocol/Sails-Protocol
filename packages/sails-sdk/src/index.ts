@@ -66,6 +66,7 @@ export {
   type ReleaseApprovalsResult,
   type EscrowDeposits,
   type FeeStatementEntry,
+  type FeeStatement,
   MULTISIG_CAPABILITY_PROFILE_V1,
   type AuthorityDecisionOutcome,
   type AuthorityDecisionInput,

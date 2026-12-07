@@ -231,6 +231,11 @@ export interface FeeStatementEntry {
   batch: { id: string; total: string } | null;
 }
 
+/** `NO_RECIPIENT`: no distribution recipient is registered for the caller. The statement is unavailable, not zero. */
+export type FeeStatement =
+  | { state: 'OK'; entries: FeeStatementEntry[]; limit: number; offset: number }
+  | { state: 'NO_RECIPIENT'; entries: null; limit: number; offset: number };
+
 export interface EscrowDeposits {
   source: { available: boolean; checkedAt: string };
   expectedSats: number;
@@ -392,8 +397,8 @@ export class SailsSettlementModule {
   /** The caller's own fee entitlements, newest first. A failed read rejects; it never resolves as empty. */
   async getFeeStatement(
     page: { limit?: number; offset?: number } = {},
-  ): Promise<{ entries: FeeStatementEntry[]; limit: number; offset: number }> {
-    return this.transport.get<{ entries: FeeStatementEntry[]; limit: number; offset: number }>(
+  ): Promise<FeeStatement> {
+    return this.transport.get<FeeStatement>(
       '/v1/settlement/fee-statement',
       page,
       true,

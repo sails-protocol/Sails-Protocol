@@ -1,5 +1,6 @@
 const findMany = jest.fn()
-jest.mock('../src/common/database', () => ({ prisma: { entitlementLedgerEntry: { findMany } } }))
+const findRecipient = jest.fn()
+jest.mock('../src/common/database', () => ({ prisma: { entitlementLedgerEntry: { findMany }, distributionRecipient: { findFirst: findRecipient } } }))
 jest.mock('../src/config', () => ({ config: { multisig: { network: 'regtest' } } }))
 jest.mock('../src/modules/open-settlement/entitlement-allocation.service', () => ({ nativeUnitDecimalsFor: () => 8 }))
 
@@ -22,6 +23,7 @@ const page = { limit: 20, offset: 0 }
 
 it('reads only the caller\'s own recipient rows', async () => {
   findMany.mockResolvedValue([])
+  findRecipient.mockResolvedValue({ id: 'r' })
   await getFeeStatement('me', page)
   expect(findMany.mock.calls[0][0].where).toEqual({ recipient: { identityKey: 'me' } })
 })
@@ -49,4 +51,17 @@ it('never shows a reversed or reorged line as receivable', async () => {
 it('lets a read failure throw instead of answering an empty statement', async () => {
   findMany.mockRejectedValue(new Error('db down'))
   await expect(getFeeStatement('me', page)).rejects.toThrow('db down')
+})
+
+it('says there is no recipient instead of answering an empty statement', async () => {
+  findMany.mockResolvedValue([])
+  findRecipient.mockResolvedValue(null)
+  expect(await getFeeStatement('me', page)).toEqual({ state: 'NO_RECIPIENT', entries: null, limit: 20, offset: 0 })
+  expect(findRecipient.mock.calls.at(-1)![0].where).toEqual({ identityKey: 'me' })
+})
+
+it('answers OK with an empty list for a registered recipient with no lines', async () => {
+  findMany.mockResolvedValue([])
+  findRecipient.mockResolvedValue({ id: 'r' })
+  expect(await getFeeStatement('me', page)).toEqual({ state: 'OK', entries: [], limit: 20, offset: 0 })
 })

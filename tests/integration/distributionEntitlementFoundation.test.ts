@@ -15,6 +15,8 @@
 
 import { PrismaClient, Prisma } from '@prisma/client'
 import { createPostgresIntegrationHarness } from './postgresTestHarness'
+import { closeTestRedis, registerTestParticipantWithKey } from './identityTestHelpers'
+import nacl from 'tweetnacl'
 
 describe('Distribution & Entitlement Accounting Foundation (Missão 11 Fase 6.3A, real Postgres)', () => {
   jest.setTimeout(60_000)
@@ -242,29 +244,6 @@ describe('Distribution & Entitlement Accounting Foundation (Missão 11 Fase 6.3A
       const a = await distributionRecipientRepository.create({ class: cls, identityKey: 'node-a', label: 'Node A' })
       const b = await distributionRecipientRepository.create({ class: cls, identityKey: 'node-b', label: 'Node B' })
       expect(a.id).not.toBe(b.id)
-    })
-  })
-
-  describe('fee statement access with two accounts (#888, real query)', () => {
-    it('each account reads only its own entitlements; none is shown as paid or carrying a TXID', async () => {
-      requirePostgres('fee statement two accounts')
-      const { getFeeStatement } = require('../../src/modules/open-settlement/fee-statement.service')
-      const account = async (label: string) => {
-        const identityKey = `user-${label}-${suffix()}`
-        const recipient = await distributionRecipientRepository.create({ class: `WALLET_${suffix().toUpperCase().replace(/[^A-Z0-9]/g, '')}`, label, identityKey })
-        return { identityKey, recipient }
-      }
-      const a = await account('a')
-      const b = await account('b')
-      await fixturePublishedPolicy([{ recipientId: a.recipient.id, weightPct: '25' }, { recipientId: b.recipient.id, weightPct: '75' }])
-      await entitlementAllocationService.allocate((await fixtureCollectedObligation('0.00000100')).obligationId)
-
-      for (const [who, sats] of [[a, '25'], [b, '75']] as const) {
-        const { entries } = await getFeeStatement(who.identityKey, { limit: 20, offset: 0 })
-        expect(entries.map((e: { amount: string }) => e.amount)).toEqual([sats])
-        expect(entries[0]).toMatchObject({ status: 'RECEIVABLE', txid: null, batch: null, confirmations: { current: null } })
-      }
-      expect((await getFeeStatement(`user-nobody-${suffix()}`, { limit: 20, offset: 0 })).entries).toEqual([])
     })
   })
 
@@ -947,6 +926,58 @@ describe('Distribution & Entitlement Accounting Foundation (Missão 11 Fase 6.3A
       await reconfirm(obligationId, 'a'.repeat(64), 800_001)
       expect((await sweepEntitlementAllocations()).allocated).toContain(obligationId)
       expect(await net()).toBe('41')
+    })
+  })
+
+  // #888: two accounts over HTTP with real PostgreSQL and real Redis, each logging in with its own key.
+  describe('GET /v1/settlement/fee-statement, two accounts', () => {
+    let app: import('fastify').FastifyInstance
+
+    beforeAll(async () => {
+      if (!dbAvailable) return
+      const { buildApp } = require('../../src/app')
+      app = await buildApp({ registerSwaggerUi: false })
+      await app.ready()
+    })
+    afterAll(async () => {
+      await app?.close()
+      if (dbAvailable) await closeTestRedis()
+    })
+
+    async function account(name: string) {
+      const { identityService } = require('../../src/modules/open-identity/identity.service')
+      const p = await registerTestParticipantWithKey(identityService, `${name}-${suffix()}`)
+      const post = async (url: string, payload: object) => (await app.inject({ method: 'POST', url, payload })).json().data
+      const { challenge } = await post('/v1/identity/challenge', { publicKey: p.publicKey })
+      const signature = Buffer.from(nacl.sign.detached(Buffer.from(challenge), Buffer.from(p.secretKey, 'hex'))).toString('hex')
+      const { sessionToken } = await post('/v1/identity/authenticate', { publicKey: p.publicKey, signature })
+      const read = async (query = '') =>
+        app.inject({ method: 'GET', url: `/v1/settlement/fee-statement${query}`, headers: { authorization: `Bearer ${sessionToken}` } })
+      return { id: p.id, read }
+    }
+    const register = (identityKey: string) =>
+      distributionRecipientRepository.create({ class: `WALLET_${suffix().toUpperCase().replace(/[^A-Z0-9]/g, '')}`, label: 'statement-fixture', identityKey })
+
+    it('each account reads only its own lines; registered-without-lines is OK and empty; unregistered is NO_RECIPIENT', async () => {
+      requirePostgres('fee statement two accounts')
+      const [a, b, idle, stranger] = [await account('a'), await account('b'), await account('idle'), await account('stranger')]
+      const recipientA = await register(a.id)
+      const recipientB = await register(b.id)
+      await register(idle.id)
+      await fixturePublishedPolicy([{ recipientId: recipientA.id, weightPct: '60' }, { recipientId: recipientB.id, weightPct: '40' }])
+      const { obligationId } = await fixtureCollectedObligation('0.00000100')
+      await entitlementAllocationService.allocate(obligationId)
+
+      for (const [who, other, amount] of [[a, b, '60'], [b, a, '40']] as const) {
+        const res = await who.read(`?participantId=${other.id}&identityKey=${other.id}`)
+        expect(res.statusCode).toBe(200)
+        const data = res.json().data
+        expect(data.state).toBe('OK')
+        expect(data.entries).toMatchObject([{ amount, status: 'RECEIVABLE', txid: null, batch: null, origin: { feeObligationId: obligationId } }])
+      }
+      expect((await idle.read()).json().data).toMatchObject({ state: 'OK', entries: [] })
+      expect((await stranger.read()).json().data).toMatchObject({ state: 'NO_RECIPIENT', entries: null })
+      expect((await app.inject({ method: 'GET', url: `/v1/settlement/fee-statement?participantId=${a.id}` })).statusCode).toBe(401)
     })
   })
 })
