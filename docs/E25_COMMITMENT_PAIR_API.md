@@ -58,6 +58,21 @@ The canonical terms for a new pair of this trade, anchored on the Offer revision
 Refusals (409): `E25_RAIL_NOT_ENABLED`, `E25_OFFER_ENVELOPE_INVALID` (no accepted revision, or no longer the current
 one), `E25_FEE_POLICY_NOT_PUBLISHED`.
 
+## Payment destination on the encrypted chat (payment-destination-v1)
+
+Before the buyer proposes, the seller sends the salt and payment instruction on the trade's existing encrypted chat; no
+route carries them and the node never sees them in clear. The SDK builds and opens the message:
+
+- `sealPaymentDestination(terms, salt, instruction, sellerKeypair)`: only the seller of this trade (on a SELL Offer, the
+  maker). Inside the ciphertext the seller signs, with the identity key, the trade (`anchorRef`), the accepted revision
+  (`offerEnvelopeDigest`) and the destination digest; the chat key alone cannot prove who wrote a message.
+- `openPaymentDestination(terms, message, buyerKeypair)`: returns `{ salt, instruction }` or throws
+  `PaymentDestinationRefused` with `UNREADABLE`, `MALFORMED`, `OTHER_TRADE`, `OLD_REVISION` or `NOT_FROM_SELLER`. The
+  client blocks progress and explains it; there is no clear-text fallback.
+- The buyer's `prepareCommitmentPair` binds the same salt and instruction into the V2 commitment. Before signing, the
+  seller checks the proposed commitment with `verifyPaymentDestination` (`E25_PAYMENT_DESTINATION_MISMATCH` if it
+  diverges).
+
 ## POST /v1/openp2p/trades/:id/commitment-pairs (taker)
 
 ```
@@ -86,6 +101,13 @@ COMMITTED and the escrow can be created.
 Becoming COMMITTED reserves the trade amount on the Offer's capacity. The Offer's owner must have declared that
 capacity; otherwise the transition is refused (`E25_OFFER_CAPACITY_NOT_CONFIGURED`), and an amount beyond what is left is
 refused too (`E25_OFFER_CAPACITY_EXCEEDED`).
+
+The declaration must be V2 (`sails-offer-capacity-v2`): it signs, besides the V1 fields, the `offerEnvelopeDigest` and
+`offerRevision` of the Offer revision this pair accepted, and its `capacityTotal` must be exactly that revision's
+`maxAmount`, in the Offer's asset. This is checked before the pair concludes; otherwise the signature is refused with
+`E25_OFFER_CAPACITY_UNBOUND` and `details.field` one of `version` (a V1 declaration: no fallback), `offerRevision`,
+`offerEnvelopeDigest` or `capacityTotal`, and nothing is written. The owner declares again on every new revision.
+Declarations outside this flow are unchanged.
 
 ## POST /v1/openp2p/commitment-pairs/:pairId/withdraw
 
@@ -132,7 +154,7 @@ pair the session is not a party to is 404.
   `E25_ANCHOR_ALREADY_COMMITTED`, `E25_COMMITMENT_SUPERSEDED`, `E25_OFFER_ENVELOPE_INVALID`, `E25_OFFER_LIMITS_VIOLATED`,
   `E25_FEE_POLICY_NOT_PUBLISHED`, `E25_FEE_POLICY_DIGEST_MISMATCH`, `E25_PAYMENT_DESTINATION_MISMATCH`,
   `E25_SAME_PARTY`, `E25_NOT_A_PARTY`, `E25_SIGNATURE_INVALID`, `E25_ROLE_ALREADY_SIGNED`, `E25_EXPIRED`.
-- Offer capacity, at COMMITTED: `E25_OFFER_CAPACITY_NOT_CONFIGURED`, `E25_OFFER_CAPACITY_BLOCKED`,
+- Offer capacity, at COMMITTED: `E25_OFFER_CAPACITY_UNBOUND`, `E25_OFFER_CAPACITY_NOT_CONFIGURED`, `E25_OFFER_CAPACITY_BLOCKED`,
   `E25_OFFER_CAPACITY_EXCEEDED`, `E25_OFFER_CAPACITY_ANCHOR_RESERVED`.
 - Arbitration commitment (E26): `E26_ARBITRATION_UNAVAILABLE`, `E26_CAPABILITY_INVALID`, `E26_CAPABILITY_UNPROVEN`,
   `E26_CAPABILITY_RAIL_MISMATCH`, `E26_ARBITER_REF_INVALID`, `E26_TERMS_REFUSED`, `E26_POLICY_DIGEST_MISMATCH`,
