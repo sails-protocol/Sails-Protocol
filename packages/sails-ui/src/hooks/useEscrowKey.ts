@@ -24,6 +24,7 @@
  * integration could derive per-trade keys instead without changing
  * anything on the server side (it only ever sees a pubkey).
  */
+import { submitPayoutRecord } from '../lib/payoutRecord'
 import { generateEscrowKeypair, verifyAndSignEscrowPsbt } from '@satsails/p2p-trading-sdk'
 import type { Escrow, EscrowPendingTransaction } from '@satsails/p2p-trading-sdk'
 import { sailsClient } from '../lib/sailsClient'
@@ -132,6 +133,17 @@ export function useEscrowKey(encryptionKey: CryptoKey | null) {
     return sailsClient.settlement.submitKey(escrowId, publicKeyHex)
   }
 
+  // The participant's own destination, signed with this device's escrow key. No transaction is signed here.
+  const recordPayoutDestination = (escrow: Escrow, role: 'buyer' | 'seller', destination: string) => submitPayoutRecord({
+    escrow, role, destination,
+    loadKey: async () => {
+      if (!encryptionKey) throw new Error('No encryption key available — user is not authenticated')
+      const { privateKeyHex, publicKeyHex } = await loadOrCreateEscrowKeypair(encryptionKey)
+      return { privateKey: hexToBytes(privateKeyHex), publicKeyHex }
+    },
+    submitKey: (...args) => sailsClient.settlement.submitKey(...args),
+  })
+
   // CTO 437 step 4 — the explicit, user-confirmed path (SigningRequestCard).
   // MULTISIG only: verifyAndSignEscrowPsbt() refuses to sign unless the PSBT
   // matches the intent built from public data. The caller passes the escrow
@@ -152,5 +164,5 @@ export function useEscrowKey(encryptionKey: CryptoKey | null) {
     return sailsClient.settlement.submitTransactionSignature(escrow.id, signedPsbtBase64, pending.id)
   }
 
-  return { submitEscrowKeyIfNeeded, signVerifiedMultisigPending }
+  return { submitEscrowKeyIfNeeded, signVerifiedMultisigPending, recordPayoutDestination }
 }
