@@ -21,7 +21,7 @@ describe('payout record in the rehearsal build', () => {
   it("sends the public key, the capability profile and the signature, never the private key", async () => {
     const key = generateEscrowKeypair()
     const submitKey = jest.fn().mockResolvedValue({})
-    await submitPayoutRecord({ escrow, role: 'buyer', destination: REGTEST, loadKey: async () => key, submitKey })
+    await submitPayoutRecord({ escrow, role: 'buyer', destination: REGTEST, loadKey: async () => key, submitKey, storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } })
     const [id, pubkey, profile, record] = submitKey.mock.calls[0]
     expect([id, pubkey, profile]).toEqual(['e1', key.publicKeyHex, MULTISIG_CAPABILITY_PROFILE_V1])
     expect(Object.keys(record)).toEqual(['destination', 'network', 'signature'])

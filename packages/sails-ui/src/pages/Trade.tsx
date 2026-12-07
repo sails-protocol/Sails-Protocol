@@ -6,7 +6,7 @@ import { encryptChatMessage, SigningIntentVerificationError, SailsNotFoundError 
 import type { EscrowStatus, Message, User } from '../types'
 import { useAuth, WrongPassphraseError } from '../context/AuthContext'
 import { useEscrowKey } from '../hooks/useEscrowKey'
-import { canRecordPayout, payoutRecordPending } from '../lib/payoutRecord'
+import { canRecordPayout, payoutRecordPending, signingViewer } from '../lib/payoutRecord'
 import { PayoutRecordCard } from '../components/trade/PayoutRecordCard'
 import { classifySigningWatchError, classifyPendingTransactionError } from '../lib/escrowErrorClassification'
 import { checkMultisigPending, MultisigSigningIntentError } from '../lib/multisigSigningIntent'
@@ -464,7 +464,7 @@ export function Trade() {
       const checked = checkMultisigPending(escrow, pendingTx)
       if (checked.status !== 'verified') return checked
       // B2 on top of the SDK check: a verified round still refuses if it pays the viewer somewhere else.
-      assertOwnDestination(pendingTx, { role: viewerRole, ownPayoutAddress: payoutAddress === null ? null : payoutAddress?.address })
+      assertOwnDestination(pendingTx, signingViewer(escrow, viewerRole, payoutAddress === null ? null : payoutAddress?.address))
       return checked
     } catch (err) {
       if (err instanceof MultisigSigningIntentError) return { status: 'cannotVerify', reason: err.userMessage }
@@ -667,7 +667,7 @@ export function Trade() {
     }
     let signedOk = false
     try {
-      await signVerifiedMultisigPending(freshEscrow, freshTx, { role: viewerRole, ownPayoutAddress })
+      await signVerifiedMultisigPending(freshEscrow, freshTx, signingViewer(freshEscrow, viewerRole, ownPayoutAddress))
       signedOk = true
     } catch (err) {
       toast.error(signingErrorMessage(err))

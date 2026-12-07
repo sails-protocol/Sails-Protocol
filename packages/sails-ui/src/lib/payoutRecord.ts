@@ -1,5 +1,23 @@
 import { MULTISIG_CAPABILITY_PROFILE_V1, decodeBitcoinAddressNetwork, signPayoutDestination, type Escrow, type PayoutDestinationFields, type SailsClient } from '@satsails/p2p-trading-sdk'
 import { releaseProfile } from './releaseProfile'
+import type { SigningViewer } from './signingDestination'
+
+type KeyValueStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+const storageKey = (escrowId: string, role: 'buyer' | 'seller') => `sails-signed-payout:${escrowId}:${role}`
+
+/**
+ * Who is about to sign, for assertOwnDestination. On an escrow with signed payout records the comparison is with the
+ * address this person signed on this device; none stored means the round is refused. Elsewhere, the node registration.
+ */
+export function signingViewer(
+  escrow: Pick<Escrow, 'id' | 'type' | 'payoutRecordsRequired'>,
+  role: 'buyer' | 'seller' | 'other',
+  registered: string | null | undefined,
+  storage: KeyValueStore = localStorage,
+): SigningViewer {
+  if (escrow.type !== 'MULTISIG' || !escrow.payoutRecordsRequired || role === 'other') return { role, ownPayoutAddress: registered }
+  return { role, ownPayoutAddress: storage.getItem(storageKey(escrow.id, role)), signedOnDevice: true }
+}
 
 /**
  * A MULTISIG escrow that requires signed payout destinations gets no deposit address until both parties record theirs.
@@ -47,9 +65,25 @@ export async function submitPayoutRecord(input: {
   destination: string
   loadKey: () => Promise<{ privateKey: Uint8Array; publicKeyHex: string }>
   submitKey: SailsClient['settlement']['submitKey']
+  storage?: KeyValueStore
 }) {
   const fields = payoutRecordFields(input.escrow, input.role, input.destination)
   const { privateKey, publicKeyHex } = await input.loadKey()
   const signature = signPayoutDestination(fields, privateKey)
-  return input.submitKey(input.escrow.id, publicKeyHex, MULTISIG_CAPABILITY_PROFILE_V1, { destination: fields.destination, network: fields.network, signature })
+  // Remembered before sending, so a lost answer keeps it. A definite refusal means the node did not store this one:
+  // whatever was remembered before comes back.
+  const storage = input.storage ?? localStorage
+  const key = storageKey(input.escrow.id, input.role)
+  const previous = storage.getItem(key)
+  storage.setItem(key, fields.destination)
+  try {
+    return await input.submitKey(input.escrow.id, publicKeyHex, MULTISIG_CAPABILITY_PROFILE_V1, { destination: fields.destination, network: fields.network, signature })
+  } catch (err) {
+    const status = (err as { statusCode?: number }).statusCode
+    if (status && status >= 400 && status < 500) {
+      if (previous === null) storage.removeItem(key)
+      else storage.setItem(key, previous)
+    }
+    throw err
+  }
 }
