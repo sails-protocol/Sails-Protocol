@@ -80,6 +80,8 @@ export interface CreateEscrowData {
   timelockHours: number
   /** F4 / invariant 3b: the COMMITTED commitment pair this escrow is bound to (the database trigger requires it for every type but MOCK). */
   commitmentPairId?: string
+  /** Written once; false only for a non-production test opt-out (payout-destination-records.ts). Omitted: the database default (true). */
+  payoutRecordsRequired?: boolean
   // Missão 11 Fase 4.1 §4 — the fee-policy snapshot, computed BEFORE this
   // escrow exists (escrow-fee-snapshot.service.ts's computeSnapshotFields())
   // and folded into this SAME insert rather than a separate update
@@ -216,6 +218,7 @@ class PrismaEscrowRepository implements EscrowRepository {
       data: {
         tradeId: input.tradeId,
         ...(input.commitmentPairId ? { commitmentPairId: input.commitmentPairId } : {}),
+        ...(input.payoutRecordsRequired === false ? { payoutRecordsRequired: false } : {}),
         type: input.type as any,
         status: 'CREATED',
         lockedAmount: input.lockedAmount,
@@ -263,6 +266,9 @@ class PrismaEscrowRepository implements EscrowRepository {
         events: { orderBy: { createdAt: 'asc' } },
         disputes: true,
         participantKeys: true,
+        // Party-signed payout destinations (payout-destination-records.ts) and the commitment digest a record signs over.
+        payoutDestinations: { select: { role: true, destination: true, network: true, signerPubkey: true, signature: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
+        commitmentPair: { select: { commitmentDigest: true } },
         feeObligation: {
           include: {
             evidence: {
@@ -283,6 +289,9 @@ class PrismaEscrowRepository implements EscrowRepository {
         events: { orderBy: { createdAt: 'asc' } },
         disputes: true,
         participantKeys: true,
+        // Party-signed payout destinations (payout-destination-records.ts) and the commitment digest a record signs over.
+        payoutDestinations: { select: { role: true, destination: true, network: true, signerPubkey: true, signature: true, createdAt: true }, orderBy: { createdAt: 'asc' } },
+        commitmentPair: { select: { commitmentDigest: true } },
         feeObligation: {
           include: {
             evidence: {
