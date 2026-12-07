@@ -1,6 +1,6 @@
 # Proposta: Linear como ferramenta de acompanhamento do trabalho, com PRD por funcionalidade
 
-> **Status: PROPOSTA, aguardando decisão do dono do repositório (`alan-schramm`).** Este documento não muda nenhuma regra até ser aprovado. Enquanto isso, o GitHub Project #3 e `docs/GITHUB_PROJECT.md` continuam valendo sem alteração.
+> **Status: APROVADA pelo dono do repositório (`alan-schramm`) em 2026-12-07 (D1 a D6, [registro](https://github.com/sails-protocol/Sails-Protocol/pull/876#issuecomment-7495897700)).** A preparação começa em 2026-12-11. Até a virada, o GitHub Project #3 e `docs/GITHUB_PROJECT.md` continuam valendo sem alteração.
 >
 > Data: 2026-12-05. Base: `main@a2d078f1`.
 
@@ -26,16 +26,27 @@ O que **não** muda:
 ## 3. Fluxo completo
 
 ```
-PRD (rascunho, no repo) → PR do PRD → dono responde às decisões e aprova
+PRD (rascunho, no repo) → PR do PRD → parecer técnico do CTO → dono responde às decisões e aprova
   → RFC/ADR, se a funcionalidade tocar semântica de protocolo (GOVERNANCE.md §3)
   → Project no Linear (um por PRD) → issues = fatias verticais demonstráveis
   → branch com o ID do Linear → PR no GitHub → CI → merge pela política vigente
   → Validation → homologação → Done e `[x]` no UX-NNN → PRD "Entregue"
 ```
 
-## 4. Decisões pedidas ao dono
+## 4. Decisões do dono
 
-Cada item traz a recomendação. Basta responder no PR com o número e "sim", "não" ou a alternativa.
+As seis foram aprovadas em 2026-12-07:
+
+| # | Decisão |
+|---|---|
+| D1 | Linear substitui o Project #3, que não é apagado. Preparação a partir de 2026-12-11; a virada não é automática. |
+| D2 | Opção A: GitHub Issues segue como entrada pública; o trabalho interno nasce no Linear. |
+| D3 | O dono do repositório assume a administração e a propriedade do workspace antes da virada. |
+| D4 | Todo merge vai para Validation; uma pessoa move para Done. |
+| D5 | PRD obrigatório só para funcionalidade nova, sem refazer o que está em andamento. |
+| D6 | O parecer técnico do CTO vem antes da aprovação do PRD pelo dono. |
+
+Abaixo, o texto avaliado em cada decisão.
 
 **D1. Adotar o Linear no lugar do GitHub Project #3?**
 Recomendação: **sim, substituindo o Project #3**. Rodar os dois em paralelo cria duas fontes de status que divergem. O Project #3 fica congelado em modo leitura e **não é apagado**, para preservar o histórico e permitir voltar atrás (§8).
@@ -45,9 +56,7 @@ Recomendação: **sim, substituindo o Project #3**. Rodar os dois em paralelo cr
 - Opção B: sincronização bidirecional de todas as issues entre Linear e GitHub. Preserva os números `#NNN`, mas **publica no GitHub tudo o que for criado no Linear**, inclusive rascunhos de planejamento. Não recomendada pela regra §6C.
 
 **D3. Quem é dono do workspace do Linear?**
-Hoje o workspace foi criado por Renan Campos, com o nome "Renan Campos" e o time `REN` (endereço `linear.app/sails-protocol`). Recomendação:
-- renomear o workspace para "Sails Protocol" e o time para uma chave do projeto, como `SAI`;
-- tornar `alan-schramm` **admin e dono** do workspace, já que ele é o dono do repositório.
+O workspace e o time já existem no Linear (`linear.app/sails-protocol`), com os desenvolvedores. Não se cria outro time nem se refazem os cards em uso. `alan-schramm` assume a administração e a propriedade do workspace antes da virada.
 
 **D4. O que acontece quando um PR é mergeado?**
 O Linear move o status pelo time inteiro e não consegue diferenciar por label. A automação prevista em `GITHUB_PROJECT.md` §1.9 diferenciava: tiers 1 e 2 iam para Done, e tiers 3 e 4 iam para Validation. Recomendação: **todo merge vai para Validation**, e uma pessoa move para Done. Isso respeita a regra "PR mergeado ≠ propriedade validada". O custo é um clique a mais nas mudanças reversíveis.
@@ -56,7 +65,7 @@ O Linear move o status pelo time inteiro e não consegue diferenciar por label. 
 Recomendação: **obrigatório para funcionalidade nova de produto ou UI que agrupe dois ou mais `UX-NNN` ou que tenha decisão em aberto**. Não é necessário para bug, ajuste reversível isolado ou trabalho só de infraestrutura. O PRD deve ter no máximo três páginas: se passar disso, a funcionalidade deve ser dividida.
 
 **D6. Quem aprova o PRD?**
-Recomendação: o dono do repositório, por comentário escrito no PR do PRD, citando o SHA. Quando o autor do PRD for o próprio dono, a aprovação é o merge do PR, com as decisões registradas no próprio documento.
+Antes da aprovação, o CTO dá o parecer técnico no PR do PRD. Depois aprova o dono do repositório, por comentário escrito no PR do PRD, citando o SHA. Quando o autor do PRD for o próprio dono, a aprovação é o merge do PR, com as decisões registradas no próprio documento.
 
 ## 5. Como o Project #3 vira Linear
 
@@ -98,13 +107,14 @@ O Project #3 é citado em 23 arquivos. A maior parte é histórica e **não deve
 
 ## 7. Plano de migração
 
-1. **Aprovação** deste documento (D1 a D6) no PR.
-2. **Workspace:** renomear, dar admin ao dono, criar o time, os status, os grupos de labels, o template de issue e as views (§5). Ativar a integração com o GitHub só para `sails-protocol/Sails-Protocol`.
-3. **Inventário do Project #3:** listar os itens abertos com status e campos. *Limitação desta proposta:* o token do GitHub usado aqui não tem o escopo `read:project`, então os itens do Project #3 ainda não foram contados. Há 81 issues abertas no repositório.
-4. **Importação:** trazer para o Linear só o que está em execução ou pronto (Ready e In Progress), preservando o link para a issue original. O backlog antigo é triado antes de entrar.
-5. **Congelamento:** o Project #3 fica em modo leitura, com uma nota no README dele apontando para o Linear.
-6. **Documentos:** um PR com as mudanças de §6.
-7. **Primeiro PRD** no fluxo novo, como teste real do processo.
+Parte do time que já existe no Linear. O Linear acompanha o trabalho; aprovações, PRs, CI e evidências continuam no GitHub. 2026-12-11 é o início da preparação, não a troca de quadro.
+
+1. **Conferência:** os desenvolvedores conferem os cards em andamento no Linear.
+2. **Cruzamento:** o EPM cruza os cards com o Project #3, vincula o que já existe e importa só o que falta, preservando responsáveis, dependências e HOLDs. Há 81 issues abertas no repositório e os itens do Project #3 ainda não foram contados.
+3. **Workspace:** o dono do repositório assume a administração e a propriedade; completar status, grupos de labels, template de issue e views (§5) sobre o time existente e ativar a integração só com `sails-protocol/Sails-Protocol`.
+4. **Congelamento:** só depois de conferir que nada em execução ficou de fora, o Project #3 fica em modo leitura, sem ser apagado, com uma nota apontando para o Linear.
+5. **Documentos:** um PR com as mudanças de §6.
+6. **Primeiro PRD** no fluxo novo, como teste real do processo.
 
 **Acesso dos agentes:** cada sessão de agente (Principal, Gatekeeper, CTO, EPM) que precise ler o estado do trabalho precisa do conector do Linear configurado no ambiente dela. Ter acesso não dá autoridade: a regra de `ENGINEERING_GOVERNANCE.md` §7 vale igual no Linear.
 

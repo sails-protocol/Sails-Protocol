@@ -2,6 +2,7 @@
 
 > **Status:** Rascunho | Em revisão | Aprovado | Em desenvolvimento | Entregue | Cancelado
 > **Autor:** [nome] · **Data:** AAAA-MM-DD
+> **Parecer técnico do CTO (antes da aprovação):** [link]
 > **Aprovação:** [link do comentário de aprovação no PR, com o SHA aprovado]
 > **Linear:** [link do Project no Linear, criado só depois da aprovação]
 > **Requisitos cobertos:** UX-NNN, UX-NNN (ver [registro](../PRODUCT_REQUIREMENTS_REGISTRY.md))
