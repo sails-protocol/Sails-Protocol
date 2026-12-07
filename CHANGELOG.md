@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### September 2026 — current development highlights
 
+- Signed offers and payout destinations: consistency checks on the offer and trade screens, and a retry when the signed version cannot be read.
 - Current pre-v1 SDK source/package line is **0.2.0** for `@satsails/p2p-schemas`, `@satsails/p2p-trading-sdk`, and `@satsails/sdk-react`; publication/release claims remain governed by release evidence rather than this changelog alone.
 - Added `docs/SYSTEM_DESIGN.md` as the consolidated current system-level technical map and aligned the repository entry path around it.
 - Reconciled the canonical Protocol Whitepaper, Technical Paper, and P2P Trading SDK Paper with current institutional truth.
