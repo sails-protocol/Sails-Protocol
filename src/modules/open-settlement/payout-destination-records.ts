@@ -84,3 +84,27 @@ export async function payoutRecordsFor(
     network: r.network as PayoutNetwork, signerPubkey: r.signerPubkey, signature: r.signature,
   }))
 }
+
+type KeyDb = Db & Pick<Prisma.TransactionClient, 'escrowParticipantKey'>
+
+/**
+ * Where a cooperative release, refund or split pays `role` on an escrow with signed records: that party's record for its
+ * current key, re-verified against the escrow's commitment and this deployment's network. Never the registered
+ * PayoutAddress. A missing or invalid record, or a caller destination that differs from it, is refused.
+ */
+export async function signedPayoutDestination(db: KeyDb, escrow: EscrowFlags, role: 'buyer' | 'seller', requested?: string): Promise<string> {
+  const keys = await db.escrowParticipantKey.findMany({ where: { escrowId: escrow.id, role: { in: ['buyer', 'seller'] } } })
+  const buyer = keys.find((k) => k.role === 'buyer'), seller = keys.find((k) => k.role === 'seller')
+  if (!buyer || !seller) throw err(409, 'PAYOUT_DESTINATION_REQUIRED', `Escrow ${escrow.id} has no complete key set: no signed payout destination to pay`)
+  const record = (await payoutRecordsFor(db, escrow.id, { buyer: buyer.pubkey, seller: seller.pubkey })).find((r) => r.role === roleOf(role))!
+  const fields: PayoutDestinationFields = {
+    commitmentDigest: await commitmentDigestOf(db, escrow), escrowId: escrow.id, role: record.role, destination: record.destination, network: record.network,
+  }
+  if (record.network !== config.multisig.network || !verifyPayoutDestinationSignature(fields, record.signature, record.signerPubkey)) {
+    throw err(409, 'PAYOUT_DESTINATION_INVALID', `the ${role}'s signed payout destination of escrow ${escrow.id} does not verify`)
+  }
+  if (requested !== undefined && requested !== record.destination) {
+    throw err(409, 'PAYOUT_DESTINATION_MISMATCH', `escrow ${escrow.id} pays the ${role}'s signed destination; another destination is refused`)
+  }
+  return record.destination
+}
