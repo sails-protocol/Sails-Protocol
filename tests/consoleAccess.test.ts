@@ -4,7 +4,7 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { randomUUID } from 'crypto'
 
 type Row = Record<string, any>
-const mockDb: Record<string, Row[]> = { consoleAccount: [], consoleGrant: [], consoleInvite: [], consoleAuditEvent: [] }
+const mockDb: Record<string, Row[]> = { consoleAccount: [], consoleGrant: [], consoleInvite: [], consoleAuditEvent: [], consoleWalletBinding: [], user: [] }
 const mockRedis = new Map<string, string>()
 const mockConfig = { isProduction: false, auth: { sessionTtlSeconds: 60 }, console: { rpId: '', origin: '' } }
 
@@ -47,7 +47,7 @@ jest.mock('../src/common/database', () => {
       },
     }
   }
-  const prisma: Row = Object.fromEntries(['consoleAccount', 'consoleGrant', 'consoleInvite', 'consoleAuditEvent'].map((n) => [n, table(n)]))
+  const prisma: Row = Object.fromEntries(['consoleAccount', 'consoleGrant', 'consoleInvite', 'consoleAuditEvent', 'consoleWalletBinding', 'user'].map((n) => [n, table(n)]))
   prisma.$transaction = async (fn: (tx: Row) => unknown) => fn(prisma)
   return { prisma }
 })
@@ -70,6 +70,7 @@ afterAll(async () => { await app.close() })
 beforeEach(() => {
   for (const rows of Object.values(mockDb)) rows.length = 0
   mockRedis.clear()
+  for (const id of ['integrator-1', 'integrator-2', 'arbiter-1', 'arbiter-2', 'node-1']) mockDb.user!.push({ id })
   Object.assign(mockConfig, { isProduction: false, console: { rpId: '', origin: '' } })
 })
 
@@ -131,6 +132,8 @@ describe("console access", () => {
   it("binds every role to a scope except ADMIN and TREASURY_VIEW", async () => {
     await expect(createInvite('a', { role: 'ARBITER', scopeId: '', ttlHours: 1 })).rejects.toThrow('requires a scopeId')
     await expect(createInvite('a', { role: 'ADMIN', scopeId: 'x', ttlHours: 1 })).rejects.toThrow('does not accept')
+    await expect(createInvite('a', { role: 'ARBITER', scopeId: 'nobody', ttlHours: 1 })).rejects.toThrow('not a registered participant')
+    expect(mockDb.consoleInvite).toHaveLength(0)
   })
 
   it("applies suspension and revocation to an open session at once", async () => {
