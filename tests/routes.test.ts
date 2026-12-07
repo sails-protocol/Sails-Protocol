@@ -1934,6 +1934,15 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
     // route exists). tests/payoutAddress.test.ts proves the same field
     // boundary directly against the service; these prove the corrected
     // access boundary survives the real HTTP/JSON wire path end to end.
+    describe('GET /v1/settlement/fee-statement', () => {
+      it('requires a session and refuses a page above the limit', async () => {
+        expect((await app.inject({ method: 'GET', url: '/v1/settlement/fee-statement' })).statusCode).toBe(401)
+        const token = await authedSession('buyer-1')
+        const res = await app.inject({ method: 'GET', url: '/v1/settlement/fee-statement?limit=51', headers: { authorization: `Bearer ${token}` } })
+        expect(res.statusCode).toBe(400)
+      })
+    })
+
     describe('GET /v1/settlement/payout-addresses/:participantId/:asset — privacy/verifiability boundary (Missão 11 Fase 9.3.4, corrected F-06)', () => {
       const fullRow = {
         id: 'internal-row-id-should-never-leak',

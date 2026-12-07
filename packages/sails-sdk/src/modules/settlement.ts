@@ -197,6 +197,23 @@ export interface PublicPayoutAddress {
  * server's own expected value (`expectedSats`, never recalculated by the client). Read-only. `source.available: false`
  * means the explorer could not be read, never "no deposits". Only the escrow status FUNDS_LOCKED means funded.
  */
+/** One line of the caller's own fee entitlements. `txid` and `confirmations.current` are null until a payout is sent. */
+export interface FeeStatementEntry {
+  id: string;
+  date: string;
+  type: 'ALLOCATION' | 'REVERSAL';
+  /** Signed, in the asset's smallest unit (satoshis for BTC); may be fractional. */
+  amount: string;
+  nativeDecimals: number;
+  asset: string;
+  network: string | null;
+  status: 'RECEIVABLE' | 'REVERSED' | 'UNDER_REVIEW';
+  origin: { rail: string; feeObligationId: string };
+  txid: string | null;
+  confirmations: { current: number | null; required: number | null };
+  batch: { id: string; total: string } | null;
+}
+
 export interface EscrowDeposits {
   source: { available: boolean; checkedAt: string };
   expectedSats: number;
@@ -351,6 +368,17 @@ export class SailsSettlementModule {
     return this.transport.get<Escrow>(
       `/v1/settlement/escrow/${escrowId}`,
       undefined,
+      true,
+    );
+  }
+
+  /** The caller's own fee entitlements, newest first. A failed read rejects; it never resolves as empty. */
+  async getFeeStatement(
+    page: { limit?: number; offset?: number } = {},
+  ): Promise<{ entries: FeeStatementEntry[]; limit: number; offset: number }> {
+    return this.transport.get<{ entries: FeeStatementEntry[]; limit: number; offset: number }>(
+      '/v1/settlement/fee-statement',
+      page,
       true,
     );
   }
