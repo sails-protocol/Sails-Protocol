@@ -109,6 +109,13 @@ const releaseSchema = z.object({
 const submitKeySchema = z.object({
   pubkey: z.string().regex(/^0[23][0-9a-fA-F]{64}$/, 'must be a 33-byte compressed secp256k1 public key, hex-encoded'),
   capabilityProfile: z.string().min(1).optional(),
+  // The party-signed payout destination (payout-destination.ts). Required by submitParticipantKey() for an escrow with
+  // payoutRecordsRequired; role, escrow and commitment are the server's, and the signature must cover them.
+  payoutDestination: z.object({
+    destination: z.string().min(1).max(128),
+    network: z.enum(['mainnet', 'testnet', 'regtest']),
+    signature: z.string().regex(/^[0-9a-f]{128}$/, 'must be a 64-byte compact secp256k1 signature, lowercase hex'),
+  }).strict().optional(),
 })
 
 // Same accepted-but-inert status as releaseSchema.toAddress above — see
@@ -180,6 +187,8 @@ const resolveSchema = z.object({
   // no conformant fallback to the bare `ruling` field alone.
   authoritySignature: z.string().min(1),
   authorityIssuedAt: z.string().min(1),
+  // 2: the decision binds the escrow's funding outpoint (required for escrows with signed payout destinations).
+  authorityDecisionVersion: z.literal(2).optional(),
 })
 
 // RFC-021 D8
@@ -316,6 +325,8 @@ export async function settlementRoutes(app: FastifyInstance): Promise<void> {
     if (!isParty && !isAssignedArbiter) {
       throw new ForbiddenError(`${callerId} is not authorized to view escrow ${id}`)
     }
+    // The signed destination records are the parties' own copy; the assigned arbiter reads them without signatures.
+    if (!isParty) return { ...escrow, payoutDestinations: escrow.payoutDestinations.map(({ signature: _signature, ...r }: { signature: string }) => r) }
     return escrow
   }
   app.get('/v1/settlement/escrow/:id', {
@@ -358,7 +369,7 @@ export async function settlementRoutes(app: FastifyInstance): Promise<void> {
   }, async (request, reply) => {
     const { id } = idParam.parse(request.params)
     const body = submitKeySchema.parse(request.body)
-    const result = await escrowService.submitParticipantKey(id, participantId(request), body.pubkey, body.capabilityProfile)
+    const result = await escrowService.submitParticipantKey(id, participantId(request), body.pubkey, body.capabilityProfile, body.payoutDestination)
     return reply.code(200).send(success(result))
   })
 
@@ -751,7 +762,7 @@ export async function settlementRoutes(app: FastifyInstance): Promise<void> {
     const body = resolveSchema.parse(request.body)
     const dispute = await getDisputeService().resolveDispute(
       id, participantId(request), body.ruling, body.releaseToAddress, body.refundToAddress, body.splitBuyerBps,
-      body.authoritySignature, body.authorityIssuedAt
+      body.authoritySignature, body.authorityIssuedAt, body.authorityDecisionVersion
     )
     return reply.code(200).send(success(dispute))
   })

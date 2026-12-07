@@ -3,6 +3,7 @@
  *
  * A line belongs to the participant named by DistributionRecipient.identityKey (User.id). Recipients without one
  * (singleton classes such as the treasury) are nobody's statement. A failed read throws; it is never an empty list.
+ * A participant with no recipient registered gets NO_RECIPIENT and no list at all: that is not a balance of zero.
  */
 import { prisma } from '../../common/database'
 import { config } from '../../config'
@@ -28,7 +29,12 @@ export async function getFeeStatement(participantId: string, page: { limit: numb
     },
   })
 
+  if (!rows.length && !(await prisma.distributionRecipient.findFirst({ where: { identityKey: participantId }, select: { id: true } }))) {
+    return { state: 'NO_RECIPIENT' as const, entries: null, limit: page.limit, offset: page.offset }
+  }
+
   return {
+    state: 'OK' as const,
     entries: rows.map((row) => {
       const { collectionStatus, evidence, feePolicyVersion } = row.feeObligation
       // A reorg recorded but not yet reversed must not read as money owed.

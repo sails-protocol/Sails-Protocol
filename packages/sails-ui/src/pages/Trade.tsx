@@ -6,6 +6,8 @@ import { encryptChatMessage, SigningIntentVerificationError, SailsNotFoundError 
 import type { EscrowStatus, Message, User } from '../types'
 import { useAuth, WrongPassphraseError } from '../context/AuthContext'
 import { useEscrowKey } from '../hooks/useEscrowKey'
+import { canRecordPayout, payoutRecordPending, signingViewer } from '../lib/payoutRecord'
+import { PayoutRecordCard } from '../components/trade/PayoutRecordCard'
 import { classifySigningWatchError, classifyPendingTransactionError } from '../lib/escrowErrorClassification'
 import { checkMultisigPending, MultisigSigningIntentError } from '../lib/multisigSigningIntent'
 import { assertOwnDestination } from '../lib/signingDestination'
@@ -168,7 +170,7 @@ export function Trade() {
   const navigate = useNavigate()
   const location = useLocation()
   const { user, keypair, encryptionKey } = useAuth()
-  const { submitEscrowKeyIfNeeded, signVerifiedMultisigPending } = useEscrowKey(encryptionKey)
+  const { submitEscrowKeyIfNeeded, signVerifiedMultisigPending, recordPayoutDestination } = useEscrowKey(encryptionKey)
   // Counterparty rating (reputation.rate()). `rated` is remembered for this tab only (lib/rating.ts);
   // the server stays the judge ("already rated").
   const [rated, setRated] = useState<RatedMemory | null>(() => (id ? readRated(sessionStore(), id) : null))
@@ -361,7 +363,8 @@ export function Trade() {
         // and requires an authenticated session, so only attempted for a
         // logged-in counterparty, not every visitor who opens this page.
         if (user && (user.id === t.buyerId || user.id === t.sellerId)) {
-          await submitEscrowKeyIfNeeded(e.type, e.id).catch(ignoreExceptWrongPassphrase)
+          // These take the key only together with the signed payout destination (PayoutRecordCard), never on load.
+          if (!(e.type === 'MULTISIG' && e.payoutRecordsRequired)) await submitEscrowKeyIfNeeded(e.type, e.id).catch(ignoreExceptWrongPassphrase)
           // CTO 437 step 4 — never sign on page load. Only READ the
           // pending round; signing needs the user's explicit review in
           // SigningRequestCard + ConfirmActionDialog.
@@ -454,13 +457,14 @@ export function Trade() {
   // MULTISIG: verified against the trade terms before any sign button is
   // shown. Other client-signing types have no verification -> never signable here.
   const viewerRole = isBuyer ? 'buyer' : isSeller ? 'seller' : 'other'
+  const payoutPending = payoutRecordPending(escrow, viewerRole)
   const verification = useMemo<SigningVerification>(() => {
     if (!pendingTx || !escrow || escrow.type !== 'MULTISIG') return { status: 'unsupported' }
     try {
       const checked = checkMultisigPending(escrow, pendingTx)
       if (checked.status !== 'verified') return checked
       // B2 on top of the SDK check: a verified round still refuses if it pays the viewer somewhere else.
-      assertOwnDestination(pendingTx, { role: viewerRole, ownPayoutAddress: payoutAddress === null ? null : payoutAddress?.address })
+      assertOwnDestination(pendingTx, signingViewer(escrow, viewerRole, payoutAddress === null ? null : payoutAddress?.address))
       return checked
     } catch (err) {
       if (err instanceof MultisigSigningIntentError) return { status: 'cannotVerify', reason: err.userMessage }
@@ -592,6 +596,12 @@ export function Trade() {
     }
   }
 
+  const handleRecordPayout = (address: string) => escrow && viewerRole !== 'other' && withGuard(async () => {
+    await recordPayoutDestination(escrow, viewerRole, address)
+    setEscrow(await sailsClient.settlement.get(escrow.id))
+    toast.success(t('trade.payoutRecord.done'))
+  })
+
   const handleCreateEscrow = () => trade && withGuard(async () => {
     const e = await sailsClient.settlement.create({ tradeId: trade.id, lockedAmount: trade.amount, asset: trade.asset })
     setEscrow(e)
@@ -657,7 +667,7 @@ export function Trade() {
     }
     let signedOk = false
     try {
-      await signVerifiedMultisigPending(freshEscrow, freshTx, { role: viewerRole, ownPayoutAddress })
+      await signVerifiedMultisigPending(freshEscrow, freshTx, signingViewer(freshEscrow, viewerRole, ownPayoutAddress))
       signedOk = true
     } catch (err) {
       toast.error(signingErrorMessage(err))
@@ -1200,6 +1210,8 @@ export function Trade() {
             >
               {countdown}
               {actionError && <Alert tone="danger" size="sm" live title={t('trade.actionError.title')} className="mt-3">{actionError}</Alert>}
+              {payoutPending && <Alert tone="warning" size="sm" title={t('trade.payoutRecord.title')} className="mt-3">{t(`trade.payoutRecord.${payoutPending === 'mine' && canRecordPayout() ? 'mineAction' : payoutPending}`)}</Alert>}
+              {payoutPending === 'mine' && viewerRole !== 'other' && canRecordPayout() && <PayoutRecordCard role={viewerRole} busy={acting} onRecord={handleRecordPayout} />}
               {fundingView && <FundingInstructionCard view={fundingView} />}
               {escrow && depositsReadShown(escrow) && <EscrowDepositsSection escrowId={escrow.id} escrowStatus={escrowStatus} />}
               {state.payoutStep === 'checkFailed' && (

@@ -12,7 +12,7 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '../../common/database'
 import { AppError, NotFoundError, ValidationError, ForbiddenError } from '../../common/errors'
 import { assertRailOpen } from '../../common/day0-closed-rails'
-import { config } from '../../config'
+import { signedOfferRequired } from '../open-liquidity/signed-offer-policy'
 import { eventBus } from '../../common/events/event-bus'
 import type { DurableEvent } from '../../common/events/event-store'
 import { childLogger } from '../../common/logger'
@@ -82,8 +82,6 @@ const MANUAL_TRADE_TRANSITIONS: Record<string, Array<'ACTIVE' | 'CANCELLED'>> = 
   ACTIVE: ['CANCELLED'],
 }
 
-/** BTC trades accept only an owner-signed Offer revision. Tests may turn it off (REQUIRE_SIGNED_OFFER=false); production never. */
-const signedOfferRequired = (): boolean => config.isProduction || config.features?.requireSignedOffer !== false
 
 export class TradeService {
   constructor(private readonly repo: TradeRepository = tradeRepository) {}

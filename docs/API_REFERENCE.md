@@ -217,7 +217,7 @@ environment. See `rfcs/RFC-020-non-custodial-evm-settlement.md` and
 | POST | `/v1/settlement/disputes/:id/evidence` | RFC-021 D8, added 2026-08-02. Either trade party attaches more evidence (`{ type, uri?, note? }`) to their own open dispute — `raiseDispute()`'s own initial `evidence` param only covers what existed at open time. Transitions `OPENED`/`EVIDENCE_SUBMITTED` → `EVIDENCE_SUBMITTED`. May trigger a QVAC advisory recommendation server-side (`QVAC_AUTO_RESOLUTION_ENABLED`, off by default; the recommendation never executes a settlement) — this call itself only ever returns the updated `Dispute` row, never a ruling. |
 | POST | `/v1/settlement/disputes/:id/contest` | RFC-021 D8. Either trade party rejects a proposed QVAC recommendation (`status: AUTO_PROPOSED`; advisory only, never executed) before its `autoResolutionDeadline`, reverting to `EVIDENCE_SUBMITTED` (an uncontested proposal also returns there when the window expires) and falling back to the already-assigned human arbiter — no new arbiter assignment happens. `400` once the window has closed or if there is no pending automated resolution. |
 | GET | `/v1/console/fee-statement` | Console session with a `WALLET_INTEGRATOR` or `NODE_OPERATOR` role; owner = the grant's `scopeId`, which must be an existing user. Body: `state: "OK"` plus the same fields as `/v1/settlement/fee-statement`, or `state: "NO_RECIPIENT"` with `entries: null` when no distribution recipient is registered for that user (unavailable, not zero). `503 FEE_STATEMENT_NOT_OPEN` on a production node until key possession is proven. Rehearsal only. |
-| GET | `/v1/settlement/fee-statement` | Requires auth; returns only the caller's own fee entitlements (issue #888), newest first, `?limit` (max 50) and `?offset`. `status`: `RECEIVABLE`, `REVERSED` or `UNDER_REVIEW` (reorg not yet reconciled). `txid`, `confirmations.current` and `batch` are null until a payout exists. A failed read is an error, never an empty list. Recipients are bound to participants by `DistributionRecipient.identityKey`; nothing creates that binding yet. |
+| GET | `/v1/settlement/fee-statement` | Requires auth; returns only the caller's own fee entitlements (issue #888), newest first, `?limit` (max 50) and `?offset`. `state` is `OK`, or `NO_RECIPIENT` with `entries: null` when no distribution recipient is registered for the caller (unavailable, not zero). `status`: `RECEIVABLE`, `REVERSED` or `UNDER_REVIEW` (reorg not yet reconciled). `txid`, `confirmations.current` and `batch` are null until a payout exists. A failed read is an error, never an empty list. Recipients are bound to participants by `DistributionRecipient.identityKey`; nothing creates that binding yet. |
 | POST | `/v1/settlement/payout-addresses` | BACKLOG.md's own "Participant payout address" gap, closed 2026-08-04. Body: `{ asset, address }` — registers/overwrites (idempotent upsert) the caller's own payout address for that asset. One row per (participant, asset); a BTC address and an EVM address are unrelated values, not one field. |
 | GET | `/v1/settlement/payout-addresses/:participantId/:asset` | Requires auth, self-scoped — `403` unless the caller's own id matches `:participantId` (corrected 2026-09-13, F-06/System Coherence & Integration Audit; was public/no-session, which described no real caller). `404` if the caller has never registered an address for that asset. |
 
@@ -474,11 +474,26 @@ All other routes require `Authorization: Bearer <console session token>`. A sess
 | `POST /v1/console/session/role` | any | Switch to another held role (new token, old one ends). `TREASURY_VIEW` and `ADMIN` answer `403 REAUTH_REQUIRED` |
 | `DELETE /v1/console/session` | any | End the session |
 | `POST /v1/console/invites/accept` | any | Add the invited role to the signed-in account |
-| `POST /v1/console/invites` | `ADMIN` | Create a single-use invitation; the token is returned once and only its hash is stored |
+| `POST /v1/console/invites` | `ADMIN` | Create a single-use invitation; the token is returned once and only its hash is stored. For a scoped role (`WALLET_INTEGRATOR`, `ARBITER`, `NODE_OPERATOR`) `scopeId` must be the `id` of an existing `User` (`400 scopeId is not a registered participant` otherwise) |
 | `POST /v1/console/accounts/:id/suspend` | `ADMIN` | Suspend an account (not your own) |
 | `POST /v1/console/grants/:id/revoke` | `ADMIN` | Revoke a role grant (not your own) |
 
 Roles: `WALLET_INTEGRATOR`, `ARBITER`, `NODE_OPERATOR` (each bound to one `scopeId`), `TREASURY_VIEW`, `ADMIN` (no scope). In production the Console routes answer `503 CONSOLE_UNCONFIGURED` unless `CONSOLE_RP_ID` and `CONSOLE_ORIGIN` are set (HTTPS origin whose host is the RP ID or a subdomain of it). Outside production they default to `localhost` and `http://localhost:5173`.
+
+---
+
+## 7F. Sails Console wallet link — `/v1/console/wallet/`
+
+Lets a `WALLET_INTEGRATOR`, `ARBITER` or `NODE_OPERATOR` (each only for its own scope) link the receiving address that will be paid. The proof is a message signed with the address's own key; the server stores only the public address, the message and the signature, and never asks for a seed or key. `TREASURY_VIEW` and `ADMIN` cannot link, and the link is for receiving, not an arbitral signing key.
+
+| Route | Purpose |
+|---|---|
+| `GET /v1/console/wallet/options` | `{ asset, network, addressType }` the node accepts (v1: `BTC`, the node's network, `P2WPKH`) |
+| `POST /v1/console/wallet/challenge` `{ asset, network, address }` | One-use challenge (5 min) bound to the operation (`LINK` or `REPLACE`), account, grant, asset, network and address; returns `{ challengeId, message, expiresAt }` |
+| `POST /v1/console/wallet/binding` `{ challengeId, address, signature }` | Verifies the BIP-137 signature of `message` (what `account.sign()` of the WDK BTC account produces) and records the link |
+| `GET /v1/console/wallet/bindings` | The scope's links, `ACTIVE` and `REPLACED` |
+
+Every link, the first included, and every replacement needs a passkey presented in the last 5 minutes (`403 REAUTH_REQUIRED` otherwise; switching role does not renew it) and a new proof; the old link is kept as `REPLACED`. One live address per scope, asset and network, and an address live under one scope cannot be linked under another. Every verification failure answers `403 Wallet link refused`. Revoking a grant ends its live link in the same transaction (the row stays as `REPLACED`, so past payouts keep their address). Treasury, admin and unscoped grants, and the node's own collection address, cannot be linked: refused in the service, not only by the route roles.
 
 ---
 
@@ -570,6 +585,14 @@ rather than a fabricated deep link.
 `ZodError` → HTTP 400 with `VALIDATION_ERROR`. Custom `AppError` subclasses
 (`NotFoundError`, `EscrowError`, etc.) → their own `statusCode`. Anything
 else → HTTP 500, message redacted outside development mode.
+
+For `VALIDATION_ERROR`, `details` lists the zod issues (`code`, `path`,
+bounds, `message`). Since zod 4.6 (DEP-058, 2026-12-05), **an array over its
+maximum returns only the array's `too_big` issue** (for example `path:
+["evidence"]`, `maximum: 20`), without one issue per invalid item; before,
+both were listed. Within the maximum, every invalid item still gets its own
+issue and path. Status, `error`, `message` and the `too_big` issue are
+unchanged.
 
 ---
 

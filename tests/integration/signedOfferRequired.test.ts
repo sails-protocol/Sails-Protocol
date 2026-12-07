@@ -2,7 +2,8 @@
  * BTC journey: a trade accepts only an owner-signed revision of the Offer (real PostgreSQL, REQUIRE_SIGNED_OFFER on).
  * The taker's path end to end: the owner publishes a signed envelope, the taker reads it, verifies it with the SDK and
  * sends the id of the revision it showed. Refused, with no trade and no Intent written: no revision, a revision of
- * another Offer, a superseded revision. Offers of other assets keep today's admission.
+ * another Offer, a superseded revision. Offers of other assets keep today's admission. Discovery shows a taker only BTC
+ * Offers with such a revision; the owner still sees the pending one.
  */
 import { randomUUID } from 'crypto'
 import nacl from 'tweetnacl'
@@ -12,7 +13,7 @@ import { verifyOfferEnvelope } from '../../packages/sails-sdk/src/modules/offer-
 describe('signed Offer required for BTC trades (real PostgreSQL)', () => {
   jest.setTimeout(180_000)
   const pg = createPostgresIntegrationHarness()
-  let prisma: any, tradeService: any, envelopes: typeof import('../../src/modules/open-liquidity/offer-envelope.service')
+  let prisma: any, tradeService: any, liquidityRouter: any, envelopes: typeof import('../../src/modules/open-liquidity/offer-envelope.service')
   let sign: typeof import('../../src/modules/open-liquidity/offer-envelope').signOfferEnvelope
   const saved = process.env.REQUIRE_SIGNED_OFFER
 
@@ -23,6 +24,7 @@ describe('signed Offer required for BTC trades (real PostgreSQL)', () => {
     if (!pg.isAvailable()) return
     ;({ prisma } = require('../../src/common/database'))
     ;({ tradeService } = require('../../src/modules/open-p2p/trade.service'))
+    ;({ liquidityRouter } = require('../../src/modules/open-liquidity/liquidity.service'))
     const { intentEngine } = require('../../src/core/intent-engine')
     intentEngine.registerHandler(require('../../src/modules/open-p2p/intent-handler').OpenP2PTradeIntentHandler)
     envelopes = require('../../src/modules/open-liquidity/offer-envelope.service')
@@ -107,5 +109,44 @@ describe('signed Offer required for BTC trades (real PostgreSQL)', () => {
     const buyer = await taker()
     const trade = await tradeService.createTrade({ offerId: m.offer.id, counterpartyId: buyer.id, amount: '0.005' })
     expect(trade.acceptedEnvelopeId ?? null).toBeNull()
+  })
+
+  describe("discovery shows a taker only BTC Offers with a current signed revision", () => {
+    const listed = async (id: string) => {
+      const page = await liquidityRouter.getAggregatedOffers('BTC', 'SELL', { limit: 50, offset: 0 })
+      return { inPage: page.offers.some((o: any) => o.id === id), total: page.total }
+    }
+
+    it("an Offer with a resolved, active revision of its own terms is listed and matched", async () => {
+      pg.requirePostgres('signed offer listed')
+      const m = await maker()
+      await m.publish()
+      expect((await listed(m.offer.id)).inPage).toBe(true)
+      expect(await liquidityRouter.findBestMatch('BTC', 'BUY', '0.005')).not.toBeNull()
+    })
+
+    it("hidden from the taker: no revision, other terms, expired, cancelled, equivocated; the owner still sees each", async () => {
+      pg.requirePostgres('unsigned offers hidden')
+      const none = await maker()
+      const otherTerms = await maker(); await otherTerms.publish({ priceUsd: '101.00000000' })
+      const expired = await maker(); await expired.publish({ expiresAt: new Date(Date.now() + 1500).toISOString() })
+      const cancelled = await maker(); await cancelled.publish(); await cancelled.publish({ revision: 2, status: 'CANCELLED' })
+      const equivocated = await maker(); await equivocated.publish(); await equivocated.publish({ maxAmount: '0.50000000' })
+      await new Promise((r) => setTimeout(r, 2000))
+      const before = (await listed(none.offer.id)).total
+      for (const m of [none, otherTerms, expired, cancelled, equivocated]) {
+        expect((await listed(m.offer.id)).inPage).toBe(false)
+        expect((await liquidityRouter.getOffersByUser(m.user.id)).map((o: any) => o.id)).toContain(m.offer.id)
+      }
+      await none.publish()
+      expect(await listed(none.offer.id)).toEqual({ inPage: true, total: before + 1 })
+    })
+
+    it("an Offer of another asset is listed without a revision", async () => {
+      pg.requirePostgres('non-BTC listed')
+      const m = await maker('USDT_ERC20')
+      const page = await liquidityRouter.getAggregatedOffers('USDT_ERC20', 'SELL', { limit: 50, offset: 0 })
+      expect(page.offers.map((o: any) => o.id)).toContain(m.offer.id)
+    })
   })
 })
