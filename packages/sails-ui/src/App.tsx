@@ -28,6 +28,7 @@ const Trade = lazy(() => import('./pages/Trade').then((m) => ({ default: m.Trade
 const Profile = lazy(() => import('./pages/Profile').then((m) => ({ default: m.Profile })))
 const Faq = lazy(() => import('./pages/Faq').then((m) => ({ default: m.Faq })))
 const PublishOffer = lazy(() => import('./pages/PublishOffer').then((m) => ({ default: m.PublishOffer })))
+const TradeRecord = lazy(() => import('./pages/TradeRecord').then((m) => ({ default: m.TradeRecord })))
 const TradeHistory = lazy(() => import('./pages/TradeHistory').then((m) => ({ default: m.TradeHistory })))
 const ActiveTrades = lazy(() => import('./pages/ActiveTrades').then((m) => ({ default: m.ActiveTrades })))
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
@@ -112,6 +113,7 @@ export default function App() {
                 <Route path="/login" element={<><Suspense fallback={<RouteFallback />}><Marketplace /></Suspense><Login /></>} />
                 <Route path="/" element={<Suspense fallback={<RouteFallback />}><MarketHome /></Suspense>} />
                 <Route path="/offer/:id" element={<Suspense fallback={<RouteFallback />}><OfferDetail /></Suspense>} />
+                <Route path="/trade/:id/record" element={<Suspense fallback={<RouteFallback />}><TradeRecord /></Suspense>} />
                 <Route path="/trade/:id" element={<Suspense fallback={<RouteFallback />}><Trade /></Suspense>} />
                 <Route path="/profile" element={<Suspense fallback={<RouteFallback />}><Profile /></Suspense>} />
                 <Route path={TRADES_ROUTES.active} element={<Suspense fallback={<RouteFallback />}><ActiveTrades /></Suspense>} />

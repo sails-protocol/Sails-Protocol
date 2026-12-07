@@ -14,6 +14,7 @@ import { sailsClient } from '../lib/sailsClient'
 import { toUiMessage, toUiMessageFromEvent } from '../lib/tradeMessages'
 import { EscrowCountdown } from '../components/trade/EscrowCountdown'
 import { CurrentActionCard } from '../components/trade/CurrentActionCard'
+import { Alert } from '../components/ui/alert'
 import { SigningRequestCard } from '../components/trade/SigningRequestCard'
 import { TradeHeader } from '../components/trade/TradeHeader'
 import { TradeAmountsStrip } from '../components/trade/TradeAmountsStrip'
@@ -174,6 +175,7 @@ export function Trade() {
   const [submittingRating, setSubmittingRating] = useState(false)
   const [ratingError, setRatingError] = useState<string | null>(null)
   useEffect(() => { setRated(id ? readRated(sessionStore(), id) : null); setRatingError(null) }, [id])
+  useEffect(() => { setActionError(null) }, [id])
 
   // P3-F04 (Pre-M3 Reality Gate, 2026-09-13) — corrected. These two call
   // sites are speculative/idempotent background calls, and a genuine
@@ -231,6 +233,8 @@ export function Trade() {
   const [loadError, setLoadError] = useState<'notFound' | 'failed' | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [acting, setActing] = useState(false)
+  // The last failed action stays on the card (a toast alone vanishes and leaves the card unexplained); cleared on the next try or when the trade changes.
+  const [actionError, setActionError] = useState<string | null>(null)
   const [confirmRelease, setConfirmRelease] = useState(false)
   // The other one-way steps with a confirmation (release has its own flag above).
   const [confirmStep, setConfirmStep] = useState<'markPaid' | 'contest' | 'appeal' | 'cancelTrade' | 'refund' | null>(null)
@@ -576,10 +580,13 @@ export function Trade() {
 
   const withGuard = async (fn: () => Promise<void>) => {
     setActing(true)
+    setActionError(null)
     try {
       await fn()
     } catch (err) {
-      toast.error(errorMessage(err, t('trade.toast.actionFailed')))
+      const message = errorMessage(err, t('trade.toast.actionFailed'))
+      setActionError(message)
+      toast.error(message)
     } finally {
       setActing(false)
     }
@@ -1144,11 +1151,12 @@ export function Trade() {
         tradeId={trade.id}
         createdAtLabel={formatDateTime(trade.createdAt)}
         asset={<AssetNetworkLabel asset={trade.asset} />}
-        leading={(
+        leading={(<>
           <Link to="/" className="inline-flex min-h-11 items-center gap-1.5 text-sm text-brand-text-secondary hover:text-brand-text">
             <ArrowLeft className="h-4 w-4" aria-hidden="true" /> {t('trade.page.back')}
           </Link>
-        )}
+          <Link to={`/trade/${trade.id}/record`} className="ml-4 inline-flex min-h-11 items-center text-sm text-brand-text-secondary underline hover:text-brand-text">{t('record.open')}</Link>
+        </>)}
       />
 
       {/* The counterparty is in its own block (with presence and the chat), not in the amounts. */}
@@ -1191,6 +1199,7 @@ export function Trade() {
               onRefund={isSeller && escrow?.type === 'MULTISIG' && escrowStatus === 'FUNDS_LOCKED' && pending.status === 'none' ? () => setConfirmStep('refund') : undefined}
             >
               {countdown}
+              {actionError && <Alert tone="danger" size="sm" live title={t('trade.actionError.title')} className="mt-3">{actionError}</Alert>}
               {fundingView && <FundingInstructionCard view={fundingView} />}
               {escrow && depositsReadShown(escrow) && <EscrowDepositsSection escrowId={escrow.id} escrowStatus={escrowStatus} />}
               {state.payoutStep === 'checkFailed' && (
