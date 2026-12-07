@@ -168,8 +168,12 @@ describe('commitment pair routes (real PostgreSQL)', () => {
       const f = await acceptedTrade(capacityOver)
       const s = signTerms(await terms.commitmentTerms(f.tradeId, f.takerId), f.taker)
       const { pairId } = await terms.proposeCommitmentPair(f.tradeId, f.takerId, s.body as any)
-      await expect(terms.signCommitmentPair(pairId, f.makerId, { idempotencyKey: randomUUID(), tradeSignature: sign(s.cd, f.maker), arbitrationSignature: sign(s.ad, f.maker) } as any))
-        .rejects.toMatchObject({ code: 'E25_OFFER_CAPACITY_UNBOUND', details: { field } })
+      // The maker signs through the real HTTP route, as a device does.
+      const token = `e25-${randomUUID()}`
+      await redis.set(`auth:session:${token}`, f.makerId, 'EX', 600)
+      const res = await app.inject({ method: 'POST', url: `/v1/openp2p/commitment-pairs/${pairId}/sign`, headers: { authorization: `Bearer ${token}` }, payload: { idempotencyKey: randomUUID(), tradeSignature: sign(s.cd, f.maker), arbitrationSignature: sign(s.ad, f.maker) } })
+      expect(res.statusCode).toBe(409)
+      expect(JSON.parse(res.body)).toMatchObject({ error: 'E25_OFFER_CAPACITY_UNBOUND', details: { field } })
       expect(await prisma.commitmentPair.findUnique({ where: { id: pairId } })).toMatchObject({ state: 'PARTIALLY_SIGNED', makerTradeSig: null })
       expect(await prisma.offerCapacityReservation.count({ where: { commitmentPairId: pairId } })).toBe(0)
     })
