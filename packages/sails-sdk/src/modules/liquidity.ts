@@ -13,7 +13,7 @@
  * assumed from API_REFERENCE.md's prose).
  */
 import type { SailsTransport } from '../transport'
-import type { SignedOfferEnvelope } from './offer-envelope'
+import type { SignedOfferCapacityDeclaration, SignedOfferEnvelope } from './offer-envelope'
 import type { AssetType, Offer, OfferStatus, PaymentMethod, TradeSide } from '../types'
 
 export interface PublishOfferInput {
@@ -178,6 +178,12 @@ export class SailsLiquidityModule {
   /** Requires an active session of the Offer's owner. Sign with `signOfferEnvelope()`. */
   async publishOfferEnvelope(offerId: string, envelope: SignedOfferEnvelope): Promise<{ id: string; contentDigest: string; equivocationDetected?: true }> {
     return this.transport.post(`/v1/liquidity/offers/${offerId}/envelopes`, envelope, true)
+  }
+
+  /** Requires an active session of the Offer's owner. Sign with `signOfferCapacity()`; `logicalOfferId` goes in the path. */
+  async declareOfferCapacity(declaration: SignedOfferCapacityDeclaration): Promise<{ capacityRevision: number; capacityTotal: string }> {
+    const { logicalOfferId, ...body } = declaration
+    return this.transport.post(`/v1/liquidity/offers/${encodeURIComponent(logicalOfferId)}/capacity`, body, true)
   }
 
   /** Requires an active session. Check it with `verifyOfferEnvelope()` before accepting it. */

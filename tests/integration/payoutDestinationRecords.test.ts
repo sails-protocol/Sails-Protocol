@@ -82,6 +82,12 @@ describe('party-signed payout destinations and decision v2 on new MULTISIG escro
   const records = (e: E) => prisma.escrowPayoutDestination.findMany({ where: { escrowId: e.escrow.id } })
 
   async function disputed(label: string) {
+    const f = await funded(label)
+    const dispute = await getDisputeService().raiseDispute(f.trade.id, f.buyer.id, `payout records — ${label}`)
+    return { ...f, disputeId: dispute.id as string }
+  }
+
+  async function funded(label: string) {
     const e = await newEscrow(label)
     await submitBuyer(e, e.record('BUYER'))
     await submitSeller(e, e.record('SELLER'))
@@ -93,8 +99,7 @@ describe('party-signed payout destinations and decision v2 on new MULTISIG escro
       return { ok: true, json: async () => [{ txid, vout: 0, value: 100_000, status: { confirmed: true } }] } as any
     }) as any
     await escrowService.lockFunds(e.escrow.id, e.seller.id)
-    const dispute = await getDisputeService().raiseDispute(e.trade.id, e.buyer.id, `payout records — ${label}`)
-    return { ...e, disputeId: dispute.id as string, txid }
+    return { ...e, txid }
   }
   const sign = (escrowId: string, disputeId: string, over: Partial<AuthorityDecisionPayload> = {}) => {
     const payload: AuthorityDecisionPayload = {
@@ -201,5 +206,56 @@ describe('party-signed payout destinations and decision v2 on new MULTISIG escro
     expect(dispute.status).toBe('RESOLVED')
     expect(dispute.authorityDecisionVersion).toBeNull()
     expect((await prisma.escrowPendingTransaction.findUnique({ where: { escrowId: d.escrow.id } }))!.toAddress).toBe(payoutAddress)
+  })
+
+  describe("release, refund and split pay the signed destination, never the PayoutAddress", () => {
+    const pendingTx = () => require('../../src/modules/open-settlement/escrow-pending-tx')
+    const pending = (f: { escrow: { id: string } }) => prisma.escrowPendingTransaction.findUniqueOrThrow({ where: { escrowId: f.escrow.id } })
+    // The registration changed after the records were signed: it must not be paid.
+    const rotate = async (f: Awaited<ReturnType<typeof funded>>) => {
+      await payoutAddressService.setPayoutAddress(f.buyer.id, 'BTC', testnetAddress(`records-coop-${f.escrow.id}-buyer-registered`))
+      await payoutAddressService.setPayoutAddress(f.seller.id, 'BTC', testnetAddress(`records-coop-${f.escrow.id}-seller-registered`))
+    }
+
+    it("release pays the buyer's signed destination after the registration changed; a divergent destination is refused", async () => {
+      pg.requirePostgres('cooperative release')
+      const f = await funded('coop-release'); await rotate(f)
+      await escrowService.markPaymentSent(f.escrow.id, f.buyer.id)
+      expect(await outcome(pendingTx().initiateRelease(f.escrow.id, testnetAddress(`records-coop-${f.escrow.id}-other`), f.seller.id)))
+        .toMatchObject({ code: 'PAYOUT_DESTINATION_MISMATCH', statusCode: 409 })
+      await pendingTx().initiateRelease(f.escrow.id, undefined, f.seller.id)
+      expect((await pending(f)).toAddress).toBe(f.dest.BUYER)
+    })
+
+    it("refund pays the seller's signed destination after the registration changed; a divergent destination is refused", async () => {
+      pg.requirePostgres('cooperative refund')
+      const f = await funded('coop-refund'); await rotate(f)
+      expect(await outcome(pendingTx().initiateRefund(f.escrow.id, f.seller.id, testnetAddress(`records-coop-${f.escrow.id}-other`))))
+        .toMatchObject({ code: 'PAYOUT_DESTINATION_MISMATCH', statusCode: 409 })
+      await pendingTx().initiateRefund(f.escrow.id, f.seller.id)
+      expect((await pending(f)).toAddress).toBe(f.dest.SELLER)
+    })
+
+    it("split (a SPLIT ruling) pays both signed destinations after the registrations changed; a divergent destination is refused", async () => {
+      pg.requirePostgres('split')
+      const f = await disputed('coop-split'); await rotate(f) // SPLIT is reached only from a dispute ruling (RFC-021 D9)
+      const s = sign(f.escrow.id, f.disputeId, { outcome: 'SPLIT', buyerBps: 5000, version: 2, outpoint: `${f.txid}:0` })
+      await getDisputeService().resolveDispute(f.disputeId, ARBITER_ID, 'SPLIT', undefined, undefined, 5000, s.signature, s.issuedAt, 2)
+      expect(await pending(f)).toMatchObject({ toAddress: f.dest.BUYER, toAddressSecondary: f.dest.SELLER })
+      expect(await outcome(pendingTx().initiateSplit(f.escrow.id, undefined, testnetAddress(`records-coop-${f.escrow.id}-other`), 5000, ARBITER_ID)))
+        .toMatchObject({ code: 'PAYOUT_DESTINATION_MISMATCH', statusCode: 409 })
+    })
+
+    it("a record that no longer verifies (another network) is refused, with no fallback to the PayoutAddress", async () => {
+      pg.requirePostgres('cooperative invalid record')
+      const f = await funded('coop-invalid'); await rotate(f)
+      await escrowService.markPaymentSent(f.escrow.id, f.buyer.id)
+      const network = config.multisig.network
+      try {
+        config.multisig.network = 'regtest'
+        expect(await outcome(pendingTx().initiateRelease(f.escrow.id, undefined, f.seller.id))).toMatchObject({ code: 'PAYOUT_DESTINATION_INVALID', statusCode: 409 })
+      } finally { config.multisig.network = network }
+      expect(await prisma.escrowPendingTransaction.findUnique({ where: { escrowId: f.escrow.id } })).toBeNull()
+    })
   })
 })
