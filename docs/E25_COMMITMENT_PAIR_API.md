@@ -58,6 +58,21 @@ The canonical terms for a new pair of this trade, anchored on the Offer revision
 Refusals (409): `E25_RAIL_NOT_ENABLED`, `E25_OFFER_ENVELOPE_INVALID` (no accepted revision, or no longer the current
 one), `E25_FEE_POLICY_NOT_PUBLISHED`.
 
+## Payment destination on the encrypted chat (payment-destination-v1)
+
+Before the buyer proposes, the seller sends the salt and payment instruction on the trade's existing encrypted chat; no
+route carries them and the node never sees them in clear. The SDK builds and opens the message:
+
+- `sealPaymentDestination(terms, salt, instruction, sellerKeypair)`: only the seller of this trade (on a SELL Offer, the
+  maker). Inside the ciphertext the seller signs, with the identity key, the trade (`anchorRef`), the accepted revision
+  (`offerEnvelopeDigest`) and the destination digest; the chat key alone cannot prove who wrote a message.
+- `openPaymentDestination(terms, message, buyerKeypair)`: returns `{ salt, instruction }` or throws
+  `PaymentDestinationRefused` with `UNREADABLE`, `MALFORMED`, `OTHER_TRADE`, `OLD_REVISION` or `NOT_FROM_SELLER`. The
+  client blocks progress and explains it; there is no clear-text fallback.
+- The buyer's `prepareCommitmentPair` binds the same salt and instruction into the V2 commitment. Before signing, the
+  seller checks the proposed commitment with `verifyPaymentDestination` (`E25_PAYMENT_DESTINATION_MISMATCH` if it
+  diverges).
+
 ## POST /v1/openp2p/trades/:id/commitment-pairs (taker)
 
 ```
