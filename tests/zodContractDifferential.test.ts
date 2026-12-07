@@ -6,8 +6,8 @@
  * keys) and meaning (code, path, bounds, origin...). Messages are recorded in their own section.
  *
  * The snapshot is generated ONCE on zod 4.4.3 (ZOD_CONTRACT_SNAPSHOT=write, in CI), committed, and from
- * then on every run compares against it. 058-2 (zod 4.6.7) runs this file unchanged: any difference is
- * listed per case and the verdict line is `ZOD-DIFF-VERDICT: FAIL`.
+ * then on every run compares against it. Any difference is listed per case and the verdict line is
+ * `ZOD-DIFF-VERDICT: FAIL`, except the two cases pinned in ACCEPTED (058-2, zod 4.6.x, CTO 31).
  *
  * Nothing here touches a database: Prisma is a proxy whose every call rejects, so a VALID input shows up
  * as whatever the route does after validation, deterministically, and never as a validation error.
@@ -282,8 +282,37 @@ function caseKey(c: Case): string {
   return `${c.group} :: ${c.name}`
 }
 
+// DEP-058 058-2, the only accepted difference (CTO 31, 2026-12-05): from zod 4.6.x an array over its max
+// returns only the array's too_big issue, without the per-item issues. Pinned per case to the exact record
+// (same key order as recordResponse); any other output for these two cases, and any difference in every
+// other case, still fails.
+const ACCEPTED: Record<string, CaseRecord> = Object.fromEntries(
+  ([['capability scope: 1000 invalid items', 'scope', 3], ['dispute evidence: 1000 invalid items', 'evidence', 20]] as const).map(
+    ([name, field, maximum]) => [
+      `Collections :: ${name}`,
+      {
+        status: 400,
+        error: 'VALIDATION_ERROR',
+        envelopeKeys: ['details', 'docsUrl', 'error', 'message', 'requestId', 'success'],
+        detailsIsArray: true,
+        detailsLength: 1,
+        messages: { top: 'Invalid request data', issues: [`Too big: expected array to have <=${maximum} items`] },
+        issues: [{ structure: ['code', 'inclusive', 'maximum', 'message', 'origin', 'path'], meaning: { code: 'too_big', path: [field], maximum, inclusive: true, origin: 'array' } }],
+      },
+    ],
+  ),
+)
+
+// The baseline already carried the same refusal: status, error and a too_big issue with the same path and maximum.
+function acceptedKeepsRefusal(before: CaseRecord, accepted: CaseRecord): boolean {
+  const tooBig = JSON.stringify(accepted.issues?.[0].meaning)
+  const beforeIssues = [...(before.issues ?? []), ...(before.issuesHead ?? []), ...Object.keys(before.issueSignatureCounts ?? {}).map((s) => JSON.parse(s) as IssueRecord)]
+  return before.status === accepted.status && before.error === accepted.error && beforeIssues.some((i) => JSON.stringify(i.meaning) === tooBig)
+}
+
 // Structural differences first; message-only differences in their own list (D2: reviewed item by item).
-function diffSnapshots(expected: Snapshot['cases'], actual: Snapshot['cases']): { structural: string[]; messages: string[] } {
+function diffSnapshots(expected: Snapshot['cases'], actual: Snapshot['cases']): { structural: string[]; messages: string[]; accepted: string[] } {
+  const accepted: string[] = []
   const structural: string[] = []
   const messages: string[] = []
   for (const key of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
@@ -291,6 +320,11 @@ function diffSnapshots(expected: Snapshot['cases'], actual: Snapshot['cases']): 
     const after = actual[key]
     if (!before || !after) {
       structural.push(`${key}: ${before ? 'missing from this run' : 'not in the snapshot'}`)
+      continue
+    }
+    const pinned = ACCEPTED[key]
+    if (pinned && JSON.stringify(after) === JSON.stringify(pinned) && acceptedKeepsRefusal(before, pinned)) {
+      accepted.push(key)
       continue
     }
     const { messages: beforeMessages, ...beforeContract } = before
@@ -302,7 +336,7 @@ function diffSnapshots(expected: Snapshot['cases'], actual: Snapshot['cases']): 
       messages.push(`${key}: ${JSON.stringify(beforeMessages)} -> ${JSON.stringify(afterMessages)}`)
     }
   }
-  return { structural, messages }
+  return { structural, messages, accepted }
 }
 
 describe("zod contract differential (DEP-058)", () => {
@@ -360,12 +394,43 @@ describe("zod contract differential (DEP-058)", () => {
     // No silent skip: a missing snapshot is a failure, never a pass.
     expect(existsSync(SNAPSHOT_PATH)).toBe(true)
     const snapshot: Snapshot = JSON.parse(readFileSync(SNAPSHOT_PATH, 'utf8'))
-    const { structural, messages } = diffSnapshots(snapshot.cases, current.cases)
+    const { structural, messages, accepted } = diffSnapshots(snapshot.cases, current.cases)
     console.log(`ZOD-DIFF-VERSIONS snapshot=${snapshot.zodVersion} runtime=${current.zodVersion} cases=${Object.keys(current.cases).length}`)
     for (const line of structural) console.log(`ZOD-DIFF-STRUCTURAL ${line}`)
     for (const line of messages) console.log(`ZOD-DIFF-MESSAGE ${line}`)
+    for (const key of accepted) console.log(`ZOD-DIFF-ACCEPTED ${key}: ${JSON.stringify(current.cases[key])}`)
+    // On zod 4.6+ both pinned cases must take the accepted shape (never vacuous); before that, neither may.
+    const [major, minor] = current.zodVersion.split('.').map(Number)
+    const expectedAccepted = major > 4 || (major === 4 && minor >= 6) ? Object.keys(ACCEPTED).sort() : []
+    if (JSON.stringify([...accepted].sort()) !== JSON.stringify(expectedAccepted)) structural.push(`accepted cases ${JSON.stringify(accepted)}, expected ${JSON.stringify(expectedAccepted)}`)
     const pass = structural.length === 0 && messages.length === 0
     console.log(`ZOD-DIFF-VERDICT: ${pass ? 'PASS' : 'FAIL'}`)
     expect({ structural, messages }).toEqual({ structural: [], messages: [] })
+  })
+
+  // DEP-058 058-2 (CTO 31): the accepted difference is only for arrays over their max. Within the max, every
+  // invalid item still gets its own issue, with its own path.
+  it("arrays within their max still return one issue per invalid item", async () => {
+    const within = [
+      { url: '/v1/capabilities/register', payload: { capabilityName: 'c', scope: repeat('', 3) }, path: (i: number) => ['scope', i], count: 3 },
+      { url: `${ESCROW}/dispute`, payload: { reason: 'r', evidence: repeat({ type: '' }, 20) }, path: (i: number) => ['evidence', i, 'type'], count: 20 },
+    ]
+    for (const [index, c] of within.entries()) {
+      redisStore.clear()
+      redisStore.set('auth:session:zod-contract-session', 'participant-1')
+      const res = await app.inject({
+        method: 'POST',
+        url: c.url,
+        headers: { authorization: 'Bearer zod-contract-session' },
+        remoteAddress: `10.59.0.${index + 1}`,
+        payload: c.payload,
+      })
+      const body = JSON.parse(res.body)
+      expect(res.statusCode).toBe(400)
+      expect(body.error).toBe('VALIDATION_ERROR')
+      expect(body.details.map((d: { code: string; path: unknown[] }) => [d.code, d.path])).toEqual(
+        Array.from({ length: c.count }, (_, i) => ['too_small', c.path(i)]),
+      )
+    }
   })
 })

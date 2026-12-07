@@ -2854,6 +2854,8 @@ model ConsoleGrant {
   revokedAt DateTime?
   createdAt DateTime       @default(now())
 
+  wallets ConsoleWalletBinding[]
+
   @@unique([accountId, role, scopeId])
   @@map("console_grants")
 }
@@ -2898,4 +2900,32 @@ model ConsolePasskey {
 
   @@index([accountId])
   @@map("console_passkeys")
+}
+
+// ─── Console wallet link (#885, J1) ─────────────────────────────────────────
+// The receiving address a console grant has proven it controls (a message signed by the address's own key). Only the public
+// address, the signed message and the signature are stored; never a seed or a key. One ACTIVE row per (scope, asset, network)
+// and one ACTIVE row per address on the node: partial unique indexes in the migration (not representable here). A replaced
+// link is kept as REPLACED, never deleted.
+enum ConsoleBindingStatus {
+  ACTIVE
+  REPLACED
+}
+
+model ConsoleWalletBinding {
+  id         String               @id @default(uuid())
+  grantId    String
+  grant      ConsoleGrant         @relation(fields: [grantId], references: [id], onDelete: Restrict)
+  scopeId    String
+  asset      String
+  network    String
+  address    String
+  status     ConsoleBindingStatus @default(ACTIVE)
+  message    String
+  signature  String
+  provedAt   DateTime             @default(now())
+  replacedAt DateTime?
+
+  @@index([scopeId, asset, network])
+  @@map("console_wallet_bindings")
 }

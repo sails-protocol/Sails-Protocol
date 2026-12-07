@@ -63,6 +63,7 @@ const PARTICIPANT_KEY_ROWS = [
 const ESCROW_ROW = {
   id: ESCROW_ID, tradeId: TRADE_ID, type: 'MOCK', status: 'DISPUTED', lockedAmount: '0.01', asset: 'BTC',
   events: [], disputes: [DISPUTE_ROW], participantKeys: PARTICIPANT_KEY_ROWS,
+  payoutDestinations: [{ role: 'BUYER', destination: 'bcrt1qbuyer', network: 'regtest', signerPubkey: 'c'.repeat(64), signature: 'd'.repeat(128), createdAt: new Date() }],
 }
 const PENDING_TX_ROW = {
   id: 'pending-tx-1', escrowId: ESCROW_ID, unsignedPsbtBase64: 'cHNidP8BA...', toAddress: 'bc1qoutsider-cannot-see-this',
@@ -284,6 +285,15 @@ describe('GET /v1/settlement/escrow/:id and /disputes/:id — access control (Mi
     // Missão 10, Fase 6.11 — participantKeys additive exposure, gated by
     // the SAME authorization this whole route already enforces. Backend
     // half of Level 2 (server registration integrity) verification.
+    it("the parties read the signed destination records with their signatures; the assigned arbiter reads them without", async () => {
+      const read = async (id: string) => JSON.parse((await app.inject({ method: 'GET', url: `/v1/settlement/escrow/${ESCROW_ID}`, headers: { authorization: `Bearer ${await authedSession(id)}` } })).body).data.payoutDestinations
+      expect((await read(BUYER_ID))[0].signature).toBe('d'.repeat(128))
+      expect((await read(SELLER_ID))[0].signature).toBe('d'.repeat(128))
+      const arbiterCopy = await read(ARBITER_ID)
+      expect(arbiterCopy[0]).toMatchObject({ role: 'BUYER', destination: 'bcrt1qbuyer' })
+      expect(arbiterCopy[0]).not.toHaveProperty('signature')
+    })
+
     describe('participantKeys (Missão 10, Fase 6.11 — additive, same authorization gate)', () => {
       const expectedShape = [
         { participantId: BUYER_ID, role: 'buyer', publicKeyHex: BUYER_PUBKEY_HEX },
