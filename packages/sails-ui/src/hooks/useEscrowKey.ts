@@ -24,7 +24,7 @@
  * integration could derive per-trade keys instead without changing
  * anything on the server side (it only ever sees a pubkey).
  */
-import { submitPayoutRecord } from '../lib/payoutRecord'
+import { ESCROW_KEY_STORAGE_KEY, submitPayoutRecord } from '../lib/payoutRecord'
 import { generateEscrowKeypair, verifyAndSignEscrowPsbt } from '@satsails/p2p-trading-sdk'
 import type { Escrow, EscrowPendingTransaction } from '@satsails/p2p-trading-sdk'
 import { sailsClient } from '../lib/sailsClient'
@@ -34,7 +34,6 @@ import { buildMultisigSigningIntent, assertMultisigSigningAllowed } from '../lib
 import { assertOwnDestination, type SigningViewer } from '../lib/signingDestination'
 import { t } from '../i18n'
 
-const ESCROW_KEY_STORAGE_KEY = 'sails_ui_escrow_keypair'
 
 interface StoredEscrowKeypair {
   privateKeyHex: string

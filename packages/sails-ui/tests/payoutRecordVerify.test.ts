@@ -1,8 +1,8 @@
 // Item C: on an escrow with signed payout records, a round is refused unless it pays what the person signed on this device.
 jest.mock('../src/lib/releaseProfile', () => jest.requireActual('../rehearsal/releaseProfile'))
 
-import { generateEscrowKeypair } from '@satsails/p2p-trading-sdk'
-import { signingViewer, submitPayoutRecord } from '../src/lib/payoutRecord'
+import { generateEscrowKeypair, signPayoutDestination } from '@satsails/p2p-trading-sdk'
+import { ESCROW_KEY_STORAGE_KEY, signingViewer, submitPayoutRecord } from '../src/lib/payoutRecord'
 import { assertOwnDestination } from '../src/lib/signingDestination'
 import { checkMultisigPending } from '../src/lib/multisigSigningIntent'
 import { t } from '../src/i18n'
@@ -73,6 +73,41 @@ describe('own destination on an escrow with signed payout records', () => {
 
   it("never signs a split: its outputs cannot be verified on the device", () => {
     expect(checkMultisigPending({ ...recorded, multisigAddr: MINE }, { kind: 'split' } as any).status).toBe('cannotVerify')
+  })
+
+  describe('on a device that does not remember what was signed', () => {
+    const key = generateEscrowKeypair()
+    const fields = { commitmentDigest: 'c'.repeat(64), escrowId: 'e1', role: 'BUYER' as const, destination: MINE, network: 'regtest' as const }
+    const node = (over: object = {}) => ({
+      ...escrow,
+      participantKeys: [{ role: 'buyer', publicKeyHex: key.publicKeyHex }],
+      payoutDestinations: [{ role: 'BUYER', destination: MINE, network: 'regtest', signerPubkey: key.publicKeyHex, signature: signPayoutDestination(fields, key.privateKey), ...over }],
+    })
+    const device = (publicKeyHex = key.publicKeyHex) => {
+      const storage = memory()
+      storage.setItem(ESCROW_KEY_STORAGE_KEY, JSON.stringify({ publicKeyHex }))
+      return storage
+    }
+    const own = (from: any, storage = device()) => signingViewer(from, 'buyer', null, storage).ownPayoutAddress
+
+    it("takes the node copy once its signature verifies under this device's own escrow key", () => {
+      expect(own(node())).toBe(MINE)
+    })
+
+    it.each([
+      ["no signature", { signature: undefined }],
+      ["a destination the signature does not cover", { destination: OTHER }],
+      ["another network", { network: 'testnet' }],
+      ["a signature by another key", { signature: signPayoutDestination(fields, generateEscrowKeypair().privateKey) }],
+    ])("refuses %s", (_name, over) => {
+      expect(own(node(over))).toBeNull()
+    })
+
+    it("refuses a record signed for another escrow, and a device without this key", () => {
+      expect(own({ ...node(), id: 'e2' })).toBeNull()
+      expect(own(node(), memory())).toBeNull()
+      expect(own(node(), device(generateEscrowKeypair().publicKeyHex))).toBeNull()
+    })
   })
 
   it("keeps the node registration for escrows without signed records", () => {
