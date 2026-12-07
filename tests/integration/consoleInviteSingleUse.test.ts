@@ -22,6 +22,8 @@ describe("console access (real PostgreSQL)", () => {
 
   afterAll(async () => {
     await require('../../src/common/database').prisma.$disconnect().catch(() => {})
+    // console.wallet loads the Redis client; left open, Jest never exits and the CI job runs to its 6h limit
+    await require('../../src/common/redis').redis.quit().catch(() => {})
     await admin?.end()
   })
 
