@@ -253,10 +253,24 @@ escrow is told so before any deposit.
   operator restored from backup signs again only after rebuilding that
   record. If the parties disagree and no quorum can be formed, the funds
   stay where they are: that case is open and must be decided before the
-  candidate closes. The arbitral leaves are miniscript: a wallet must
-  sign `and_v(v:pk(...),...)` leaves, and wallets that register spending
-  policies (BIP-388) cannot register this exact shape as it stands, which
-  is an open compatibility question.
+  candidate closes.
+- **One registrable policy (updated 2026-12-08).** Hardware signers that
+  sign only registered spending policies (BIP-388) refuse the same key at
+  the same derivation in two leaves, so the leaf set is expressed as one
+  fixed BIP-388 policy in which every key appears at most once per
+  derivation: `tr(@5/<0;1>/*,{multi_a(2,@0/<0;1>/*,@1/<0;1>/*),
+  {and_v(v:pk(@0/<2;3>/*),multi_a(2,@2/<0;1>/*,@3/<0;1>/*,@4/<0;1>/*)),
+  and_v(v:pk(@1/<2;3>/*),multi_a(2,@2/<2;3>/*,@3/<2;3>/*,@4/<2;3>/*))}})`,
+  with @0 buyer, @1 seller, @2..@4 the arbiter operators and @5 the
+  internal key. One address per escrow (index 0 of the receive branches).
+  A device registers whatever policy it is given, so every party, before
+  registering, and every arbiter signer, before signing, checks on its own
+  the exact template, the internal key and its own key at its own place;
+  any difference is a refusal. Shown in regtest with an unmodified
+  hardware-signer simulator: registration, the bilateral path, the
+  arbitral path with one operator missing, and restoration on a second
+  device from the person's own backup of the policy. A physical device
+  run is still required before real funds.
 - **No timeout leaf (not approved).** A unilateral timeout leaf is not
   approved and is not part of this candidate. An elapsed deadline gives
   neither party a right to the funds (a buyer who already paid in local
@@ -268,17 +282,23 @@ escrow is told so before any deposit.
   leaf ever be proposed again, a ruling would have to be confirmed
   on-chain before its height, with a margin for confirmations and fee
   bumping.
-- **Internal key.** A provably unspendable point unique to each escrow (`H
-  + rG`, with H the BIP-341 NUMS point and `r` a fresh random value kept
-  with the escrow's descriptor in the person's backup and in the escrow
-  record, since the descriptor alone shows only `H + rG`), never the bare
-  H shared by every escrow, which would link escrows to one another.
-  Acceptance of this form by the target wallets is checked in the
-  compatibility proof.
-- **Keys: only the key of this escrow reaches the node.** The wallet hands
-  over the public key of this escrow alone. The node stores no extended
-  public key, no master fingerprint and no derivation path, so the escrow
-  keys themselves give the node no link between a person's escrows. This
+- **Internal key (updated 2026-12-08).** The extended key of the BIP-341
+  NUMS point H with chain code sha256 of the leaf keys' public keys in
+  leaf order and zero depth, parent and child number, the convention
+  hardware signers show as provably unspendable. The effective internal
+  key is H plus a public tweak, so nobody can spend by key path. Since the
+  leaf keys are already per escrow, the internal key is unique per escrow
+  without a random value; the earlier `H + rG` form is replaced.
+- **Keys: one hardened account per escrow (updated 2026-12-08).** Each
+  party hands over the extended public key of a hardened account used for
+  this escrow only; sibling hardened accounts cannot be linked without the
+  parent private key. The node relays these keys to the escrow's
+  participants and arbiter signers but persists only the keys derived at
+  index 0; extended keys are kept out of its database, logs and
+  telemetry, and each person keeps the whole policy in their own backup.
+  The node never receives a master fingerprint or a derivation path, so
+  the escrow keys themselves give the node no link between a person's
+  escrows. This
   is not a claim that escrows cannot be correlated: account data, amounts,
   timing, payout destinations and network metadata may still relate them.
   Proof of possession of the key is bound to escrow, role and network and
@@ -295,10 +315,7 @@ escrow is told so before any deposit.
   Recovery therefore does not depend on a wallet scanning its own
   derivation space; some wallets can also find the origin again from the
   escrow key (shown in regtest with an unmodified descriptor wallet
-  restored from its seed), but that is not relied on. A wallet that would
-  require an extended key or descriptor on the node is an exception that
-  needs its own proof, scope, access and retention rules and a separate
-  decision before any real data is kept.
+  restored from its seed), but that is not relied on.
 - **Payout destination.** The party signs its payout destination as a
   BIP-322 message bound to destination, network, escrow, role and the
   escrow's commitment, built by one canonical, versioned SDK function used
