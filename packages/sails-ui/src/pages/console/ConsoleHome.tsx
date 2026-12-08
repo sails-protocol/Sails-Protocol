@@ -41,14 +41,14 @@ export function ConsoleHome() {
   }, [])
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 py-6">
+    <div className="mx-auto w-full max-w-3xl">
       <div role="note" className="mb-4 rounded-lg border border-brand-warning/25 bg-brand-warning/10 px-4 py-3 text-body-sm text-brand-warning-fg">
         Ensaio em desenvolvimento, rede de teste (regtest).
       </div>
       <PageHeader title="Console" meta={active ? ROLE_NAME[active.role] : 'Entrar'} />
       {token && active ? <Signed guard={guard} onSignOut={() => guard(async () => { await consoleApi.logout().catch(() => null); clearSession() })} /> : <SignIn guard={guard} />}
       <p role="status" className="mt-3 text-body-sm text-brand-danger-fg" data-testid="console-status">{status}</p>
-    </main>
+    </div>
   )
 }
 
@@ -146,7 +146,7 @@ function ReceivingAddress({ guard }: { guard: Guard }) {
         <h2 className="text-body font-semibold">Endereço de recebimento</h2>
         {current ? (
           <div className="text-body-sm" data-testid="active-binding"><Badge>{current.asset} · {current.network}</Badge> <span className="break-all font-mono">{current.address}</span> <span className="text-brand-text-secondary">provado em {when(current.provedAt)}</span></div>
-        ) : <p className="text-body-sm text-brand-text-secondary" data-testid="active-binding">Nenhum vínculo. Sem vínculo, o valor fica retido e registrado.</p>}
+        ) : <p className="text-body-sm text-brand-text-secondary" data-testid="active-binding">Nenhum endereço vinculado.</p>}
         {bindings.filter((b) => b.status === 'REPLACED').map((b) => (
           <p key={b.id} className="text-body-sm text-brand-text-secondary">Substituído: <span className="break-all font-mono">{b.address}</span> (até {b.replacedAt ? when(b.replacedAt) : ''})</p>
         ))}
