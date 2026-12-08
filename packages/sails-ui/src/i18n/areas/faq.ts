@@ -112,7 +112,7 @@ export default defineArea(
     'faq.password.q': 'E se eu perder minha senha ou minha chave?',
     'faq.password.a': 'A senha desbloqueia a sua chave, guardada neste navegador. Sem a senha, ou sem os dados deste navegador e sem um backup, a sua identidade e as operações ligadas a ela não podem ser recuperadas. Ainda não existe recuperação automática. O backup está em preparação. Para restaurar, você precisa do arquivo de backup e da frase-senha dele, juntos. A Sails não consegue recuperar a sua identidade. O backup é uma foto do momento: conversas, negociações abertas em privado e escrows criados depois dele não voltam com ele. Em alguns tipos de escrow, fundos podem ser tratados por disputa, com a contraparte ou o árbitro; isso não substitui o backup.',
     'faq.loseAll.q': 'E se eu perder tudo?',
-    'faq.loseAll.a': 'A identidade portátil e o backup ainda estão em preparação. Quando existirem: sem a recuperação do app de identidade e sem o backup, você perde a identidade, os mercados (a não ser que tenha escolhido um grupo de confiança), os contatos e a reputação. A reputação fica registrada no nó onde você negocia, ligada à sua identidade; levá-la para outro nó ainda não está disponível. Os fundos continuam com a sua carteira e o backup dela. Escrows só por disputa, sem garantia.',
+    'faq.loseAll.a': 'Perder o acesso à conta do Sails não movimenta seus fundos. A recuperação da conta e a da carteira são separadas. Para recuperar a carteira, use o método de recuperação que você configurou nela. Se você perdeu as chaves e não tem um método de recuperação, o Sails não consegue restaurá-las. Nunca compartilhe sua frase de recuperação. Se a dúvida é sobre uma negociação em escrow, abra a negociação para ver o status e as opções daquele caso.',
 
     'faq.markets.q': 'O que são mercados públicos e privados? Preciso entrar em um?',
     'faq.markets.a': 'O Mercado Sails é o padrão e não exige nada. Mercados públicos e privados têm regras de entrada definidas pelo administrador. O administrador nunca altera um trade já em escrow nem toma fundos.',
@@ -128,6 +128,7 @@ export default defineArea(
     'faq.merchantSpace.a': 'Não. Possuir um espaço não dá o nível mais alto, e nenhum nível dá vantagem em arbitragem, disputas ou segurança. A participação de operadores é separada do Programa Merchant.',
     'faq.link.merchant': 'Perfil › Programa Merchant',
     'faq.link.myMarkets': 'Mercados › Meus mercados',
+    'faq.link.trades': 'Trades',
   },
   {
     en: {
@@ -236,7 +237,7 @@ export default defineArea(
       'faq.password.q': 'What if I lose my passphrase or my key?',
       'faq.password.a': 'The passphrase unlocks your key, stored in this browser. Without the passphrase, or without this browser’s data and without a backup, your identity and the activity tied to it cannot be recovered. There is no automatic recovery yet. The backup is being prepared. To restore, you need the backup file and its passphrase, together. Sails cannot recover your identity. A backup is a snapshot: chats, privately opened trades and escrows created after it do not come back with it. With some escrow types, funds can be handled through a dispute, with the counterparty or the arbitrator; this does not replace a backup.',
       'faq.loseAll.q': 'What if I lose everything?',
-      'faq.loseAll.a': 'The portable identity and the backup are still being prepared. Once they exist: without the identity app’s recovery and without the backup, you lose the identity, the markets (unless you chose a trusted group), the contacts and the reputation. Reputation is recorded on the node where you trade, tied to your identity; moving it to another node is not available yet. Funds stay with your wallet and its backup. Escrows only through a dispute, with no guarantee.',
+      'faq.loseAll.a': 'Losing access to your Sails account does not move your funds. Account recovery and wallet recovery are separate. To recover your wallet, use the recovery method you set up in it. If you lost the keys and have no recovery method, Sails cannot restore them. Never share your recovery phrase. If your question is about a trade in escrow, open that trade to see its status and the options for that case.',
 
       'faq.markets.q': 'What are public and private markets? Do I need to join one?',
       'faq.markets.a': 'The Sails Public Market is the default and requires nothing. Public and private markets have entry rules set by the market administrator. The market administrator never changes a trade already in escrow or takes funds.',
@@ -252,6 +253,7 @@ export default defineArea(
       'faq.merchantSpace.a': 'No. Owning a space does not give the highest level, and no level gives an advantage in arbitration, disputes or security. Operator participation is separate from the Merchant program.',
       'faq.link.merchant': 'Profile › Merchant program',
       'faq.link.myMarkets': 'Markets › My markets',
+      'faq.link.trades': 'Trades',
     },
     es: {
       'faq.title': 'Preguntas frecuentes',
@@ -359,7 +361,7 @@ export default defineArea(
       'faq.password.q': '¿Y si pierdo mi contraseña o mi clave?',
       'faq.password.a': 'La contraseña desbloquea tu clave, guardada en este navegador. Sin la contraseña, o sin los datos de este navegador y sin una copia de seguridad, tu identidad y las operaciones vinculadas a ella no se pueden recuperar. Todavía no existe recuperación automática. La copia de seguridad está en preparación. Para restaurar, necesitas el archivo de copia de seguridad y su frase de contraseña, juntos. Sails no puede recuperar tu identidad. La copia de seguridad es una foto del momento: las conversaciones, las negociaciones abiertas en privado y los escrows creados después no vuelven con ella. En algunos tipos de escrow, los fondos pueden tratarse mediante una disputa, con la contraparte o el árbitro; esto no sustituye la copia de seguridad.',
       'faq.loseAll.q': '¿Y si lo pierdo todo?',
-      'faq.loseAll.a': 'La identidad portátil y la copia de seguridad todavía están en preparación. Cuando existan: sin la recuperación de la app de identidad y sin la copia de seguridad, pierdes la identidad, los mercados (salvo que hayas elegido un grupo de confianza), los contactos y la reputación. La reputación queda registrada en el nodo donde negocias, vinculada a tu identidad; llevarla a otro nodo todavía no está disponible. Los fondos siguen con tu billetera y su copia de seguridad. Los escrows, solo mediante disputa, sin garantía.',
+      'faq.loseAll.a': 'Perder el acceso a la cuenta de Sails no mueve tus fondos. La recuperación de la cuenta y la de la billetera son independientes. Para recuperar la billetera, usa el método de recuperación que configuraste en ella. Si perdiste las claves y no tienes un método de recuperación, Sails no puede restaurarlas. Nunca compartas tu frase de recuperación. Si la duda es sobre una operación en escrow, ábrela para ver su estado y las opciones de ese caso.',
 
       'faq.markets.q': '¿Qué son los mercados públicos y privados? ¿Tengo que entrar en uno?',
       'faq.markets.a': 'El Mercado Sails es el predeterminado y no exige nada. Los mercados públicos y privados tienen reglas de entrada definidas por el administrador. El administrador nunca modifica un trade ya en escrow ni toma fondos.',
@@ -375,6 +377,7 @@ export default defineArea(
       'faq.merchantSpace.a': 'No. Tener un espacio no da el nivel más alto, y ningún nivel da ventaja en arbitraje, disputas o seguridad. La participación de los operadores es independiente del Programa Merchant.',
       'faq.link.merchant': 'Perfil › Programa Merchant',
       'faq.link.myMarkets': 'Mercados › Mis mercados',
+      'faq.link.trades': 'Operaciones',
     },
     fr: {
       'faq.title': 'Questions fréquentes',
@@ -482,7 +485,7 @@ export default defineArea(
       'faq.password.q': 'Et si je perds mon mot de passe ou ma clé ?',
       'faq.password.a': 'Le mot de passe déverrouille votre clé, conservée dans ce navigateur. Sans le mot de passe, ou sans les données de ce navigateur et sans sauvegarde, votre identité et les opérations qui y sont liées ne peuvent pas être récupérées. Il n’existe pas encore de récupération automatique. La sauvegarde est en préparation. Pour restaurer, il vous faut le fichier de sauvegarde et sa phrase secrète, ensemble. Sails ne peut pas récupérer votre identité. La sauvegarde est une photo à un instant donné : les conversations, les transactions ouvertes en privé et les escrows créés après elle ne reviennent pas avec elle. Pour certains types d’escrow, les fonds peuvent être traités par un litige, avec la contrepartie ou l’arbitre ; cela ne remplace pas la sauvegarde.',
       'faq.loseAll.q': 'Et si je perds tout ?',
-      'faq.loseAll.a': 'L’identité portable et la sauvegarde sont encore en préparation. Lorsqu’elles existeront : sans la récupération de l’app d’identité et sans la sauvegarde, vous perdez l’identité, les marchés (sauf si vous avez choisi un groupe de confiance), les contacts et la réputation. La réputation reste enregistrée sur le nœud où vous négociez, liée à votre identité ; la transférer vers un autre nœud n’est pas encore disponible. Les fonds restent avec votre portefeuille et sa sauvegarde. Pour les escrows : seulement par un litige, sans garantie.',
+      'faq.loseAll.a': 'Perdre l’accès à votre compte Sails ne déplace pas vos fonds. La récupération du compte et celle du portefeuille sont distinctes. Pour récupérer le portefeuille, utilisez la méthode de récupération que vous y avez configurée. Si vous avez perdu les clés et n’avez aucune méthode de récupération, Sails ne peut pas les restaurer. Ne partagez jamais votre phrase de récupération. Si votre question porte sur une transaction en escrow, ouvrez-la pour voir son état et les options de ce cas.',
 
       'faq.markets.q': 'Que sont les marchés publics et privés ? Dois-je en rejoindre un ?',
       'faq.markets.a': 'Le Marché Sails est le marché par défaut et n’exige rien. Les marchés publics et privés ont des règles d’entrée définies par l’administrateur. L’administrateur ne modifie jamais un trade déjà en escrow et ne prend pas de fonds.',
@@ -498,6 +501,7 @@ export default defineArea(
       'faq.merchantSpace.a': 'Non. Posséder un espace ne donne pas le niveau le plus élevé, et aucun niveau ne donne d’avantage en matière d’arbitrage, de litiges ou de sécurité. La participation des opérateurs est distincte du programme Merchant.',
       'faq.link.merchant': 'Profil › Programme Merchant',
       'faq.link.myMarkets': 'Marchés › Mes marchés',
+      'faq.link.trades': 'Transactions',
     },
     de: {
       'faq.title': 'Häufige Fragen',
@@ -605,7 +609,7 @@ export default defineArea(
       'faq.password.q': 'Was, wenn ich mein Passwort oder meinen Schlüssel verliere?',
       'faq.password.a': 'Das Passwort entsperrt deinen Schlüssel, der in diesem Browser gespeichert ist. Ohne das Passwort, oder ohne die Daten dieses Browsers und ohne Backup, lassen sich deine Identität und die daran gebundenen Vorgänge nicht wiederherstellen. Eine automatische Wiederherstellung gibt es noch nicht. Das Backup ist in Vorbereitung. Zum Wiederherstellen brauchst du die Backup-Datei und ihre Passphrase, zusammen. Sails kann deine Identität nicht für dich wiederherstellen. Ein Backup ist eine Momentaufnahme: Chats, privat eröffnete Trades und danach erstellte Escrows kommen damit nicht zurück. Bei manchen Escrow-Typen lassen sich Mittel über einen Streitfall klären, mit der Gegenpartei oder der Schiedsperson; das ersetzt kein Backup.',
       'faq.loseAll.q': 'Was, wenn ich alles verliere?',
-      'faq.loseAll.a': 'Die portable Identität und das Backup sind noch in Vorbereitung. Sobald es sie gibt: Ohne die Wiederherstellung der Identitäts-App und ohne das Backup verlierst du die Identität, die Märkte (außer du hast eine Vertrauensgruppe gewählt), die Kontakte und die Reputation. Die Reputation wird auf dem Knoten gespeichert, auf dem du handelst, verbunden mit deiner Identität; sie auf einen anderen Knoten mitzunehmen ist noch nicht verfügbar. Die Mittel bleiben bei deiner Wallet und deren Backup. Escrows nur über einen Streitfall, ohne Garantie.',
+      'faq.loseAll.a': 'Wenn du den Zugang zu deinem Sails-Konto verlierst, werden deine Mittel dadurch nicht bewegt. Die Wiederherstellung des Kontos und die der Wallet sind getrennt. Um die Wallet wiederherzustellen, nutze die Methode, die du darin eingerichtet hast. Wenn du die Schlüssel verloren hast und keine Wiederherstellungsmethode hast, kann Sails sie nicht wiederherstellen. Teile deine Wiederherstellungsphrase niemals. Geht es um einen Trade im Escrow, öffne ihn, um den Status und die Möglichkeiten in diesem Fall zu sehen.',
 
       'faq.markets.q': 'Was sind öffentliche und private Märkte? Muss ich einem beitreten?',
       'faq.markets.a': 'Der Sails-Markt ist der Standard und setzt nichts voraus. Bei öffentlichen und privaten Märkten legt die Zugangsregeln fest, wer den Markt verwaltet. Wer den Markt verwaltet, ändert nie einen Trade, der schon im Escrow ist, und nimmt keine Mittel.',
@@ -621,6 +625,7 @@ export default defineArea(
       'faq.merchantSpace.a': 'Nein. Ein Space gibt nicht die höchste Stufe, und keine Stufe verschafft Vorteile bei Schiedsverfahren, Streitfällen oder Sicherheit. Die Beteiligung von Betreibern ist vom Merchant-Programm getrennt.',
       'faq.link.merchant': 'Profil › Merchant-Programm',
       'faq.link.myMarkets': 'Märkte › Meine Märkte',
+      'faq.link.trades': 'Trades',
     },
   },
   {

@@ -8,7 +8,6 @@
  * configurada", "Em breve", "Seus contatos ficam neste aparelho").
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router'
 import {
   ArrowLeft, Ban, BellRing, ChevronDown, CircleAlert, CircleCheck, CircleOff, FileLock2, Fingerprint, Hourglass, KeyRound,
   MessageSquareOff, QrCode, Radio, RotateCcw, SearchCheck, Server, ServerCog, ShieldAlert, Star, TimerOff, Wallet, type LucideIcon,
@@ -140,15 +139,12 @@ function QrApproval() {
 }
 
 /** What the portable identity never brings back (end of the activation). */
-function Limits({ onLeave }: { onLeave?: () => void }) {
+function Limits() {
   return (
     <section aria-labelledby="identity-limits" className="space-y-2 rounded-lg bg-brand-elevated p-3">
       <h3 id="identity-limits" className="text-sm font-medium text-brand-text">{t('identity.limits.title')}</h3>
       <Fact icon={MessageSquareOff}>{t('identity.limits.messages')}</Fact>
       <Fact icon={Wallet}>{t('identity.limits.funds')}</Fact>
-      <Link to="/settings?section=seguranca" onClick={onLeave} className="inline-flex min-h-8 items-center text-body-sm font-medium text-brand-link underline-offset-2 hover:underline touch:min-h-11">
-        {t('identity.limits.backupLink')}
-      </Link>
     </section>
   )
 }
@@ -180,7 +176,7 @@ export function ActivationFlow({ onDone }: { onDone: () => void }) {
         <CircleCheck aria-hidden="true" className="mt-0.5 size-icon-md shrink-0 text-brand-success-fg" />{t('identity.activate.done')}
       </p>
       <Fact icon={Radio} tone="text-brand-success-fg">{t('identity.activate.comms')}</Fact>
-      <Limits onLeave={onDone} />
+      <Limits />
       <Note />
       {/* One primary way out of the last screen (the dialog's own close stays the only "Fechar"). */}
       <Button onClick={onDone} className="w-full touch:min-h-11">{t('identity.finish')}</Button>

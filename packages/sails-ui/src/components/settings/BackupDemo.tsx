@@ -5,7 +5,7 @@
  * import reads only the picked file's name. Real mode never renders this file (the rows show "Em breve").
  */
 import { useId, useRef, useState, type FormEvent } from 'react'
-import { CheckCircle2, FileUp, KeyRound } from 'lucide-react'
+import { CheckCircle2, FileUp } from 'lucide-react'
 import { SettingsRow } from './SettingsRow'
 import { SimulatedBadge } from '../ui/SimulatedBadge'
 import { Button } from '../ui/button'
@@ -127,23 +127,5 @@ export function BackupDemoRow({ kind }: { kind: 'export' | 'import' }) {
       <SettingsRow icon={wire.icon} label={wire.label} description={<SimulatedBadge label={t('spaces.simulated')} />} onClick={() => setOpen(true)} />
       <BackupDialog kind={kind} open={open} onOpenChange={setOpen} />
     </>
-  )
-}
-
-// Demo: the first-escrow prompt is offered once per page load (nothing is stored).
-let escrowPromptDone = false
-
-/** First escrow: remind the person to check their wallet's recovery. The Market exports no escrow key. */
-export function EscrowBackupPrompt() {
-  const [hidden, setHidden] = useState(escrowPromptDone)
-  if (hidden) return null
-  return (
-    <section aria-labelledby="escrow-backup-prompt" className="space-y-2 rounded-lg bg-brand-elevated p-4">
-      <h2 id="escrow-backup-prompt" className="flex flex-wrap items-center gap-2 text-sm font-medium text-brand-text">
-        <KeyRound aria-hidden="true" className="size-icon-sm shrink-0 text-brand-text-secondary" />{t('identity.escrowBackup.title')}<SimulatedBadge label={t('spaces.simulated')} />
-      </h2>
-      <p className="text-body-sm text-brand-text-secondary">{t('identity.escrowBackup.text')}</p>
-      <Button type="button" size="sm" variant="ghost" onClick={() => { escrowPromptDone = true; setHidden(true) }} className="h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left touch:min-h-11">{t('identity.escrowBackup.later')}</Button>
-    </section>
   )
 }

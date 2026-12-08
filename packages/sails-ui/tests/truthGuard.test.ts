@@ -204,7 +204,8 @@ describe('identity and recovery guard (Frente B, CTO R1 GO with adjustments, GK 
     expect(hits).toEqual([])
   })
   it('no seed or recovery words are shown to the user', () => {
-    const hits = ALL_TEXT.filter((e) => /\bseed\b|mnemonic|\bBIP-?39\b|frase de recupera|palavras de recupera|recovery phrase|\b(?:12|24) (?:palavras|words|palabras|mots|Wörter)\b/i.test(e.text)).map((e) => `${e.l} ${e.key}`)
+    // One exception, approved by PO/CTO (2026-12-08): the 'lose everything' answer warns never to share the wallet's phrase.
+    const hits = ALL_TEXT.filter((e) => e.key !== 'faq.loseAll.a').filter((e) => /\bseed\b|mnemonic|\bBIP-?39\b|frase de recupera|palavras de recupera|recovery phrase|\b(?:12|24) (?:palavras|words|palabras|mots|Wörter)\b/i.test(e.text)).map((e) => `${e.l} ${e.key}`)
     expect(hits).toEqual([])
   })
   it('the planned backup format is never named in user copy', () => {
