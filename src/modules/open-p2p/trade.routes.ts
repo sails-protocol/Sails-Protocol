@@ -23,6 +23,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { tradeService } from './trade.service'
 import { reconciliationService } from './reconciliation.service'
+import { withSettlementConfirmations } from '../open-settlement/settlement-confirmations'
 import { requireAuth } from '../../common/middleware/auth'
 import type { AuthenticatedRequest } from '../../common/middleware/auth'
 import { ForbiddenError } from '../../common/errors'
@@ -74,7 +75,7 @@ export async function tradeRoutes(app: FastifyInstance): Promise<void> {
     const query = listTradesSchema.parse(request.query)
     const participantId = (request as AuthenticatedRequest).participantId
     const result = await tradeService.getTrades(participantId, query)
-    return reply.code(200).send({ success: true, data: result })
+    return reply.code(200).send({ success: true, data: { ...result, trades: await withSettlementConfirmations(result.trades) } })
   })
 
   app.post('/v1/openp2p/trades', {

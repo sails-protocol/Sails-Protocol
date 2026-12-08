@@ -304,10 +304,11 @@ export const config = {
   },
 
   // Sails Console (#885). In production the Console refuses every request until both are set (passkeys are bound to them).
-  // Outside production they default to the local development UI; the definitive domain is configuration, not code.
+  // Outside production, unset or empty (as in a fresh copy of .env.example) means the local development UI; the definitive
+  // domain is configuration, not code. In production there is no fallback: empty stays empty and the Console refuses.
   console: {
-    rpId: process.env.CONSOLE_RP_ID ?? (isProductionEnv ? '' : 'localhost'),
-    origin: process.env.CONSOLE_ORIGIN ?? (isProductionEnv ? '' : 'http://localhost:5173'),
+    rpId: process.env.CONSOLE_RP_ID || (isProductionEnv ? '' : 'localhost'),
+    origin: process.env.CONSOLE_ORIGIN || (isProductionEnv ? '' : 'http://localhost:5173'),
   },
 
   auth: {
@@ -750,7 +751,7 @@ export const config = {
     // "excessive fee as a skim" attack (a translator or compromised
     // explorer response claiming an absurd fee to divert value):
     // multisig.provider.ts's own real fee-rate lookup
-    // (fetchFeeRateSatsPerVByte(), mempool.space's `/v1/fees/recommended`)
+    // (fetchFeeRateSatsPerVByte(), Esplora's `/fee-estimates`)
     // has never had any ceiling at all before this. 200 sat/vB is a
     // deliberately generous default — well above any historically
     // observed real-world Bitcoin fee spike — so this never rejects a

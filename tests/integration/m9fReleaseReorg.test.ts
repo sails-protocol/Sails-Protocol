@@ -64,7 +64,7 @@ describe('M9-F — release-leg reorg closure (C18): real Postgres + real Bitcoin
     global.fetch = jest.fn(async (url: string, init?: any) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '100' } as any
       if (url.includes(`/tx/${txid}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 100 }) } as any
-      if (url.includes('/v1/fees/recommended')) return { ok: true, json: async () => ({ halfHourFee: 5, fastestFee: 8 }) } as any
+      if (url.includes('/fee-estimates')) return { ok: true, json: async () => ({ '3': 5 }) } as any
       // The real broadcast() call — POST .../tx, no txid in the path yet
       // (the explorer assigns/echoes one back in its response body).
       // Deliberately real-shaped (a plausible-looking 64-hex-char string,

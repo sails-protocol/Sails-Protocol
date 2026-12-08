@@ -2,22 +2,10 @@
 import { useState } from 'react'
 import type { Trade } from '@satsails/p2p-trading-sdk'
 import { sailsClient } from '../../lib/sailsClient'
-import { csv, download, inPeriod } from '../../lib/tradeRecord'
+import { allTrades, csv, download, inPeriod } from '../../lib/tradeRecord'
 import { t } from '../../i18n'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
-
-// Every page, not just the ones on screen: a statement that silently stops at 50 would be wrong.
-async function allTrades(): Promise<Trade[]> {
-  const all: Trade[] = []
-  // shortcut: 200 pages (10,000 trades). A node that ignores `offset` must not loop forever; hitting it fails the export.
-  for (let page = 0; page < 200; page++) {
-    const page = await sailsClient.openp2p.getTrades({ limit: 50, offset: all.length })
-    all.push(...page.trades)
-    if (!page.hasMore || page.trades.length === 0) return all
-  }
-  throw new Error('too many pages')
-}
 
 export function ExportTrades({ viewerId }: { viewerId: string }) {
   const [from, setFrom] = useState('')
@@ -29,7 +17,7 @@ export function ExportTrades({ viewerId }: { viewerId: string }) {
     setBusy(true)
     setMessage('')
     try {
-      const rows = (await allTrades()).filter((tr) => inPeriod(tr, from, to))
+      const rows = (await allTrades((p) => sailsClient.openp2p.getTrades(p))).filter((tr) => inPeriod(tr, from, to))
       if (rows.length === 0) return setMessage(t('record.csvEmpty'))
       const head = ['record.id', 'record.date', 'record.side', 'record.crypto', 'record.network', 'record.price', 'record.total', 'record.fees', 'record.status', 'record.completedAt'] as const
       const body = rows.map((tr) => [
