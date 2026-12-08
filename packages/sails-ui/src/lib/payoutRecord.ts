@@ -53,7 +53,8 @@ export function signingViewer(
   registered: string | null | undefined,
   storage: KeyValueStore = localStorage,
 ): SigningViewer {
-  if (escrow.type !== 'MULTISIG' || !escrow.payoutRecordsRequired || role === 'other') return { role, ownPayoutAddress: registered }
+  // A destination signed on this device stays binding even if the node stops saying the escrow requires records.
+  if (escrow.type !== 'MULTISIG' || role === 'other' || (!escrow.payoutRecordsRequired && !storage.getItem(storageKey(escrow.id, role)))) return { role, ownPayoutAddress: registered }
   const recordedFor = (party: 'buyer' | 'seller') => {
     const key = escrow.participantKeys?.find((k) => k.role.toLowerCase() === party)?.publicKeyHex.toLowerCase()
     const record: (NonNullable<Escrow['payoutDestinations']>[number] & { signature?: string }) | undefined =
