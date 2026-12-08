@@ -1,3 +1,7 @@
+---
+description: "Reference application surfaces, historical product evidence and native protocol scope boundaries."
+---
+
 # REFERENCE_IMPLEMENTATIONS.md
 ### Sails Protocol — First-Party / Reference Application Surfaces
 
@@ -32,7 +36,9 @@ prove production eligibility of every underlying Sails provider/rail.
 
 ---
 
-## 2. Satsails Wallet — First Reference Implementation (✅ Proven)
+## 2. Satsails Wallet — First Reference Implementation (historical product evidence)
+
+> **Scope update:** the historical integration inventory below is not the current native P2P Day-0 commitment. [ADR-002 §5A](adr/ADR-002-asset-settlement-rail-adapter-provider-architecture.md#5a-successor-decision--day-0-commitment-of-14-native-p2p-combinations-2026-11-01) supersedes the earlier scope with 14 combinations; DePix on Liquid/Spark and other withdrawn combinations are native P2P roadmap without a date commitment. Commercial wallet coverage is not native protocol support. The dated product claims below have not been independently revalidated here.
 
 **Status:** in production since **September 2024**; monetized since
 **October 2025**.
@@ -50,7 +56,7 @@ fully non-custodial, consistent with the Sails Protocol's core guarantee
 |---|---|
 | **WDK (Tether)** | The wallet substrate — self-custodial keypair generation, multi-chain signing. wallet substrate used by Satsails/reference integrations where applicable (see `PROJECT_CONTEXT.md` section 3). |
 | **Plebank / Fitbank** | PIX receiving + KYC/AML — the fiat rail entry point for Brazilian users |
-| **Eulen** | Depix tokenizer — converts PIX-received BRL into an on-chain representation without the wallet ever custodying fiat. **Note (2026-09-10, Product Truth Sweep, F14):** this row does not specify which chain(s) Eulen tokenizes to; DePix is Day-0-required on both Liquid and Spark per `docs/BACKLOG.md` item 20 — not re-verified here which network(s) this existing production integration actually covers. |
+| **Eulen** | Depix tokenizer — converts PIX-received BRL into an on-chain representation without the wallet ever custodying fiat. **Note (2026-09-10, Product Truth Sweep, F14):** this row does not specify which chain(s) Eulen tokenizes to; DePix was Day-0-required on both Liquid and Spark under the historical scope of `docs/BACKLOG.md` item 20 — not re-verified here which network(s) this existing production integration actually covers. |
 | **SideSwap** | Liquid Network DEX — on-chain swap liquidity for Liquid-based assets |
 | **SideShift** | Permissionless cross-chain swap aggregator — broader cross-chain routing beyond Liquid Network |
 | **Boltz Exchange** | Atomic swaps between Lightning and Liquid BTC (L-BTC) — cross-network settlement without a trusted intermediary |
@@ -66,7 +72,7 @@ documents the wallet's live PIX/DePix/Liquid fiat-settlement stack
 specifically — it is not, and was never intended as, an exhaustive list
 of every asset/network the Satsails Wallet or Sails Protocol supports.
 It does not name on-chain BTC, Spark, Arkade, USDC, XAUT, or most USDT
-networks, all of which are Day-0-required per `docs/BACKLOG.md` item 20
+networks, which were discussed under the historical Day-0 scope in `docs/BACKLOG.md` item 20
 but sit outside the PIX/DePix/Liquid flow this table describes.
 
 ### Users & Volume
