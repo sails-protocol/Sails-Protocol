@@ -176,8 +176,10 @@ export interface EscrowKeyPossessionFields {
 }
 
 /**
- * Called once the signature is valid; must atomically mark the challenge used and return true only if the node issued
- * it for this escrow and role and it was still unused. Any other answer refuses the proof.
+ * Called once the signature is valid. The store keeps, for each challenge it issued, the escrow and role it was issued
+ * for and a short expiry; it must atomically mark the challenge used and return true only if it issued that challenge
+ * for exactly this escrow and role, it has not expired and it was still unused. Any other answer refuses the proof.
+ * Possession is not uniqueness: the node must also refuse a party key already registered in any other escrow.
  */
 export type ConsumeKeyPossessionChallenge = (f: EscrowKeyPossessionFields) => boolean | Promise<boolean>
 

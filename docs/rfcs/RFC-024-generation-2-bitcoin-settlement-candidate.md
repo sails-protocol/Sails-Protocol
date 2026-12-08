@@ -282,7 +282,13 @@ escrow is told so before any deposit.
   is not a claim that escrows cannot be correlated: account data, amounts,
   timing, payout destinations and network metadata may still relate them.
   Proof of possession of the key is bound to escrow, role and network and
-  is never reusable in another context. The derivation data (fingerprint
+  is never reusable in another context. A key already registered in any
+  other escrow is refused: a wallet that can only sign with one fixed key
+  is not supported for this rail, since the same key in every escrow
+  would link them on-chain and would make the possession address the
+  person's own receiving address. The possession address is never used
+  by the Market as a deposit or payout address; keeping it out of the
+  wallet's own receiving addresses needs a key per escrow. The derivation data (fingerprint
   and path) stay with the person: the person's copy of the escrow
   descriptor carries the key origins (`[fingerprint/path]key`), the node's
   copy never does, and the person's device adds them to each PSBT.
