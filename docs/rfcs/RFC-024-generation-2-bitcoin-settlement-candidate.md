@@ -233,45 +233,66 @@ escrow is told so before any deposit.
 
 - **Primary paths are tapscript leaves, not interactive MuSig2.** Each
   spending case is a `multi_a` (OP_CHECKSIGADD) leaf, expressed as an
-  output descriptor (`tr(<internal key>, {...})`) that a descriptor-aware
-  wallet can import and sign from. Interactive MuSig2 needs nonce rounds
-  that few wallets support; a MuSig2 key path may be added later only as an
-  optional saving, never as the only way to spend. The existing MuSig2
-  prototype in the SDK (`custody/bitcoin-taproot.ts`) is a prototype, not a
-  Generation-2 escrow.
-- **Candidate leaf set.** Cooperative buyer+seller; ruling buyer+arbiter;
-  ruling seller+arbiter (each a 2-of-2 `multi_a`, so a spend reveals only
-  the two keys used), plus the timeout leaf still open above. Alternative
-  under review: one `multi_a(2, buyer, seller, arbiter)` leaf mirroring
-  Generation-1 exactly. The internal key is a provably unspendable point
-  (BIP-341 NUMS) unless a key-path decision is made.
-- **Keys a wallet recognizes.** A party registers an account-level public
-  key with its standard origin (master fingerprint and BIP-32 path); the key
-  of each escrow is derived from it by a public, non-hardened index. The PSBT
-  carries `tap_bip32_derivation` for every key, `tap_leaf_script` for the
-  leaf being spent, `tap_internal_key` and `witness_utxo`, so the wallet
-  finds its own key without any Sails convention. Trade-off: the node can
-  link the escrows of one account key; a dedicated account per market
-  limits that.
+  output descriptor (`tr(<internal key>, {...})`). Interactive MuSig2 needs
+  nonce rounds that few wallets support; a MuSig2 key path may be added
+  later only as an optional saving, never as the only way to spend. The
+  existing MuSig2 prototype in the SDK (`custody/bitcoin-taproot.ts`) is a
+  prototype, not a Generation-2 escrow.
+- **Leaf set.** Three 2-of-2 leaves: buyer+seller, buyer+arbiter,
+  seller+arbiter. Any two of the three parties spend and nobody spends
+  alone, as in Generation-1, and a spend reveals only the two keys used. No
+  leaf may give one party alone, or the node, the power to spend, except the
+  timeout leaf below if it is adopted.
+- **Timeout leaf (open, constrained).** If adopted it must fix who spends
+  alone and after how many blocks. An on-chain path cannot be stopped by any
+  node-side lock: once its height is reached it is spendable whatever the
+  state of a dispute. So the timeout height must fall after the latest point
+  at which a dispute can still be opened and ruled, and the node must refuse
+  to open a dispute or record a ruling past that point. Node-side actions on
+  the same outpoint (ruling, agreement, timeout handling) stay serialized by
+  the same per-outpoint lock used today.
+- **Internal key.** A provably unspendable point unique to each escrow
+  (`H + rG`, with H the BIP-341 NUMS point and `r` a fresh random value
+  disclosed in the escrow's descriptor), never the bare H shared by every
+  escrow, which would link escrows to one another. Acceptance of this form by
+  the target wallets is checked in the compatibility proof.
+- **Keys: only the key of this escrow reaches the node.** The wallet hands
+  over the public key of this escrow alone. The node stores no extended
+  public key, no master fingerprint and no derivation path; it cannot link a
+  person's escrows through their keys. The derivation data (fingerprint and
+  path) stay with the person: their device adds them to each PSBT, and on
+  another device the person's own wallet finds them again from the escrow key
+  (shown in regtest with an unmodified descriptor wallet restored from its
+  seed). A wallet that would require an extended key or descriptor on the
+  node is an exception that needs its own proof, scope, access and retention
+  rules and a separate decision before any real data is kept.
 - **Payout destination.** The party signs its payout destination as a
-  BIP-322 message bound to destination, network, escrow and role.
-  Existing records keep their current format; a failed check is a refusal,
-  never a retry in another format.
-- **Recovery.** Seed plus the escrow's public descriptor. The descriptor is
-  public data the node can return and the wallet can export at creation;
-  no escrow key is ever replaced.
+  BIP-322 message bound to destination, network, escrow, role and the
+  escrow's commitment, built by one canonical, versioned SDK function used
+  by node and UI alike. Existing records keep their current format; a failed
+  check is a refusal, never a retry in another format. Support for BIP-322
+  varies by wallet and is recorded per wallet.
+- **Recovery without the node.** The escrow's descriptor is in the person's
+  hands before any deposit: the deposit address is shown only after the
+  descriptor has been exported to, or imported into, the person's wallet or
+  backup (same pattern as the existing backup gate). Seed plus that
+  descriptor recover the escrow with the node gone; no escrow key is ever
+  replaced.
 
 ### Compatibility is proven, not declared
 
 Generation-2 is wallet-compatible only for a wallet that has, in regtest,
 unmodified, signed the opening records, the cooperative release, the refund
-and a ruling path, and recovered on another device. Each result is recorded
-per asset, network and wallet; a wallet that connects but does not sign or
-recover a path is listed as not supported for it.
+and a ruling path, and recovered on another device without the node. Each
+result is recorded per asset, network and wallet; a wallet that connects but
+does not sign or recover a path is listed as not supported for it. Nothing
+is assumed about a wallet class (desktop, mobile, hardware) without a test.
 
 ### Open questions for review
 
-- Arbiter signer support for tapscript leaves and its effect on the quorum.
+- Arbiter signer support for tapscript leaves.
 - Recovery and key-backup design (tracked separately) under this key model.
-- Leaf set (three 2-of-2 leaves vs one 2-of-3 leaf) and the timeout leaf.
-- Which account path to register (BIP-87 is the candidate).
+- Whether to adopt the timeout leaf, and its height relative to the dispute
+  window.
+- Proof of possession of the escrow key at registration in a standard
+  format that third-party wallets produce.
