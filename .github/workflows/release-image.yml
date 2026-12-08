@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be the full 40-character commit SHA"; exit 1; }
           git merge-base --is-ancestor "$RELEASE_SHA" origin/main || { echo "$RELEASE_SHA is not on main"; exit 1; }
-          [ "$(node -p "require('./security/trivy-gate.json').mode")" = enforce ] || { echo "Trivy gate is not in enforce mode"; exit 1; }
+          [ "$(node -p "require('./security/trivy-gate.final.json').mode")" = enforce ] || { echo "Trivy gate is not in enforce mode"; exit 1; }
 
       - name: Build the distroless server and migration images
         run: |
@@ -61,6 +61,7 @@ jobs:
       - name: Blocking audit of the packages shipped in both images
         run: |
           set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund # the audit script resolves semver from the lockfile
           npm audit --omit=dev --json > npm-audit.json || true
           for name in server migrate; do
             docker run --rm -i --entrypoint /nodejs/bin/node "sails-$name:ci" - < scripts/image-package-inventory.js > "inventory-$name.tsv"
@@ -68,12 +69,14 @@ jobs:
           done
 
       - name: Install, update, failed update, rollback, restore
-        run: bash ./scripts/self-host-test.sh
+        run: SAILS_SELF_HOST_TEST_TAG=ci bash ./scripts/self-host-test.sh # the images published below, not a second build
 
       - name: Backup integrity, atomic restore, key rotation
         run: SAILS_BACKUP_TEST_TAG=ci bash ./scripts/self-host-backup-test.sh
 
       - name: Trivy scan and SBOM (blocking)
+        env:
+          TRIVY_GATE_CONFIG: security/trivy-gate.final.json
         run: bash ./scripts/trivy-scan-image.sh sails-server:ci sails-migrate:ci trivy-report-release
 
       - name: Upload the Trivy report and the SBOMs
