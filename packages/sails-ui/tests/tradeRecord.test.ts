@@ -1,5 +1,38 @@
-import type { Escrow } from '@satsails/p2p-trading-sdk'
-import { chainEvents, csv, depositConfirmations, inPeriod } from '../src/lib/tradeRecord'
+import type { Escrow, Trade } from '@satsails/p2p-trading-sdk'
+import { allTrades, chainEvents, csv, depositConfirmations, inPeriod, rulingKey } from '../src/lib/tradeRecord'
+
+describe("rulingKey", () => {
+  it("is the decision only once the dispute is RESOLVED: an appeal overwrites the ruling", () => {
+    expect(rulingKey({ status: 'RESOLVED', ruling: 'REFUND' })).toBe('record.refund')
+    expect(rulingKey({ status: 'RESOLVED', ruling: 'RELEASE' })).toBe('record.release')
+    expect(rulingKey({ status: 'RESOLVED', ruling: 'SPLIT' })).toBe('record.split')
+    expect(rulingKey({ status: 'APPEALED', ruling: 'REFUND' })).toBeNull()
+    expect(rulingKey({ status: 'OPEN', ruling: null })).toBeNull()
+    expect(rulingKey({ status: 'RESOLVED', ruling: null })).toBeNull()
+    expect(rulingKey(undefined)).toBeNull()
+  })
+})
+
+describe("allTrades", () => {
+  const trades = (n: number) => Array.from({ length: n }, (_, i) => ({ id: String(i) }) as Trade)
+
+  it("reads every page, not only the first 50", async () => {
+    const calls: number[] = []
+    const rows = await allTrades(async ({ offset }) => { calls.push(offset); return { trades: trades(offset < 100 ? 50 : 7), hasMore: offset < 100 } })
+    expect(rows).toHaveLength(107)
+    expect(calls).toEqual([0, 50, 100])
+  })
+
+  it("stops on an empty page even if the node still says hasMore", async () => {
+    expect(await allTrades(async () => ({ trades: [], hasMore: true }))).toEqual([])
+  })
+
+  it("fails after 200 pages when the node ignores offset, instead of looping forever", async () => {
+    let calls = 0
+    await expect(allTrades(async () => { calls++; return { trades: trades(50), hasMore: true } })).rejects.toThrow('too many pages')
+    expect(calls).toBe(200)
+  })
+})
 
 const LOCK = 'a1'.repeat(32)
 const OUT = 'b2'.repeat(32)

@@ -666,6 +666,23 @@ describe('config/index.ts — production boot gates (Missão 06.5)', () => {
     })
   })
 
+  describe("Console relying party (#885): empty means the local defaults only outside production", () => {
+    it.each([["unset", undefined], ["empty, as in a fresh copy of .env.example", ""]])("development with %s uses the local UI", (_label, v) => {
+      const cfg = loadConfig({ NODE_ENV: 'development', CONSOLE_RP_ID: v, CONSOLE_ORIGIN: v })()
+      expect(cfg.console).toEqual({ rpId: 'localhost', origin: 'http://localhost:5173' })
+    })
+
+    it("development keeps a value that is set", () => {
+      const cfg = loadConfig({ NODE_ENV: 'development', CONSOLE_RP_ID: 'ui.test', CONSOLE_ORIGIN: 'https://ui.test' })()
+      expect(cfg.console).toEqual({ rpId: 'ui.test', origin: 'https://ui.test' })
+    })
+
+    it.each([["unset", undefined], ["empty", ""]])("production with %s has no fallback to localhost", (_label, v) => {
+      const cfg = loadConfig({ ...REQUIRED_PROD_ENV, CONSOLE_RP_ID: v, CONSOLE_ORIGIN: v })()
+      expect(cfg.console).toEqual({ rpId: '', origin: '' })
+    })
+  })
+
   describe('a fully correct production configuration boots cleanly', () => {
     it('every gate satisfied at once — no throw, all values reflect what was set', () => {
       const load = loadConfig(REQUIRED_PROD_ENV)
