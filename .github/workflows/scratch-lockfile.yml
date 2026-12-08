@@ -1,0 +1,39 @@
+# Scratch only, never merged: generates the lockfiles for two dependency updates in CI.
+name: scratch-lockfile
+on:
+  push:
+    branches: [scratch/lockfile-deps]
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: mysql2 override lockfile
+        run: |
+          node -e "const f=require('fs');const p=JSON.parse(f.readFileSync('package.json'));p.overrides['prisma']={...p.overrides['prisma'],'mysql2':'^3.22.0'};f.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ls mysql2 --package-lock-only --omit=dev || true
+          mkdir -p out/mysql2
+          cp package.json package-lock.json out/mysql2/
+          git diff --stat
+      - name: glob override lockfile, on top of mysql2
+        run: |
+          node -e "const f=require('fs');const p=JSON.parse(f.readFileSync('package.json'));p.overrides['@fastify/static']={...p.overrides['@fastify/static'],'glob':'^14.0.6'};f.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ls glob minimatch --package-lock-only --omit=dev || true
+          mkdir -p out/glob
+          cp package.json package-lock.json out/glob/
+          git diff --stat
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lockfiles
+          path: out
+          retention-days: 3
