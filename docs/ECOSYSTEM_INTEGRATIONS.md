@@ -1,3 +1,7 @@
+---
+description: "Ecosystem integration direction and historical fit analysis, distinct from implementation and production eligibility."
+---
+
 # ECOSYSTEM_INTEGRATIONS.md
 ### Sails Protocol — Ecosystem Integration Direction & Historical Fit Analysis
 
@@ -70,10 +74,10 @@ transport- and custody-agnostic by design — it does not assume a local
 seed. This means the SDK can sit in front of two structurally different
 signing setups without any protocol change:
 
-- **Sovereign Mode** (the only one built today): WDK-backed local signing
+- **Sovereign Mode** (original reference-wallet context): WDK-backed local signing
   on the user's own device — `PROJECT_CONTEXT.md` §3's WDK relationship,
   the Reference Wallet's actual setup.
-- **Institutional Mode** (📋 compatible in principle, not built): a
+- **Institutional Mode** (proposed integrator-specific WalletAdapter pattern): a
   `WalletAdapter` backed by an institutional key-management API —
   Turnkey, Fireblocks, or an HSM/MPC provider — where signing happens in a
   managed enclave under the integrator's own policy engine instead of on
@@ -91,6 +95,8 @@ release should happen*; the signer enforces *how it's authorized*. Stating
 "Turnkey is part of Sails Protocol" — the latter would violate the Level
 1/Level 3 separation `PROJECT_CONTEXT.md` section 2 is built around.
 
+**Source correction:** the SDK already exports [`SailsSignerService`](https://github.com/sails-protocol/Sails-Protocol/blob/a125c10da22115fe76f0d7604369b0c1402e4454/packages/sails-sdk/src/custody/kms-signer.ts), `ERC4337CustodyProvider` and `BitcoinCustodyProvider` at the inspected revision. These signing/custody primitives are not proof of a Turnkey or Fireblocks WalletAdapter, live AWS KMS integration, or production eligibility. The original institutional-adapter proposal remains distinct from those primitives.
+
 No module named "OpenKeyManagement" exists in `PROTOCOL_SPECIFICATION.md`
 or `ARCHITECTURE.md`'s module table. If institutional custody support ever
 becomes real work, it is a new `WalletAdapter` implementation
@@ -105,8 +111,7 @@ document does not propose.
 The pattern in this section repeats for each network: the network solves
 a real execution/settlement problem; Sails, if ever integrated, would be a
 discovery-and-coordination layer sitting in front of it via a
-`SettlementAdapter`, not a replacement for it. None of the integrations
-below exist in code. Where a network's own architecture is still evolving
+`SettlementAdapter`, not a replacement for it. The original proposed integration patterns below are fit analysis, not a current code inventory. Where a network's own architecture is still evolving
 publicly (Spark), claims are deliberately phrased as conditional.
 
 **Scope note (2026-09-10, Product Truth Sweep, F10).** "None of the
@@ -118,8 +123,8 @@ settlement code exists anywhere in this repository. `LIGHTNING_HODL`
 testnet-evidenced escrow provider settling via the Ark/Arkade protocol (closed to new admissions for Day 0) —
 a materially different design (VTXO-based multi-party escrow) from the
 Hold-Invoice/submarine-swap coordination pattern the Lightning row below
-describes. Spark's row is not merely "conditional" scope — Spark is
-Day-0-required for the Reference Wallet per `docs/BACKLOG.md` item 20;
+describes. Spark's row is not merely "conditional" scope — Spark was
+Day-0-required under the historical Reference Wallet scope in `docs/BACKLOG.md` item 20; the successor [ADR-002 §5A](adr/ADR-002-asset-settlement-rail-adapter-provider-architecture.md) places native Spark P2P in roadmap without a date commitment;
 the conditional phrasing here describes only the maturity of Spark's own
 publicly-evolving protocol design, not whether Sails intends to support
 it.
