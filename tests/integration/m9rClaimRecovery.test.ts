@@ -72,7 +72,7 @@ describe('M9-R — C8 recovery: all signatures persisted, transition never claim
       if (url.includes(`/tx/${txid}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 100 }) } as any
       // Any other transaction is unknown to this explorer until it is broadcast.
       if (/\/tx\/[0-9a-f]{64}\/status/.test(url)) return { ok: false, status: 404 } as any
-      if (url.includes('/v1/fees/recommended')) return { ok: true, json: async () => ({ halfHourFee: 5, fastestFee: 8 }) } as any
+      if (url.includes('/fee-estimates')) return { ok: true, json: async () => ({ '3': 5 }) } as any
       return { ok: true, json: async () => [{ txid, vout, value: valueSats, status: { confirmed: true } }] } as any
     }) as any
   }

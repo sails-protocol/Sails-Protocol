@@ -1,7 +1,7 @@
 import nacl from 'tweetnacl'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { signOfferEnvelope, type LatestOfferEnvelope } from '@satsails/p2p-trading-sdk'
-import { afterRefusal, blockedKey, checkAcceptable, ENVELOPE_LIFETIME_MS, firstEnvelopeContent, nextEnvelopeContent, ownerEnvelope, ownerReadFailure, readFailure, signNextEnvelope, toDecimal8, type PublishedOffer } from '../src/lib/signedOffer'
+import { afterRefusal, blockedKey, checkAcceptable, ENVELOPE_LIFETIME_MS, firstEnvelopeContent, nextEnvelopeContent, ownerEnvelope, ownerReadFailure, readFailure, assertPublishedAsTyped, signNextEnvelope, toDecimal8, type PublishedOffer } from '../src/lib/signedOffer'
 
 const key = nacl.sign.keyPair()
 const owner = bytesToHex(key.publicKey)
@@ -35,7 +35,7 @@ describe("toDecimal8", () => {
   it("an offer row shaped like the node's (Decimal strings) signs and verifies", () => {
     const row = { id: 'offer-1', asset: 'BTC', side: 'SELL', priceUsd: '65000', minAmount: '1e-7', maxAmount: '0.5', paymentMethod: 'PIX' } as const
     const env = signOfferEnvelope(firstEnvelopeContent(row, owner, NOW), key.secretKey)
-    expect(checkAcceptable(resolved(env), { id: 'offer-1', ownerPublicKey: owner }, NOW)).toMatchObject({ ok: true })
+    expect(checkAcceptable(resolved(env), { id: 'offer-1', ownerPublicKey: owner, asset: 'BTC', side: 'SELL' }, NOW)).toMatchObject({ ok: true })
   })
 })
 
@@ -49,7 +49,7 @@ describe("firstEnvelopeContent", () => {
 })
 
 describe("checkAcceptable", () => {
-  const offer = { id: 'offer-1', ownerPublicKey: owner }
+  const offer = { id: 'offer-1', ownerPublicKey: owner, asset: 'BTC', side: 'SELL' }
 
   it("accepts a signed version that verifies and returns the SIGNED terms and the envelope id", () => {
     const r = checkAcceptable(resolved(), offer, NOW)
@@ -70,12 +70,12 @@ describe("checkAcceptable", () => {
 
   it("blocks an envelope signed by another key than the offer owner's", () => {
     const other = nacl.sign.keyPair()
-    const r = checkAcceptable(resolved(), { id: 'offer-1', ownerPublicKey: bytesToHex(other.publicKey) }, NOW)
+    const r = checkAcceptable(resolved(), { id: 'offer-1', ownerPublicKey: bytesToHex(other.publicKey), asset: 'BTC', side: 'SELL' }, NOW)
     expect(r).toMatchObject({ ok: false, kind: 'invalid' })
   })
 
   it("blocks an envelope of another offer", () => {
-    expect(checkAcceptable(resolved(), { id: 'offer-2', ownerPublicKey: owner }, NOW)).toMatchObject({ ok: false, kind: 'invalid' })
+    expect(checkAcceptable(resolved(), { id: 'offer-2', ownerPublicKey: owner, asset: 'BTC', side: 'SELL' }, NOW)).toMatchObject({ ok: false, kind: 'invalid' })
   })
 
   it("blocks an expired envelope and a cancelled one", () => {
@@ -151,5 +151,22 @@ describe("afterRefusal (a page left open while the signed version changed)", () 
   it("reinterprets nothing when the trade may exist (timeout or 5xx)", () => {
     expect(afterRefusal(new Error('timeout'), 'e0', ok('e1'))).toBeNull()
     expect(afterRefusal({ statusCode: 500 }, 'e0', ok('e1'))).toBeNull()
+  })
+})
+
+describe("terms the owner did not choose", () => {
+  it("accept an amount typed without the leading zero, which the node writes back with it", () => {
+    const { id: _id, ...typed } = OFFER
+    expect(() => assertPublishedAsTyped(OFFER, { ...typed, minAmount: ".001", maxAmount: ".5" })).not.toThrow()
+  })
+  it("are never signed after a publish: any changed term refuses", () => {
+    const { id: _id, ...typed } = OFFER
+    expect(() => assertPublishedAsTyped(OFFER, typed)).not.toThrow()
+    for (const changed of [{ priceUsd: '1' }, { maxAmount: '9' }, { side: 'BUY' as const }, { paymentMethod: 'TED' as typeof OFFER.paymentMethod }]) expect(() => assertPublishedAsTyped({ ...OFFER, ...changed }, typed)).toThrow()
+  })
+  it("block the accept when the ordinary view shows another side or asset than the signed one", () => {
+    const view = { id: 'offer-1', ownerPublicKey: owner, asset: 'BTC', side: 'SELL' }
+    expect(checkAcceptable(resolved(), { ...view, side: 'BUY' }, NOW)).toMatchObject({ ok: false, kind: 'invalid' })
+    expect(checkAcceptable(resolved(), { ...view, asset: 'USDT' }, NOW)).toMatchObject({ ok: false, kind: 'invalid' })
   })
 })

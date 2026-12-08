@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Scans the server and migration images with the Trivy build pinned in security/trivy-scanner.json
 # (image + digest) and hands the JSON reports to scripts/trivy-image-gate.js, which applies the
-# severity policy (security/trivy-gate.json) and the formal exceptions (security/trivy-exceptions.json).
+# severity policy (security/trivy-gate.json, or the reviewed file TRIVY_GATE_CONFIG names) and the formal exceptions (security/trivy-exceptions.json).
 #
 #   scripts/trivy-scan-image.sh <server-image> <migrate-image> [out-dir]
 #
@@ -62,4 +62,5 @@ node scripts/trivy-image-gate.js --out "$out" \
   --scan "server=$out/trivy-server.json" --scan "migrate=$out/trivy-migrate.json" \
   --image-id "server=$(cat "$out/image-id-server.txt")" --image-id "migrate=$(cat "$out/image-id-migrate.txt")" \
   --listing "server=$out/files-server.txt" --listing "migrate=$out/files-migrate.txt" \
-  --version-file "$out/trivy-version-server.txt" --version-file "$out/trivy-version-migrate.txt"
+  --version-file "$out/trivy-version-server.txt" --version-file "$out/trivy-version-migrate.txt" \
+  ${TRIVY_GATE_CONFIG:+--config "$TRIVY_GATE_CONFIG"}

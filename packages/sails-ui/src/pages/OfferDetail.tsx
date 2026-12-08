@@ -104,6 +104,7 @@ export function OfferDetail() {
   // The signed version of this offer (#860): reading it needs a session, so it is checked once the person is signed in.
   // Demo has no node to hold one. With a valid signed version the screen shows ITS terms, never the ordinary view's.
   const [signed, setSigned] = useState<AcceptCheck | null>(null)
+  const [signedTick, setSignedTick] = useState(0)
   const needsSigned = !isDemoMode()
   const offer = useMemo(() => {
     // The owner never sees the old signed terms laid over their offer: what Republicar signs is what the screen shows.
@@ -165,7 +166,7 @@ export function OfferDetail() {
 
   const readAcceptable = (): Promise<AcceptCheck> => sailsClient.liquidity
     .getOfferEnvelope(baseOffer!.id)
-    .then((latest) => checkAcceptable(latest, { id: baseOffer!.id, ownerPublicKey: baseOffer!.seller.publicKey }))
+    .then((latest) => checkAcceptable(latest, { id: baseOffer!.id, ownerPublicKey: baseOffer!.seller.publicKey, asset: baseOffer!.asset, side: baseOffer!.side }))
     .catch(readFailure)
 
   useEffect(() => {
@@ -174,7 +175,7 @@ export function OfferDetail() {
     let cancelled = false
     readAcceptable().then((result) => { if (!cancelled) setSigned(result) })
     return () => { cancelled = true }
-  }, [baseOffer?.id, baseOffer?.seller.publicKey, user, needsSigned])
+  }, [baseOffer?.id, baseOffer?.seller.publicKey, user, needsSigned, signedTick])
 
   // What the owner signs is the node's own decimal strings for this offer, never the rounded numbers on screen.
   const ownerTerms = (o: OfferDetailView): PublishedOffer => ({ id: o.id, asset: o.asset, side: o.side, paymentMethod: o.paymentMethod, ...o.rawTerms })
@@ -435,6 +436,7 @@ export function OfferDetail() {
               )}
               {user && needsSigned && signed === null && <Alert tone="info" size="sm" className="mt-3">{t('offer.signed.checking')}</Alert>}
               {user && needsSigned && signed?.ok === false && <Alert tone="warning" size="sm" className="mt-3">{t(blockedKey(signed))}</Alert>}
+              {user && needsSigned && signed?.ok === false && signed.kind === 'error' && <Button variant="outline" onClick={() => setSignedTick((n) => n + 1)} className="mt-2 min-h-11 text-sm">{t('trade.page.retry')}</Button>}
               <Button onClick={handleStartTrade} loading={startingTrade} disabled={!hasAvailablePaymentMethod(offer) || (!!user && needsSigned && !signed?.ok)} variant={offer.side === 'SELL' ? 'buy' : 'sell'} className="mt-4 w-full min-h-10 touch:min-h-11">
                 {startingTrade ? t('offer.ticket.starting') : t(offer.side === 'SELL' ? 'offer.ticket.buy' : 'offer.ticket.sell', { asset: ASSET_SHORT_LABELS[offer.asset] })}
               </Button>
