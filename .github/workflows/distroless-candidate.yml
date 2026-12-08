@@ -3,12 +3,19 @@ name: Distroless candidate
 # Evidence for the OPT-IN distroless images (SAILS_IMAGE_FLAVOR=distroless, deploy/self-host/distroless). Separate from the
 # default CI on purpose: it is slow (it builds the application twice) and it judges a candidate, not what the kit ships by
 # default. Nothing here publishes an image or touches an environment. It runs on demand and on changes to the candidate.
+# A manual run on main with `preserve` also keeps the two tested images, ENCRYPTED, as a run artifact: the repository is public,
+# so anyone signed in can download an artifact, and only the holder of the passphrase can open this one.
 #
 # No `branches` filter (DEP-022, CTO 31 amendment 01): the chain is stacked (#536 -> #541 -> #547), so its PRs do not all target `main`, and a
 # `branches: [main]` filter kept this workflow silent on the PRs that carry it. The `paths` below are unchanged, so only PRs that touch the
 # candidate run it. Known, accepted cost: this workflow and distroless-native-validation.yml both build the amd64 image on such a PR.
 on:
   workflow_dispatch:
+    inputs:
+      preserve:
+        description: Keep the tested images as an encrypted artifact (main only; needs the IMAGE_ARCHIVE_PASSPHRASE secret)
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'deploy/self-host/**'
@@ -44,11 +51,21 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
+      # Fails before the long build. The ciphertext is public, so the passphrase must resist offline guessing.
+      - name: Refuse to preserve without main and a long passphrase
+        if: ${{ inputs.preserve }}
+        env:
+          IMAGE_ARCHIVE_PASSPHRASE: ${{ secrets.IMAGE_ARCHIVE_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "preserve runs on main only"; exit 1; }
+          [ "${#IMAGE_ARCHIVE_PASSPHRASE}" -ge 32 ] || { echo "IMAGE_ARCHIVE_PASSPHRASE is missing or shorter than 32 characters"; exit 1; }
+
       - name: Build the distroless server and migration images (sails-node build)
         run: bash ./deploy/self-host/sails-node build ci
 
       # Identity of what this job built and tests. The ImageID is the identity; the sha256 of the `docker save` stream changes with the Docker
-      # version and does not match across runners. The stream only feeds sha256sum: nothing is written, uploaded or pushed.
+      # version and does not match across runners. Here the stream only feeds sha256sum; see the preserve steps at the end.
       - name: Image identity (source, run, platform, ImageID and saved-stream sha256)
         run: |
           set -euo pipefail
@@ -97,6 +114,41 @@ jobs:
             now="$(docker image inspect "sails-$name:ci" --format '{{.Id}}')"
             [ "$now" = "$(cat "$RUNNER_TEMP/id-$name")" ] || { echo "sails-$name:ci changed during the job"; exit 1; }
           done
+
+      # Runs only after every gate above passed. Proves in this same job that the archive opens back into the tested ImageIDs.
+      # Without `preserve` it runs too, with a throwaway passphrase and no upload, so the path is exercised before it is needed.
+      - name: Seal the tested images and prove they open back
+        env:
+          PRESERVE: ${{ inputs.preserve }}
+          IMAGE_ARCHIVE_PASSPHRASE: ${{ inputs.preserve && secrets.IMAGE_ARCHIVE_PASSPHRASE || '' }}
+        run: |
+          set -euo pipefail
+          [ "$PRESERVE" = true ] || IMAGE_ARCHIVE_PASSPHRASE="$(openssl rand -hex 32)"
+          export IMAGE_ARCHIVE_PASSPHRASE
+          cipher=(openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -pass env:IMAGE_ARCHIVE_PASSPHRASE)
+          mkdir preserved
+          docker save sails-server:ci sails-migrate:ci | gzip > "$RUNNER_TEMP/images.tar.gz"
+          plain="$(sha256sum "$RUNNER_TEMP/images.tar.gz" | cut -d' ' -f1)"
+          "${cipher[@]}" -salt -in "$RUNNER_TEMP/images.tar.gz" -out preserved/images.tar.gz.enc
+          rm "$RUNNER_TEMP/images.tar.gz"
+          docker image rm -f sails-server:ci sails-migrate:ci >/dev/null
+          "${cipher[@]}" -d -in preserved/images.tar.gz.enc | docker load
+          for name in server migrate; do
+            [ "$(docker image inspect "sails-$name:ci" --format '{{.Id}}')" = "$(cat "$RUNNER_TEMP/id-$name")" ] || { echo "restored sails-$name is not the tested image"; exit 1; }
+          done
+          [ "$("${cipher[@]}" -d -in preserved/images.tar.gz.enc | sha256sum | cut -d' ' -f1)" = "$plain" ] || { echo "decrypted archive differs"; exit 1; }
+          sealed="$(sha256sum preserved/images.tar.gz.enc | cut -d' ' -f1)"
+          echo "- sealed images.tar.gz.enc sha256 $sealed | decrypted sha256 $plain | kept: ${PRESERVE:-false}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the encrypted images
+        if: ${{ inputs.preserve }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: candidate-images-encrypted
+          path: preserved/images.tar.gz.enc
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
 
       - name: Upload the Trivy report and the SBOMs
         if: always()
