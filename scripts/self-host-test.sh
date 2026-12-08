@@ -51,7 +51,8 @@ cleanup() {
   fi
   docker rm -f "${RUN}-migrate-job" >/dev/null 2>&1 || true
   docker compose -p "$RUN" down -v --remove-orphans >/dev/null 2>&1 || true
-  for t in t1 t2 t3 t4; do docker rmi -f "sails-server:$RUN-$t" "sails-migrate:$RUN-$t" >/dev/null 2>&1 || true; done
+  docker rm -f "${RUN}-caddy-1" >/dev/null 2>&1 || true
+  for t in t1 t2 t3 t4 t6 t7; do docker rmi -f "sails-server:$RUN-$t" "sails-migrate:$RUN-$t" >/dev/null 2>&1 || true; done
   docker rmi -f "sails-build-pruned:$RUN-t1" "sails-build-migdeps:$RUN-t1" >/dev/null 2>&1 || true
   rm -rf "$WORK"
   exit "$status"
@@ -87,9 +88,17 @@ derived_images() { # <tag> <from-tag> <migrations-dir or ""> <migrate-entrypoint
   docker build -q -t "sails-migrate:$RUN-$tag" -f "$(rel "$ctx")/Dockerfile.migrate" "$(rel "$ctx")" >/dev/null
 }
 
-step "Build the base version t1 with sails-node build (the images an operator builds from source)"
-node_cmd build-t1 0 build "$RUN-t1"
-pass "images built from the checkout"
+# SAILS_SELF_HOST_TEST_TAG=<tag>: use images already built, so the images tested are the ones the job audits and scans.
+if [ -n "${SAILS_SELF_HOST_TEST_TAG:-}" ]; then
+  step "Use sails-server:$SAILS_SELF_HOST_TEST_TAG and sails-migrate:$SAILS_SELF_HOST_TEST_TAG as the base version t1"
+  docker tag "sails-server:$SAILS_SELF_HOST_TEST_TAG" "sails-server:$RUN-t1"
+  docker tag "sails-migrate:$SAILS_SELF_HOST_TEST_TAG" "sails-migrate:$RUN-t1"
+  pass "reusing the images already built"
+else
+  step "Build the base version t1 with sails-node build (the images an operator builds from source)"
+  node_cmd build-t1 0 build "$RUN-t1"
+  pass "images built from the checkout"
+fi
 
 step "Derive t2 (additive migration), t3 (invalid SQL), t4 (migration job never finishes)"
 mkdir -p "$WORK/m2/99990101000001_selfhost_marker" "$WORK/m3/99990101000002_selfhost_broken"
@@ -123,6 +132,9 @@ fi
 PGPASS="$(cat "$SAILS_NODE_HOME/secrets/postgres_password")"
 S3PASS="$(sed -n 's/^EVIDENCE_S3_SECRET_ACCESS_KEY=//p' "$SAILS_NODE_HOME/secrets/server.env" | tail -n1)"
 [ -n "$PGPASS" ] && [ -n "$S3PASS" ] || fail "generated secrets are empty"
+
+# The example is regtest, so the server needs a ruling PUBLIC key (src/config). RFC 8032 test vector 1: published, used here only.
+echo "ARBITER_RULING_PUBLIC_KEY=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a" >>"$SAILS_NODE_HOME/secrets/server.env"
 
 step "Clean install: update t1"
 node_cmd update-t1 0 update "$RUN-t1"
@@ -348,6 +360,37 @@ CODE="$(docker inspect -f '{{.State.ExitCode}}' "$SERVER")"
 [ "$CODE" = "0" ] || fail "SIGTERM did not end the server cleanly (exit code $CODE)"
 [ $((T1 - T0)) -lt 15 ] || fail "SIGTERM took $((T1 - T0))s: the server was killed after the grace period, not stopped by it"
 pass "docker stop (SIGTERM): exit code 0 in $((T1 - T0))s"
+
+step "TLS profile: update starts the proxy and the proxy reaches the server (localhost certificate, NOT a public one)"
+export COMPOSE_PROFILES=evidence-store,tls SAILS_DOMAIN=localhost
+node_cmd update-tls 0 update "$RUN-t2"
+[ "$(docker inspect -f '{{.State.Running}}' "${RUN}-caddy-1" 2>/dev/null || true)" = true ] || fail "update did not start the proxy"
+curl -kfsS --retry 15 --retry-delay 2 --retry-all-errors https://localhost/health/ready >/dev/null || fail "the proxy does not reach the server"
+docker rm -f "${RUN}-caddy-1" >/dev/null
+export COMPOSE_PROFILES=evidence-store; unset SAILS_DOMAIN
+pass "update started the proxy; https://localhost/health/ready answers through it"
+
+step "A failed update that applied a contract migration: previous server stays stopped; the retry keeps the first snapshot; rollback is refused"
+#   t6  t2 + a contract migration + an invalid one (fails half way);   t7  t2 + only the contract migration (the retry).
+CONTRACT=99990101000003_selfhost_contract; BROKEN=99990101000004_selfhost_broken_after
+mkdir -p "$WORK/m6/$CONTRACT" "$WORK/m6/$BROKEN" "$WORK/m7/$CONTRACT"
+echo 'CREATE VIEW selfhost_contract_marker AS SELECT 1 AS id;' | tee "$WORK/m6/$CONTRACT/migration.sql" >"$WORK/m7/$CONTRACT/migration.sql"
+echo 'SELECT * FROM a_table_that_does_not_exist;' >"$WORK/m6/$BROKEN/migration.sql"
+derived_images t6 t2 "$WORK/m6" ""
+derived_images t7 t2 "$WORK/m7" ""
+# The same kit, byte for byte, in a copy whose contract list also names the fixture (the checkout is not edited).
+cp -r deploy/self-host "$WORK/kit"; echo "$CONTRACT" >>"$WORK/kit/contract-migrations.list"; NODE_CMD="$WORK/kit/sails-node"
+node_cmd update-t6 nonzero update "$RUN-t6"
+grep -q 'is NOT started' "$LOGS/$N-update-t6.log" || fail "the previous server was not held back"
+[ "$(docker inspect -f '{{.State.Running}}' "$SERVER")" = false ] || fail "a server is running on a contracted schema"
+[ "$(sql "select to_regclass('public.selfhost_contract_marker') is not null")" = "t" ] || fail "the contract migration was not applied: nothing was proved"
+node_cmd resolve-broken 0 resolve-rolled-back "$BROKEN"
+node_cmd update-t7 0 update "$RUN-t7"
+! grep -q "$CONTRACT" "$SAILS_NODE_HOME/applied-before" || fail "the retry replaced the snapshot taken before the failed update"
+node_cmd rollback-contract nonzero rollback
+grep -q "CONTRACT the schema are applied: .*$CONTRACT" "$LOGS/$N-rollback-contract.log" || fail "the rollback was not refused for the contract migration"
+[ "$(running_image)" = "sails-server:$RUN-t7" ] && server_ready || fail "the refused rollback disturbed the running server"
+pass "held back after the failed update; the retry kept the first snapshot; rollback to t2 refused, t7 still serving"
 
 echo
 echo "PASS: clean install, update, failed update, unknown result, rollback, backup/restore and the security properties of the self-hosting kit."

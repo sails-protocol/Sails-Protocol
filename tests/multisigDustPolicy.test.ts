@@ -17,6 +17,7 @@
  * exact dust-boundary UTXO values can be chosen deliberately.
  */
 export {}
+import { recordedAddress } from './helpers/recordedMultisigAddress'
 
 const ORIGINAL_ENV = process.env
 const BUYER_PUBKEY = '021744d7bd3cd8e7f62e7aa8f7db8292680b745d09f8f40377c4bbbc0136d4e299'
@@ -37,7 +38,7 @@ beforeEach(() => {
 
 function mockExplorerThenFee(utxoValue: number, feeRateSatsPerVByte = 1, txid = 'd'.repeat(64)) {
   fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: utxoValue, status: { confirmed: true } }] })
-  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: feeRateSatsPerVByte }) })
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': feeRateSatsPerVByte }) })
 }
 
 // Mainnet-network provider so P2WPKH destination addresses (real,
@@ -80,14 +81,14 @@ describe('A. Release — dust matrix', () => {
   it('A1. output clearly above dust (spendable = 10,000) → PASS', async () => {
     const { multisigProvider } = loadMainnetProvider()
     mockExplorerThenFee(10_000 + RELEASE_FEE_1SAT)
-    const { psbtBase64 } = await multisigProvider.buildUnsignedRelease({ ...baseEscrow, status: 'PAYMENT_PENDING' }, P2WPKH_ADDR)
+    const { psbtBase64 } = await multisigProvider.buildUnsignedRelease(recordedAddress({ ...baseEscrow, status: 'PAYMENT_PENDING' }), P2WPKH_ADDR)
     expect(typeof psbtBase64).toBe('string')
   })
 
   it('A2. output exactly at the 294-sat P2WPKH threshold → ALLOWED (documented: strict less-than, matching Bitcoin Core\'s IsDust())', async () => {
     const { multisigProvider } = loadMainnetProvider()
     mockExplorerThenFee(294 + RELEASE_FEE_1SAT)
-    const { psbtBase64 } = await multisigProvider.buildUnsignedRelease({ ...baseEscrow, status: 'PAYMENT_PENDING' }, P2WPKH_ADDR)
+    const { psbtBase64 } = await multisigProvider.buildUnsignedRelease(recordedAddress({ ...baseEscrow, status: 'PAYMENT_PENDING' }), P2WPKH_ADDR)
     const bitcoin = require('bitcoinjs-lib')
     const psbt = bitcoin.Psbt.fromBase64(psbtBase64)
     expect(psbt.txOutputs[0].value).toBe(294n)
@@ -96,7 +97,7 @@ describe('A. Release — dust matrix', () => {
   it('A3. output 1 sat below threshold (293) → REJECTED before any signature is possible', async () => {
     const { multisigProvider } = loadMainnetProvider()
     mockExplorerThenFee(293 + RELEASE_FEE_1SAT)
-    await expect(multisigProvider.buildUnsignedRelease({ ...baseEscrow, status: 'PAYMENT_PENDING' }, P2WPKH_ADDR))
+    await expect(multisigProvider.buildUnsignedRelease(recordedAddress({ ...baseEscrow, status: 'PAYMENT_PENDING' }), P2WPKH_ADDR))
       .rejects.toThrow(/below the 294-sat dust threshold/)
   })
 })
@@ -113,7 +114,7 @@ describe('B. Refund — same dust matrix', () => {
   it('B1. output clearly above dust → PASS', async () => {
     const { multisigProvider } = loadMainnetProvider()
     mockExplorerThenFee(10_000 + RELEASE_FEE_1SAT)
-    const { psbtBase64, toAddress } = await multisigProvider.buildUnsignedRefund({ ...baseEscrow, status: 'FUNDS_LOCKED' }, P2WPKH_ADDR)
+    const { psbtBase64, toAddress } = await multisigProvider.buildUnsignedRefund(recordedAddress({ ...baseEscrow, status: 'FUNDS_LOCKED' }), P2WPKH_ADDR)
     expect(typeof psbtBase64).toBe('string')
     expect(toAddress).toBe(P2WPKH_ADDR)
   })
@@ -121,7 +122,7 @@ describe('B. Refund — same dust matrix', () => {
   it('B2. output exactly at threshold → ALLOWED', async () => {
     const { multisigProvider } = loadMainnetProvider()
     mockExplorerThenFee(294 + RELEASE_FEE_1SAT)
-    const { psbtBase64 } = await multisigProvider.buildUnsignedRefund({ ...baseEscrow, status: 'FUNDS_LOCKED' }, P2WPKH_ADDR)
+    const { psbtBase64 } = await multisigProvider.buildUnsignedRefund(recordedAddress({ ...baseEscrow, status: 'FUNDS_LOCKED' }), P2WPKH_ADDR)
     const bitcoin = require('bitcoinjs-lib')
     expect(bitcoin.Psbt.fromBase64(psbtBase64).txOutputs[0].value).toBe(294n)
   })
@@ -129,7 +130,7 @@ describe('B. Refund — same dust matrix', () => {
   it('B3. output 1 sat below threshold → REJECTED', async () => {
     const { multisigProvider } = loadMainnetProvider()
     mockExplorerThenFee(293 + RELEASE_FEE_1SAT)
-    await expect(multisigProvider.buildUnsignedRefund({ ...baseEscrow, status: 'FUNDS_LOCKED' }, P2WPKH_ADDR))
+    await expect(multisigProvider.buildUnsignedRefund(recordedAddress({ ...baseEscrow, status: 'FUNDS_LOCKED' }), P2WPKH_ADDR))
       .rejects.toThrow(/below the 294-sat dust threshold/)
   })
 })
@@ -141,7 +142,7 @@ describe('C. Split — per-output dust matrix (each output validated independent
     const { multisigProvider } = loadMainnetProvider()
     const utxoValue = 1000 + SPLIT_FEE_1SAT
     mockExplorerThenFee(utxoValue)
-    const { psbtBase64 } = await multisigProvider.buildUnsignedSplit({ ...baseEscrow, status: 'DISPUTED' }, P2WPKH_ADDR, SELLER_ADDR, 5000)
+    const { psbtBase64 } = await multisigProvider.buildUnsignedSplit(recordedAddress({ ...baseEscrow, status: 'DISPUTED' }), P2WPKH_ADDR, SELLER_ADDR, 5000)
     const bitcoin = require('bitcoinjs-lib')
     const psbt = bitcoin.Psbt.fromBase64(psbtBase64)
     const buyerOut = psbt.txOutputs[0].value as bigint
@@ -156,7 +157,7 @@ describe('C. Split — per-output dust matrix (each output validated independent
     const { multisigProvider } = loadMainnetProvider()
     mockExplorerThenFee(1000 + SPLIT_FEE_1SAT)
     // buyerValue = 1000*100/10000 = 10 sats (dust); sellerValue = 990.
-    await expect(multisigProvider.buildUnsignedSplit({ ...baseEscrow, status: 'DISPUTED' }, P2WPKH_ADDR, SELLER_ADDR, 100))
+    await expect(multisigProvider.buildUnsignedSplit(recordedAddress({ ...baseEscrow, status: 'DISPUTED' }), P2WPKH_ADDR, SELLER_ADDR, 100))
       .rejects.toThrow(/below the 294-sat dust threshold/)
   })
 
@@ -164,7 +165,7 @@ describe('C. Split — per-output dust matrix (each output validated independent
     const { multisigProvider } = loadMainnetProvider()
     mockExplorerThenFee(1000 + SPLIT_FEE_1SAT)
     // buyerValue = 1000*9900/10000 = 990; sellerValue = 10 (dust).
-    await expect(multisigProvider.buildUnsignedSplit({ ...baseEscrow, status: 'DISPUTED' }, P2WPKH_ADDR, SELLER_ADDR, 9900))
+    await expect(multisigProvider.buildUnsignedSplit(recordedAddress({ ...baseEscrow, status: 'DISPUTED' }), P2WPKH_ADDR, SELLER_ADDR, 9900))
       .rejects.toThrow(/below the 294-sat dust threshold/)
   })
 
@@ -172,7 +173,7 @@ describe('C. Split — per-output dust matrix (each output validated independent
     const { multisigProvider } = loadMainnetProvider()
     mockExplorerThenFee(500 + SPLIT_FEE_1SAT)
     // buyerValue = sellerValue = 250, both below 294.
-    await expect(multisigProvider.buildUnsignedSplit({ ...baseEscrow, status: 'DISPUTED' }, P2WPKH_ADDR, SELLER_ADDR, 5000))
+    await expect(multisigProvider.buildUnsignedSplit(recordedAddress({ ...baseEscrow, status: 'DISPUTED' }), P2WPKH_ADDR, SELLER_ADDR, 5000))
       .rejects.toThrow(/below the 294-sat dust threshold/)
   })
 })
@@ -189,14 +190,14 @@ describe('D. Destination scripts', () => {
   it('D2. release rejects an address that does not match the configured network (mainnet address, testnet-configured provider)', async () => {
     const { multisigProvider } = loadProvider() // no MULTISIG_NETWORK override — defaults to testnet
     mockExplorerThenFee(10_000 + RELEASE_FEE_1SAT)
-    await expect(multisigProvider.buildUnsignedRelease({ ...baseEscrow, status: 'PAYMENT_PENDING' }, P2WPKH_ADDR /* a real MAINNET address */))
+    await expect(multisigProvider.buildUnsignedRelease(recordedAddress({ ...baseEscrow, status: 'PAYMENT_PENDING' }), P2WPKH_ADDR /* a real MAINNET address */))
       .rejects.toThrow(/invalid or does not match the configured network/)
   })
 
   it('D2-b. release rejects a syntactically invalid destination address', async () => {
     const { multisigProvider } = loadMainnetProvider()
     mockExplorerThenFee(10_000 + RELEASE_FEE_1SAT)
-    await expect(multisigProvider.buildUnsignedRelease({ ...baseEscrow, status: 'PAYMENT_PENDING' }, 'not-a-real-address'))
+    await expect(multisigProvider.buildUnsignedRelease(recordedAddress({ ...baseEscrow, status: 'PAYMENT_PENDING' }), 'not-a-real-address'))
       .rejects.toThrow(/invalid or does not match the configured network/)
   })
 })
@@ -205,7 +206,7 @@ describe('E. Fee edge cases', () => {
   it('E1. fee >= input value → rejected before dust is even reached (pre-existing spendableValue<=0 guard, unchanged)', async () => {
     const { multisigProvider } = loadMainnetProvider()
     mockExplorerThenFee(RELEASE_FEE_1SAT) // exactly the fee, nothing left over
-    await expect(multisigProvider.buildUnsignedRelease({ ...baseEscrow, status: 'PAYMENT_PENDING' }, P2WPKH_ADDR))
+    await expect(multisigProvider.buildUnsignedRelease(recordedAddress({ ...baseEscrow, status: 'PAYMENT_PENDING' }), P2WPKH_ADDR))
       .rejects.toThrow(/too small to cover the estimated/)
   })
 
@@ -213,7 +214,7 @@ describe('E. Fee edge cases', () => {
     const { multisigProvider } = loadMainnetProvider()
     const highRateFee = 50 * 164 // 50 sat/vB
     mockExplorerThenFee(highRateFee + 100, 50) // only 100 sats left after fee — dust
-    await expect(multisigProvider.buildUnsignedRelease({ ...baseEscrow, status: 'PAYMENT_PENDING' }, P2WPKH_ADDR))
+    await expect(multisigProvider.buildUnsignedRelease(recordedAddress({ ...baseEscrow, status: 'PAYMENT_PENDING' }), P2WPKH_ADDR))
       .rejects.toThrow(/below the 294-sat dust threshold/)
   })
 
@@ -221,7 +222,7 @@ describe('E. Fee edge cases', () => {
     const { multisigProvider } = loadMainnetProvider()
     const highRateFee = 50 * 164
     mockExplorerThenFee(highRateFee + 10_000, 50)
-    const { psbtBase64 } = await multisigProvider.buildUnsignedRelease({ ...baseEscrow, status: 'PAYMENT_PENDING' }, P2WPKH_ADDR)
+    const { psbtBase64 } = await multisigProvider.buildUnsignedRelease(recordedAddress({ ...baseEscrow, status: 'PAYMENT_PENDING' }), P2WPKH_ADDR)
     expect(typeof psbtBase64).toBe('string')
   })
 })

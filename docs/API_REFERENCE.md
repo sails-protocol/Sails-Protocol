@@ -157,6 +157,8 @@ Legacy equivalents (pre-namespacing): `POST /identity/create`, `GET
 | GET | `/v1/liquidity/offers/:asset/book` | Order book: bids + asks + spread for one asset |
 | GET | `/v1/liquidity/offers/mine` | *(new 2026-08-01)* The authenticated caller's own offers, including non-ACTIVE ones — never a query param, always derived from the session |
 | PATCH | `/v1/liquidity/offers/:id/status` | Pause / activate / cancel an offer |
+| POST | `/v1/liquidity/offers/:id/envelopes` | Requires auth; only the Offer's owner. Body: the OfferEnvelope signed by the owner's key (`logicalOfferId` = the Offer id, `expiresAt` at most 30 days ahead). `201 { id, contentDigest, equivocationDetected? }`. At most 32 revisions per Offer and 1000 per owner (`409 ENVELOPE_LIMIT`); 10 requests per minute per participant. A later `ACTIVE` revision replaces an earlier `CANCELLED` one. |
+| GET | `/v1/liquidity/offers/:id/envelopes/latest` | Requires auth. `{ status: 'RESOLVED', envelopeId, contentDigest, envelope }` or `{ status: 'EQUIVOCATED', revision }`; `envelopeId` is the trade's `acceptedEnvelopeId`. |
 | POST | `/v1/liquidity/match` | Find the best match for a given Intent |
 
 Legacy equivalents: `POST /offers`, `GET /offers`, `GET
@@ -246,6 +248,7 @@ test addresses report `'testnet'`; only bech32 `bcrt1…` reports `'regtest'`.
 
 | Method | Path | Description |
 |---|---|---|
+| GET | `/v1/openp2p/trades` | Requires auth; the caller's own trades, `?limit` (max 50) and `?offset`. Each trade carries `settlement` (`{ txid, confirmations, fee }` or null): `confirmations` is null when not read, never zero; only MULTISIG is read, at most 20 per page, and a reading (or its failure) is reused for 60 s. |
 | POST | `/v1/openp2p/trades` | Start a trade from an offer. Refused with `409` and `code: 'RAIL_CLOSED'` when the offer's asset is `LN_BTC`; nothing is created. Optional `acceptedEnvelopeId` (the signed Offer envelope revision accepted): refused with `400` when it is not an acceptable revision of that Offer. |
 | GET | `/v1/openp2p/trades/:id` | Trade detail with escrow + messages + originating offer |
 | GET | `/v1/openp2p/trades/by-intent/:intentId` | Resolve an `intentId` to the Trade it produced (RFC-018) — new, backs `@satsails/p2p-trading-sdk`'s `dispute()`, `releaseAsset()` and `openp2p.getTradeByIntent()`. Requires auth. **Caller-scoped, 2026-11-15 (E21 slice 1, PR #651):** a trade's own Intent (`tradeIntentId`) resolves to that trade for its buyer and seller; an Offer's Intent resolves to the caller's only trade on that Offer. Several of the caller's trades on it: `409 AMBIGUOUS_INTENT`, `details: { tradeIds }` (the caller's own trades only; before, one was picked arbitrarily). A non-party and an unknown Intent both get the same `404 NOT_FOUND` (a non-party got `403` before). |
@@ -449,6 +452,50 @@ than a typical read or write even with no cloud cost involved.
 
 ---
 
+## 7E. Sails Console access — `/v1/console/`
+
+Operator access to the Sails Console. It is separate from participant authentication: no console role signs, moves funds, rules on a dispute or replaces a participant's key. Sign-in is by invitation and passkey only (no password, no e-mail): a passkey proves control of the Console account, never a wallet key, and losing or revoking Console access changes no wallet or fund.
+
+| Sign-in route (public, rate limited) | Purpose |
+|---|---|
+| `POST /v1/console/register/options` `{ token, displayName }` | Start registration with an invitation; returns `{ challengeId, options }` for `navigator.credentials.create` |
+| `POST /v1/console/register/verify` `{ token, challengeId, response }` | Store the passkey, spend the invitation and open a session (one transaction) |
+| `POST /v1/console/login/options` | Returns `{ challengeId, options }` for `navigator.credentials.get` (discoverable credential, user verification required) |
+| `POST /v1/console/login/verify` `{ challengeId, response, grantId? }` | Opens a session in the chosen role (default: the earliest). A fresh login is also how `TREASURY_VIEW` and `ADMIN` are entered |
+
+A challenge works once and for 5 minutes. Every login failure answers `401 Login failed`. The first administrator's invitation is created offline with `npm run console:bootstrap-admin -- --created-by <label> --confirm-bootstrap`; the token is printed once.
+
+All other routes require `Authorization: Bearer <console session token>`. A session holds one role and one scope at a time; account status and the grant are re-read on every request.
+
+| Route | Role | Purpose |
+|---|---|---|
+| `GET /v1/console/me` | any | The account, the active role and scope, and the roles held |
+| `POST /v1/console/session/role` | any | Switch to another held role (new token, old one ends). `TREASURY_VIEW` and `ADMIN` answer `403 REAUTH_REQUIRED` |
+| `DELETE /v1/console/session` | any | End the session |
+| `POST /v1/console/invites/accept` | any | Add the invited role to the signed-in account |
+| `POST /v1/console/invites` | `ADMIN` | Create a single-use invitation; the token is returned once and only its hash is stored. For a scoped role (`WALLET_INTEGRATOR`, `ARBITER`, `NODE_OPERATOR`) `scopeId` must be the `id` of an existing `User` (`400 scopeId is not a registered participant` otherwise) |
+| `POST /v1/console/accounts/:id/suspend` | `ADMIN` | Suspend an account (not your own) |
+| `POST /v1/console/grants/:id/revoke` | `ADMIN` | Revoke a role grant (not your own) |
+
+Roles: `WALLET_INTEGRATOR`, `ARBITER`, `NODE_OPERATOR` (each bound to one `scopeId`), `TREASURY_VIEW`, `ADMIN` (no scope). In production the Console routes answer `503 CONSOLE_UNCONFIGURED` unless `CONSOLE_RP_ID` and `CONSOLE_ORIGIN` are set (HTTPS origin whose host is the RP ID or a subdomain of it). Outside production they default to `localhost` and `http://localhost:5173`.
+
+---
+
+## 7F. Sails Console wallet link — `/v1/console/wallet/`
+
+Lets a `WALLET_INTEGRATOR`, `ARBITER` or `NODE_OPERATOR` (each only for its own scope) link the receiving address that will be paid. The proof is a message signed with the address's own key; the server stores only the public address, the message and the signature, and never asks for a seed or key. `TREASURY_VIEW` and `ADMIN` cannot link, and the link is for receiving, not an arbitral signing key.
+
+| Route | Purpose |
+|---|---|
+| `GET /v1/console/wallet/options` | `{ asset, network, addressType }` the node accepts (v1: `BTC`, the node's network, `P2WPKH`) |
+| `POST /v1/console/wallet/challenge` `{ asset, network, address }` | One-use challenge (5 min) bound to the operation (`LINK` or `REPLACE`), account, grant, asset, network and address; returns `{ challengeId, message, expiresAt }` |
+| `POST /v1/console/wallet/binding` `{ challengeId, address, signature }` | Verifies the BIP-137 signature of `message` (what `account.sign()` of the WDK BTC account produces) and records the link |
+| `GET /v1/console/wallet/bindings` | The scope's links, `ACTIVE` and `REPLACED` |
+
+Every link, the first included, and every replacement needs a passkey presented in the last 5 minutes (`403 REAUTH_REQUIRED` otherwise; switching role does not renew it) and a new proof; the old link is kept as `REPLACED`. One live address per scope, asset and network, and an address live under one scope cannot be linked under another. Every verification failure answers `403 Wallet link refused`. Revoking a grant ends its live link in the same transaction (the row stays as `REPLACED`, so past payouts keep their address). Treasury, admin and unscoped grants, and the node's own collection address, cannot be linked: refused in the service, not only by the route roles.
+
+---
+
 ## 8. Event Catalog (internal — mirrors `common/events/event-bus.ts`)
 
 These are not HTTP endpoints — they are the internal typed events every
@@ -537,6 +584,14 @@ rather than a fabricated deep link.
 `ZodError` → HTTP 400 with `VALIDATION_ERROR`. Custom `AppError` subclasses
 (`NotFoundError`, `EscrowError`, etc.) → their own `statusCode`. Anything
 else → HTTP 500, message redacted outside development mode.
+
+For `VALIDATION_ERROR`, `details` lists the zod issues (`code`, `path`,
+bounds, `message`). Since zod 4.6 (DEP-058, 2026-12-05), **an array over its
+maximum returns only the array's `too_big` issue** (for example `path:
+["evidence"]`, `maximum: 20`), without one issue per invalid item; before,
+both were listed. Within the maximum, every invalid item still gets its own
+issue and path. Status, `error`, `message` and the `too_big` issue are
+unchanged.
 
 ---
 

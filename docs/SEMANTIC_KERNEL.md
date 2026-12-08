@@ -20,7 +20,7 @@ security hardening, or implementation convenience that a differently-built
 but still-recognizable Sails could lack?
 
 This document records the answer, reached through a closed, adversarial
-process (§18): a **Semantic Kernel** of exactly three properties. It
+process (§11): a **Semantic Kernel** of exactly three properties. It
 exists so that future architecture — a Sails Core software layer, a new
 settlement rail, an independent reimplementation — has something stable
 to conform to that does not depend on today's module boundaries, database
@@ -68,12 +68,12 @@ settlement rail, transport, database, UI, or AI framework. It answers:
   `OpenProof`/`OpenReputation`/`OpenAgents`/`OpenLiquidity`) — those are
   one reference implementation's organization of responsibilities, not
   identity.
-- Not the Constitution (§8) — the Constitution is broader and includes
+- Not the Constitution (§12) — the Constitution is broader and includes
   security/conformance rules for the *current protocol version* that are
   not identity-defining.
 - Not a novelty claim. Whether any of K1–K3 is original to Sails is a
-  separate question this document does not address (see §17).
-- Not a security or formal-verification claim (§17).
+  separate question this document does not address (see §28).
+- Not a security or formal-verification claim (§28).
 
 ## 5. K1 — Valid Transition
 
@@ -99,7 +99,7 @@ authorize an outcome the ruleset itself forbids.
 
 Activates only when K1's condition involves discretion; fully
 deterministic interactions never invoke it. This is the Kernel-level
-generalization of `INV-12` (§8) — the same requirement, stated
+generalization of `INV-12` (§12) — the same requirement, stated
 independent of any one settlement rail or dispute mechanism.
 
 ## 7. K3 — Semantic Settlement Independence
@@ -111,7 +111,7 @@ independent of any one settlement rail or dispute mechanism.
 
 Conditional, not universal — most transitions (`OFFER_CREATED`,
 `PAYMENT_SENT`, `DISPUTED`, `PENDING_BANKING`) authorize no economic
-outcome at all and never engage K3 (§12). Deliberately carries no
+outcome at all and never engage K3 (§18). Deliberately carries no
 "tolerance" concept of its own: whether a specific translation (rounding,
 minimum-unit conversion, fee deduction) still counts as the same
 authorized outcome is a question K1's own content-validity clause answers
@@ -171,7 +171,7 @@ object-count compression (an initial seven-object model reduced under
 scrutiny); a dedicated Red Team pass constructing counterexamples against
 every surviving claim (this is where the once-considered "non-custody is
 Kernel identity" and "Coordinator≠Executor≠Value-Controller" framings
-were tested and demoted — see §9 below); a final semantic arbitration
+were tested and demoted — see §§13 and 15); a final semantic arbitration
 resolving the remaining ambiguities (the shape of the Assertion primitive,
 sufficiency-as-contextual, the reduction from five candidate objects to
 three properties); a final validation pass testing necessity, pairwise
@@ -215,13 +215,20 @@ carefully constructed scenario, still preserve independently-verifiable
 authorization and independently-detectable execution divergence — meaning
 K1 and K2 do not logically require it. It remains exactly what it already
 was: a Constitutional, security, and conformance requirement (Structural
-Invariant 2), and the disclosed live violation in `WdkSettlementProvider`
+Invariant 2), and the disclosed custody violation in `WdkSettlementProvider`
 remains classified the same way it already was — a real, tracked
 Constitutional nonconformance, not evidence that the system in question
 stops being Sails. This does not weaken the protocol's non-custodial
 design goal; it means only that *identity property* and *security/
 conformance property* are different categories, and non-custody sits in
 the second.
+
+**Current-state clarification (2026-11-29):** `WDK_USDT_EVM` remains a
+server-custodial reference implementation, production-ineligible under the
+frozen decision (RFC-019; `src/modules/open-settlement/escrow-providers.ts`,
+`PRODUCTION_INELIGIBLE_TYPES`). The production exclusion does not remediate
+the underlying constitutional nonconformance or establish non-custodial
+WDK operation.
 
 ## 14. Recovery Classification
 
@@ -297,8 +304,15 @@ ruleset governed it at the time it occurred (consistent with `INV-05`,
 historical meaning is immutable) and is not retroactively altered by a
 later migration. This does not forbid migration — it forbids migration
 happening any way other than through a valid, interaction-scoped
-Transition. **No concrete mechanism for this exists in the current
-implementation** — see §22 and Technical Debt items 34/35.
+Transition. At freeze time, no concrete mechanism existed (see the
+historical table in §23). **Current-state clarification (2026-11-29):**
+`RulesetRef` and structural evaluator/profile binding checks exist in
+`packages/sails-core/src/ruleset.ts`; selected durable semantic transition
+records persist ruleset identity, version and commitment. These do not
+establish universal interaction-scoped binding, general ruleset admission,
+nor consensual ruleset migration. See `CORE_IMPLEMENTATION_ARCHITECTURE.md`
+§23 and `CORE_TRANSITION_RECORD.md` §5; Technical Debt item 34 concerns
+the distinct released-protocol-version identity obligation.
 
 ## 20. Assertion Boundary
 

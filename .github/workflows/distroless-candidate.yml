@@ -17,6 +17,9 @@ on:
       - 'scripts/runtime-image-checks.js'
       - 'scripts/distroless-expected-node.sh'
       - 'scripts/trivy-scan-image.sh'
+      - 'scripts/image-package-inventory.js'
+      - 'scripts/production-image-audit*'
+      - 'security/**'
       - '.github/workflows/distroless-candidate.yml'
 
 permissions:
@@ -46,11 +49,17 @@ jobs:
 
       # Identity of what this job built and tests. The ImageID is the identity; the sha256 of the `docker save` stream changes with the Docker
       # version and does not match across runners. The stream only feeds sha256sum: nothing is written, uploaded or pushed.
-      - name: Image identity (ImageID and saved-stream sha256)
+      - name: Image identity (source, run, platform, ImageID and saved-stream sha256)
         run: |
           set -euo pipefail
-          for img in sails-server:ci sails-migrate:ci; do
-            echo "- $img ImageID $(docker image inspect "$img" --format '{{.Id}}') save-sha256 $(docker save "$img" | sha256sum | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+          source_sha="$(git rev-parse HEAD)"
+          echo "source $source_sha | run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT" | tee -a "$GITHUB_STEP_SUMMARY"
+          for name in server migrate; do
+            id="$(docker image inspect "sails-$name:ci" --format '{{.Id}}')"
+            platform="$(docker image inspect "sails-$name:ci" --format '{{.Os}}/{{.Architecture}}')"
+            saved="$(docker save "sails-$name:ci" | sha256sum | cut -d' ' -f1)"
+            echo "$id" > "$RUNNER_TEMP/id-$name"
+            echo "- sails-$name:ci $platform ImageID $id save-sha256 $saved" | tee -a "$GITHUB_STEP_SUMMARY"
           done
 
       - name: Image checks inside the server image (Node pin, non-root, requires, native modules, Bare starts)
@@ -59,14 +68,35 @@ jobs:
           [ -n "$EXPECTED_NODE" ] || { echo "expected Node is empty"; exit 1; }
           docker run --rm -i -e "EXPECTED_NODE=${EXPECTED_NODE}" -e REQUIRE_BARE_EXECUTABLE=1 --entrypoint /nodejs/bin/node sails-server:ci - < scripts/runtime-image-checks.js
 
+      # npm advisories of high/critical severity whose range matches a package really shipped in each image. No exception is in force.
+      - name: Blocking audit of the packages shipped in both distroless images
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund # the audit script resolves semver from the lockfile
+          npm audit --omit=dev --json > npm-audit.json || true
+          for name in server migrate; do
+            docker run --rm -i --entrypoint /nodejs/bin/node "sails-$name:ci" - < scripts/image-package-inventory.js > "inventory-$name.tsv"
+            node scripts/production-image-audit.js npm-audit.json "inventory-$name.tsv" scripts/production-image-audit.exceptions.json
+          done
+
       - name: Self-hosting kit on the distroless images (install, update, failed update, rollback, restore, process contract)
-        run: bash ./scripts/self-host-test.sh
+        run: SAILS_SELF_HOST_TEST_TAG=ci bash ./scripts/self-host-test.sh
 
       - name: Self-hosting kit on the distroless images (backup integrity, atomic restore, key rotation)
         run: SAILS_BACKUP_TEST_TAG=ci bash ./scripts/self-host-backup-test.sh
 
-      - name: Trivy scan and SBOM of the distroless images
+      - name: Trivy scan and SBOM of the distroless images (blocking)
+        env:
+          TRIVY_GATE_CONFIG: security/trivy-gate.final.json
         run: bash ./scripts/trivy-scan-image.sh sails-server:ci sails-migrate:ci trivy-report-distroless
+
+      - name: The tags still name the images whose identity was recorded
+        run: |
+          set -euo pipefail
+          for name in server migrate; do
+            now="$(docker image inspect "sails-$name:ci" --format '{{.Id}}')"
+            [ "$now" = "$(cat "$RUNNER_TEMP/id-$name")" ] || { echo "sails-$name:ci changed during the job"; exit 1; }
+          done
 
       - name: Upload the Trivy report and the SBOMs
         if: always()

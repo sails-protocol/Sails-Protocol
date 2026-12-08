@@ -28,6 +28,7 @@ case "$*" in
     if [ -n "${APPLIED_BEFORE:-}" ] && [ ! -e "$CALL_LOG.cnt" ]; then touch "$CALL_LOG.cnt"; printf '%s' "$APPLIED_BEFORE" | tr ',' '\n'; exit 0; fi
     [ "${APPLIED:-}" = unreadable ] && exit 1
     printf '%s' "${APPLIED:-20260921121000_event_projection_claims}" | tr ',' '\n' ;;
+  *"run --rm --name "*" migrate") [ -z "${MIGRATE_FAIL:-}" ] || exit 1 ;;
   *"exec -T server"*) [ "${READY_FAIL_IMAGE:-}" != "$SAILS_SERVER_IMAGE" ] || exit 1 ;;
 esac
 exit 0
@@ -152,6 +153,30 @@ grep -qx "$CONTRACT" "$H/applied-before" && fail "the re-run replaced the snapsh
 old_started && fail "the previous server was restarted after a re-run of the same version"
 grep -q "escrow_type_drop_default" "$WORK/out" || fail "the refusal does not name the contract migration: $(tail -4 "$WORK/out")"
 pass "update N applies a contract, update N again, rollback: still refused and named (the snapshot of the installing update is kept)"
+
+# --- a retried update keeps the snapshot of the transition it is retrying
+setup new current=old1 current_creds=new
+APPLIED_BEFORE="$BASE" APPLIED="$BASE,$CONTRACT" READY_FAIL_IMAGE=sails-server:new2 update && fail "update succeeded"
+: >"$LOG"; APPLIED="$BASE,$CONTRACT" READY_FAIL_IMAGE=sails-server:new2 update && fail "update succeeded"
+old_started && fail "the retry restarted the previous server on a schema it never knew"
+: >"$LOG"; APPLIED="$BASE,$CONTRACT" manual_rollback && fail "rollback after a retry succeeded"
+old_started && fail "the previous server was restarted by a rollback after a retry"
+pass "failed update, retried, failed again: the previous server is still not restarted"
+
+# --- the migration job fails after a contract migration started: the quiesced server is not resumed
+for state in "$BASE,$CONTRACT" unreadable; do
+  setup new current=old1 current_creds=new
+  APPLIED_BEFORE="$BASE" APPLIED="$state" MIGRATE_FAIL=1 update && fail "update succeeded although the migration job failed"
+  old_started && fail "the previous server was resumed (applied: $state)"
+  grep -q "is NOT started" "$WORK/out" || fail "the refusal message is missing: $(tail -4 "$WORK/out")"
+done
+setup new current=old1 current_creds=new
+APPLIED_BEFORE="$BASE" APPLIED="$BASE,20990101000000_additive" MIGRATE_FAIL=1 update && fail "update succeeded"
+old_started || fail "an unlisted migration blocked the resume of the previous server: $(tail -4 "$WORK/out")"
+setup legacy current=old1
+HAS_DB=1 APPLIED_BEFORE="$BASE" APPLIED="$BASE,20990101000000_additive" MIGRATE_FAIL=1 update && fail "update succeeded"
+old_started && fail "a legacy server was resumed on a changed schema"
+pass "failed migration job: resumed only on a schema the previous server can write to"
 
 # --- update records the credential era
 setup legacy current=old1

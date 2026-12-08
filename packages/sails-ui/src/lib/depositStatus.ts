@@ -5,7 +5,8 @@
  * explorer outage says "not available now", never "no deposit"; several exact candidates are listed and none is shown
  * as chosen; confirmations only on BOUND/EXACT_CANDIDATE; nothing is inferred about key control or spend authority.
  *
- * shortcut: these types mirror the contract until the SDK exposes `settlement.deposits()`; switch to the SDK types then.
+ * The SDK's EscrowDeposits (#877) is assignable to EscrowDepositsRead; `review` stays wider here for P-4.
+ * shortcut: drop these types for the SDK's once the SDK types `review` (P-4).
  */
 import type { EscrowStatus } from '../types'
 import { t } from '../i18n'
@@ -48,6 +49,16 @@ export interface DepositStatusView {
   /** Shown when more than one exact candidate exists: none of them was chosen. */
   severalExact: string | null
   rows: DepositRowView[]
+}
+
+/** Only a MULTISIG escrow has a deposit read (CTO D6). */
+export function depositsReadShown(escrow: { type: string } | null): boolean {
+  return escrow?.type === 'MULTISIG'
+}
+
+/** A failed request reads like an explorer outage: "not available now", never "no deposit". */
+export function unreadableDeposits(at: Date): EscrowDepositsRead {
+  return { source: { available: false, checkedAt: at.toISOString() }, expectedSats: 0, requiredConfirmations: 0, deposits: [] }
 }
 
 const sats = (n: number) => t('deposits.sats', { amount: formatAmount(n, 0) })

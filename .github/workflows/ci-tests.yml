@@ -279,6 +279,7 @@ jobs:
               tests/integration/semanticTransitionRecordAtomicity.test.ts \
               tests/integration/settlementResultIntegrity.test.ts \
               tests/integration/commitmentPairPersistence.test.ts \
+              tests/integration/payoutDestinationRecords.test.ts \
               2>&1 | tee -a jest-output.txt
       - name: Upload test logs
         if: always()
@@ -331,18 +332,39 @@ jobs:
           name: contracts-test-output
           path: contracts-test-output.txt
 
+  # CTO (#885): the UI must build before a change lands. It runs on every event, merge_group included, with no path filter:
+  # a required check that is skipped by paths would either block the queue or pass without having looked.
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - name: Install dependencies
+        # Despacho 061: same install as the other lanes.
+        run: npm install --no-audit --no-fund
+      - name: Build workspace packages
+        run: npm run build -w @sails/core -w @satsails/p2p-schemas -w @satsails/p2p-trading-sdk
+      - name: Build the UI (type check and bundle)
+        run: npm run build -w @sails/ui
+      - name: UI tests
+        run: npx jest packages/sails-ui/tests
+
   # The required check. if: always() so that it reports even when a needed job failed, was cancelled or was skipped;
   # it then fails explicitly. Without this, a skipped required job would be reported as a passing check.
   # CTO 31 CP087 (ENF-V05 / DEP-063): the contracts job is part of the required check.
   test:
     if: always()
-    needs: [unit, pg, restricted, contracts]
+    needs: [unit, pg, restricted, contracts, ui]
     runs-on: ubuntu-latest
     steps:
       - name: Require every test job to succeed
         run: |
-          echo "unit=${{ needs.unit.result }} pg=${{ needs.pg.result }} restricted=${{ needs.restricted.result }} contracts=${{ needs.contracts.result }}"
+          echo "unit=${{ needs.unit.result }} pg=${{ needs.pg.result }} restricted=${{ needs.restricted.result }} contracts=${{ needs.contracts.result }} ui=${{ needs.ui.result }}"
           test "${{ needs.unit.result }}" = success
           test "${{ needs.pg.result }}" = success
           test "${{ needs.restricted.result }}" = success
           test "${{ needs.contracts.result }}" = success
+          test "${{ needs.ui.result }}" = success

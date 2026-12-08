@@ -28,6 +28,7 @@ const Trade = lazy(() => import('./pages/Trade').then((m) => ({ default: m.Trade
 const Profile = lazy(() => import('./pages/Profile').then((m) => ({ default: m.Profile })))
 const Faq = lazy(() => import('./pages/Faq').then((m) => ({ default: m.Faq })))
 const PublishOffer = lazy(() => import('./pages/PublishOffer').then((m) => ({ default: m.PublishOffer })))
+const TradeRecord = lazy(() => import('./pages/TradeRecord').then((m) => ({ default: m.TradeRecord })))
 const TradeHistory = lazy(() => import('./pages/TradeHistory').then((m) => ({ default: m.TradeHistory })))
 const ActiveTrades = lazy(() => import('./pages/ActiveTrades').then((m) => ({ default: m.ActiveTrades })))
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
@@ -44,6 +45,7 @@ const FundingInstructionPreview = import.meta.env.DEV ? lazy(() => import('./pag
 const DepositStatusPreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/DepositStatusPreview').then((m) => ({ default: m.DepositStatusPreview }))) : null
 const MarketContextPreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/MarketContextPreview').then((m) => ({ default: m.MarketContextPreview }))) : null
 const DesignSystemPreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/DesignSystemPreview').then((m) => ({ default: m.DesignSystemPreview }))) : null
+const ConsolePreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/ConsolePreview').then((m) => ({ default: m.ConsolePreview }))) : null
 const WiringMap = import.meta.env.DEV ? lazy(() => import('./pages/dev/WiringMap').then((m) => ({ default: m.WiringMap }))) : null
 
 // Mobile: top, so a toast never covers the page's primary action or the bottom nav.
@@ -112,6 +114,7 @@ export default function App() {
                 <Route path="/login" element={<><Suspense fallback={<RouteFallback />}><Marketplace /></Suspense><Login /></>} />
                 <Route path="/" element={<Suspense fallback={<RouteFallback />}><MarketHome /></Suspense>} />
                 <Route path="/offer/:id" element={<Suspense fallback={<RouteFallback />}><OfferDetail /></Suspense>} />
+                <Route path="/trade/:id/record" element={<Suspense fallback={<RouteFallback />}><TradeRecord /></Suspense>} />
                 <Route path="/trade/:id" element={<Suspense fallback={<RouteFallback />}><Trade /></Suspense>} />
                 <Route path="/profile" element={<Suspense fallback={<RouteFallback />}><Profile /></Suspense>} />
                 <Route path={TRADES_ROUTES.active} element={<Suspense fallback={<RouteFallback />}><ActiveTrades /></Suspense>} />
@@ -131,6 +134,7 @@ export default function App() {
                 {DepositStatusPreview && <Route path="/dev/deposit-status" element={<Suspense fallback={<RouteFallback />}><DepositStatusPreview /></Suspense>} />}
                 {MarketContextPreview && <Route path="/dev/market-context" element={<Suspense fallback={<RouteFallback />}><MarketContextPreview /></Suspense>} />}
                 {DesignSystemPreview && <Route path="/dev/design-system" element={<Suspense fallback={<RouteFallback />}><DesignSystemPreview /></Suspense>} />}
+                {ConsolePreview && <Route path="/dev/console" element={<Suspense fallback={<RouteFallback />}><ConsolePreview /></Suspense>} />}
                 {WiringMap && <Route path="/dev/wiring" element={<Suspense fallback={<RouteFallback />}><WiringMap /></Suspense>} />}
                 <Route path="*" element={<NotFound />} />
               </Route>

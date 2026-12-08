@@ -36,8 +36,10 @@ cleanup() {
     tail -n 80 "$LOGS"/*.log 2>/dev/null || true
     echo "::endgroup::"
   fi
+  [ -z "${WRITER:-}" ] || kill "$WRITER" >/dev/null 2>&1 || true
   docker rm -f "${RUN}-migrate-job" >/dev/null 2>&1 || true
   COMPOSE_PROFILES=evidence-store,evidence-rotate docker compose -p "$RUN" down -v --remove-orphans >/dev/null 2>&1 || true
+  docker rmi -f "sails-server:$RUN-nohost" "sails-migrate:$RUN-nohost" "sails-build-pruned:$RUN-nohost" "sails-build-migdeps:$RUN-nohost" >/dev/null 2>&1 || true
   [ "$BUILT_HERE" -eq 0 ] || docker rmi -f "sails-server:$TAG" "sails-migrate:$TAG" >/dev/null 2>&1 || true
   rm -rf "$WORK" "${KEYDIR:-}"
   exit "$status"
@@ -89,6 +91,8 @@ fi
 step "G5 init: the operator is told, once, to back up secrets/ off the host"
 node_cmd init 0 init
 expect_in_log "copy .*secrets somewhere OFF this host"
+# The example is regtest, so the server needs a ruling PUBLIC key (src/config). RFC 8032 test vector 1: published, used by tests only.
+echo "ARBITER_RULING_PUBLIC_KEY=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a" >>"$SAILS_NODE_HOME/secrets/server.env"
 KEK_OLD="$(sed -n 's/^WEED_S3_SSE_KEK=//p' "$SAILS_NODE_HOME/secrets/seaweedfs.env")"
 PGPASS="$(cat "$SAILS_NODE_HOME/secrets/postgres_password")"
 S3PASS="$(sed -n 's/^EVIDENCE_S3_SECRET_ACCESS_KEY=//p' "$SAILS_NODE_HOME/secrets/server.env" | tail -n1)"
@@ -172,6 +176,28 @@ node_cmd update-after-restore 0 update "$TAG"
 pass "update after restore: exit 0"
 pass "SAILS_RESTORE_UNVERIFIED=1 restores a sidecar-less backup with a warning; only a MISSING sidecar is overridable"
 
+step "New host: a fresh PostgreSQL cluster with no roles, only secrets/ and the backup"
+kit_compose rm -sf server postgres >/dev/null 2>&1
+docker volume rm "${RUN}_postgres-data" >/dev/null || fail "cannot remove the database volume"
+rm -f "$SAILS_NODE_HOME/applied-before" "$SAILS_NODE_HOME/applied-before.next"
+# The version the operator is bringing back has NO images on this host: a tag nothing was built under (the CI images stay untouched).
+NOHOST="$RUN-nohost"; echo "current=$NOHOST" >"$SAILS_NODE_HOME/state"
+docker image inspect "sails-server:$NOHOST" "sails-migrate:$NOHOST" >/dev/null 2>&1 && fail "images already exist for $NOHOST"
+kit_compose up -d --wait postgres >/dev/null 2>&1 || fail "the fresh cluster did not start"
+[ "$(sql "select count(*) from pg_roles where rolname like 'sails\_%'")" = "0" ] || fail "the cluster is not fresh: the kit roles already exist"
+# Control: without the roles this dump does not restore, so the step below really depends on the kit creating them.
+sql "create database control_noroles" >/dev/null
+if docker exec -i "$PG" pg_restore -h 127.0.0.1 -U sails -d control_noroles --no-owner --single-transaction --exit-on-error <"$DUMP" >"$LOGS/control-noroles.log" 2>&1; then fail "the dump restored without its roles: the control proves nothing"; fi
+grep -q 'role "sails_' "$LOGS/control-noroles.log" || fail "the control failed for another reason: $(tail -n 3 "$LOGS/control-noroles.log")"
+sql "drop database control_noroles" >/dev/null
+node_cmd restore-new-host 0 restore "$DUMP"; expect_in_log "building sails-server:$NOHOST"
+[ "$(sql "select id from selfhost_fixture.backup_sentinel")" = "7" ] || fail "the sentinel was not restored on the new host"
+[ "$(sql "select count(*) from pg_tables where schemaname='public' and tableowner <> 'sails_migrator'")" = "0" ] || fail "restored tables are not owned by the migration role"
+node_cmd update-new-host 0 update "$NOHOST"   # serves from the images the restore built
+node_cmd status-new-host 0 status; expect_in_log "server: ready"
+node_cmd update-back 0 update "$TAG"
+pass "new host without images: the dump needs the roles (control), the kit builds the images, creates the roles, restores, hands ownership to the migration role, and the server is ready"
+
 step "Evidence: store objects, back up, verify-evidence"
 for i in 1 2 3; do evidence_store_one "bk-$i" >>"$WORK/uris"; done
 [ "$(wc -l <"$WORK/uris" | tr -d ' ')" = "3" ] || fail "could not store the evidence objects"
@@ -217,16 +243,34 @@ rm -f "$SAILS_NODE_HOME/secrets/seaweedfs.next.env"
 node_cmd verify-after-guard 0 verify-evidence; expect_in_log "3 objects, 3 verified"
 pass "refused; the running store was not touched"
 
-step "G4 rotate-evidence-key: copy, verify, swap under a NEW key"
+step "G4 rotate-evidence-key: copy, verify, swap under a NEW key, WHILE the server keeps being asked to write"
+ACKED="$WORK/acked"; REFUSED="$WORK/refused"; : >"$ACKED"; : >"$REFUSED"
+( i=0; while [ ! -e "$WORK/writer.stop" ]; do i=$((i + 1)); if u="$(evidence_store_one "w-$i" 2>/dev/null)"; then echo "$u" >>"$ACKED"; else echo "$i" >>"$REFUSED"; sleep 1; fi; done ) & WRITER=$!
+for _ in $(seq 1 30); do [ -s "$ACKED" ] && break; sleep 1; done; [ -s "$ACKED" ] || fail "the writer never wrote"
 node_cmd rotate 0 rotate-evidence-key; expect_in_log "evidence key rotated"
+expect_in_log "stopping the server for the rotation"; expect_in_log "the server is running again"
+SEEN="$(wc -l <"$ACKED")"; for _ in $(seq 1 30); do [ "$(wc -l <"$ACKED")" -gt "$SEEN" ] && break; sleep 1; done
+[ "$(wc -l <"$ACKED")" -gt "$SEEN" ] || fail "writes did not resume after the rotation"
+touch "$WORK/writer.stop"; wait "$WRITER"; WRITER=""
+[ -s "$REFUSED" ] || fail "no write was attempted while the server was stopped: nothing concurrent was proved"
+docker exec -e URIS="$(cat "$ACKED")" "$SERVER" "$NODE" -e '
+  const { S3EvidenceProvider } = require("/app/dist/src/modules/open-proof/s3-evidence-provider.js")
+  const p = new S3EvidenceProvider({ endpoint: process.env.EVIDENCE_S3_ENDPOINT, region: process.env.EVIDENCE_S3_REGION, bucket: process.env.EVIDENCE_S3_BUCKET,
+    accessKeyId: process.env.EVIDENCE_S3_ACCESS_KEY_ID, secretAccessKey: process.env.EVIDENCE_S3_SECRET_ACCESS_KEY, forcePathStyle: process.env.EVIDENCE_S3_FORCE_PATH_STYLE === "true" })
+  ;(async () => { for (const u of process.env.URIS.split("\n").filter(Boolean)) await p.retrieve(u) })().catch(e => { console.error(e.message); process.exit(1) })' >"$LOGS/acked-readback.log" 2>&1 \
+  || fail "an acknowledged write is gone after the rotation: $(tail -n 3 "$LOGS/acked-readback.log")"
+echo "writer: $(wc -l <"$ACKED" | tr -d ' ') acknowledged, $(wc -l <"$REFUSED" | tr -d ' ') refused while stopped"
 KEK_NEW="$(sed -n 's/^WEED_S3_SSE_KEK=//p' "$SAILS_NODE_HOME/secrets/seaweedfs.env")"
 [ -n "$KEK_NEW" ] && [ "$KEK_NEW" != "$KEK_OLD" ] || fail "the key did not change"
 PREV="$(ls "$SAILS_NODE_HOME"/secrets/seaweedfs.env.prev-* | head -n1)"
 grep -q "^WEED_S3_SSE_KEK=$KEK_OLD$" "$PREV" || fail "the previous env does not hold the old key"
 [ ! -e "$SAILS_NODE_HOME/secrets/seaweedfs.next.env" ] || fail "seaweedfs.next.env was left behind"
 docker volume inspect "${RUN}_seaweedfs-next-data" >/dev/null 2>&1 && fail "the temporary volume was left behind"
-node_cmd verify-after-rotate 0 verify-evidence; expect_in_log "3 objects, 3 verified"
-pass "key changed, old key kept in $(basename "$PREV"), temporary store/volume/env removed, all 3 objects verify under the new key"
+node_cmd verify-after-rotate 0 verify-evidence
+TOTAL="$(sed -n 's/.*[^0-9]\([0-9][0-9]*\) objects, .*/\1/p' "$LASTLOG" | tail -n1)"
+[ -n "$TOTAL" ] && [ "$TOTAL" -ge $((3 + $(wc -l <"$ACKED"))) ] || fail "the rotated store holds fewer objects than were acknowledged: ${TOTAL:-none}"
+expect_in_log "$TOTAL objects, $TOTAL verified"
+pass "key changed, old key kept in $(basename "$PREV"), temporary store/volume/env removed, every acknowledged write reads back and all $TOTAL objects verify under the new key"
 
 step "After rotation the OLD key no longer reads the store, and the pre-rotation archive needs the OLD key"
 cp "$SAILS_NODE_HOME/secrets/seaweedfs.env" "$WORK/seaweedfs.env.new"
@@ -235,7 +279,7 @@ kit_compose up -d --force-recreate seaweedfs >/dev/null 2>&1
 SAILS_READY_TIMEOUT=20 node_cmd old-key-after-rotate nonzero verify-evidence
 cp "$WORK/seaweedfs.env.new" "$SAILS_NODE_HOME/secrets/seaweedfs.env"
 kit_compose up -d --force-recreate seaweedfs >/dev/null 2>&1
-node_cmd new-key-again 0 verify-evidence; expect_in_log "3 objects, 3 verified"
+node_cmd new-key-again 0 verify-evidence; expect_in_log "$TOTAL objects, $TOTAL verified"
 pass "the old key cannot read the rotated store; the new key can (so the old key must be kept only for old archives)"
 
 step "Signed sidecar: backup-key, signed backups, fail-closed verification, and where the verification key is anchored"

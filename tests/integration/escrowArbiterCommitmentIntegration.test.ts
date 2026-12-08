@@ -149,7 +149,7 @@ describe('Escrow arbiter public-key commitment — real lifecycle + DB-native im
   it('DB-native trigger rejects UPDATE and DELETE of an arbiter row, while a buyer row remains freely mutable', async () => {
     requirePostgres('DB trigger')
     const { buyer, seller, trade, boundPairId } = await fixtureTrade()
-    const escrow = await prisma.escrow.create({ data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' } })
+    const escrow = await prisma.escrow.create({ data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', payoutRecordsRequired: false, lockedAmount: '0.001', asset: 'BTC' } })
 
     const arbiterRow = await prisma.escrowParticipantKey.create({
       data: { escrowId: escrow.id, role: 'arbiter', participantId: 'arb-1', pubkey: `02${'aa'.repeat(32)}` },
@@ -233,7 +233,7 @@ describe('Signature-collection path — real triggeredBy/arbiter-context defense
   function mockExplorerFetch(txid: string) {
     const fetchMock = jest.fn()
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: 100_000, status: { confirmed: true } }] })
-    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: 5 }) })
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': 5 }) })
     ;(global as any).fetch = fetchMock
   }
 
@@ -330,7 +330,7 @@ describe('Signature-collection path — real triggeredBy/arbiter-context defense
     const txid = createHash('sha256').update(`legacy-${trade.id}`).digest('hex')
 
     const escrow = await prisma.escrow.create({
-      data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', status: 'DISPUTED', lockedAmount: '0.001', asset: 'BTC', txLockId: txid, txLockVout: 0 },
+      data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', payoutRecordsRequired: false, status: 'DISPUTED', lockedAmount: '0.001', asset: 'BTC', txLockId: txid, txLockVout: 0 },
     })
     await prisma.escrowParticipantKey.create({ data: { escrowId: escrow.id, role: 'buyer', participantId: buyer.id, pubkey: buyerPubkeyHex } })
     await prisma.escrowParticipantKey.create({ data: { escrowId: escrow.id, role: 'seller', participantId: seller.id, pubkey: sellerPubkeyHex } })

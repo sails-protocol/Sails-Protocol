@@ -87,6 +87,16 @@ describe('sweepMultisigFundingReorgs() — Missão 11 Fase 9.1 §1/§3', () => {
     expect(mockRecord).not.toHaveBeenCalled()
   })
 
+  it("rescans with the escrow's recorded deposit address, which the provider checks against its keys", async () => {
+    mockEscrowFindMany.mockResolvedValue([escrowFixture({ multisigAddr: 'tb1qrecordedaddress' })])
+    mockListForEscrow.mockResolvedValue([evidenceRow('OBSERVED_CONFIRMED')])
+    mockRescanFunding.mockResolvedValue({ txId: 'a'.repeat(64), vout: 0, depth: 3, confirmedAtHeight: 100, tipHeightAtObservation: 102 })
+
+    await sweepMultisigFundingReorgs()
+
+    expect(mockRescanFunding).toHaveBeenCalledWith(expect.objectContaining({ multisigAddr: 'tb1qrecordedaddress' }))
+  })
+
   it('nothing found at all, previous state trustworthy — records REORGED_INVALIDATED', async () => {
     mockEscrowFindMany.mockResolvedValue([escrowFixture()])
     mockListForEscrow.mockResolvedValue([evidenceRow('OBSERVED_CONFIRMED')])

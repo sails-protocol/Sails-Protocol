@@ -20,6 +20,8 @@ import { StateBlock } from '../components/ui/StateBlock'
 import { TABLE_HEAD_ROW, TABLE_ROW, TABLE_ROW_INTERACTIVE } from '../components/ui/table'
 import type { EscrowStatus } from '../types'
 import { t } from '../i18n'
+import { ExportTrades } from '../components/trade/ExportTrades'
+import { TradeRowMeta } from '../components/trade/TradeRowMeta'
 
 // Trades still awaiting resolution from this trader's own point of view —
 // COMPLETED/CANCELLED already have a home in TradeHistory.tsx. DISPUTED
@@ -127,7 +129,9 @@ export function ActiveTrades() {
           action={<Link to="/" className={cn(buttonVariants({ className: 'min-h-10 touch:min-h-11 px-4' }))}>{t('trades.exploreMarket')}</Link>}
         />
       ) : (
-        <Card className="overflow-hidden">
+        <>
+        {user && <ExportTrades viewerId={user.id} />}
+        <Card className="mt-4 overflow-hidden">
           <div aria-hidden="true" className={cn(TABLE_HEAD_ROW, 'hidden', COLS)}>
             <span>{t('trades.col.amount')}</span>
             <span>{t('trades.col.role')}</span>
@@ -160,11 +164,13 @@ export function ActiveTrades() {
                     {formatDateTime(tr.updatedAt)}
                   </span>
                   <ChevronRight className="hidden lg:block h-4 w-4 text-brand-text-muted" aria-hidden="true" />
+                  <TradeRowMeta trade={tr} />
                 </Link>
               </li>
             ))}
           </ul>
         </Card>
+        </>
       )}
     </Page>
   )
