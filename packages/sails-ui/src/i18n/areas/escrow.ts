@@ -776,7 +776,7 @@ export default defineArea(
       'escrow.action.disputed.description': 'Les actions normales du trade sont suspendues. La résolution passe par le litige.',
       'escrow.action.expired.description': 'L’escrow n’est plus ouvert aux étapes normales du trade.',
       'escrow.action.sendUnrecorded.title': 'Envoi pas encore enregistré',
-      'escrow.action.sendUnrecorded.description': 'Le nœud Sails n’a pas encore enregistré la transaction de cette opération : nous ne savons donc pas si elle a été envoyée. Ne l’envoyez pas à nouveau. Actualisez le statut, gardez le numéro de cette transaction et revérifiez plus tard.',
+      'escrow.action.sendUnrecorded.description': 'Le nœud Sails n’a pas encore enregistré la transaction de cette opération : nous ne savons donc pas si elle a été envoyée. Ne l’envoyez pas à nouveau. Actualisez le statut, gardez le numéro de cette opération et revérifiez plus tard.',
       'escrow.action.sendRecorded': 'Le nœud Sails a enregistré la transaction. Cet écran n’indique pas si le réseau l’a confirmée : copiez l’ID de transaction dans les étapes et suivez-le sur le réseau. Ne l’envoyez pas à nouveau.',
       'escrow.action.expired.seller': 'Le délai est dépassé. Vous pouvez ouvrir un litige pour qu’un arbitre évalue la destination des fonds. Ouvrir le litige ne déplace aucun fonds.',
       'escrow.action.expired.recover': 'Ouvrir un litige',
