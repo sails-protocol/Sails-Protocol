@@ -383,6 +383,13 @@ describe('updateEvidenceReferenceProvenanceGuarded() — CTO Delta, Durable Evid
     expect(mockEvidenceReferenceUpdate).not.toHaveBeenCalled()
   })
 
+  it("refuses a payload containing 'signature' or 'signatureVersion' — an evidence row's signature and its version are never relabelled", () => {
+    for (const data of [{ signature: 'ab'.repeat(64) }, { signatureVersion: 2 }, { signature: 'cd'.repeat(64), signatureVersion: 2 }]) {
+      expect(() => updateEvidenceReferenceProvenanceGuarded('ref-1', data as never)).toThrow(/'signature'\/'signatureVersion' are immutable/)
+    }
+    expect(mockEvidenceReferenceUpdate).not.toHaveBeenCalled()
+  })
+
   it('allows a legitimate mutation (anchorProof) through to Prisma unmodified — the guard is narrow, not a blanket freeze of the row', async () => {
     mockEvidenceReferenceUpdate.mockResolvedValue({ id: 'ref-1' })
 

@@ -138,7 +138,7 @@ async function assertClaimEconomicScopeAccess(
 // not added — no evidence in this codebase suggests application-level
 // enforcement is insufficient for #265's current scope, and one is not
 // required to make this property real and regression-tested today.
-export type EvidenceReferenceMutableFields = Omit<Prisma.EvidenceReferenceUpdateInput, 'provider' | 'uri' | 'id' | 'proofId' | 'proof'>
+export type EvidenceReferenceMutableFields = Omit<Prisma.EvidenceReferenceUpdateInput, 'provider' | 'uri' | 'signature' | 'signatureVersion' | 'id' | 'proofId' | 'proof'>
 
 // Exported (deliberately, as an exception to this file's own
 // "module-private helper" convention — assertClaimEconomicScopeAccess()
@@ -155,6 +155,10 @@ export function updateEvidenceReferenceProvenanceGuarded(id: string, data: Evide
       'migration must insert a new EvidenceReference row — Proof.evidenceReferences is already one-to-many — ' +
       'never mutate an existing row\'s provider/uri.'
     )
+  }
+  // The signature and the version it was verified under are fixed at creation; relabelling a V1 row as V2 would forge history.
+  if (Object.prototype.hasOwnProperty.call(data, 'signature') || Object.prototype.hasOwnProperty.call(data, 'signatureVersion')) {
+    throw new Error(`Refusing to update EvidenceReference ${id}: 'signature'/'signatureVersion' are immutable once a reference is created.`)
   }
   return prisma.evidenceReference.update({ where: { id }, data })
 }

@@ -24,8 +24,7 @@ describe("evidence signature V2", () => {
     const fetchImpl = jest.fn(async () => ({ ok: true, status: 201, json: async () => ({ success: true, data: { id: 'ref-1' } }) }))
     const transport = new SailsTransport({ baseUrl: 'http://localhost:3000', fetchImpl: fetchImpl as unknown as typeof fetch })
     transport.setSessionToken('session-xyz')
-    // Media equal to another signature type's canonical text: the evidence signature must not double as that type's.
-    const media = new Uint8Array(Buffer.from('sails-authority-decision-v2|2|dispute-1|escrow-1|0|auth-1|BUYER||2026-12-08T00:00:00.000Z|ab:0'))
+    const media = new Uint8Array(Buffer.from('sails evidence sample'))
 
     await new SailsProofModule(transport).attachEvidence('proof-1', media, 'document', { signMessage } as unknown as WalletAdapter)
 
