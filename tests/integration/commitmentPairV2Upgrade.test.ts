@@ -3,7 +3,8 @@
  *   1. migrated with `prisma migrate deploy` up to the migration BEFORE it (the previous release's schema), with V1 pairs stored by the service;
  *   2. upgraded by the REAL `deploy/self-host/sails-node update`, whose migration job here runs `prisma migrate deploy` on that database, and
  *      whose new server never becomes ready: no automatic rollback, and `sails-node rollback` refuses too (the kit reads the real _prisma_migrations);
- *   3. after the upgrade the V1 rows are unchanged, a pending V1 pair still commits and a V2 pair is stored.
+ *   3. after the upgrade the V1 rows are unchanged, a pending V1 pair still commits, and a V2 pair commits once the owner has declared its capacity
+ *      again for the offer revision (the V1 declaration stored before the upgrade does not bind a V2 pair).
  * A `docker` shim stands in for Docker only. The previous server binary itself is not executed: the proof is that the kit never starts it.
  */
 import nacl from 'tweetnacl'
@@ -149,7 +150,7 @@ exit 0
     legacyOfferId = (await prisma.offer.create({ data: { userId: makerId, asset: 'BTC', side: 'SELL', priceUsd: '65000', minAmount: '0.001', maxAmount: '0.01', paymentMethod: 'PIX' } })).id
     const now = Date.now()
     const content = {
-      logicalOfferId, ownerPublicKey: hex(maker.publicKey), asset: 'BTC', side: 'SELL', priceUsd: '65000.00000000', minAmount: '0.00100000', maxAmount: '0.01000000',
+      logicalOfferId, ownerPublicKey: hex(maker.publicKey), asset: 'BTC', side: 'SELL', priceUsd: '65000.00000000', minAmount: '0.00100000', maxAmount: '0.02000000',
       paymentMethod: 'PIX', revision: 1, createdAt: iso(now - 120_000), revisedAt: iso(now - 60_000), expiresAt: iso(now + 86_400_000), status: 'ACTIVE',
     }
     const { offerEnvelopeRepository } = require('../../src/modules/open-liquidity/offer-envelope-repository')
@@ -214,11 +215,15 @@ exit 0
     expect(previousStarted()).toBe(true)
   })
 
-  it("4. after the upgrade: the V1 rows are unchanged, the pending V1 pair commits, and a V2 pair is stored and committed", async () => {
+  it("4. after the upgrade: the V1 rows are unchanged, the pending V1 pair commits, and a V2 pair commits once capacity is declared again", async () => {
     pg.requirePostgres('after upgrade')
     expect(await dump(v1Ids)).toBe(v1Rows)
     expect(await service().signPair(pending.makerSign(pending.pairId))).toMatchObject({ state: 'COMMITTED' })
     const c = await fresh(2), pc = await service().proposePair(c.proposeInput())
+    await expect(service().signPair(c.makerSign(pc.pairId))).rejects.toThrow(/E25_OFFER_CAPACITY_UNBOUND \(version\)/)
+    const declaration = require('../../src/modules/open-liquidity/offer-capacity-declaration')
+    const capV2 = { ownerPublicKey: hex(maker.publicKey), logicalOfferId, asset: 'BTC', capacityTotal: '0.02000000', capacityRevision: 2, networkId: 'testnet', issuedAt: iso(Date.now()), offerEnvelopeDigest: envelopeDigest, offerRevision: 1 }
+    await require('../../src/modules/open-liquidity/offer-capacity.service').declareOfferCapacity({ sessionPublicKey: capV2.ownerPublicKey, networkId: 'testnet', declaration: { ...capV2, signature: declaration.signOfferCapacity(capV2, hex(maker.secretKey)) } })
     expect(await service().signPair(c.makerSign(pc.pairId))).toMatchObject({ state: 'COMMITTED' })
     const row = (await db.query(`SELECT trade->'commitmentVersion' AS v, arbitration->>'commitmentDomainTag' AS tag FROM commitment_pairs WHERE id=$1`, [pc.pairId])).rows[0]
     expect(row).toEqual({ v: 2, tag: 'sails-trade-commitment-v2' })
