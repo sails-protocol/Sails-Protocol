@@ -7,5 +7,3 @@
 SET lock_timeout = '5s';
 
 ALTER TABLE "evidence_references" ADD COLUMN "signatureVersion" INTEGER NOT NULL DEFAULT 1;
-
-ALTER TABLE "evidence_references" ADD CONSTRAINT "evidence_references_signature_version_check" CHECK ("signatureVersion" IN (1, 2));
