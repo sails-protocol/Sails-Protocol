@@ -233,16 +233,30 @@ escrow is told so before any deposit.
 ### Consequences for the design space
 
 - **Primary paths are tapscript leaves, not interactive MuSig2.** Each
-  spending case is a `multi_a` (OP_CHECKSIGADD) leaf, expressed as an
-  output descriptor (`tr(<internal key>, {...})`). Interactive MuSig2
+  spending case is a tapscript leaf built from `multi_a` (OP_CHECKSIGADD)
+  and `pk`, expressed as an output descriptor (`tr(<internal key>,
+  {...})`). Interactive MuSig2
   needs nonce rounds that few wallets support; a MuSig2 key path may be
   added later only as an optional saving, never as the only way to spend.
   The existing MuSig2 prototype in the SDK (`custody/bitcoin-taproot.ts`)
   is a prototype, not a Generation-2 escrow.
-- **Leaf set.** Three 2-of-2 leaves: buyer+seller, buyer+arbiter,
-  seller+arbiter. Any two of the three parties spend and nobody spends
-  alone, as in Generation-1, and a spend reveals only the two keys used.
-  No leaf may give one party alone, or the node, the power to spend.
+- **Leaf set.** Three leaves: buyer+seller (`multi_a(2,B,S)`), and for
+  an arbitral decision the winning party plus any 2 of 3 independent
+  arbiter operators (`and_v(v:pk(B),multi_a(2,A1,A2,A3))`, and the same
+  with S). Every leaf needs the buyer or the seller: the arbiters, even
+  all together, never spend alone, nobody spends alone, and losing one
+  operator still leaves a quorum. No leaf may give one party alone, or
+  the node, the power to spend. Before an arbitral signature the
+  operators share one final decision per funding outpoint and sign one
+  decision transaction prepared once for that decision (re-signing the
+  same decision at another fee within a cap, never a different one); an
+  operator restored from backup signs again only after rebuilding that
+  record. If the parties disagree and no quorum can be formed, the funds
+  stay where they are: that case is open and must be decided before the
+  candidate closes. The arbitral leaves are miniscript: a wallet must
+  sign `and_v(v:pk(...),...)` leaves, and wallets that register spending
+  policies (BIP-388) cannot register this exact shape as it stands, which
+  is an open compatibility question.
 - **No timeout leaf (not approved).** A unilateral timeout leaf is not
   approved and is not part of this candidate. An elapsed deadline gives
   neither party a right to the funds (a buyer who already paid in local
