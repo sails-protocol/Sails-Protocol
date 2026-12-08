@@ -213,3 +213,65 @@ analysis must at minimum address:
   commits its arbiter identity per-escrow the same way Generation-1 does
   would need the identical rail-capability treatment; a rail that somehow
   avoided a fixed-arbiter commitment would not.
+
+## Amendment 1 (2026-12-07, draft): signable by the wallet a person already has
+
+**Status of this amendment: draft for review. Nothing below is implemented.**
+The earlier sections listed a MuSig2 key path as the cooperative case. This
+amendment adds a requirement that narrows that design space.
+
+### Requirement
+
+Every Generation-2 spending path a party signs must be signable, and
+recoverable, by an unmodified third-party wallet the person already uses,
+through a standard PSBT (BIP-174 with the Taproot fields of BIP-371). No
+Sails-specific signing protocol, derivation path or message format may be
+required to sign, verify or recover. A wallet that cannot sign a given
+escrow is told so before any deposit.
+
+### Consequences for the design space
+
+- **Primary paths are tapscript leaves, not interactive MuSig2.** Each
+  spending case is a `multi_a` (OP_CHECKSIGADD) leaf, expressed as an
+  output descriptor (`tr(<internal key>, {...})`) that a descriptor-aware
+  wallet can import and sign from. Interactive MuSig2 needs nonce rounds
+  that few wallets support; a MuSig2 key path may be added later only as an
+  optional saving, never as the only way to spend. The existing MuSig2
+  prototype in the SDK (`custody/bitcoin-taproot.ts`) is a prototype, not a
+  Generation-2 escrow.
+- **Candidate leaf set.** Cooperative buyer+seller; ruling buyer+arbiter;
+  ruling seller+arbiter (each a 2-of-2 `multi_a`, so a spend reveals only
+  the two keys used), plus the timeout leaf still open above. Alternative
+  under review: one `multi_a(2, buyer, seller, arbiter)` leaf mirroring
+  Generation-1 exactly. The internal key is a provably unspendable point
+  (BIP-341 NUMS) unless a key-path decision is made.
+- **Keys a wallet recognizes.** A party registers an account-level public
+  key with its standard origin (master fingerprint and BIP-32 path); the key
+  of each escrow is derived from it by a public, non-hardened index. The PSBT
+  carries `tap_bip32_derivation` for every key, `tap_leaf_script` for the
+  leaf being spent, `tap_internal_key` and `witness_utxo`, so the wallet
+  finds its own key without any Sails convention. Trade-off: the node can
+  link the escrows of one account key; a dedicated account per market
+  limits that.
+- **Payout destination.** The party signs its payout destination as a
+  BIP-322 message bound to destination, network, escrow and role.
+  Existing records keep their current format; a failed check is a refusal,
+  never a retry in another format.
+- **Recovery.** Seed plus the escrow's public descriptor. The descriptor is
+  public data the node can return and the wallet can export at creation;
+  no escrow key is ever replaced.
+
+### Compatibility is proven, not declared
+
+Generation-2 is wallet-compatible only for a wallet that has, in regtest,
+unmodified, signed the opening records, the cooperative release, the refund
+and a ruling path, and recovered on another device. Each result is recorded
+per asset, network and wallet; a wallet that connects but does not sign or
+recover a path is listed as not supported for it.
+
+### Open questions for review
+
+- Arbiter signer support for tapscript leaves and its effect on the quorum.
+- Recovery and key-backup design (tracked separately) under this key model.
+- Leaf set (three 2-of-2 leaves vs one 2-of-3 leaf) and the timeout leaf.
+- Which account path to register (BIP-87 is the candidate).
