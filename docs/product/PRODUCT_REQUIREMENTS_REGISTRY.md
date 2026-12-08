@@ -304,11 +304,28 @@ Origem: `ui-backend-gaps-2026-11-20.md`, o Despacho 039, o Despacho 051 com o Co
   - Fio solto: `publicAvatar`.
 
 - [ ] **UX-024: Conectores Satsails Wallet e WalletConnect**
-  - Origem: D5.
+  - Origem: D5; decisão do CTO (2026-12-07): a experiência completa de conectar carteira entra no candidato.
   - Módulo: SDK (`WalletAdapter`).
-  - Contrato: nenhum conector.
-  - Prioridade: P2.
-  - Estado: identificado.
+  - Contrato: nenhum conector. Validar WalletConnect primeiro, pelo `WalletAdapter`; se não atender ao escrow Gen-2 em BTC, outro conector no mesmo contrato. Biblioteca nova só com autorização do Product Owner para pacote e versão exatos.
+  - Opções para a pessoa, sobre um único contrato do SDK (sem fluxo paralelo); os itens marcados "a confirmar" dependem do desenho:
+    - **Conectar outra carteira:** QR Code ou extensão; WalletConnect é uma opção, não uma exigência.
+    - **Conectar a Satsails Wallet:** canal direto. No celular abre o app; no computador mostra QR Code. A carteira confirma origem, rede e operação, recusa pedido expirado ou repetido, e o Market recebe só a resposta. A confirmar: links verificados do sistema (App Links e Universal Links) e, no computador, resposta pelo nó, só com dados públicos, ligada ao pedido e com validade, sem relay de terceiro. Prova em Android e iPhone reais antes de ativar.
+    - **Criar carteira (WDK)** (entra no primeiro candidato, numa aplicação separada do Market; o botão não aparece como pronto antes da prova): carteira web separada da página que negocia; o Market não gera, recebe nem guarda a frase de recuperação. A confirmar: origem própria (domínio ou subdomínio).
+    - A carteira WDK e a Satsails Wallet só aparecem como disponíveis depois de provado que assinam e recuperam o escrow, e não contam como a carteira independente da prova do escrow Gen-2.
+    - O botão da Satsails Wallet é configurável pelo operador (white-label); o protocolo não depende da Satsails.
+  - Ordem (CTO, 2026-12-07): o primeiro candidato entrega "Conectar carteira" de ponta a ponta, com uma carteira de terceiros que assine e recupere o escrow Gen-2; a conexão direta com a Satsails Wallet vem depois do Market web; criar carteira também entra no primeiro candidato, numa aplicação de carteira separada, e só aparece como pronta depois de passar a mesma prova.
+  - Critérios de aceite:
+    - o Market abre para navegação sem login obrigatório;
+    - "Conectar carteira": no computador, QR Code lido pelo celular; no celular, abre o app da carteira e volta;
+    - para mover fundos, a pessoa confere e confirma na própria carteira; o Market mostra recusada, enviada ou confirmada;
+    - cancelar, perder a conexão ou trocar de aparelho nunca deixa a pessoa sem saber como retomar, e reconectar não duplica a operação;
+    - se a carteira conecta mas não assina ou não recupera aquele escrow, a pessoa é avisada antes do depósito;
+    - nenhuma carteira específica é obrigatória (nem a Satsails Wallet), e nunca se pede para importar a frase de recuperação;
+    - o Market nunca pede nem guarda frase de recuperação ou chave privada financeira;
+    - prova no candidato, em regtest e com carteira real: conexão, abertura, liberação, reembolso, recuperação, cancelamento e reconexão. QR Code funcionando não fecha o requisito;
+    - a matriz das 14 combinações de ativo e rede por carteira mostra só o que foi provado. BTC é a primeira prova, não o limite.
+  - Prioridade: P1, no candidato.
+  - Estado: requisito aprovado (CTO, 2026-12-07). A jornada de tela depende do desenho do contrato no SDK.
   - Fios soltos: `satsailsWallet`, `walletConnect`.
 
 ## Plataforma
