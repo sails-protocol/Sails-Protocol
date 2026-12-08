@@ -216,9 +216,10 @@ analysis must at minimum address:
 
 ## Amendment 1 (2026-12-07, draft): signable by the wallet a person already has
 
-**Status of this amendment: draft for review. Nothing below is implemented.**
-The earlier sections listed a MuSig2 key path as the cooperative case. This
-amendment adds a requirement that narrows that design space.
+**Status of this amendment: draft for review. Nothing below is
+implemented.** The earlier sections listed a MuSig2 key path as the
+cooperative case. This amendment adds a requirement that narrows that design
+space.
 
 ### Requirement
 
@@ -233,62 +234,64 @@ escrow is told so before any deposit.
 
 - **Primary paths are tapscript leaves, not interactive MuSig2.** Each
   spending case is a `multi_a` (OP_CHECKSIGADD) leaf, expressed as an
-  output descriptor (`tr(<internal key>, {...})`). Interactive MuSig2 needs
-  nonce rounds that few wallets support; a MuSig2 key path may be added
-  later only as an optional saving, never as the only way to spend. The
-  existing MuSig2 prototype in the SDK (`custody/bitcoin-taproot.ts`) is a
-  prototype, not a Generation-2 escrow.
+  output descriptor (`tr(<internal key>, {...})`). Interactive MuSig2
+  needs nonce rounds that few wallets support; a MuSig2 key path may be
+  added later only as an optional saving, never as the only way to spend.
+  The existing MuSig2 prototype in the SDK (`custody/bitcoin-taproot.ts`)
+  is a prototype, not a Generation-2 escrow.
 - **Leaf set.** Three 2-of-2 leaves: buyer+seller, buyer+arbiter,
   seller+arbiter. Any two of the three parties spend and nobody spends
-  alone, as in Generation-1, and a spend reveals only the two keys used. No
-  leaf may give one party alone, or the node, the power to spend.
+  alone, as in Generation-1, and a spend reveals only the two keys used.
+  No leaf may give one party alone, or the node, the power to spend.
 - **No timeout leaf (not approved).** A unilateral timeout leaf is not
-  approved and is not part of this candidate. An elapsed deadline gives neither party a right to the funds (a
-  buyer who already paid in local currency would lose both), and an on-chain
-  path cannot be stopped by any node-side state: closing a dispute on the
-  node does not make a leaf unspendable. Recovery when a party or the arbiter
-  is missing is designed per scenario in the recovery design (tracked
-  separately), without a leaf that trades stuck funds for a risk of undue
-  withdrawal. Should a timeout leaf ever be proposed again, a ruling would
-  have to be confirmed on-chain before its height, with a margin for
-  confirmations and fee bumping.
-- **Internal key.** A provably unspendable point unique to each escrow
-  (`H + rG`, with H the BIP-341 NUMS point and `r` a fresh random value
-  kept with the escrow's descriptor in the person's backup and in the
-  escrow record, since the descriptor alone shows only `H + rG`), never the
-  bare H shared by every escrow, which would link escrows to one another. Acceptance of this form by
-  the target wallets is checked in the compatibility proof.
+  approved and is not part of this candidate. An elapsed deadline gives
+  neither party a right to the funds (a buyer who already paid in local
+  currency would lose both), and an on-chain path cannot be stopped by any
+  node-side state: closing a dispute on the node does not make a leaf
+  unspendable. Recovery when a party or the arbiter is missing is designed
+  per scenario in the recovery design (tracked separately), without a leaf
+  that trades stuck funds for a risk of undue withdrawal. Should a timeout
+  leaf ever be proposed again, a ruling would have to be confirmed
+  on-chain before its height, with a margin for confirmations and fee
+  bumping.
+- **Internal key.** A provably unspendable point unique to each escrow (`H
+  + rG`, with H the BIP-341 NUMS point and `r` a fresh random value kept
+  with the escrow's descriptor in the person's backup and in the escrow
+  record, since the descriptor alone shows only `H + rG`), never the bare
+  H shared by every escrow, which would link escrows to one another.
+  Acceptance of this form by the target wallets is checked in the
+  compatibility proof.
 - **Keys: only the key of this escrow reaches the node.** The wallet hands
   over the public key of this escrow alone. The node stores no extended
   public key, no master fingerprint and no derivation path, so the escrow
-  keys themselves give the node no link between a person's escrows. This is
-  not a claim that escrows cannot be correlated: account data, amounts,
+  keys themselves give the node no link between a person's escrows. This
+  is not a claim that escrows cannot be correlated: account data, amounts,
   timing, payout destinations and network metadata may still relate them.
-  Proof of possession of the key is bound to escrow, role and network and is
-  never reusable in another context. The derivation data (fingerprint and
-  path) stay with the person: the person's copy of the escrow descriptor
-  carries the key origins (`[fingerprint/path]key`), the node's copy never
-  does, and the person's device adds them to each PSBT. Recovery therefore
-  does not depend on a wallet scanning its own derivation space; some wallets
-  can also find the origin again from the escrow key (shown in regtest with
-  an unmodified descriptor wallet restored from its seed), but that is not
-  relied on. A wallet that would require an extended key or descriptor on the
-  node is an exception that needs its own proof, scope, access and retention
-  rules and a separate decision before any real data is kept.
+  Proof of possession of the key is bound to escrow, role and network and
+  is never reusable in another context. The derivation data (fingerprint
+  and path) stay with the person: the person's copy of the escrow
+  descriptor carries the key origins (`[fingerprint/path]key`), the node's
+  copy never does, and the person's device adds them to each PSBT.
+  Recovery therefore does not depend on a wallet scanning its own
+  derivation space; some wallets can also find the origin again from the
+  escrow key (shown in regtest with an unmodified descriptor wallet
+  restored from its seed), but that is not relied on. A wallet that would
+  require an extended key or descriptor on the node is an exception that
+  needs its own proof, scope, access and retention rules and a separate
+  decision before any real data is kept.
 - **Payout destination.** The party signs its payout destination as a
   BIP-322 message bound to destination, network, escrow, role and the
   escrow's commitment, built by one canonical, versioned SDK function used
-  by node and UI alike. Existing records keep their current format; a failed
-  check is a refusal, never a retry in another format. Open until proven
-  with a compatible wallet: signing a PSBT does not prove BIP-322 support,
-  and support is recorded per wallet.
-- **Recovery without the node.** The escrow's descriptor is in the person's
-  hands before any deposit: the deposit address is shown only after the
-  descriptor (with the person's key origins) has been exported to, or
-  imported into, the person's wallet or backup (same pattern as the existing
-  backup gate). Seed plus that
-  descriptor recover the escrow with the node gone; no escrow key is ever
-  replaced.
+  by node and UI alike. Existing records keep their current format; a
+  failed check is a refusal, never a retry in another format. Open until
+  proven with a compatible wallet: signing a PSBT does not prove BIP-322
+  support, and support is recorded per wallet.
+- **Recovery without the node.** The escrow's descriptor is in the
+  person's hands before any deposit: the deposit address is shown only
+  after the descriptor (with the person's key origins) has been exported
+  to, or imported into, the person's wallet or backup (same pattern as the
+  existing backup gate). Seed plus that descriptor recover the escrow with
+  the node gone; no escrow key is ever replaced.
 
 ### Compatibility is proven, not declared
 
@@ -302,8 +305,11 @@ is assumed about a wallet class (desktop, mobile, hardware) without a test.
 ### Open questions for review
 
 - Arbiter signer support for tapscript leaves.
-- Recovery and key-backup design (tracked separately) under this key model.
+- Recovery and key-backup design (tracked separately) under this key
+  model.
 - Recovery per scenario without a timeout leaf (non-payment, contested
-  payment, absent party, unavailable arbiter, ruling signed but unconfirmed).
+  payment, absent party, unavailable arbiter, ruling signed but
+  unconfirmed).
 - Proof of possession of the escrow key at registration in a standard
-  format that third-party wallets produce, bound to escrow, role and network.
+  format that third-party wallets produce, bound to escrow, role and
+  network.
