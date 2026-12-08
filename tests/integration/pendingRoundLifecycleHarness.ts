@@ -63,13 +63,12 @@ export function explorer(chain: Chain): typeof fetch {
       return json(by ? { spent: true, txid: by } : { spent: false })
     }
     const hex = url.match(/\/tx\/([0-9a-f]{64})\/hex$/)
-    if (hex) return chain.hex.has(hex[1]) ? text(chain.hex.get(hex[1])!) : missing()
+    if (hex) return chain.hex.has(hex[1]) ? text(chain.hex.get(hex[1])!) : chain.confirmed.has(hex[1]) || chain.mempool.has(hex[1]) ? text('00') : missing()
     const status = url.match(/\/tx\/([0-9a-f]{64})\/status$/)
     if (status) {
       if (chain.fundings.has(status[1])) return json({ confirmed: true, block_height: 90 })
       if (chain.confirmed.has(status[1])) return json({ confirmed: true, block_height: 101 })
-      if (chain.mempool.has(status[1])) return json({ confirmed: false })
-      return missing()
+      return json({ confirmed: false }) // as Esplora does, also for a txid it never saw: only /hex says whether it is known
     }
     if (url.includes('/utxo')) return json((chain.locking ? [chain.locking] : [...chain.fundings]).map((txid) => ({ txid, vout: 0, value: 100_000, status: { confirmed: true } })))
     return missing()
