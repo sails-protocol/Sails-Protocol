@@ -34,6 +34,14 @@ import { getTimeline } from '../../core/timeline'
 import { tradeService } from '../open-p2p/trade.service'
 import type { Prisma } from '@prisma/client'
 
+/** Evidence signature domain (V2). Mirrored byte for byte by the SDK's `evidenceSignatureMessageV2`. */
+export const EVIDENCE_SIGNATURE_DOMAIN_V2 = 'SAILS_EVIDENCE_V2'
+
+/** The 32 bytes an evidence signature covers: sha256("SAILS_EVIDENCE_V2|" + proofId + "|" + mediaSha256Hex). */
+export function evidenceSignatureDigestV2(proofId: string, mediaSha256Hex: string): Buffer {
+  return createHash('sha256').update(`${EVIDENCE_SIGNATURE_DOMAIN_V2}|${proofId}|${mediaSha256Hex}`, 'utf8').digest()
+}
+
 // Issue #261 — the canonical, single authorization boundary for every
 // OpenProof operation that references a Claim's economic scope (claim
 // creation, proof submission, evidence attachment, verification nonce
@@ -433,6 +441,9 @@ export class ProofService {
   }
 
   /**
+   * Updated 2026-12-08: the signature covers `evidenceSignatureDigestV2(proofId, sha256hex(media))`, not the bare
+   * media digest. Rows stored before this change keep `signatureVersion = 1` and are never relabelled as V2.
+   *
    * RFC-007 D2, closed 2026-08-04 — stores real media bytes for an
    * existing Proof via `evidenceProvider` (local filesystem by default)
    * and persists the resulting `EvidenceReference`. `signature` is
@@ -470,10 +481,14 @@ export class ProofService {
     if (!submitter) throw new NotFoundError('User', submittedBy)
 
     const digestHex = createHash('sha256').update(media).digest('hex')
+    // Only V2 for new evidence, no fallback: a signature over the bare media digest is refused.
+    if (!/^[0-9a-f]{128}$/.test(signatureHex)) {
+      throw new ValidationError('signatureHex must be exactly 128 lowercase hex characters')
+    }
     let sigValid = false
     try {
       sigValid = nacl.sign.detached.verify(
-        new Uint8Array(Buffer.from(digestHex, 'hex')),
+        new Uint8Array(evidenceSignatureDigestV2(proofId, digestHex)),
         new Uint8Array(Buffer.from(signatureHex, 'hex')),
         new Uint8Array(Buffer.from(submitter.publicKey, 'hex'))
       )
@@ -481,7 +496,7 @@ export class ProofService {
       sigValid = false
     }
     if (!sigValid) {
-      throw new ForbiddenError(`Signature does not verify against ${submittedBy}'s registered public key for this media's own hash`)
+      throw new ForbiddenError(`Signature does not verify against ${submittedBy}'s registered public key for this proof and media (evidence signature V2)`)
     }
 
     const stored = await evidenceProvider.store(media, mimeType)
@@ -514,6 +529,7 @@ export class ProofService {
         sha256: digestHex, // canonical, service-computed, signer-bound digest — never the provider's own self-report
         mimeType,
         signature: signatureHex,
+        signatureVersion: 2,
       },
     })
 

@@ -97,7 +97,7 @@ jest.mock('../src/core/timeline', () => ({
 }))
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { ProofService, updateEvidenceReferenceProvenanceGuarded } = require('../src/modules/open-proof/proof.service')
+const { ProofService, updateEvidenceReferenceProvenanceGuarded, evidenceSignatureDigestV2 } = require('../src/modules/open-proof/proof.service')
 
 describe('ProofService.attachEvidence() — RFC-007 D2, real Ed25519 verification', () => {
   beforeEach(() => jest.clearAllMocks())
@@ -107,7 +107,7 @@ describe('ProofService.attachEvidence() — RFC-007 D2, real Ed25519 verificatio
     const publicKeyHex = Buffer.from(keypair.publicKey).toString('hex')
     const media = new Uint8Array(Buffer.from('real evidence photo bytes'))
     const digest = require('crypto').createHash('sha256').update(media).digest()
-    const signature = nacl.sign.detached(digest, keypair.secretKey)
+    const signature = nacl.sign.detached(evidenceSignatureDigestV2('proof-1', digest.toString('hex')), keypair.secretKey)
     const signatureHex = Buffer.from(signature).toString('hex')
 
     // claim.tradeId: null + claimedBy: 'user-1' — a non-trade Claim whose
@@ -125,7 +125,7 @@ describe('ProofService.attachEvidence() — RFC-007 D2, real Ed25519 verificatio
 
     expect(mockStore).toHaveBeenCalledWith(media, 'image')
     expect(mockEvidenceReferenceCreate).toHaveBeenCalledWith({
-      data: { proofId: 'proof-1', provider: 'local-fs', uri: '/tmp/fake', sha256: digest.toString('hex'), mimeType: 'image', signature: signatureHex },
+      data: { proofId: 'proof-1', provider: 'local-fs', uri: '/tmp/fake', sha256: digest.toString('hex'), mimeType: 'image', signature: signatureHex, signatureVersion: 2 },
     })
     expect(result.id).toBe('ref-1')
   })
@@ -136,7 +136,7 @@ describe('ProofService.attachEvidence() — RFC-007 D2, real Ed25519 verificatio
     const media = new Uint8Array(Buffer.from('real evidence'))
     const digest = require('crypto').createHash('sha256').update(media).digest()
     // Signed with the WRONG key — a real forgery attempt, not a malformed input.
-    const signature = nacl.sign.detached(digest, wrongKeypair.secretKey)
+    const signature = nacl.sign.detached(evidenceSignatureDigestV2('proof-1', digest.toString('hex')), wrongKeypair.secretKey)
 
     mockProofFindUnique.mockResolvedValue({ id: 'proof-1', claimId: 'claim-1', claim: { tradeId: null, claimedBy: 'user-1' } })
     mockUserFindUnique.mockResolvedValue({ id: 'user-1', publicKey: Buffer.from(keypair.publicKey).toString('hex') })
@@ -145,6 +145,48 @@ describe('ProofService.attachEvidence() — RFC-007 D2, real Ed25519 verificatio
     await expect(
       service.attachEvidence('proof-1', media, 'image', 'user-1', Buffer.from(signature).toString('hex'))
     ).rejects.toThrow(/does not verify/)
+    expect(mockStore).not.toHaveBeenCalled()
+  })
+
+  it("refuses a signature over the bare media digest (no fallback to the legacy form for new evidence)", async () => {
+    const keypair = nacl.sign.keyPair()
+    const media = new Uint8Array(Buffer.from('legacy-signed evidence'))
+    const digest = require('crypto').createHash('sha256').update(media).digest()
+    const legacySignatureHex = Buffer.from(nacl.sign.detached(digest, keypair.secretKey)).toString('hex')
+
+    mockProofFindUnique.mockResolvedValue({ id: 'proof-1', claimId: 'claim-1', claim: { tradeId: null, claimedBy: 'user-1' } })
+    mockUserFindUnique.mockResolvedValue({ id: 'user-1', publicKey: Buffer.from(keypair.publicKey).toString('hex') })
+
+    await expect(new ProofService().attachEvidence('proof-1', media, 'image', 'user-1', legacySignatureHex)).rejects.toThrow(/does not verify/)
+    expect(mockStore).not.toHaveBeenCalled()
+    expect(mockEvidenceReferenceCreate).not.toHaveBeenCalled()
+  })
+
+  it("refuses a valid evidence signature made for another proof", async () => {
+    const keypair = nacl.sign.keyPair()
+    const media = new Uint8Array(Buffer.from('evidence for proof-2'))
+    const digestHex = require('crypto').createHash('sha256').update(media).digest('hex')
+    const otherProofSig = Buffer.from(nacl.sign.detached(evidenceSignatureDigestV2('proof-2', digestHex), keypair.secretKey)).toString('hex')
+
+    mockProofFindUnique.mockResolvedValue({ id: 'proof-1', claimId: 'claim-1', claim: { tradeId: null, claimedBy: 'user-1' } })
+    mockUserFindUnique.mockResolvedValue({ id: 'user-1', publicKey: Buffer.from(keypair.publicKey).toString('hex') })
+
+    await expect(new ProofService().attachEvidence('proof-1', media, 'image', 'user-1', otherProofSig)).rejects.toThrow(/does not verify/)
+    expect(mockStore).not.toHaveBeenCalled()
+  })
+
+  it("refuses a signature that is not exactly 128 lowercase hex", async () => {
+    const keypair = nacl.sign.keyPair()
+    const media = new Uint8Array(Buffer.from('evidence'))
+    const digestHex = require('crypto').createHash('sha256').update(media).digest('hex')
+    const sig = Buffer.from(nacl.sign.detached(evidenceSignatureDigestV2('proof-1', digestHex), keypair.secretKey)).toString('hex')
+
+    mockProofFindUnique.mockResolvedValue({ id: 'proof-1', claimId: 'claim-1', claim: { tradeId: null, claimedBy: 'user-1' } })
+    mockUserFindUnique.mockResolvedValue({ id: 'user-1', publicKey: Buffer.from(keypair.publicKey).toString('hex') })
+
+    const service = new ProofService()
+    await expect(service.attachEvidence('proof-1', media, 'image', 'user-1', sig.toUpperCase())).rejects.toThrow(/128 lowercase hex/)
+    await expect(service.attachEvidence('proof-1', media, 'image', 'user-1', sig + '00')).rejects.toThrow(/128 lowercase hex/)
     expect(mockStore).not.toHaveBeenCalled()
   })
 
@@ -177,7 +219,7 @@ describe('ProofService.attachEvidence() — RFC-007 D2, real Ed25519 verificatio
     const publicKeyHex = Buffer.from(keypair.publicKey).toString('hex')
     const media = new Uint8Array(Buffer.from('real evidence bytes'))
     const digest = require('crypto').createHash('sha256').update(media).digest()
-    const signature = nacl.sign.detached(digest, keypair.secretKey)
+    const signature = nacl.sign.detached(evidenceSignatureDigestV2('proof-1', digest.toString('hex')), keypair.secretKey)
     const signatureHex = Buffer.from(signature).toString('hex')
 
     mockProofFindUnique.mockResolvedValue({ id: 'proof-1', claimId: 'claim-1', claim: { tradeId: null, claimedBy: 'user-1' } })

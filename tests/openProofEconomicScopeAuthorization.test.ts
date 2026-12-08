@@ -22,6 +22,10 @@ import type { FastifyInstance } from 'fastify'
 import nacl from 'tweetnacl'
 import { createHash } from 'crypto'
 
+// Evidence signature V2, re-implemented here on purpose (independent of proof.service.ts).
+const evidenceSignatureDigestV2 = (proofId: string, mediaSha256Hex: string): Buffer =>
+  createHash('sha256').update(`SAILS_EVIDENCE_V2|${proofId}|${mediaSha256Hex}`, 'utf8').digest()
+
 jest.mock('@tetherto/wdk-wallet-evm', () => ({
   __esModule: true,
   default: class FakeWalletManagerEvm {},
@@ -345,7 +349,7 @@ describe('OpenProof economic-scope authorization (Issue #261) — HTTP level', (
       const publicKeyHex = Buffer.from(keypair.publicKey).toString('hex')
       const media = Buffer.from('genuinely real photo bytes')
       const digest = createHash('sha256').update(media).digest()
-      const signature = nacl.sign.detached(digest, keypair.secretKey)
+      const signature = nacl.sign.detached(evidenceSignatureDigestV2(PROOF_TRADE1.id, digest.toString('hex')), keypair.secretKey)
       const signatureHex = Buffer.from(signature).toString('hex')
       registerUserPublicKey(OUTSIDER, publicKeyHex)
 
@@ -367,7 +371,7 @@ describe('OpenProof economic-scope authorization (Issue #261) — HTTP level', (
       const publicKeyHex = Buffer.from(keypair.publicKey).toString('hex')
       const media = Buffer.from('genuinely real photo bytes, buyer edition')
       const digest = createHash('sha256').update(media).digest()
-      const signature = nacl.sign.detached(digest, keypair.secretKey)
+      const signature = nacl.sign.detached(evidenceSignatureDigestV2(PROOF_TRADE1.id, digest.toString('hex')), keypair.secretKey)
       const signatureHex = Buffer.from(signature).toString('hex')
       registerUserPublicKey(BUYER_1, publicKeyHex)
 
