@@ -242,8 +242,8 @@ escrow is told so before any deposit.
   seller+arbiter. Any two of the three parties spend and nobody spends
   alone, as in Generation-1, and a spend reveals only the two keys used. No
   leaf may give one party alone, or the node, the power to spend.
-- **No timeout leaf.** A unilateral timeout leaf is not part of this
-  candidate. An elapsed deadline gives neither party a right to the funds (a
+- **No timeout leaf (not approved).** A unilateral timeout leaf is not
+  approved and is not part of this candidate. An elapsed deadline gives neither party a right to the funds (a
   buyer who already paid in local currency would lose both), and an on-chain
   path cannot be stopped by any node-side state: closing a dispute on the
   node does not make a leaf unspendable. Recovery when a party or the arbiter
@@ -254,8 +254,9 @@ escrow is told so before any deposit.
   confirmations and fee bumping.
 - **Internal key.** A provably unspendable point unique to each escrow
   (`H + rG`, with H the BIP-341 NUMS point and `r` a fresh random value
-  disclosed in the escrow's descriptor), never the bare H shared by every
-  escrow, which would link escrows to one another. Acceptance of this form by
+  kept with the escrow's descriptor in the person's backup and in the
+  escrow record, since the descriptor alone shows only `H + rG`), never the
+  bare H shared by every escrow, which would link escrows to one another. Acceptance of this form by
   the target wallets is checked in the compatibility proof.
 - **Keys: only the key of this escrow reaches the node.** The wallet hands
   over the public key of this escrow alone. The node stores no extended
