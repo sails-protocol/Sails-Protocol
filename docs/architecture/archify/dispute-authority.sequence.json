@@ -236,6 +236,15 @@
         "Divergence is detectable, not cryptographically impossible",
         "Core-authoritative disputed MULTISIG path only. Runtime checks translation against the committed Outcome; an inconsistent PSBT is rejected before signature collection. Preparation is not broadcast or confirmation."
       ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Gen-1 signing boundary",
+      "items": [
+        "Local mode: the node derives the arbiter signing key from MULTISIG_SEED. External mode: the node derives public keys from the configured arbiter xpub and requests a signature from the external signer; the private key does not enter the node.",
+        "The external ruling round requires a dispute ID and recorded funding outpoint; xpub without signer URL refuses rather than falling back to the local seed.",
+        "The sequence above ends at PSBT preparation and independent read; neither a ruling nor an arbiter signature alone establishes broadcast or confirmed settlement. External signing is not an independent Signing Federation."
+      ]
     }
   ]
 }
