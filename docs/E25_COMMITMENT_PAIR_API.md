@@ -102,6 +102,13 @@ Becoming COMMITTED reserves the trade amount on the Offer's capacity. The Offer'
 capacity; otherwise the transition is refused (`E25_OFFER_CAPACITY_NOT_CONFIGURED`), and an amount beyond what is left is
 refused too (`E25_OFFER_CAPACITY_EXCEEDED`).
 
+The declaration must be V2 (`sails-offer-capacity-v2`): it signs, besides the V1 fields, the `offerEnvelopeDigest` and
+`offerRevision` of the Offer revision this pair accepted, and its `capacityTotal` must be exactly that revision's
+`maxAmount`, in the Offer's asset. This is checked before the pair concludes; otherwise the signature is refused with
+`E25_OFFER_CAPACITY_UNBOUND` and `details.field` one of `version` (a V1 declaration: no fallback), `offerRevision`,
+`offerEnvelopeDigest` or `capacityTotal`, and nothing is written. The owner declares again on every new revision.
+Declarations outside this flow are unchanged.
+
 ## POST /v1/openp2p/commitment-pairs/:pairId/withdraw
 
 `{ idempotencyKey, proof }`: `proof` signs `withdrawProofDigest(commitmentDigest, arbitrationCommitmentDigest)`. Refused
@@ -147,7 +154,7 @@ pair the session is not a party to is 404.
   `E25_ANCHOR_ALREADY_COMMITTED`, `E25_COMMITMENT_SUPERSEDED`, `E25_OFFER_ENVELOPE_INVALID`, `E25_OFFER_LIMITS_VIOLATED`,
   `E25_FEE_POLICY_NOT_PUBLISHED`, `E25_FEE_POLICY_DIGEST_MISMATCH`, `E25_PAYMENT_DESTINATION_MISMATCH`,
   `E25_SAME_PARTY`, `E25_NOT_A_PARTY`, `E25_SIGNATURE_INVALID`, `E25_ROLE_ALREADY_SIGNED`, `E25_EXPIRED`.
-- Offer capacity, at COMMITTED: `E25_OFFER_CAPACITY_NOT_CONFIGURED`, `E25_OFFER_CAPACITY_BLOCKED`,
+- Offer capacity, at COMMITTED: `E25_OFFER_CAPACITY_UNBOUND`, `E25_OFFER_CAPACITY_NOT_CONFIGURED`, `E25_OFFER_CAPACITY_BLOCKED`,
   `E25_OFFER_CAPACITY_EXCEEDED`, `E25_OFFER_CAPACITY_ANCHOR_RESERVED`.
 - Arbitration commitment (E26): `E26_ARBITRATION_UNAVAILABLE`, `E26_CAPABILITY_INVALID`, `E26_CAPABILITY_UNPROVEN`,
   `E26_CAPABILITY_RAIL_MISMATCH`, `E26_ARBITER_REF_INVALID`, `E26_TERMS_REFUSED`, `E26_POLICY_DIGEST_MISMATCH`,

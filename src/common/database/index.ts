@@ -8,6 +8,7 @@ import { PrismaClient } from '@prisma/client'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { config } from '../../config'
 import { childLogger } from '../logger'
+import { assertMigrationsApplied, MigrationRow } from './migration-gate'
 
 const log = childLogger('database')
 
@@ -40,6 +41,13 @@ if (!config.isProduction) {
 
 export async function connectDatabase(): Promise<void> {
   await prisma.$connect()
+  if (config.isProduction) {
+    await assertMigrationsApplied(
+      // R7 (CTO 31 CP079 D3): the runtime role has NO privilege on _prisma_migrations (CTO 225 matrix); the one door is this SECURITY DEFINER function
+      // (migration 20261129120000_migration_state_reader). If it is missing or not executable the read fails and the boot is refused, fail-closed.
+      () => prisma.$queryRaw<MigrationRow[]>`SELECT migration_name, checksum, finished_at, rolled_back_at FROM public.sails_migration_state()`,
+    )
+  }
   log.info({ msg: 'Connected' })
 }
 

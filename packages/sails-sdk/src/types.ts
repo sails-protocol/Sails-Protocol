@@ -111,6 +111,13 @@ export interface Trade {
   // without having to have kept the OfferDetail page's own fetch around.
   // Optional because trade()'s create response doesn't include it.
   offer?: Offer
+  // Only populated by openp2p.getTrades(): the release/refund transaction, which also carries the Protocol Fee output.
+  // null when nothing was sent. `confirmations: null` means not read, never zero. Older servers omit the field.
+  settlement?: {
+    txid: string
+    confirmations: number | null
+    fee: { requiredConfirmations: number | null; collectionStatus: string | null } | null
+  } | null
 }
 
 // Fase 2 (SDK React) — GET /v1/openp2p/trades (trade.service.ts's
