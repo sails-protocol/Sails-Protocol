@@ -13,7 +13,7 @@ export default defineArea(
     en: {
       'ui.moreInfo': 'More information',
       'ui.favoriteSeller': 'Favorite this advertiser',
-      'ui.presence.unknown': 'Presence not seen yet in this session',
+      'ui.presence.unknown': 'Presence not yet observed in this session',
       'ui.presence.online': 'Online now: seen in this trade’s chat room',
       'ui.presence.offline': 'Offline: left this trade’s chat room',
     },
@@ -28,8 +28,8 @@ export default defineArea(
       'ui.moreInfo': 'Plus d’informations',
       'ui.favoriteSeller': 'Mettre cet annonceur en favori',
       'ui.presence.unknown': 'Présence pas encore observée dans cette session',
-      'ui.presence.online': 'En ligne : vu dans le salon de discussion de ce trade',
-      'ui.presence.offline': 'Hors ligne : a quitté le salon de discussion de ce trade',
+      'ui.presence.online': 'En ligne : vu dans le salon de chat de ce trade',
+      'ui.presence.offline': 'Hors ligne : a quitté le salon de chat de ce trade',
     },
     de: {
       'ui.moreInfo': 'Weitere Informationen',

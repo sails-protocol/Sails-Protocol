@@ -67,6 +67,8 @@ export interface TradeStateInput {
   payoutAddressMissing?: boolean
   /** The check itself failed (not a 404): the address is unknown, so never prompt to register. */
   payoutAddressCheckFailed?: boolean
+  /** The escrow pays the destinations each party signed, so the registered payout address plays no part. */
+  signedRecords?: boolean
   createdAt: string
   escrowCreatedAt?: string | null
   lockedAt?: string | null
@@ -356,9 +358,9 @@ function action(i: TradeStateInput, cancelled: boolean): CurrentAction {
       ? { tone: 'action', actorLabel: t('escrow.actor.sellerNeeded'), title: t('escrow.action.createEscrow.title'), description: t('escrow.action.createEscrow.description'), primary: { action: 'createEscrow', label: t('escrow.action.createEscrow.label') }, canDispute: false }
       : { tone: 'waiting', actorLabel: t(i.isBuyer ? 'escrow.actor.waiting' : 'escrow.actor.following'), title: t('escrow.action.waitCreate.title'), description: `${t('escrow.action.waitCreate.why')} ${t('escrow.action.noPaymentBeforeLock')}`, canDispute: false }
   }
-  const derived = deriveCurrentAction({ status: i.escrowStatus, isBuyer: i.isBuyer, isSeller: i.isSeller, releaseUnavailable: i.releaseUnavailable, signingUnavailable: i.signingUnavailable, deadlinePassed: escrowDeadlinePassed(i) })
+  const derived = deriveCurrentAction({ status: i.escrowStatus, isBuyer: i.isBuyer, isSeller: i.isSeller, releaseUnavailable: i.releaseUnavailable, signingUnavailable: i.signingUnavailable, deadlinePassed: escrowDeadlinePassed(i), send: i.escrowType === 'MULTISIG' && i.txLockId ? (i.txReleaseId ? 'recorded' : 'unrecorded') : undefined })
   // One dispute per trade (Dispute.@@unique([tradeId])): once there is one, ruled or not, "Abrir disputa" is gone.
-  const view = i.dispute ? { ...derived, canDispute: false } : derived
+  const view = i.dispute ? { ...derived, canDispute: false, ...(derived.primary?.action === 'expiryRecovery' ? { primary: undefined, tone: 'attention' as const } : {}) } : derived
   // A resolved dispute can still be appealed (TradeDisputePanel): never say nothing is left to do next to that button.
   if (view.tone === 'terminal' && i.appealAvailable) {
     return { ...view, actorLabel: t('escrow.actor.disputeResolved'), description: t('escrow.action.appealOnly') }
@@ -400,7 +402,7 @@ export function deriveTradeState(i: TradeStateInput): TradeState {
     status: statusChip(i, cancelled),
     steps: steps(i, cancelled, locked),
     action: action(i, cancelled),
-    payoutStep: !i.isBuyer || !open ? null : i.payoutAddressCheckFailed ? 'checkFailed' : i.payoutAddressMissing ? 'missing' : null,
+    payoutStep: !i.isBuyer || !open || i.signedRecords ? null : i.payoutAddressCheckFailed ? 'checkFailed' : i.payoutAddressMissing ? 'missing' : null,
     instructions,
     open,
   }

@@ -244,7 +244,7 @@ export function Trade() {
   idRef.current = id
   const [confirmRelease, setConfirmRelease] = useState(false)
   // The other one-way steps with a confirmation (release has its own flag above).
-  const [confirmStep, setConfirmStep] = useState<'markPaid' | 'contest' | 'appeal' | 'cancelTrade' | 'refund' | null>(null)
+  const [confirmStep, setConfirmStep] = useState<'markPaid' | 'contest' | 'appeal' | 'cancelTrade' | 'refund' | 'expiry' | null>(null)
   // What the contest/appeal dialog shows, frozen when it opens: the dispute changes under it once the step is sent.
   const [disputeSummary, setDisputeSummary] = useState<{ label: string; value: string }[]>([])
   const [pending, setPending] = useState<PendingState>({ status: 'none' })
@@ -828,6 +828,12 @@ export function Trade() {
     setDisputeReason('')
   })
 
+  const handleExpiryRecovery = () => escrow && withGuard(async () => {
+    await sailsClient.settlement.initiateExpiryRecovery(escrow.id)
+    setEscrow(await sailsClient.settlement.get(escrow.id))
+    toast.success(t('trade.toast.disputeOpened'))
+  })
+
   // dispute.service.ts's submitEvidence()/contestAutoResolution()/appeal()
   // each return the updated Dispute row directly — patched into
   // escrow.disputes in place rather than a full settlement.get() refetch,
@@ -986,6 +992,9 @@ export function Trade() {
   // Prisma include shape, so this stays an array server-side.
   const dispute = escrow?.disputes?.[0] ?? null
 
+  // Signed-record escrows ignore the registered payout address (the node pays the signed destination); before the
+  // escrow exists, a BTC trade in the commitment flow will get one of those.
+  const signedRecords = escrow ? escrow.type === 'MULTISIG' && !!escrow.payoutRecordsRequired : canSignCommitment() && !isDemoMode() && trade.asset === 'BTC'
   // One derivation for the rail (stages, status line, bastão), the action card and the payment gating.
   const state = deriveTradeState({
     tradeStatus: trade.status,
@@ -999,6 +1008,7 @@ export function Trade() {
     appealAvailable: (() => { const a = dispute ? deriveAppealBlock(dispute, appealView, Date.now()) : null; return a?.kind === 'open' && a.canAppeal })(),
     payoutAddressMissing: payoutAddress === null,
     payoutAddressCheckFailed: payoutCheckFailed,
+    signedRecords,
     createdAt: trade.createdAt,
     escrowCreatedAt: escrow?.createdAt,
     lockedAt: escrow?.lockedAt,
@@ -1024,9 +1034,9 @@ export function Trade() {
   const tradeMethod = demoTradePaymentMethodOf(trade) ?? trade.offer?.paymentMethod
   const methodLabel = tradeMethod ? PAYMENT_METHOD_LABELS[tradeMethod] : null
   const fallbackName = t('trade.header.counterpartyFallback')
-  const title = isBuyer ? t('trade.header.buying', { amount: trade.amount, asset: short, name: seller.displayName ?? fallbackName })
-    : isSeller ? t('trade.header.selling', { amount: trade.amount, asset: short, name: buyer.displayName ?? fallbackName })
-    : t('trade.header.observer', { amount: trade.amount, asset: short })
+  const title = isBuyer ? t('trade.header.buying', { amount: qty(trade.amount), asset: short, name: seller.displayName ?? fallbackName })
+    : isSeller ? t('trade.header.selling', { amount: qty(trade.amount), asset: short, name: buyer.displayName ?? fallbackName })
+    : t('trade.header.observer', { amount: qty(trade.amount), asset: short })
   const totalLabel = formatUsdExact(trade.totalUsd)
   const totalSub = `${t('trade.amounts.tradeValueUsd')}${methodLabel ? ` · ${methodLabel}` : ''}`
   const partyLabel = (pid: string) => t(pid === user.id ? 'trade.parties.you' : pid === trade.buyerId ? 'trade.parties.buyer' : pid === trade.sellerId ? 'trade.parties.seller'
@@ -1086,7 +1096,7 @@ export function Trade() {
       ...(trade.completedAt ? [{ label: t('trade.record.completedAt'), value: formatDateTime(trade.completedAt) }] : []),
       ...(trade.cancelledAt ? [{ label: t('trade.record.cancelledAt'), value: formatDateTime(trade.cancelledAt) }] : []),
     ] },
-    { title: t('trade.record.groupPayout'), rows: isBuyer && payoutAddress ? [{ label: t('trade.record.payoutAddress'), value: payoutAddress.address, mono: true, copy: payoutAddress.address }] : [] },
+    { title: t('trade.record.groupPayout'), rows: isBuyer && payoutAddress && !signedRecords ? [{ label: t('trade.record.payoutAddress'), value: payoutAddress.address, mono: true, copy: payoutAddress.address }] : [] },
   ]
 
   const fundingView = escrow ? deriveFundingInstruction({ escrow, isBuyer, isSeller, assetLabel: ASSET_SHORT_LABELS[escrow.asset] }) : null
@@ -1249,7 +1259,7 @@ export function Trade() {
             <CurrentActionCard
               view={state.action}
               acting={acting}
-              onAction={(a) => ({ createEscrow: handleCreateEscrow, lock: handleLockFunds, markPaymentSent: () => setConfirmStep('markPaid'), release: () => setConfirmRelease(true) })[a]()}
+              onAction={(a) => ({ createEscrow: handleCreateEscrow, lock: handleLockFunds, markPaymentSent: () => setConfirmStep('markPaid'), release: () => setConfirmRelease(true), expiryRecovery: () => setConfirmStep('expiry') })[a]()}
               onOpenDispute={() => setShowDisputeForm(true)}
               disputeTriggerRef={disputeTriggerRef}
               // Any escrow (the trade's record or one just created here) hides it, whatever its status.
@@ -1412,7 +1422,7 @@ export function Trade() {
             {state.open
               ? <AgentRiskCard asset={trade.asset} side={isBuyer ? 'BUY' : 'SELL'} maxValue={Number(trade.totalUsd)} minValue={Number(trade.totalUsd)} />
               : <p className="text-sm text-brand-text-secondary">{t('trade.page.agentClosed')}</p>}
-            {isBuyer && payoutAddress && (
+            {isBuyer && payoutAddress && !signedRecords && (
               <details className="rounded-lg border border-brand-border-subtle bg-brand-surface px-4">
                 <summary className="flex min-h-9 touch:min-h-11 cursor-pointer items-center text-sm font-semibold text-brand-text underline-offset-4 hover:underline">{t('trade.payout.change')}</summary>
                 <div className="pb-4">{payoutForm(true)}</div>
@@ -1479,6 +1489,20 @@ export function Trade() {
         busy={acting}
         onConfirm={async () => {
           await handleCancelTrade()
+          setConfirmStep(null)
+        }}
+      />
+
+      <ConfirmActionDialog
+        open={confirmStep === 'expiry'}
+        onOpenChange={(open) => { if (!open) setConfirmStep(null) }}
+        title={t('trade.confirm.expiry.title')}
+        consequence={t('trade.confirm.expiry.consequence')}
+        confirmLabel={t('escrow.action.expired.recover')}
+        cancelLabel={t('trade.confirm.cancelRound.back')}
+        busy={acting}
+        onConfirm={async () => {
+          await handleExpiryRecovery()
           setConfirmStep(null)
         }}
       />

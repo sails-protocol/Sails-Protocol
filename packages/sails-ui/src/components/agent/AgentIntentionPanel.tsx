@@ -18,6 +18,7 @@ import { useT } from '../../i18n'
 import { SEGMENT_TRACK, segmentItemClass } from '../ui/SegmentedControl'
 import { SideArrow } from '../ui/StatusBadges'
 import { cn } from '../../lib/utils'
+import { formatAmount } from '../../lib/format'
 import { isTradableCurrency } from '../../lib/currency'
 
 // Corrected 2026-08-15 (RFC-023) — "a negociação automática... ainda é
@@ -402,7 +403,7 @@ export function AgentIntentionPanel({ onIntentGenerated, matchCount, onResetFilt
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs mb-3">
                     <Field label={t('agent.proposal.price')} value={`USD ${proposal.priceUsd}`} />
-                    <Field label={t('agent.proposal.quantity')} value={`${proposal.amount} ${ASSET_SHORT_LABELS[result.asset]}`} />
+                    <Field label={t('agent.proposal.quantity')} value={`${formatAmount(Number(proposal.amount))} ${ASSET_SHORT_LABELS[result.asset]}`} />
                     <Field label={t('agent.proposal.reputation')} value={proposal.traderReputation !== null ? String(proposal.traderReputation) : '—'} />
                     <Field label={t('agent.proposal.payment')} value={proposal.paymentMethods.map((m) => PAYMENT_METHOD_LABELS[m as keyof typeof PAYMENT_METHOD_LABELS] ?? m).join(', ')} />
                   </div>

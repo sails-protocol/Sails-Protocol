@@ -156,3 +156,15 @@ describe('Layer A boundary', () => {
     expect(hits).toEqual([])
   })
 })
+
+describe('source bytes', () => {
+  it('holds no stray control characters in sources or tests (they silently break text and regexes)', () => {
+    const { readdirSync, readFileSync } = require('fs') as typeof import('fs')
+    const { join } = require('path') as typeof import('path')
+    const bad: string[] = []
+    for (const dir of ['src', 'tests'].map((d) => join(__dirname, '..', d)))
+      for (const file of readdirSync(dir, { recursive: true }) as string[])
+        if (/\.tsx?$/.test(file) && /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(readFileSync(join(dir, file), 'utf8'))) bad.push(file)
+    expect(bad).toEqual([])
+  })
+})

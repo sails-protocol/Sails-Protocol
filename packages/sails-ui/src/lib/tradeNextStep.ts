@@ -8,6 +8,7 @@ const YOUR_TURN = {
   lock: 'escrow.nextStep.lock',
   markPaymentSent: 'escrow.nextStep.markPaymentSent',
   release: 'escrow.nextStep.release',
+  expiryRecovery: 'escrow.nextStep.expiryRecovery',
 } as const satisfies Record<CurrentActionKind, string>
 
 export interface TradeNextStep {

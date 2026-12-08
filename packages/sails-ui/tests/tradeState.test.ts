@@ -237,3 +237,11 @@ describe("awaitsEscrow", () => {
     expect(awaitsEscrow({ ...open, status: 'CANCELLED' }, 'b')).toBe(false)
   })
 })
+
+describe("signed payout records", () => {
+  it("never ask the buyer to register the old payout address", () => {
+    const base = { tradeStatus: 'ACTIVE', escrowStatus: 'FUNDS_LOCKED', isBuyer: true, isSeller: false, payoutAddressMissing: true, createdAt: '2026-12-07T00:00:00.000Z' } as Parameters<typeof deriveTradeState>[0]
+    expect(deriveTradeState(base).payoutStep).toBe('missing')
+    expect(deriveTradeState({ ...base, signedRecords: true }).payoutStep).toBeNull()
+  })
+})

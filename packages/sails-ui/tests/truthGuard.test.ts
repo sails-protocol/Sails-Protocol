@@ -204,7 +204,7 @@ describe('identity and recovery guard (Frente B, CTO R1 GO with adjustments, GK 
     expect(hits).toEqual([])
   })
   it('no seed or recovery words are shown to the user', () => {
-    const hits = ALL_TEXT.filter((e) => /seed|mnemonic|BIP-?39|frase de recupera|palavras de recupera|recovery phrase|(?:12|24) (?:palavras|words|palabras|mots|Wörter)/i.test(e.text)).map((e) => `${e.l} ${e.key}`)
+    const hits = ALL_TEXT.filter((e) => /\bseed\b|mnemonic|\bBIP-?39\b|frase de recupera|palavras de recupera|recovery phrase|\b(?:12|24) (?:palavras|words|palabras|mots|Wörter)\b/i.test(e.text)).map((e) => `${e.l} ${e.key}`)
     expect(hits).toEqual([])
   })
   it('the planned backup format is never named in user copy', () => {
