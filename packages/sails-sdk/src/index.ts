@@ -48,7 +48,7 @@ export {
 } from './modules/liquidity'
 export {
   canonicalizeOfferEnvelope, signOfferEnvelope, verifyOfferEnvelope, type OfferEnvelopeVerification, type OfferEnvelopeContent, type SignedOfferEnvelope,
-  offerCapacityDigest, signOfferCapacity, type OfferCapacityDeclarationContent, type SignedOfferCapacityDeclaration,
+  offerCapacityDigest, signOfferCapacity, OFFER_CAPACITY_V2_DOMAIN_TAG, type OfferCapacityDeclarationContent, type SignedOfferCapacityDeclaration,
 } from './modules/offer-envelope'
 export type { LatestOfferEnvelope } from './modules/liquidity'
 export {

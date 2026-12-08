@@ -54,7 +54,7 @@ export function explorer(chain: Chain): typeof fetch {
       return text(txid)
     }
     if (url.includes('/blocks/tip/height')) return text('101')
-    if (url.includes('/v1/fees/recommended')) return json({ halfHourFee: 5, fastestFee: 8 })
+    if (url.includes('/fee-estimates')) return json({ '3': 5 })
     const outspend = url.match(/\/tx\/([0-9a-f]{64})\/outspend\/(\d+)$/)
     if (outspend) {
       chain.outspendCalls.push(`${outspend[1]}:${outspend[2]}`)

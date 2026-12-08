@@ -64,7 +64,7 @@ describe('M9-R — C4 recovery: authorized dispatch that never persisted (real P
     global.fetch = jest.fn(async (url: string) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '100' } as any
       if (url.includes(`/tx/${txid}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 100 }) } as any
-      if (url.includes('/v1/fees/recommended')) return { ok: true, json: async () => ({ halfHourFee: 5, fastestFee: 8 }) } as any
+      if (url.includes('/fee-estimates')) return { ok: true, json: async () => ({ '3': 5 }) } as any
       return { ok: true, json: async () => [{ txid, vout, value: valueSats, status: { confirmed: true } }] } as any
     }) as any
   }

@@ -49,6 +49,23 @@ export function inPeriod(trade: Pick<Trade, 'createdAt'>, from: string, to: stri
   return (!from || at >= new Date(`${from}T00:00:00`).getTime()) && (!to || at <= new Date(`${to}T23:59:59.999`).getTime())
 }
 
+/** `ruling` is overwritten on every appeal, so it is the decision only once the dispute is RESOLVED; null otherwise. */
+export function rulingKey(dispute: { status: string; ruling?: 'RELEASE' | 'REFUND' | 'SPLIT' | null } | undefined) {
+  return dispute?.status === 'RESOLVED' && dispute.ruling ? ({ RELEASE: 'record.release', REFUND: 'record.refund', SPLIT: 'record.split' } as const)[dispute.ruling] : null
+}
+
+/** Every page, not just the ones on screen: a statement that silently stops at 50 would be wrong. */
+export async function allTrades(getPage: (page: { limit: number; offset: number }) => Promise<{ trades: Trade[]; hasMore: boolean }>): Promise<Trade[]> {
+  const all: Trade[] = []
+  // shortcut: 200 pages (10,000 trades). A node that ignores `offset` must not loop forever; hitting it fails the export.
+  for (let i = 0; i < 200; i++) {
+    const page = await getPage({ limit: 50, offset: all.length })
+    all.push(...page.trades)
+    if (!page.hasMore || page.trades.length === 0) return all
+  }
+  throw new Error('too many pages')
+}
+
 export function download(name: string, text: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type }))
   const a = document.createElement('a')

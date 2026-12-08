@@ -188,7 +188,7 @@ describe('MultisigProvider — Missão 11 Fase 5.2 arbiter-commitment drift dete
 
     const fetchMock = jest.fn()
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid: 'aa'.repeat(32), vout: 0, value: 100_000, status: { confirmed: true } }] })
-    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: 5 }) })
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': 5 }) })
     ;(global as any).fetch = fetchMock
 
     const { requiredSigners } = await multisigProvider.buildUnsignedRelease(
@@ -244,7 +244,7 @@ describe('MultisigProvider — Missão 11 Fase 5.2 arbiter-commitment drift dete
     const { multisigProvider: driftedProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-2' })
     const fetchMock = jest.fn()
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid: 'dd'.repeat(32), vout: 0, value: 100_000, status: { confirmed: true } }] })
-    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: 5 }) })
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': 5 }) })
     ;(global as any).fetch = fetchMock
 
     await expect(
@@ -276,7 +276,7 @@ describe('MultisigProvider — Missão 11 Fase 5.2 arbiter-commitment drift dete
 
     const fetchMock = jest.fn()
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid: 'ee'.repeat(32), vout: 0, value: 100_000, status: { confirmed: true } }] })
-    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: 5 }) })
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': 5 }) })
     ;(global as any).fetch = fetchMock
 
     const { requiredSigners } = await driftedProvider.buildUnsignedRelease(
@@ -519,7 +519,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
 
   // Real fee estimation (2026-08-02) — every buildUnsigned*() call now
   // does two fetches, in order: the UTXO lookup, then the real
-  // mempool.space fee-rate lookup (multisig.provider.ts's own
+  // Esplora fee-rate lookup (multisig.provider.ts's own
   // fetchFeeRateSatsPerVByte()). Default rate (10 sat/vB) is a plausible
   // real-world value that doesn't matter for tests that don't assert
   // exact output amounts; pass an explicit rate for those that do.
@@ -530,14 +530,14 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     })
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({ halfHourFee: feeRateSatsPerVByte }),
+      json: async () => ({ '3': feeRateSatsPerVByte }),
     })
   }
 
   // Real fee estimation (2026-08-02) — closes this provider's own former
   // "a real deployment would query the explorer's fee-estimate endpoint"
   // placeholder now that a real deployment is exactly what's happening.
-  describe('real fee estimation (mempool.space /v1/fees/recommended)', () => {
+  describe("real fee estimation (Esplora /fee-estimates)", () => {
     it('uses the real fee rate to compute a non-flat fee — a higher rate produces a smaller spendable value from the same UTXO', async () => {
       const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
       const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
@@ -581,19 +581,54 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       expect(fetchMock).toHaveBeenCalledTimes(4) // 1 UTXO fetch + 3 fee-rate attempts
     })
 
-    it('throws a clear error rather than guessing a fee when the endpoint returns no usable rate', async () => {
+    // Release and refund both read the rate; neither may build on an answer that is not a real 3-block estimate.
+    const answer = (body: unknown) => ({ ok: true, json: async () => body })
+    const badAnswers: [string, object][] = [
+      ["an empty map (a node with no estimate yet)", answer({})],
+      ["only other targets", answer({ '1': 5, '6': 2 })],
+      ["a rate that is a string", answer({ '3': '5' })],
+      ["a zero rate", answer({ '3': 0 })],
+      ["a negative rate", answer({ '3': -1 })],
+      ["the mempool.space recommended format", answer({ halfHourFee: 5, fastestFee: 8 })],
+      ["null", answer(null)],
+      ["a body that is not JSON", { ok: true, json: async () => { throw new SyntaxError('Unexpected token') } }],
+      ["a 404", { ok: false, status: 404 }],
+      ["a 503", { ok: false, status: 503 }],
+      ["a 429", { ok: false, status: 429 }],
+    ]
+    for (const method of ['buildUnsignedRelease', 'buildUnsignedRefund'] as const) {
+      it.each(badAnswers)(`${method} refuses to build on %s`, async (_name, response) => {
+        const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+        const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
+        const txid = 'c2'.repeat(32)
+        fetchMock.mockResolvedValueOnce(answer([{ txid, vout: 0, value: 100_000, status: { confirmed: true } }]))
+        fetchMock.mockResolvedValue(response)
+
+        await expect(
+          multisigProvider[method](
+            recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' }),
+            REFUND_ADDRESS_UNUSED
+          )
+        ).rejects.toThrow(/refusing to guess a fee/)
+        expect(String(fetchMock.mock.calls[1][0])).toMatch(/\/fee-estimates$/)
+      })
+    }
+
+    it("takes the 3-block estimate, fractions included, and ignores the other targets", async () => {
       const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
       const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
-      const txid = 'c2'.repeat(32)
-      fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: 100_000, status: { confirmed: true } }] })
-      fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({}) })
-
-      await expect(
-        multisigProvider.buildUnsignedRelease(
+      const txid = 'c3'.repeat(32)
+      const spent = async (estimates: object) => {
+        fetchMock.mockResolvedValueOnce(answer([{ txid, vout: 0, value: 100_000, status: { confirmed: true } }]))
+        fetchMock.mockResolvedValueOnce(answer(estimates))
+        const built = await multisigProvider.buildUnsignedRefund(
           recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'PAYMENT_PENDING' }),
           REFUND_ADDRESS_UNUSED
         )
-      ).rejects.toThrow(/no usable rate/)
+        return 100_000 - Number(bitcoin.Psbt.fromBase64(built.psbtBase64, { network }).txOutputs[0].value)
+      }
+      const whole = await spent({ '3': 10 })
+      expect(await spent({ '1': 90, '3': 2.5, '6': 80 })).toBe(Math.ceil(whole / 4))
     })
   })
 
@@ -1043,7 +1078,7 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
 
   function mockUtxoFetch(txid: string, value: number, feeRateSatsPerVByte = 10) {
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value, status: { confirmed: true } }] })
-    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: feeRateSatsPerVByte }) })
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': feeRateSatsPerVByte }) })
   }
 
   // Builds a real unsigned PSBT (via buildUnsignedRelease, same as the
