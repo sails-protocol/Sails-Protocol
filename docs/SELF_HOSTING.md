@@ -237,6 +237,17 @@ resolve the new digest of `gcr.io/distroless/nodejs24-debian13`, rebuild, and re
 digest bump is what makes a fixed Debian package reach a distroless node. No registry, signing or SBOM publication exists yet:
 the scan writes a CycloneDX SBOM per image as a CI artifact, unsigned.
 
+**Preserved candidate images.** A manual run of the `Distroless candidate` workflow on `main` with `preserve` keeps the two
+images that run tested as the encrypted artifact `candidate-images-encrypted` (90 days); the run summary records the source
+commit, the sha256 of the encrypted file and both ImageIDs. Keep a copy of the passphrase outside GitHub: without it the
+artifact cannot be opened. To restore, stop at the first mismatch and do not use the images:
+
+1. `sha256sum images.tar.gz.enc` equals the sealed sha256 in the run summary, **before** decrypting;
+2. `openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -in images.tar.gz.enc | docker load` (it asks for the passphrase);
+3. `docker image inspect --format '{{.Id}}' sails-server:ci sails-migrate:ci` equals the two ImageIDs in the run summary.
+
+Then, from a checkout of that source commit, `deploy/self-host/sails-node update ci` uses the loaded images without rebuilding.
+
 **Status.** Candidate. Its evidence and its limits are in the PR that introduced it; do not use it for a production node until
 the CTO homologates it.
 
