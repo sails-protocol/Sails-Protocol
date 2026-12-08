@@ -1,3 +1,8 @@
+---
+description: >-
+  Production-safety investigation of WDK_USDT_EVM release, refund and split paths, preserving historical findings and later remediation status.
+---
+
 # WDK Fund-Moving Operations Safety Sweep
 
 **Scope:** `releaseFunds()`, `refundFunds()`, and `splitFunds()` on
@@ -38,6 +43,8 @@ safely resume."*
 ---
 
 ## 1. Properties Under Investigation
+
+> **Successor evidence:** Property B's original finding below predates the bounded remediation in §15 and §15.1. The current reconciler also contains read-only WDK RELEASE/REFUND (#251) and SPLIT (#250) convergence paths; SPLIT requires both legs confirmed, and incomplete or unknown evidence is not permission to repeat transfers. See [inspected source](https://github.com/sails-protocol/Sails-Protocol/blob/b3681ecbc1aea67dfa38ae12f98409fb09aed31e/src/modules/open-settlement/escrow-settlement-reconciliation.service.ts). Production-ineligible classification remains unchanged; no live transfer or new validation is claimed here.
 
 - **Property A — Unknown Outcome / Retry Safety.** A side-effecting
   economic action must not be repeated merely because the previous
