@@ -7,7 +7,7 @@ import { Link, useParams } from 'react-router'
 import type { Escrow, Trade } from '@satsails/p2p-trading-sdk'
 import { useAuth } from '../context/AuthContext'
 import { sailsClient } from '../lib/sailsClient'
-import { chainEvents, depositConfirmations, download, type ChainEvent } from '../lib/tradeRecord'
+import { chainEvents, depositConfirmations, download, rulingKey, type ChainEvent } from '../lib/tradeRecord'
 import { formatDateTime } from '../lib/format'
 import { ESCROW_STATE_LABEL } from '../lib/tradeState'
 import { getLocale, t } from '../i18n'
@@ -56,7 +56,7 @@ function sections(trade: Trade, escrow: Escrow | null, deposits: EscrowDepositsR
     ...(dispute
       ? [
           // `ruling` is overwritten on every appeal: it is the decision only once the dispute is resolved.
-          { title: t('record.decision'), rows: [[t('record.status'), dispute.status === 'RESOLVED' && dispute.ruling ? t(({ RELEASE: 'record.release', REFUND: 'record.refund', SPLIT: 'record.split' } as const)[dispute.ruling]) : t('record.pending')]] as Section['rows'] },
+          { title: t('record.decision'), rows: [[t('record.status'), t(rulingKey(dispute) ?? 'record.pending')]] as Section['rows'] },
           { title: t('record.execution'), rows: [[t('record.status'), chain.outcome.txid ? t('record.recorded') : chain.known ? t('record.notExecuted') : unavailable]] as Section['rows'] },
         ]
       : []),
