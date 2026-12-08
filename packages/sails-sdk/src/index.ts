@@ -171,6 +171,14 @@ export {
   type SigningIntentVerification,
   type FeeAwareReleaseParams,
 } from './modules/wallet-verification'
+export {
+  escrowSigningRequestDigest,
+  verifyEscrowSigningResponse,
+  verifyBip322,
+  type EscrowSigningRequest,
+  type EscrowSigningResponse,
+  type ExternalSigningCheck,
+} from './modules/external-signing'
 export { signEscrowArkTx } from './modules/escrow-ark-signing'
 export { signEscrowSafeUserOp } from './modules/escrow-safe-signing'
 export { SailsPeersModule, type StaticTopic } from './modules/peers'

@@ -29,6 +29,8 @@
  * throws.
  */
 
+import type { EscrowSigningRequest, EscrowSigningResponse } from './modules/external-signing'
+
 export interface WalletCapabilitiesDeclaration {
   assets: string[]
   fiatRails: string[]
@@ -78,4 +80,10 @@ export interface WalletAdapter {
   // (closing a hardware-wallet transport, revoking a WalletConnect
   // session, etc.) calls `client.wallet?.disconnect?.()` itself.
   disconnect?(): Promise<void>
+  // External escrow signing (optional, additive): the wallet verifies the
+  // request itself and signs outside the Market, returning a standard
+  // signed PSBT. Check the answer with verifyEscrowSigningResponse()
+  // (modules/external-signing.ts). A wallet that cannot sign a given
+  // escrow rejects with a plain Error, same convention as above.
+  signEscrowRequest?(request: EscrowSigningRequest): Promise<EscrowSigningResponse>
 }
