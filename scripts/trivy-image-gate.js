@@ -18,7 +18,7 @@
 //                    without ImageID/architecture, report without a detected OS or an OS-package result (a vacuous
 //                    scan), ImageID different from the one the job built, missing file listing, any input for an image
 //                    other than exactly server and migrate (a partial scan).
-//   The mode comes only from security/trivy-gate.json (reviewed); there is no command-line override.
+//   The mode comes only from a reviewed config file (security/trivy-gate.json unless --config names another); there is no --mode override.
 //
 // Exceptions (security/trivy-exceptions.json, schema 2) are never implicit. One entry applies to one finding only when
 // id (case-insensitive), package, installed version, image label, architecture and ImageID (one of `digests`) are all
