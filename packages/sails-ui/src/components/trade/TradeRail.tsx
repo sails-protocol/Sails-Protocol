@@ -15,6 +15,7 @@ import { formatDateTime } from '../../lib/format'
 import { TONE_CLASS } from '../../lib/tone'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
+import { CopyButton } from '../ui/CopyButton'
 import { t } from '../../i18n'
 
 const STATE_KEY = { done: 'trade.rail.stateDone', current: 'trade.rail.stateCurrent', upcoming: 'trade.rail.stateUpcoming' } as const
@@ -140,6 +141,7 @@ export function TradeRail({ steps, status, baton, viewer = null, title = t('trad
                 {s.evidence?.map((e) => (
                   <p key={e.label} className="text-xs text-brand-text-secondary [overflow-wrap:anywhere]">
                     {e.label}: <span translate={e.mono ? 'no' : undefined} className={cn('text-brand-text', e.mono && 'font-mono')}>{e.mono ? shortId(e.value) : e.value}</span>
+                    {e.copy && <CopyButton value={e.value} ariaLabel={`${t('common.copy')}: ${e.label}`} className="ml-2 min-h-8 touch:min-h-11" />}
                   </p>
                 ))}
                 {s.state === 'current' && baton && <span className="hidden lg:block"><Baton baton={baton} look={look} /></span>}

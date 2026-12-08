@@ -26,7 +26,7 @@ export type StepState = 'done' | 'current' | 'upcoming'
 export type StepActor = 'buyer' | 'seller' | 'arbiter' | 'parties' | 'unknown'
 
 /** A record field shown on a stage: label plus the value as the record carries it. */
-export interface StepEvidence { label: string; value: string; mono?: boolean }
+export interface StepEvidence { label: string; value: string; mono?: boolean; copy?: boolean }
 
 export interface TradeStep {
   id: 'opened' | 'escrow' | 'deposit' | 'locked' | 'paymentSent' | 'signatures' | 'completed' | 'outcome' | 'transaction'
@@ -235,7 +235,7 @@ function steps(i: TradeStateInput, cancelled: boolean, locked: boolean): TradeSt
   const lockedStep: TradeStep = { id: 'locked', label: L.FUNDS_LOCKED, state: locked ? 'done' : 'upcoming', at: i.lockedAt }
   // Recorded by the server, never "confirmed": no confirmation depth is exposed.
   const transaction: TradeStep[] = i.txReleaseId
-    ? [{ id: 'transaction', label: payoutTxLabel(), state: 'done', evidence: [{ label: t('escrow.rail.txId'), value: i.txReleaseId, mono: true }] }]
+    ? [{ id: 'transaction', label: payoutTxLabel(), state: 'done', evidence: [{ label: t('escrow.rail.txId'), value: i.txReleaseId, mono: true, copy: true }] }]
     : []
   const withActors = (list: TradeStep[]) => {
     const cur = list.find((x) => x.state === 'current')
