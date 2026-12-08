@@ -231,6 +231,11 @@ if [ "${SAILS_TEST_TLS:-}" = 1 ]; then # opt-in: the profile publishes ports 80 
   for h in strict-transport-security x-content-type-options x-frame-options referrer-policy content-security-policy; do
     grep -qi "^$h:" "$WORK/headers" || fail "missing security header $h"
   done
+  CSP="$(grep -i '^content-security-policy:' "$WORK/headers" | tr -d '\r')"
+  for d in "default-src 'self';" "script-src 'self';" "connect-src 'self';" "object-src 'none';" "base-uri 'none';" "frame-ancestors 'none'"; do
+    case "$CSP" in *"$d"*) ;; *) fail "the Content-Security-Policy lacks \"$d\": $CSP" ;; esac
+  done
+  case "$CSP" in *unsafe-eval*|*http:*|*https:*|*'*'*) fail "the Content-Security-Policy allows eval or another origin: $CSP" ;; esac
   ! grep -q '<script>' "$WORK/body" || fail "the page has an inline script the Content-Security-Policy would block"
   ASSET="$(grep -o '/assets/[^"]*\.js' "$WORK/body" | head -n1)"
   [ -n "$ASSET" ] && [ "$(web_get "$ASSET")" = 200 ] && grep -qi '^content-type:.*javascript' "$WORK/headers" || fail "the app bundle is not served ($ASSET)"

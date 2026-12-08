@@ -124,10 +124,10 @@
 // real, working expression in both Node.js and Hermes. Confirmed green
 // against both `expo export --platform android` and `next build`.
 type KmsModule = typeof import('@aws-sdk/client-kms')
-const dynamicImport = new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<KmsModule>
 let kmsModulePromise: Promise<KmsModule> | undefined
 function loadKmsModule(): Promise<KmsModule> {
-  if (!kmsModulePromise) kmsModulePromise = dynamicImport('@aws-sdk/client-kms')
+  // Built here, not at module level: evaluating a string at import time breaks every page whose Content-Security-Policy has no 'unsafe-eval'.
+  if (!kmsModulePromise) kmsModulePromise = (new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<KmsModule>)('@aws-sdk/client-kms')
   return kmsModulePromise
 }
 
