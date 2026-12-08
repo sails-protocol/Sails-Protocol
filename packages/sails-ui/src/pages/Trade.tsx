@@ -19,6 +19,7 @@ import { CurrentActionCard } from '../components/trade/CurrentActionCard'
 import { CommitmentStep } from '../components/trade/CommitmentStep'
 import { canSignCommitment, committedDestination, livePair, readSigned, destinationLines } from '../lib/commitment'
 import { Alert } from '../components/ui/alert'
+import { errorFor, runTradeAction, type ActionError } from '../lib/tradeAction'
 import { SigningRequestCard } from '../components/trade/SigningRequestCard'
 import { TradeHeader } from '../components/trade/TradeHeader'
 import { TradeAmountsStrip } from '../components/trade/TradeAmountsStrip'
@@ -238,7 +239,9 @@ export function Trade() {
   const [reloadKey, setReloadKey] = useState(0)
   const [acting, setActing] = useState(false)
   // The last failed action stays on the card (a toast alone vanishes and leaves the card unexplained); cleared on the next try or when the trade changes.
-  const [actionError, setActionError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<ActionError | null>(null)
+  const idRef = useRef(id)
+  idRef.current = id
   const [confirmRelease, setConfirmRelease] = useState(false)
   // The other one-way steps with a confirmation (release has its own flag above).
   const [confirmStep, setConfirmStep] = useState<'markPaid' | 'contest' | 'appeal' | 'cancelTrade' | 'refund' | null>(null)
@@ -617,13 +620,15 @@ export function Trade() {
 
   const withGuard = async (fn: () => Promise<void>) => {
     setActing(true)
-    setActionError(null)
     try {
-      await fn()
-    } catch (err) {
-      const message = errorMessage(err, t('trade.toast.actionFailed'))
-      setActionError(message)
-      toast.error(message)
+      await runTradeAction({
+        tradeId: id,
+        currentTradeId: () => idRef.current,
+        action: fn,
+        setError: setActionError,
+        notify: (m) => toast.error(m),
+        messageFor: (err) => lockRefusalMessage(err) ?? errorMessage(err, t('trade.toast.actionFailed')),
+      })
     } finally {
       setActing(false)
     }
@@ -643,15 +648,7 @@ export function Trade() {
   })
 
   const handleLockFunds = () => escrow && withGuard(async () => {
-    let e: SdkEscrow
-    try {
-      e = await sailsClient.settlement.lock(escrow.id)
-    } catch (err) {
-      const refusal = lockRefusalMessage(err)
-      if (!refusal) throw err
-      toast.error(refusal)
-      return
-    }
+    const e = await sailsClient.settlement.lock(escrow.id)
     setEscrow(e)
     toast.info(t('trade.toast.escrowLocked'), { icon: <Lock aria-hidden="true" className="size-icon shrink-0 text-brand-inverse-info" /> })
   })
@@ -1261,7 +1258,7 @@ export function Trade() {
               onRefund={isSeller && escrow?.type === 'MULTISIG' && escrowStatus === 'FUNDS_LOCKED' && pending.status === 'none' ? () => setConfirmStep('refund') : undefined}
             >
               {countdown}
-              {actionError && <Alert tone="danger" size="sm" live title={t('trade.actionError.title')} className="mt-3">{actionError}</Alert>}
+              {errorFor(actionError, id) && <Alert tone="danger" size="sm" live title={t('trade.actionError.title')} className="mt-3">{errorFor(actionError, id)}</Alert>}
               {payoutPending && <Alert tone="warning" size="sm" title={t('trade.payoutRecord.title')} className="mt-3">{t(`trade.payoutRecord.${payoutPending === 'mine' && canRecordPayout() ? 'mineAction' : payoutPending}`)}</Alert>}
               {payoutPending === 'mine' && viewerRole !== 'other' && canRecordPayout() && <PayoutRecordCard role={viewerRole} busy={acting} onRecord={handleRecordPayout} />}
               {fundingView && <FundingInstructionCard view={fundingView} />}
