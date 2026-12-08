@@ -6,12 +6,16 @@
  * PSBT (BIP-174). Nothing here holds or derives a private key. The wallet's
  * own checks come first; `verifyEscrowSigningResponse` is the Market's check
  * that what came back answers exactly the request it sent: same digest, same
- * unsigned transaction, at least one new signature, nothing else rewritten.
+ * unsigned transaction and spent outputs, the same scripts and keys, every
+ * signature already present kept, and at least one new signature, each valid
+ * for its input and made by the requesting party's key in this escrow.
  *
  * `verifyBip322` checks a BIP-322 "simple" signed message (standard format, no
  * Sails-specific encoding) for P2WPKH and P2TR key-path addresses. Every other
  * address type, the "full" variant and any non-default sighash are refused:
  * a failed or unsupported check is a refusal, never a retry in another format.
+ * `payoutDestinationBip322Message` is the one message both node and UI sign
+ * and check for a payout destination record.
  */
 import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
@@ -20,6 +24,7 @@ import { normalizeBitcoinNetwork } from '@satsails/p2p-schemas'
 import { bytesToHex } from '../encoding'
 import type { EscrowKeyNetwork } from './escrow-key-derivation'
 import type { EscrowOperation } from './wallet-verification'
+import { canonicalizePayoutDestination, type PayoutDestinationFields, type PayoutRole } from './payout-destination'
 
 bitcoin.initEccLib(ecc)
 
@@ -31,7 +36,15 @@ export interface EscrowSigningRequest {
   /** The node's pending-transaction id: a response is only valid for this round. */
   roundId: string
   operation: EscrowOperation
+  /** Every input carries its witnessUtxo (Taproot signs over all spent outputs). */
   psbtBase64: string
+  /** The requesting party's key in this escrow, hex: 32-byte x-only (Taproot leaf) or 33-byte compressed (P2WSH). Only its signatures count. */
+  signerPublicKey: string
+  /** What a wallet can check beyond the PSBT: the escrow's commitment digest and the parties' signed payout destination records. */
+  context?: {
+    commitmentDigest: string
+    payoutRecords: Array<{ role: PayoutRole; destination: string; signature: string }>
+  }
 }
 
 export interface EscrowSigningResponse {
@@ -46,13 +59,38 @@ export interface ExternalSigningCheck {
 
 /** Hex SHA-256 over the request's fields in a fixed order; binds a response to one request. */
 export function escrowSigningRequestDigest(request: EscrowSigningRequest): string {
-  const canonical = JSON.stringify([request.version, request.asset, normalizeBitcoinNetwork(request.network), request.escrowId, request.roundId, request.operation, request.psbtBase64])
+  const context = request.context ? [request.context.commitmentDigest, request.context.payoutRecords.map((r) => [r.role, r.destination, r.signature])] : null
+  const canonical = JSON.stringify([request.version, request.asset, normalizeBitcoinNetwork(request.network), request.escrowId, request.roundId, request.operation, request.psbtBase64, request.signerPublicKey.toLowerCase(), context])
   return bytesToHex(sha256(new TextEncoder().encode(canonical)))
 }
 
-function signatureCount(input: bitcoin.Psbt['data']['inputs'][number]): number {
-  return (input.partialSig?.length ?? 0) + (input.tapScriptSig?.length ?? 0) + (input.tapKeySig ? 1 : 0) + (input.finalScriptWitness ? 1 : 0)
+type PsbtInput = bitcoin.Psbt['data']['inputs'][number]
+const hex = (b?: Uint8Array): string => (b ? bytesToHex(b) : '')
+
+function compactSize(n: number): Uint8Array {
+  if (n < 0xfd) return Uint8Array.of(n)
+  return Uint8Array.of(0xfd, n & 0xff, n >> 8) // leaf scripts here are far below 2^16 bytes
 }
+
+function tapleafHash(leafVersion: number, script: Uint8Array): Uint8Array {
+  const size = compactSize(script.length)
+  const buf = new Uint8Array(1 + size.length + script.length)
+  buf.set([leafVersion], 0)
+  buf.set(size, 1)
+  buf.set(script, 1 + size.length)
+  return bitcoin.crypto.taggedHash('TapLeaf', buf)
+}
+
+// The fields a signer must not touch, serialized for comparison.
+function frozenFields(input: PsbtInput): string {
+  return JSON.stringify([
+    hex(input.witnessUtxo?.script), String(input.witnessUtxo?.value ?? ''), hex(input.witnessScript), hex(input.redeemScript), hex(input.tapInternalKey), hex(input.tapMerkleRoot),
+    (input.tapLeafScript ?? []).map((l) => [l.leafVersion, hex(l.script), hex(l.controlBlock)]),
+  ])
+}
+
+const partialKey = (p: { pubkey: Uint8Array; signature: Uint8Array }): string => hex(p.pubkey) + ':' + hex(p.signature)
+const tapKey = (p: { pubkey: Uint8Array; leafHash: Uint8Array; signature: Uint8Array }): string => hex(p.pubkey) + ':' + hex(p.leafHash) + ':' + hex(p.signature)
 
 export function verifyEscrowSigningResponse(request: EscrowSigningRequest, response: EscrowSigningResponse): ExternalSigningCheck {
   if (response.requestDigest !== escrowSigningRequestDigest(request)) return { ok: false, reason: 'response answers a different request' }
@@ -65,15 +103,58 @@ export function verifyEscrowSigningResponse(request: EscrowSigningRequest, respo
     return { ok: false, reason: 'PSBT does not decode' }
   }
   if (bytesToHex(sent.data.getTransaction()) !== bytesToHex(back.data.getTransaction())) return { ok: false, reason: 'unsigned transaction changed' }
+  const signer = request.signerPublicKey.toLowerCase()
+  const tx = bitcoin.Transaction.fromBuffer(sent.data.getTransaction())
+  const prevouts = sent.data.inputs.map((input) => input.witnessUtxo)
+  if (prevouts.some((u) => !u)) return { ok: false, reason: 'request input lacks witnessUtxo' }
+  const scripts = prevouts.map((u) => u!.script)
+  const values = prevouts.map((u) => u!.value)
+  let added = 0
   for (let i = 0; i < sent.data.inputs.length; i++) {
     const a = sent.data.inputs[i]
     const b = back.data.inputs[i]
-    if (a.witnessUtxo && (!b.witnessUtxo || b.witnessUtxo.value !== a.witnessUtxo.value || bytesToHex(b.witnessUtxo.script) !== bytesToHex(a.witnessUtxo.script))) {
-      return { ok: false, reason: `input ${i} spent output changed` }
+    if (b.finalScriptWitness || b.finalScriptSig) return { ok: false, reason: `input ${i} finalized by the wallet` }
+    if (hex(b.tapKeySig) !== hex(a.tapKeySig)) return { ok: false, reason: `input ${i} key-path signature not allowed` }
+    if (frozenFields(a) !== frozenFields(b)) return { ok: false, reason: `input ${i} scripts, keys or spent output changed` }
+    const keptPartial = new Set((b.partialSig ?? []).map(partialKey))
+    const keptTap = new Set((b.tapScriptSig ?? []).map(tapKey))
+    if (!(a.partialSig ?? []).every((p) => keptPartial.has(partialKey(p))) || !(a.tapScriptSig ?? []).every((p) => keptTap.has(tapKey(p)))) {
+      return { ok: false, reason: `input ${i} existing signature removed or changed` }
+    }
+    const before = new Set([...(a.partialSig ?? []).map(partialKey), ...(a.tapScriptSig ?? []).map(tapKey)])
+    for (const p of b.partialSig ?? []) {
+      if (before.has(partialKey(p))) continue
+      if (hex(p.pubkey) !== signer || !b.witnessScript) return { ok: false, reason: `input ${i} signature by another key` }
+      let decoded: { signature: Uint8Array; hashType: number }
+      try { decoded = bitcoin.script.signature.decode(p.signature) } catch { return { ok: false, reason: `input ${i} invalid signature` } }
+      if (decoded.hashType !== bitcoin.Transaction.SIGHASH_ALL) return { ok: false, reason: `input ${i} unsupported sighash` }
+      const hash = tx.hashForWitnessV0(i, b.witnessScript, values[i], decoded.hashType)
+      if (!ecc.verify(hash, p.pubkey, decoded.signature)) return { ok: false, reason: `input ${i} invalid signature` }
+      added++
+    }
+    for (const p of b.tapScriptSig ?? []) {
+      if (before.has(tapKey(p))) continue
+      if (hex(p.pubkey) !== signer) return { ok: false, reason: `input ${i} signature by another key` }
+      if (!(b.tapLeafScript ?? []).some((l) => hex(tapleafHash(l.leafVersion, l.script)) === hex(p.leafHash))) return { ok: false, reason: `input ${i} signature for an unknown leaf` }
+      const sig = p.signature
+      if (sig.length !== 64 && !(sig.length === 65 && sig[64] === bitcoin.Transaction.SIGHASH_ALL)) return { ok: false, reason: `input ${i} unsupported sighash` }
+      const hashType = sig.length === 65 ? bitcoin.Transaction.SIGHASH_ALL : bitcoin.Transaction.SIGHASH_DEFAULT
+      const hash = tx.hashForWitnessV1(i, scripts, values, hashType, p.leafHash)
+      if (!ecc.verifySchnorr(hash, p.pubkey, sig.subarray(0, 64))) return { ok: false, reason: `input ${i} invalid signature` }
+      added++
     }
   }
-  const added = back.data.inputs.some((input, i) => signatureCount(input) > signatureCount(sent.data.inputs[i]))
-  return added ? { ok: true } : { ok: false, reason: 'no new signature' }
+  return added > 0 ? { ok: true } : { ok: false, reason: 'no new signature' }
+}
+
+/**
+ * The BIP-322 message a party signs for its payout destination: the same fields as the
+ * `sails-payout-destination-v1` record (commitment, escrow, role, destination, network), one per line
+ * under a versioned header of its own. A different message is a different record, never a fallback.
+ */
+export function payoutDestinationBip322Message(f: PayoutDestinationFields): string {
+  canonicalizePayoutDestination(f) // same field validation as the record
+  return ['Sails payout destination (BIP-322) v1', `network: ${f.network}`, `escrow: ${f.escrowId}`, `role: ${f.role}`, `destination: ${f.destination}`, `commitment: ${f.commitmentDigest}`].join('\n')
 }
 
 // ── BIP-322 simple ──────────────────────────────────────────────────────────
@@ -173,8 +254,9 @@ export function verifyBip322(address: string, message: string, signature: string
   if (isP2tr) {
     if (witness.length !== 1 || (witness[0].length !== 64 && witness[0].length !== 65)) return { ok: false, reason: 'invalid signature' }
     const sig = witness[0]
-    const hashType = sig.length === 65 ? sig[64] : bitcoin.Transaction.SIGHASH_DEFAULT
-    if (hashType !== bitcoin.Transaction.SIGHASH_DEFAULT && hashType !== bitcoin.Transaction.SIGHASH_ALL) return { ok: false, reason: 'unsupported sighash' }
+    // BIP-341: a 65-byte signature names its sighash explicitly, and 0x00 there is invalid.
+    if (sig.length === 65 && sig[64] !== bitcoin.Transaction.SIGHASH_ALL) return { ok: false, reason: 'unsupported sighash' }
+    const hashType = sig.length === 65 ? bitcoin.Transaction.SIGHASH_ALL : bitcoin.Transaction.SIGHASH_DEFAULT
     const hash = toSign.hashForWitnessV1(0, [script], [0n], hashType)
     return ecc.verifySchnorr(hash, script.subarray(2), sig.subarray(0, 64)) ? { ok: true } : { ok: false, reason: 'invalid signature' }
   }

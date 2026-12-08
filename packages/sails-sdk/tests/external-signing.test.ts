@@ -6,6 +6,7 @@ import {
   bip322ToSign,
   bip322ToSpend,
   escrowSigningRequestDigest,
+  payoutDestinationBip322Message,
   verifyBip322,
   verifyEscrowSigningResponse,
   type EscrowSigningRequest,
@@ -38,6 +39,12 @@ describe("BIP-322 simple verification", () => {
     expect(verifyBip322(P2WPKH, message, signature, 'mainnet')).toEqual({ ok: true })
   })
 
+  test("refuses a 65-byte P2TR signature whose sighash byte is 0x00", () => {
+    const sig = Buffer.from('AUCJYOwOjxYAvatTAGYaVlNXBVyFuc4MwNQkOuK2tl8xhfKDONd0NjfYyNSYcRqeCp8hsAnCEPHAVEkO9h6vbQ/R', 'base64')
+    const padded = Buffer.concat([Buffer.from([1, 65]), sig.subarray(2), Buffer.from([0])])
+    expect(verifyBip322('bc1pss0zhytly75awhm6x2hhvd5lnzv3vssgrf9axfheq8ldyzn88ges79fler', 'No prefix fallback', padded.toString('base64'), 'mainnet')).toEqual({ ok: false, reason: 'unsupported sighash' })
+  })
+
   test("accepts the P2TR key-path vector", () => {
     expect(verifyBip322('bc1pss0zhytly75awhm6x2hhvd5lnzv3vssgrf9axfheq8ldyzn88ges79fler', 'No prefix fallback', 'AUCJYOwOjxYAvatTAGYaVlNXBVyFuc4MwNQkOuK2tl8xhfKDONd0NjfYyNSYcRqeCp8hsAnCEPHAVEkO9h6vbQ/R', 'mainnet')).toEqual({ ok: true })
   })
@@ -55,35 +62,111 @@ describe("BIP-322 simple verification", () => {
   })
 })
 
-describe("escrow signing response", () => {
-  const key = ECPair.makeRandom()
-  const payment = bitcoin.payments.p2wpkh({ pubkey: key.publicKey, network: bitcoin.networks.regtest })
-  const unsigned = (): bitcoin.Psbt => new bitcoin.Psbt({ network: bitcoin.networks.regtest })
-    .addInput({ hash: '11'.repeat(32), index: 0, witnessUtxo: { script: payment.output!, value: 10_000n } })
-    .addOutput({ address: payment.address!, value: 9_000n })
-  const request: EscrowSigningRequest = { version: 1, asset: 'BTC', network: 'regtest', escrowId: 'esc-1', roundId: 'round-1', operation: 'RELEASE', psbtBase64: unsigned().toBase64() }
-  const digest = escrowSigningRequestDigest(request)
-  const signed = (): string => unsigned().signInput(0, key).toBase64()
+describe("payout destination BIP-322 message", () => {
+  const fields = { commitmentDigest: 'ab'.repeat(32), escrowId: 'esc-1', role: 'BUYER' as const, destination: 'bcrt1qexample', network: 'regtest' as const }
 
-  test("accepts the same transaction with a new signature", () => {
-    expect(verifyEscrowSigningResponse(request, { requestDigest: digest, psbtBase64: signed() })).toEqual({ ok: true })
+  test("binds network, escrow, role, destination and commitment under a versioned header", () => {
+    expect(payoutDestinationBip322Message(fields)).toBe(['Sails payout destination (BIP-322) v1', 'network: regtest', 'escrow: esc-1', 'role: BUYER', 'destination: bcrt1qexample', `commitment: ${'ab'.repeat(32)}`].join('\n'))
   })
 
-  test("binds the digest to the round", () => {
+  test("refuses a malformed field", () => {
+    expect(() => payoutDestinationBip322Message({ ...fields, destination: 'a\nb' })).toThrow('malformed')
+  })
+})
+
+describe("escrow signing response", () => {
+  const net = bitcoin.networks.regtest
+  const NUMS = Buffer.from('50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0', 'hex')
+  const buyer = ECPair.makeRandom({ network: net })
+  const seller = ECPair.makeRandom({ network: net })
+  const xonly = (k: { publicKey: Uint8Array }) => Buffer.from(k.publicKey.subarray(1))
+  const leaf = bitcoin.script.compile([xonly(buyer), bitcoin.opcodes.OP_CHECKSIG, xonly(seller), bitcoin.opcodes.OP_CHECKSIGADD, bitcoin.opcodes.OP_2, bitcoin.opcodes.OP_NUMEQUAL])
+  const scriptTree = { output: leaf }
+  const p2tr = bitcoin.payments.p2tr({ internalPubkey: NUMS, scriptTree, redeem: { output: leaf, redeemVersion: 0xc0 }, network: net })
+  const controlBlock = p2tr.witness![p2tr.witness!.length - 1]
+  const unsigned = (opts: { witnessUtxo?: boolean } = {}): bitcoin.Psbt => new bitcoin.Psbt({ network: net })
+    .addInput({
+      hash: '11'.repeat(32), index: 0, tapInternalKey: NUMS,
+      ...(opts.witnessUtxo === false ? {} : { witnessUtxo: { script: p2tr.output!, value: 10_000n } }),
+      tapLeafScript: [{ leafVersion: 0xc0, script: leaf, controlBlock }],
+    })
+    .addOutput({ address: p2tr.address!, value: 9_000n })
+  // The seller already signed; the buyer's wallet is asked for its signature.
+  const sellerSigned = (): bitcoin.Psbt => unsigned().signTaprootInput(0, seller)
+  const request: EscrowSigningRequest = { version: 1, asset: 'BTC', network: 'regtest', escrowId: 'esc-1', roundId: 'round-1', operation: 'RELEASE', psbtBase64: sellerSigned().toBase64(), signerPublicKey: xonly(buyer).toString('hex') }
+  const digest = escrowSigningRequestDigest(request)
+  const answer = (psbt: bitcoin.Psbt) => verifyEscrowSigningResponse(request, { requestDigest: digest, psbtBase64: psbt.toBase64() })
+  const walletSigned = (): bitcoin.Psbt => bitcoin.Psbt.fromBase64(request.psbtBase64, { network: net }).signTaprootInput(0, buyer)
+
+  test("accepts a valid new signature by the requesting key", () => {
+    expect(answer(walletSigned())).toEqual({ ok: true })
+  })
+
+  test("binds the digest to the round, the signer and the context", () => {
     expect(escrowSigningRequestDigest({ ...request, roundId: 'round-2' })).not.toBe(digest)
-    expect(verifyEscrowSigningResponse({ ...request, roundId: 'round-2' }, { requestDigest: digest, psbtBase64: signed() }).ok).toBe(false)
+    expect(escrowSigningRequestDigest({ ...request, signerPublicKey: xonly(seller).toString('hex') })).not.toBe(digest)
+    expect(escrowSigningRequestDigest({ ...request, context: { commitmentDigest: 'ab'.repeat(32), payoutRecords: [] } })).not.toBe(digest)
+    expect(verifyEscrowSigningResponse({ ...request, roundId: 'round-2' }, { requestDigest: digest, psbtBase64: walletSigned().toBase64() }).ok).toBe(false)
   })
 
   test("refuses an answer without a new signature", () => {
-    expect(verifyEscrowSigningResponse(request, { requestDigest: digest, psbtBase64: request.psbtBase64 })).toEqual({ ok: false, reason: 'no new signature' })
+    expect(answer(bitcoin.Psbt.fromBase64(request.psbtBase64, { network: net }))).toEqual({ ok: false, reason: 'no new signature' })
+  })
+
+  test("refuses a signature by a key other than the requesting party's", () => {
+    const other = ECPair.makeRandom({ network: net })
+    const psbt = bitcoin.Psbt.fromBase64(request.psbtBase64, { network: net })
+    psbt.data.inputs[0].tapScriptSig!.push({ pubkey: xonly(other), leafHash: psbt.data.inputs[0].tapScriptSig![0].leafHash, signature: new Uint8Array(64) })
+    expect(answer(psbt)).toEqual({ ok: false, reason: 'input 0 signature by another key' })
+  })
+
+  test("refuses an invalid signature by the requesting key", () => {
+    const psbt = walletSigned()
+    const mine = psbt.data.inputs[0].tapScriptSig!.find((s) => Buffer.from(s.pubkey).equals(xonly(buyer)))!
+    mine.signature = Uint8Array.from(mine.signature, (b, i) => (i === 10 ? b ^ 1 : b))
+    expect(answer(psbt)).toEqual({ ok: false, reason: 'input 0 invalid signature' })
+  })
+
+  test("refuses removing the signature already present", () => {
+    const psbt = walletSigned()
+    psbt.data.inputs[0].tapScriptSig = psbt.data.inputs[0].tapScriptSig!.filter((s) => Buffer.from(s.pubkey).equals(xonly(buyer)))
+    expect(answer(psbt)).toEqual({ ok: false, reason: 'input 0 existing signature removed or changed' })
+  })
+
+  test("refuses a changed leaf script", () => {
+    const psbt = walletSigned()
+    psbt.data.inputs[0].tapLeafScript![0].controlBlock = Uint8Array.from(controlBlock, (b, i) => (i === 1 ? b ^ 1 : b))
+    expect(answer(psbt)).toEqual({ ok: false, reason: 'input 0 scripts, keys or spent output changed' })
+  })
+
+  test("refuses a finalized answer", () => {
+    const psbt = walletSigned().finalizeAllInputs()
+    expect(answer(psbt)).toEqual({ ok: false, reason: 'input 0 finalized by the wallet' })
+  })
+
+  test("refuses a request whose inputs lack witnessUtxo", () => {
+    const bare: EscrowSigningRequest = { ...request, psbtBase64: unsigned({ witnessUtxo: false }).toBase64() }
+    expect(verifyEscrowSigningResponse(bare, { requestDigest: escrowSigningRequestDigest(bare), psbtBase64: bare.psbtBase64 })).toEqual({ ok: false, reason: 'request input lacks witnessUtxo' })
   })
 
   test("refuses a rewritten transaction", () => {
-    const other = new bitcoin.Psbt({ network: bitcoin.networks.regtest })
-      .addInput({ hash: '11'.repeat(32), index: 0, witnessUtxo: { script: payment.output!, value: 10_000n } })
-      .addOutput({ address: payment.address!, value: 8_000n })
-      .signInput(0, key)
-    expect(verifyEscrowSigningResponse(request, { requestDigest: digest, psbtBase64: other.toBase64() })).toEqual({ ok: false, reason: 'unsigned transaction changed' })
+    const other = new bitcoin.Psbt({ network: net })
+      .addInput({ hash: '11'.repeat(32), index: 0, witnessUtxo: { script: p2tr.output!, value: 10_000n }, tapInternalKey: NUMS, tapLeafScript: [{ leafVersion: 0xc0, script: leaf, controlBlock }] })
+      .addOutput({ address: p2tr.address!, value: 8_000n })
+      .signTaprootInput(0, buyer)
+    expect(answer(other)).toEqual({ ok: false, reason: 'unsigned transaction changed' })
+  })
+
+  test("accepts a P2WSH partial signature by the requesting key and refuses another sighash", () => {
+    const ms = bitcoin.payments.p2wsh({ redeem: bitcoin.payments.p2ms({ m: 2, pubkeys: [buyer.publicKey, seller.publicKey].sort(Buffer.compare as never), network: net }), network: net })
+    const base = new bitcoin.Psbt({ network: net })
+      .addInput({ hash: '22'.repeat(32), index: 0, witnessUtxo: { script: ms.output!, value: 10_000n }, witnessScript: ms.redeem!.output! })
+      .addOutput({ address: p2tr.address!, value: 9_000n })
+    const req: EscrowSigningRequest = { ...request, psbtBase64: base.toBase64(), signerPublicKey: Buffer.from(buyer.publicKey).toString('hex') }
+    const d = escrowSigningRequestDigest(req)
+    expect(verifyEscrowSigningResponse(req, { requestDigest: d, psbtBase64: bitcoin.Psbt.fromBase64(req.psbtBase64, { network: net }).signInput(0, buyer).toBase64() })).toEqual({ ok: true })
+    const none = bitcoin.Psbt.fromBase64(req.psbtBase64, { network: net }).updateInput(0, { sighashType: bitcoin.Transaction.SIGHASH_NONE }).signInput(0, buyer, [bitcoin.Transaction.SIGHASH_NONE])
+    expect(verifyEscrowSigningResponse(req, { requestDigest: d, psbtBase64: none.toBase64() })).toEqual({ ok: false, reason: 'input 0 unsupported sighash' })
   })
 
   test("refuses garbage", () => {

@@ -175,6 +175,7 @@ export {
   escrowSigningRequestDigest,
   verifyEscrowSigningResponse,
   verifyBip322,
+  payoutDestinationBip322Message,
   type EscrowSigningRequest,
   type EscrowSigningResponse,
   type ExternalSigningCheck,
