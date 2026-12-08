@@ -56,7 +56,7 @@ beforeEach(() => {
 
 function mockExplorerThenFee(utxos: Array<{ txid: string; vout: number; value: number; status?: { confirmed: boolean } }>, feeRateSatsPerVByte = 10) {
   fetchMock.mockResolvedValueOnce({ ok: true, json: async () => utxos.map((u) => ({ status: { confirmed: true }, ...u })) })
-  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: feeRateSatsPerVByte }) })
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': feeRateSatsPerVByte }) })
 }
 
 // Missão 11 Fase 9.3 §4 — partiesFor() now rejects an escrow with no

@@ -6,7 +6,7 @@ import { randomBytes } from 'crypto'
 import * as ecc from 'tiny-secp256k1'
 import { ECPairFactory } from 'ecpair'
 import { createExternalWallet } from './externalWallet'
-import { esplora, mine, startChain, startExplorer, waitFor, SHIM_FEE_SATS_PER_VBYTE } from './stack'
+import { esplora, mine, startChain, startExplorer, waitFor, seedFeeEstimates, SHIM_FEE_SATS_PER_VBYTE } from './stack'
 
 const ECPair = ECPairFactory(ecc)
 const clientKey = () => Buffer.from(ECPair.makeRandom().publicKey).toString('hex')
@@ -50,9 +50,11 @@ describe('BTC regtest harness', () => {
     const onChain = JSON.parse(await esplora(`/tx/${txid}`)) as { vout: { scriptpubkey_address: string; value: number }[] }
     expect(onChain.vout[locked.vout]).toMatchObject({ scriptpubkey_address: address, value: 100_000 })
 
-    if (process.env.HARNESS_FEE_SHIM !== 'off') {
-      const fees = await (await fetch(`${explorer.url}/v1/fees/recommended`)).json()
-      expect(fees).toMatchObject({ halfHourFee: SHIM_FEE_SATS_PER_VBYTE })
+    if (process.env.HARNESS_FEE_SHIM === 'off') {
+      expect(await seedFeeEstimates()).toBeGreaterThan(0)
+    } else {
+      const fees = await (await fetch(`${explorer.url}/fee-estimates`)).json()
+      expect(fees).toMatchObject({ '3': SHIM_FEE_SATS_PER_VBYTE })
     }
     console.log(`[harness] address=${address} outpoint=${txid}:${locked.vout} sats=${locked.fundedAmount}`)
     console.log('REGTEST HARNESS: PASS')

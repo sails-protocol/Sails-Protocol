@@ -147,7 +147,7 @@ describe('break-even property over the transaction actually built', () => {
             }
             const R = T + fmax
             const fund = () => {
-              fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: market }) })
+              fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': market }) })
               fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid: escrow.txLockId, vout: 0, value: R, status: { confirmed: true } }] })
             }
             const check = (psbtBase64: string) => {

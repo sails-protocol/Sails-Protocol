@@ -816,7 +816,8 @@ Operator handling:
       pattern for a release - read RFC-015's Decision §5 before enabling it,
       it is not a drop-in flag flip.
 - [x] **`MULTISIG`'s release/refund/split fee is a real rate lookup**
-      (`mempool.space /v1/fees/recommended`, 2026-08-02) — the flat
+      (Esplora's `/fee-estimates`, 3-block target, from `MULTISIG_EXPLORER_API_URL`;
+      the 2026-08-02 mempool.space-only route was replaced 2026-12-07) — the flat
       1000-sat placeholder this file previously left as future work is
       gone; a real Bitcoin spend now pays a real, current fee instead of
       risking an unconfirmed stuck transaction.
