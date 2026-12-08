@@ -21,7 +21,7 @@ import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { normalizeBitcoinNetwork } from '@satsails/p2p-schemas'
-import { bytesToHex } from '../encoding'
+import { bytesToHex, hexToBytes } from '../encoding'
 import type { EscrowKeyNetwork } from './escrow-key-derivation'
 import type { EscrowOperation } from './wallet-verification'
 import { canonicalizePayoutDestination, type PayoutDestinationFields, type PayoutRole } from './payout-destination'
@@ -162,6 +162,45 @@ export function verifyEscrowSigningResponse(request: EscrowSigningRequest, respo
 export function payoutDestinationBip322Message(f: PayoutDestinationFields): string {
   canonicalizePayoutDestination(f) // same field validation as the record
   return ['Sails payout destination (BIP-322) v1', `network: ${f.network}`, `escrow: ${f.escrowId}`, `role: ${f.role}`, `destination: ${f.destination}`, `commitment: ${f.commitmentDigest}`].join('\n')
+}
+
+export interface EscrowKeyPossessionFields {
+  network: 'mainnet' | 'testnet' | 'regtest'
+  escrowId: string
+  role: PayoutRole
+  /** The party's x-only escrow key (32 bytes, lowercase hex). */
+  key: string
+}
+
+/**
+ * Proof that a party holds the private key of the x-only key it registers for one escrow: a BIP-322 simple signature
+ * by the key's own BIP-86 address (`p2tr(key)`, key path) over this message, bound to network, escrow, role and key.
+ * A wallet that signs BIP-322 for its Taproot addresses can produce it without knowing anything about escrows.
+ */
+export function escrowKeyPossessionMessage(f: EscrowKeyPossessionFields): string {
+  const fields = [f.network, f.escrowId, f.role, f.key]
+  // eslint-disable-next-line no-control-regex
+  if (!fields.every((p) => typeof p === 'string' && p.length > 0 && !/[\x00-\x1f\x7f]/.test(p))) throw new Error('key possession: malformed field')
+  if (f.role !== 'BUYER' && f.role !== 'SELLER') throw new Error('key possession: role must be BUYER or SELLER')
+  if (!['mainnet', 'testnet', 'regtest'].includes(f.network)) throw new Error('key possession: unknown network')
+  if (!/^[0-9a-f]{64}$/.test(f.key) || !ecc.isXOnlyPoint(hexToBytes(f.key))) throw new Error('key possession: key must be a valid x-only key')
+  return ['Sails escrow key possession (BIP-322) v1', `network: ${f.network}`, `escrow: ${f.escrowId}`, `role: ${f.role}`, `key: ${f.key}`].join('\n')
+}
+
+/** The address whose BIP-322 signature proves possession of `key`: its BIP-86 key-path address. */
+export function escrowKeyPossessionAddress(key: string, network: EscrowKeyNetwork): string {
+  return bitcoin.payments.p2tr({ internalPubkey: hexToBytes(key), network: bitcoinNetwork(network) }).address!
+}
+
+/** Verifies a key-possession proof. Never throws; a malformed field is a refusal. */
+export function verifyEscrowKeyPossession(f: EscrowKeyPossessionFields, signature: string): ExternalSigningCheck {
+  let message: string
+  try {
+    message = escrowKeyPossessionMessage(f)
+  } catch (err) {
+    return { ok: false, reason: (err as Error).message }
+  }
+  return verifyBip322(escrowKeyPossessionAddress(f.key, f.network), message, signature, f.network)
 }
 
 // ── BIP-322 simple ──────────────────────────────────────────────────────────

@@ -5,8 +5,11 @@ import {
   bip322MessageHash,
   bip322ToSign,
   bip322ToSpend,
+  escrowKeyPossessionAddress,
+  escrowKeyPossessionMessage,
   escrowSigningRequestDigest,
   payoutDestinationBip322Message,
+  verifyEscrowKeyPossession,
   verifyBip322,
   verifyEscrowSigningResponse,
   type EscrowSigningRequest,
@@ -183,5 +186,31 @@ describe("escrow signing response", () => {
 
   test("refuses garbage", () => {
     expect(verifyEscrowSigningResponse(request, { requestDigest: digest, psbtBase64: 'nope' })).toEqual({ ok: false, reason: 'PSBT does not decode' })
+  })
+})
+
+// Signature produced by Sparrow 2.5.7 (regtest test seed, m/86'/1'/0'/0/7) in its own BIP322 (Simple) signer.
+describe("escrow key possession (BIP-322)", () => {
+  const proof = { network: 'regtest' as const, escrowId: 'c0ffee00-0000-4000-8000-000000000001', role: 'BUYER' as const, key: '8cb17723fe17f746503abca6f620f7dbebd828873381dd176f7a602ca59b9f73' }
+  const sparrowSig = 'smpAUFHWO49CM293Ocd7jCwbQJx8HSCV4VutH65Oa8zhbkUmtGm5eRm1UjPmYPHXFay/vOZ09EYhrUmXVr+1qmTLjjJAQ=='
+
+  it("derives the key's own BIP-86 address", () => {
+    expect(escrowKeyPossessionAddress(proof.key, 'regtest')).toBe('bcrt1p7pf5fzxuyyvf0mf9jlxs0rdx87s96h5n6naa7vhndqhaqem6w63q86xftr')
+  })
+
+  it("accepts a third-party wallet's signature over the bound message", () => {
+    expect(verifyEscrowKeyPossession(proof, sparrowSig)).toEqual({ ok: true })
+  })
+
+  it("refuses the same signature for another role, escrow or network", () => {
+    expect(verifyEscrowKeyPossession({ ...proof, role: 'SELLER' }, sparrowSig).ok).toBe(false)
+    expect(verifyEscrowKeyPossession({ ...proof, escrowId: 'c0ffee00-0000-4000-8000-000000000002' }, sparrowSig).ok).toBe(false)
+    expect(verifyEscrowKeyPossession({ ...proof, network: 'testnet' }, sparrowSig).ok).toBe(false)
+  })
+
+  it("refuses a malformed or invalid key without throwing", () => {
+    expect(verifyEscrowKeyPossession({ ...proof, key: proof.key.toUpperCase() }, sparrowSig)).toEqual({ ok: false, reason: 'key possession: key must be a valid x-only key' })
+    expect(verifyEscrowKeyPossession({ ...proof, key: 'ff'.repeat(32) }, sparrowSig).ok).toBe(false)
+    expect(() => escrowKeyPossessionMessage({ ...proof, escrowId: 'a\nb' })).toThrow('malformed')
   })
 })
