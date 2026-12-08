@@ -1,8 +1,3 @@
----
-description: >-
-  Evidence-only discovery of identity roots and multi-protocol identity; it authorizes no implementation, ADR, derivation scheme or schema change.
----
-
 # Identity Architecture Discovery — Recovery Root & Multi-Protocol Identity
 
 **Type:** Architecture Discovery (OpenIdentity / Protocol UX / Privacy).

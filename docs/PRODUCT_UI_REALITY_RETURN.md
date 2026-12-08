@@ -1,8 +1,3 @@
----
-description: >-
-  Source-backed audit of the Sails product UI against frozen protocol, authority and recovery constraints; not an implementation proposal.
----
-
 # Product/UI Reality Return
 
 **Status:** Live audit + source-code cross-reference, not implementation.

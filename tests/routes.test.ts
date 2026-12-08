@@ -61,6 +61,7 @@ const mockEscrowEventCreate = jest.fn().mockResolvedValue({ id: 'transition-1' }
 const mockEscrowEventFindFirst = jest.fn().mockResolvedValue(null)
 const mockMessageFindMany = jest.fn()
 const mockMessageCount = jest.fn().mockResolvedValue(0)
+const mockMessageCreate = jest.fn().mockResolvedValue({ id: 'msg-1', createdAt: new Date() })
 const mockDisputeCreate = jest.fn()
 const mockDisputeUpdate = jest.fn()
 // Issue #261 — assertClaimEconomicScopeAccess() (proof.service.ts)
@@ -95,6 +96,8 @@ const mockCapabilityGrantTransaction = jest.fn(async (fn: (tx: unknown) => Promi
       create: (...args: unknown[]) => mockTradeCreate(...args),
     },
     offer: { findUnique: (...args: unknown[]) => mockOfferFindUnique(...args) },
+    // An accepted envelope revision must name the Offer (trade.service.ts admit()); offer-1 by default.
+    offerEnvelope: { findUnique: async () => ({ logicalOfferId: 'offer-1' }) },
     idempotencyKey: { create: async () => ({ id: 'claim-1' }) },
     // Issue #253 - an Intent transition commits the status CAS and its IntentEvent in one transaction.
     intent: {
@@ -229,7 +232,7 @@ jest.mock('../src/common/database', () => ({
     message: {
       findMany: (...args: unknown[]) => mockMessageFindMany(...args),
       count: (...args: unknown[]) => mockMessageCount(...args),
-      create: jest.fn().mockResolvedValue({ id: 'msg-1', createdAt: new Date() }),
+      create: (...args: unknown[]) => mockMessageCreate(...args),
     },
     dispute: {
       create: (...args: unknown[]) => mockDisputeCreate(...args),
@@ -1020,6 +1023,47 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
       expect(res.statusCode).toBe(404)
     })
 
+    it('forwards an accepted envelope revision to the admission (E21)', async () => {
+      const token = await authedSession('buyer-1')
+      mockOfferFindUnique.mockResolvedValueOnce({
+        id: 'offer-1', userId: 'seller-1', status: 'ACTIVE', side: 'SELL',
+        asset: 'BTC', priceUsd: '65000', network: null,
+      })
+      mockTradeCreate.mockResolvedValueOnce({
+        id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'PENDING',
+        asset: 'BTC', amount: '0.01', priceUsd: '65000', acceptedEnvelopeId: 'env-1',
+      })
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/openp2p/trades',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { offerId: 'offer-1', amount: '0.01', acceptedEnvelopeId: 'env-1' },
+      })
+
+      expect(res.statusCode).toBe(201)
+      expect(mockTradeCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ acceptedEnvelopeId: 'env-1' }) }))
+    })
+
+    it('refuses an envelope revision the database rejects (400), not a 500', async () => {
+      const token = await authedSession('buyer-1')
+      mockOfferFindUnique.mockResolvedValueOnce({
+        id: 'offer-1', userId: 'seller-1', status: 'ACTIVE', side: 'SELL',
+        asset: 'BTC', priceUsd: '65000', network: null,
+      })
+      mockTradeCreate.mockRejectedValueOnce(new Error('trades: acceptedEnvelopeId must be the latest ACTIVE revision of the offer'))
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/openp2p/trades',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { offerId: 'offer-1', amount: '0.01', acceptedEnvelopeId: 'env-stale' },
+      })
+
+      expect(res.statusCode).toBe(400)
+      expect(res.body).toContain('is not an acceptable revision')
+    })
+
     it('starts a trade from an active offer and opens negotiation', async () => {
       const token = await authedSession('buyer-1')
       mockOfferFindUnique.mockResolvedValueOnce({
@@ -1288,6 +1332,36 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
         hasMore: false,
         nextOffset: null,
       })
+    })
+  })
+
+  describe("open-p2p — chat WS message types", () => {
+    const sendAndWait = async (payload: Record<string, unknown>) => {
+      const token = await authedSession('buyer-1')
+      const ticket = await wsTicketFor(app, token)
+      mockTradeFindUnique.mockResolvedValueOnce({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1' })
+      const ws = await app.injectWS(`/v1/openp2p/chat?ticket=${ticket}`)
+      const frames: string[] = []
+      ws.on('message', (raw: Buffer) => frames.push(raw.toString()))
+      ws.send(JSON.stringify({ type: 'SEND_MESSAGE', payload }))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      ws.terminate()
+      return frames
+    }
+
+    it("accepts ENCRYPTED_TEXT and stores the ciphertext untouched", async () => {
+      const ciphertext = JSON.stringify({ v: 1, nonce: 'bm9uY2U=', ciphertext: 'Y2lwaGVy' })
+      const frames = await sendAndWait({ tradeId: 'trade-1', content: ciphertext, msgType: 'ENCRYPTED_TEXT' })
+      expect(mockMessageCreate).toHaveBeenCalledWith({
+        data: { tradeId: 'trade-1', senderId: 'buyer-1', content: ciphertext, msgType: 'ENCRYPTED_TEXT' },
+      })
+      expect(frames.filter((f) => JSON.parse(f).type === 'ERROR')).toEqual([])
+    })
+
+    it("still refuses an unknown message type and stores nothing", async () => {
+      const frames = await sendAndWait({ tradeId: 'trade-1', content: 'x', msgType: 'PAYMENT_PROOF' })
+      expect(mockMessageCreate).not.toHaveBeenCalled()
+      expect(frames.some((f) => JSON.parse(f).type === 'ERROR')).toBe(true)
     })
   })
 

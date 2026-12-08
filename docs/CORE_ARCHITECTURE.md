@@ -1,7 +1,3 @@
----
-description: "Frozen Pure Semantic Core architecture derived from the Semantic Kernel, with implementation boundaries."
----
-
 # CORE_ARCHITECTURE.md
 
 > **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.

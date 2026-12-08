@@ -1,8 +1,3 @@
----
-description: >-
-  Technical explanatory companion describing Sails architecture; normative authority remains with the Semantic Kernel, invariants, specification and accepted decisions.
----
-
 # Sails Technical Paper
 
 ### Architecture of an Economic Coordination Protocol

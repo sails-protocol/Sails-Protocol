@@ -290,14 +290,18 @@ Nada abaixo de 12px; nada de `text-[13px]`.
 
 | Classe Sails | Largura | Tailwind | Classe M3 adaptada | Navegação | Margem | Gutter | Controles |
 |---|---|---|---|---|---|---|---|
-| Compacta | < 768 | base (`sm` 640 só no PageHeader) | compact + medium baixo | bottom nav + topo móvel | 16 | 16 | 44 |
+| Compacta | < 600 | base (`sm` 640 só no PageHeader) | compact | bottom nav + topo móvel | 16 | 16 | 44 |
+| Compacta larga | 600–767 | `medium` (só o shell) | medium baixo | trilho de 64, expande por cima | 16 | 16 | 44 |
 | Média | 768–1023 | `md` | medium + expanded baixo | trilho de 64, expande por cima | 24 | 16 | pelo ponteiro: 36/40 fino, 44 toque |
 | Expandida | 1024–1279 | `lg` | expanded | trilho de 64, expande por cima | 24 | 24 | pelo ponteiro |
 | Grande | ≥ 1280 | `xl` | large | barra lateral de 224, empurra | 32 | 24 | pelo ponteiro |
 | Extra grande | ≥ 1536 | `2xl` | extra-large | idem, conteúdo até 1280 | 32 | 24 | pelo ponteiro |
 
 Os pontos de quebra são os do Tailwind que o código já usa (768/1024/1280); o
-que muda é o significado de cada classe. **Tablet:** layout da classe Média ou
+que muda é o significado de cada classe. **Corrected 2026-11-28 to match DECISIONS (PO 2026-11-27):**
+a navegação troca a barra inferior pelo trilho a partir de 600 px (`medium`,
+`--breakpoint-medium` em `index.css`); abaixo de 600 px fica a barra inferior.
+Margens, gutter, controles `touch:` e os layouts de página continuam em `md` (768). **Tablet:** layout da classe Média ou
 Expandida (trilho, tabela a partir de 1024), alvos pelo ponteiro: um iPad tem
 44, um laptop estreito mantém 36/40. Nem celular esticado nem desktop espremido.
 Margens no shell (`Layout`): `px-4 md:px-6 xl:px-8`. Larguras do `Page`
@@ -950,6 +954,16 @@ automático e prazos de liberação/apelação não existem no contrato (UX-012,
 Contraste: `warning-fg` 7.09 (claro) / 9.78 (escuro), o mesmo do número do trilho (5.5); barra
 como em 5.3. Specimen em `/dev/design-system` → "Prazo do escrow" (normal,
 atenção, encerrado, sem total; claro e escuro).
+
+### 5.7 Registro, recibo e extratos (#746, #885, **provisório**, 2026-12-05)
+- **Padrão:** lista com filtros → detalhe com linha do tempo → recibo ou CSV.
+- **Eventos separados:** pagamento entre as partes, depósito no escrow e liberação ou devolução; em disputa, decisão e execução são etapas diferentes.
+- **TXID** (`lib/explorerLinks.ts`): copiável; link montado por rede, nunca por ativo, sem chamar API de explorador; regtest e rede desconhecida sem link. TXID não é confirmação nem prova do pagamento fiat.
+- **Desconhecido:** "Indisponível" ou "Pendente", nunca zero. Sem data registrada, nenhuma data é mostrada.
+- **Downloads** (`lib/tradeRecord.ts`): recibo só de negociação concluída; CSV por período, com as em andamento; sem chat, dados bancários nem evidências de disputa.
+- **Repasse:** quatro estados, nesta ordem: a receber, programado, enviado, confirmado.
+- **Validação pendente:** o extrato da Console só foi visto com dados simulados; o registro da negociação ainda não foi visto com backend real.
+- **Idiomas:** os textos `record.*` em en, es, fr e de aguardam revisão nativa.
 
 ## 6. Guarda e exceções
 

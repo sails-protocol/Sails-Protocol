@@ -1,8 +1,3 @@
----
-description: >-
-  Engineering handoff for the durable semantic transition from the earlier Core architecture; not a frozen architecture authority.
----
-
 # CORE_TRANSITION_RECORD.md
 ### Sails Protocol — Bridge Phase M3.5: Durable Semantic Transition Record
 

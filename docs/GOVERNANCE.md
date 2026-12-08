@@ -1,7 +1,3 @@
----
-description: "Protocol governance and the process for decisions and changes."
----
-
 # GOVERNANCE.md
 ### Sails Protocol — Protocol Governance & RFC Process
 

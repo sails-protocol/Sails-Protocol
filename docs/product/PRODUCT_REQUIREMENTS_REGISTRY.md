@@ -1,8 +1,3 @@
----
-description: >-
-  Single source of truth for Sails Protocol product and UX requirements, dependencies and verification status; checkboxes do not replace formal Day-0 gates.
----
-
 # Registro permanente de requisitos de produto e UX
 
 > **Fonte única de requisitos de produto e UX do Sails Protocol** (CTO Despachos 051, 051-A, 052 e 053). Mantido pelo EPM; a UI propõe e o registro permanece. Este arquivo **não** homologa nada: o checkbox `[x]` só é marcado depois de implementado, verificado e homologado. O contador formal do Day 0 (4/54) é independente deste registro e só o CTO o altera. Regra SEM: toda descoberta de UX relevante entra aqui antes de ser considerada encerrada. Nenhum recurso identificado pela UI é descartado por falta de suporte do backend; ele permanece registrado com prioridade, dependências, contrato proposto e estado.

@@ -1,8 +1,3 @@
----
-description: >-
-  Product and integration companion explaining the Sails P2P Trading SDK; API_STABLE remains authoritative for public SDK contracts.
----
-
 # Sails P2P Trading SDK Paper
 
 ### Why a Wallet Integrates the First Product Built on Sails Protocol

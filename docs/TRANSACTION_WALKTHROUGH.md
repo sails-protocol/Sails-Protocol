@@ -1,8 +1,3 @@
----
-description: >-
-  End-to-end narrative of a P2P trade across Sails modules and RFCs, distinguishing real, emulated and deferred steps.
----
-
 # TRANSACTION_WALKTHROUGH.md
 ### Sails Protocol — One Real P2P Trade, End to End
 
@@ -240,25 +235,15 @@ curl -X POST /v1/settlement/escrow/<escrowId>/approve-release \
 curl -X POST /v1/settlement/escrow/<escrowId>/approve-release \
   -H "Authorization: Bearer <buyer-session-token>"
 
-# Either party can check readiness using their authenticated session
-curl /v1/settlement/escrow/<escrowId>/release-approvals \
-  -H "Authorization: Bearer <seller-session-token>"
+# Either party can check readiness before attempting the actual release
+curl /v1/settlement/escrow/<escrowId>/release-approvals
 # → {"approvals":[{...seller...},{...buyer...}],"readyToRelease":true}
 
-# Buyer registers their own payout destination for the settlement asset
-curl -X POST /v1/settlement/payout-addresses \
-  -H "Authorization: Bearer <buyer-session-token>" \
-  -H "Content-Type: application/json" \
-  -d '{"asset":"USDT","address":"<buyer-address>"}'
-
-# Seller requests release once applicable prerequisites are satisfied
+# Only once both have approved does this succeed:
 curl -X POST /v1/settlement/escrow/<escrowId>/release \
   -H "Authorization: Bearer <seller-session-token>" \
-  -H "Content-Type: application/json" \
-  -d '{}'
+  -d '{"toAddress":"0x..."}'
 ```
-
-**Destination and read-access correction:** the public release route ignores the legacy caller-supplied `toAddress` and resolves the buyer's registered payout address; missing registration fails closed. Release-approval reads require authentication and are scoped to a trade party or assigned arbiter. These examples remain illustrative and do not establish rail eligibility or successful execution.
 
 **This means `executeSettlement()`'s single atomic call — the
 convenience function the demo script and `openp2p.trade.created`'s

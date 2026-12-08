@@ -1,8 +1,3 @@
----
-description: >-
-  Broad reference-system topology and historical implementation architecture; current Pure Sails Core authority is documented separately.
----
-
 # ARCHITECTURE.md
 ### Sails Protocol — Broad / Reference-System Architecture
 

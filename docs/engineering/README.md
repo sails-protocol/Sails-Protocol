@@ -1,7 +1,3 @@
----
-description: "Institutional engineering guidance, contributor onboarding and the relationship between methodology, principles and execution strategy."
----
-
 # Sails Engineering — Institutional Memory
 
 > **Execution strategy:** [Sails Native Execution Architecture](SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
@@ -14,7 +10,7 @@ These documents exist because important engineering knowledge must survive the c
 
 ## New contributor / AI session entry
 
-Before taking a development mission or assuming a CTO, Gatekeeper or agent role, start with the [timeless contributor and AI session onboarding guide](AI_SESSION_ONBOARDING.md). The root [AGENTS.md](https://github.com/sails-protocol/Sails-Protocol/blob/main/AGENTS.md) provides the short entry point. These are navigation and readiness aids, not new normative sources.
+Before taking a development mission or assuming a CTO, Gatekeeper or agent role, start with the [timeless contributor and AI session onboarding guide](AI_SESSION_ONBOARDING.md). The root [AGENTS.md](../../AGENTS.md) provides the short entry point. These are navigation and readiness aids, not new normative sources.
 
 ## Documents
 
@@ -35,7 +31,7 @@ These documents may motivate a challenge. They do not silently redefine architec
 
 > **Anyone may challenge the architecture. No one may silently redefine it.**
 
-## Relationship between the engineering documents
+## Relationship between the four documents
 
 Philosophy → why we think about engineering this way.
 
@@ -43,9 +39,7 @@ Principles → what qualities and boundaries we protect.
 
 Methodology → how work moves and how claims earn confidence.
 
-[Engineering Governance](../ENGINEERING_GOVERNANCE.md) → how those ideas become repository authority, gates and decisions.
-
-[Native Execution Architecture](SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) → approved progressive execution strategy; target adoption remains subject to its own evidence and decisions.
+Engineering Governance → how those ideas become repository authority, gates and decisions.
 
 The intellectual references are orthogonal input:
 

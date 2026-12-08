@@ -1,8 +1,3 @@
----
-description: >-
-  Engineering handoff documenting provider-dispatch authority findings and why live migration was deferred; not a frozen architecture decision.
----
-
 # M8_DISPATCH_GATE_FINDINGS.md
 ### Sails Protocol — Provider Dispatch Gate: why live migration was deferred
 

@@ -1,8 +1,3 @@
----
-description: >-
-  Defines durable event recording and mandatory correlation identifiers while keeping storage technology choices outside protocol semantics.
----
-
 # RFC-010: Durable Event Store and Mandatory correlationId
 
 **Status:** Accepted. Originated from the same external CISO/Chief

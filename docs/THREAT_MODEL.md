@@ -1,7 +1,3 @@
----
-description: "Documented threat model, security assumptions and residual risks of Sails Protocol."
----
-
 # THREAT_MODEL.md
 ### Sails Protocol — Threat Model & Residual Risk Registry
 

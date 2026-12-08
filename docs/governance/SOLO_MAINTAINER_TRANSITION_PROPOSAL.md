@@ -1,8 +1,3 @@
----
-description: >-
-  Records the owner-approved, time-bounded solo-maintainer governance exception and its merge procedure; it grants no automatic merge or deploy authority.
----
-
 # Temporary Solo-Maintainer Governance — Proposed Transition (2026-11-07)
 
 > **Status (reconciled 2026-11-08): OWNER APPROVED · MERGED INTO `main` BY PR #589 (`da3a254421197f479e1b9751e824a437a0539cdb`) · LIVE PROTECTION READ BACK.** This is a time-bounded exception to the engineering merge-review model. It applies only through the per-merge procedure below. It authorizes no merge, deployment, or Day 0 claim by itself.

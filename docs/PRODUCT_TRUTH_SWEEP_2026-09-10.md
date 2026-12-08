@@ -1,8 +1,3 @@
----
-description: >-
-  Frozen discovery evidence consolidating product scope and truth; findings do not authorize implementation or architecture changes.
----
-
 # Institutional Scope & Product Truth Sweep (2026-09-10)
 
 **Status: DISCOVERY EVIDENCE = FROZEN. This document institutionalizes

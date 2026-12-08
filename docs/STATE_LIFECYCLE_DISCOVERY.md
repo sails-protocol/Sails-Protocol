@@ -1,8 +1,3 @@
----
-description: >-
-  Evidence report identifying state and lifecycle findings for CTO decisions; it creates no implementation or new abstraction.
----
-
 # State & Lifecycle Discovery — Evidence Report for CTO Gate
 
 **Mission**: Sails State & Lifecycle Discovery & Institutionalization (discovery/institutionalization, not implementation).
@@ -13,8 +8,6 @@ description: >-
 ---
 
 ## 1. Executive Summary
-
-> **Historical baseline and successor evidence:** the MULTISIG-only findings below describe this discovery's recorded baseline, not the current reconciliation inventory. At main `a125c10d`, [the reconciliation service](https://github.com/sails-protocol/Sails-Protocol/blob/a125c10da22115fe76f0d7604369b0c1402e4454/src/modules/open-settlement/escrow-settlement-reconciliation.service.ts) also handles WDK RELEASE/REFUND/SPLIT through read-only provider evidence (#251/#250), and LIGHTNING_HODL/SAFE_GUARD_EVM through matching confirmed durable attempts (#240), without external query or automatic convergence of SUBMITTED/UNKNOWN attempts. These are scoped implementation observations, not production homologation. The Archify correction remains tracked by #811/#814; consult live [Issue #165](https://github.com/sails-protocol/Sails-Protocol/issues/165) for readiness evidence. Original discovery findings are preserved.
 
 Sails' stateful objects fall into three tiers of lifecycle rigor: **Escrow and Intent** have explicit, centrally-enforced, doubly-guarded transition maps; **Dispute** has an explicit enum with real but *scattered* per-method guards (no single map) and one vestigial value (`ARBITRATED`, never set anywhere); **Offer** has no transition guard at all, now carrying a frozen Product Decision (A3) its implementation has not yet caught up to.
 

@@ -6,13 +6,17 @@ import { encryptChatMessage, SigningIntentVerificationError, SailsNotFoundError 
 import type { EscrowStatus, Message, User } from '../types'
 import { useAuth, WrongPassphraseError } from '../context/AuthContext'
 import { useEscrowKey } from '../hooks/useEscrowKey'
+import { canRecordPayout, payoutRecordPending, signingViewer } from '../lib/payoutRecord'
+import { PayoutRecordCard } from '../components/trade/PayoutRecordCard'
 import { classifySigningWatchError, classifyPendingTransactionError } from '../lib/escrowErrorClassification'
 import { checkMultisigPending, MultisigSigningIntentError } from '../lib/multisigSigningIntent'
+import { assertOwnDestination } from '../lib/signingDestination'
 import { deriveSigningRequest, roundSnapshotChanged, signingActionLabel, unknownSignerLabel, type RoundSnapshot, type SigningVerification } from '../lib/signingRequest'
 import { sailsClient } from '../lib/sailsClient'
 import { toUiMessage, toUiMessageFromEvent } from '../lib/tradeMessages'
 import { EscrowCountdown } from '../components/trade/EscrowCountdown'
 import { CurrentActionCard } from '../components/trade/CurrentActionCard'
+import { Alert } from '../components/ui/alert'
 import { SigningRequestCard } from '../components/trade/SigningRequestCard'
 import { TradeHeader } from '../components/trade/TradeHeader'
 import { TradeAmountsStrip } from '../components/trade/TradeAmountsStrip'
@@ -21,8 +25,10 @@ import { TradeSpecs, type SpecGroup, type SpecRow } from '../components/trade/Tr
 import { PaymentInstructions } from '../components/trade/PaymentInstructions'
 import { PayoutAddressForm } from '../components/trade/PayoutAddressForm'
 import { FundingInstructionCard } from '../components/trade/FundingInstructionCard'
+import { EscrowDepositsSection } from '../components/trade/EscrowDepositsSection'
+import { depositsReadShown } from '../lib/depositStatus'
 import { deriveFundingInstruction, deriveFundingRecordRows, lockRefusalMessage } from '../lib/fundingInstruction'
-import { batonLabel, canCancelTrade, custodyModelLabel, deriveTradeState, ESCROW_STATE_LABEL, payoutTxLabel } from '../lib/tradeState'
+import { batonLabel, awaitsEscrow, canCancelTrade, custodyModelLabel, deriveTradeState, ESCROW_STATE_LABEL, payoutTxLabel } from '../lib/tradeState'
 import { TradeParties } from '../components/trade/TradeParties'
 import { TradeDisputePanel } from '../components/trade/TradeDisputePanel'
 import type { DisputeNotice } from '../components/trade/DisputeAppealBlock'
@@ -164,13 +170,14 @@ export function Trade() {
   const navigate = useNavigate()
   const location = useLocation()
   const { user, keypair, encryptionKey } = useAuth()
-  const { submitEscrowKeyIfNeeded, signVerifiedMultisigPending } = useEscrowKey(encryptionKey)
+  const { submitEscrowKeyIfNeeded, signVerifiedMultisigPending, recordPayoutDestination } = useEscrowKey(encryptionKey)
   // Counterparty rating (reputation.rate()). `rated` is remembered for this tab only (lib/rating.ts);
   // the server stays the judge ("already rated").
   const [rated, setRated] = useState<RatedMemory | null>(() => (id ? readRated(sessionStore(), id) : null))
   const [submittingRating, setSubmittingRating] = useState(false)
   const [ratingError, setRatingError] = useState<string | null>(null)
   useEffect(() => { setRated(id ? readRated(sessionStore(), id) : null); setRatingError(null) }, [id])
+  useEffect(() => { setActionError(null) }, [id])
 
   // P3-F04 (Pre-M3 Reality Gate, 2026-09-13) — corrected. These two call
   // sites are speculative/idempotent background calls, and a genuine
@@ -228,6 +235,8 @@ export function Trade() {
   const [loadError, setLoadError] = useState<'notFound' | 'failed' | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [acting, setActing] = useState(false)
+  // The last failed action stays on the card (a toast alone vanishes and leaves the card unexplained); cleared on the next try or when the trade changes.
+  const [actionError, setActionError] = useState<string | null>(null)
   const [confirmRelease, setConfirmRelease] = useState(false)
   // The other one-way steps with a confirmation (release has its own flag above).
   const [confirmStep, setConfirmStep] = useState<'markPaid' | 'contest' | 'appeal' | 'cancelTrade' | 'refund' | null>(null)
@@ -354,7 +363,8 @@ export function Trade() {
         // and requires an authenticated session, so only attempted for a
         // logged-in counterparty, not every visitor who opens this page.
         if (user && (user.id === t.buyerId || user.id === t.sellerId)) {
-          await submitEscrowKeyIfNeeded(e.type, e.id).catch(ignoreExceptWrongPassphrase)
+          // These take the key only together with the signed payout destination (PayoutRecordCard), never on load.
+          if (!(e.type === 'MULTISIG' && e.payoutRecordsRequired)) await submitEscrowKeyIfNeeded(e.type, e.id).catch(ignoreExceptWrongPassphrase)
           // CTO 437 step 4 — never sign on page load. Only READ the
           // pending round; signing needs the user's explicit review in
           // SigningRequestCard + ConfirmActionDialog.
@@ -423,6 +433,17 @@ export function Trade() {
     }
   }, [id, user, keypair, reloadKey])
 
+  // Creating the escrow sends no live frame, so the buyer's open page asks until it appears.
+  const waitingForEscrow = !!trade && !escrow && awaitsEscrow(trade, user?.id)
+  useEffect(() => {
+    if (!waitingForEscrow || !trade) return
+    const timer = setInterval(async () => {
+      const fresh = await sailsClient.openp2p.getTrade(trade.id).catch(() => null)
+      if (fresh?.escrowId) setReloadKey((n) => n + 1)
+    }, 15_000)
+    return () => clearInterval(timer)
+  }, [waitingForEscrow, trade?.id])
+
   useEffect(() => {
     if (loading) return
     const cur = escrow?.status ?? null
@@ -446,14 +467,30 @@ export function Trade() {
   const pendingTx = pending.status === 'ready' ? pending.tx : null
   // MULTISIG: verified against the trade terms before any sign button is
   // shown. Other client-signing types have no verification -> never signable here.
+  const viewerRole = isBuyer ? 'buyer' : isSeller ? 'seller' : 'other'
+  const payoutPending = payoutRecordPending(escrow, viewerRole)
+  // A destination recorded by the other party sends no live frame: ask until the deposit address exists.
+  useEffect(() => {
+    if (!escrow || !payoutPending) return
+    const timer = setInterval(async () => {
+      const fresh = await sailsClient.settlement.get(escrow.id).catch(() => null)
+      if (fresh) setEscrow((prev) => (prev?.id === fresh.id ? fresh : prev))
+    }, 15_000)
+    return () => clearInterval(timer)
+  }, [escrow?.id, payoutPending])
   const verification = useMemo<SigningVerification>(() => {
     if (!pendingTx || !escrow || escrow.type !== 'MULTISIG') return { status: 'unsupported' }
     try {
-      return checkMultisigPending(escrow, pendingTx)
-    } catch {
+      const checked = checkMultisigPending(escrow, pendingTx)
+      if (checked.status !== 'verified') return checked
+      // B2 on top of the SDK check: a verified round still refuses if it pays the viewer somewhere else.
+      assertOwnDestination(pendingTx, signingViewer(escrow, viewerRole, payoutAddress === null ? null : payoutAddress?.address))
+      return checked
+    } catch (err) {
+      if (err instanceof MultisigSigningIntentError) return { status: 'cannotVerify', reason: err.userMessage }
       return { status: 'cannotVerify', reason: t('trade.sign.cannotRead') }
     }
-  }, [escrow, pendingTx])
+  }, [escrow, pendingTx, viewerRole, payoutAddress])
   const signingView = useMemo(() => pendingTx && trade && escrow ? deriveSigningRequest({
     pending: pendingTx,
     viewerId: user?.id,
@@ -525,14 +562,15 @@ export function Trade() {
     })
   }
 
-  // M8-R2 — only the buyer needs to see/manage this (they're the
-  // beneficiary of a release for this trade); re-checked whenever the
-  // trade's asset or the logged-in user changes. A 404 (no PayoutAddress
-  // registered for this participant/asset yet) is the normal, expected
-  // "not registered" state, not an error to surface. Any other failure
-  // leaves it unknown and is reported with a retry.
+  // M8-R2 — only the buyer sees/manages this (they're the beneficiary of a
+  // release); the seller's is read too, because a refund pays it and the
+  // seller signs a refund only against it (STG-001-C B2). Re-checked
+  // whenever the trade's asset or the logged-in user changes. A 404 (no
+  // PayoutAddress registered for this participant/asset yet) is the normal,
+  // expected "not registered" state, not an error to surface. Any other
+  // failure leaves it unknown and is reported with a retry.
   useEffect(() => {
-    if (!isBuyer || !user || !trade) return
+    if (!(isBuyer || isSeller) || !user || !trade) return
     let cancelled = false
     setPayoutCheckFailed(false)
     sailsClient.settlement.getPayoutAddress(user.id, trade.asset)
@@ -547,7 +585,7 @@ export function Trade() {
         }
       })
     return () => { cancelled = true }
-  }, [isBuyer, user, trade?.id, trade?.asset, payoutCheckRun])
+  }, [isBuyer, isSeller, user, trade?.id, trade?.asset, payoutCheckRun])
 
   const handleSetPayoutAddress = async () => {
     if (!trade || !payoutAddressInput.trim()) return
@@ -566,18 +604,28 @@ export function Trade() {
 
   const withGuard = async (fn: () => Promise<void>) => {
     setActing(true)
+    setActionError(null)
     try {
       await fn()
     } catch (err) {
-      toast.error(errorMessage(err, t('trade.toast.actionFailed')))
+      const message = errorMessage(err, t('trade.toast.actionFailed'))
+      setActionError(message)
+      toast.error(message)
     } finally {
       setActing(false)
     }
   }
 
+  const handleRecordPayout = (address: string) => escrow && viewerRole !== 'other' && withGuard(async () => {
+    await recordPayoutDestination(escrow, viewerRole, address)
+    setEscrow(await sailsClient.settlement.get(escrow.id))
+    toast.success(t('trade.payoutRecord.done'))
+  })
+
   const handleCreateEscrow = () => trade && withGuard(async () => {
     const e = await sailsClient.settlement.create({ tradeId: trade.id, lockedAmount: trade.amount, asset: trade.asset })
-    setEscrow(e)
+    // The create answer lacks the commitment pair the signed destination binds to: read the escrow back.
+    setEscrow(await sailsClient.settlement.get(e.id).catch(() => e))
     toast.success(t('trade.toast.escrowCreated'))
   })
 
@@ -621,7 +669,11 @@ export function Trade() {
       toast.error(t('trade.sign.keyLocked'))
       return
     }
-    const [freshEscrow, fresh] = await Promise.all([sailsClient.settlement.get(escrow.id), readPending(escrow)])
+    // B2: the payout address is re-read too; null = none registered, undefined = could not be read (both refuse).
+    const freshPayout = trade
+      ? sailsClient.settlement.getPayoutAddress(user.id, trade.asset).then((v) => v.address, (err) => (err instanceof SailsNotFoundError ? null : undefined))
+      : Promise.resolve(undefined)
+    const [freshEscrow, fresh, ownPayoutAddress] = await Promise.all([sailsClient.settlement.get(escrow.id), readPending(escrow), freshPayout])
     const freshTx = fresh.status === 'ready' ? fresh.tx : null
     // Compared against the round the user reviewed (the snapshot), never the live state.
     const changed = !freshTx || roundSnapshotChanged(snap.round, freshTx) || freshEscrow.status !== snap.escrowStatus
@@ -636,7 +688,7 @@ export function Trade() {
     }
     let signedOk = false
     try {
-      await signVerifiedMultisigPending(freshEscrow, freshTx)
+      await signVerifiedMultisigPending(freshEscrow, freshTx, signingViewer(freshEscrow, viewerRole, ownPayoutAddress))
       signedOk = true
     } catch (err) {
       toast.error(signingErrorMessage(err))
@@ -1130,11 +1182,12 @@ export function Trade() {
         tradeId={trade.id}
         createdAtLabel={formatDateTime(trade.createdAt)}
         asset={<AssetNetworkLabel asset={trade.asset} />}
-        leading={(
+        leading={(<>
           <Link to="/" className="inline-flex min-h-11 items-center gap-1.5 text-sm text-brand-text-secondary hover:text-brand-text">
             <ArrowLeft className="h-4 w-4" aria-hidden="true" /> {t('trade.page.back')}
           </Link>
-        )}
+          <Link to={`/trade/${trade.id}/record`} className="ml-4 inline-flex min-h-11 items-center text-sm text-brand-text-secondary underline hover:text-brand-text">{t('record.open')}</Link>
+        </>)}
       />
 
       {/* The counterparty is in its own block (with presence and the chat), not in the amounts. */}
@@ -1177,7 +1230,11 @@ export function Trade() {
               onRefund={isSeller && escrow?.type === 'MULTISIG' && escrowStatus === 'FUNDS_LOCKED' && pending.status === 'none' ? () => setConfirmStep('refund') : undefined}
             >
               {countdown}
+              {actionError && <Alert tone="danger" size="sm" live title={t('trade.actionError.title')} className="mt-3">{actionError}</Alert>}
+              {payoutPending && <Alert tone="warning" size="sm" title={t('trade.payoutRecord.title')} className="mt-3">{t(`trade.payoutRecord.${payoutPending === 'mine' && canRecordPayout() ? 'mineAction' : payoutPending}`)}</Alert>}
+              {payoutPending === 'mine' && viewerRole !== 'other' && canRecordPayout() && <PayoutRecordCard role={viewerRole} busy={acting} onRecord={handleRecordPayout} />}
               {fundingView && <FundingInstructionCard view={fundingView} />}
+              {escrow && depositsReadShown(escrow) && <EscrowDepositsSection escrowId={escrow.id} escrowStatus={escrowStatus} />}
               {state.payoutStep === 'checkFailed' && (
                 <div className="mt-4 pt-4 border-t border-brand-border-subtle flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <p role="status" className="text-sm text-brand-text-secondary">{t('trade.payout.checkFailed')}</p>
@@ -1265,6 +1322,8 @@ export function Trade() {
               {!actionCardShown && <>{countdown}{signing(true)}</>}
             </TradeDisputePanel>
           )}
+          {/* The action card is skipped for a loaded dispute, so the deposit read is shown here instead. */}
+          {escrowStatus === 'DISPUTED' && dispute && escrow && depositsReadShown(escrow) && <EscrowDepositsSection escrowId={escrow.id} escrowStatus={escrowStatus} />}
           {/* Dispute form open (no dispute yet): the round stays visible on its own. */}
           {!actionCardShown && !dispute && signing(false)}
 

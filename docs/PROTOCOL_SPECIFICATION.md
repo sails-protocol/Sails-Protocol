@@ -1,7 +1,3 @@
----
-description: "Protocol specification and normative coordination semantics."
----
-
 # PROTOCOL_SPECIFICATION.md
 ### Sails Protocol — Engineering Handoff · Document 7 of 20 · v7.1 (9 primitives)
 

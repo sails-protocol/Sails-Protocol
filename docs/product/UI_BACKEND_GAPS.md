@@ -1,8 +1,3 @@
----
-description: >-
-  Read-only mirror of the product requirements registry, mapping UI/backend gaps to UX identifiers and linked issues.
----
-
 # Lacunas entre a interface e o backend/SDK
 
 > Espelho de leitura do registro [PRODUCT_REQUIREMENTS_REGISTRY.md](PRODUCT_REQUIREMENTS_REGISTRY.md); em caso de divergência, o registro prevalece. IDs originais (A1, B1, C1, C12...) mapeiam para UX-NNN no registro. Issues: C1 #737, C2 #738, C3 #739, C12 #740, B1 #741, D1 #742, E1 #743; A3 #735; A4 #734; fios soltos #729.

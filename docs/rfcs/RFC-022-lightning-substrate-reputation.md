@@ -1,8 +1,3 @@
----
-description: >-
-  Draft proposal for arbiterless reputation on a Lightning substrate, submitted for open discussion and not accepted.
----
-
 # RFC-022: Arbiterless Reputation on a Lightning Substrate
 
 **Status:** Draft — proposed for the open Discussion window

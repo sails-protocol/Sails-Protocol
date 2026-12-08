@@ -1,8 +1,3 @@
----
-description: >-
-  End-to-end product and UX model of the P2P economic journey, mapping runtime truth to user state, authority, actions and recovery.
----
-
 # P2P Product Journey — End-to-End Economic Journey (`MISSÃO 2`, 2026-09-12)
 
 **Status:** Product/UX Journey Model. Institutionalizes the P2P economic

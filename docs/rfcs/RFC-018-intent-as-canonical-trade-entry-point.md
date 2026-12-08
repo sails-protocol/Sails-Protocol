@@ -1,8 +1,3 @@
----
-description: >-
-  Defines Intent as the canonical entry point connecting trade offers and trades to the protocol's intent lifecycle.
----
-
 # RFC-018: Intent as the Canonical Entry Point for Every Trade
 
 ## Summary

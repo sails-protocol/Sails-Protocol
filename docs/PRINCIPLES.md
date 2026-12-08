@@ -1,8 +1,3 @@
----
-description: >-
-  Normative design principles governing Sails architecture, modularity, self-custody and regulatory neutrality.
----
-
 # PRINCIPLES.md
 ### Sails Protocol — Normative Design Principles
 

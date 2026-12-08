@@ -1,8 +1,3 @@
----
-description: >-
-  Future SDK-family use-case exploration; a vision document, not a current implementation inventory or product commitment.
----
-
 # SDK_usecases.md
 ### Sails Protocol — Future SDK Family, Use-Case by Use-Case
 

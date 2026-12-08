@@ -1,7 +1,3 @@
----
-description: "Development roadmap, release stages and outstanding readiness requirements."
----
-
 # ROADMAP.md
 
 > **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
@@ -19,15 +15,11 @@ description: "Development roadmap, release stages and outstanding readiness requ
 
 ## Current production-open status
 
-> **Live gate navigation:** [Day-0 multi-operator completion](https://github.com/sails-protocol/Sails-Protocol/issues/105), [Beta integration and reality validation](https://github.com/sails-protocol/Sails-Protocol/issues/165), and [Production Surface Audit](https://github.com/sails-protocol/Sails-Protocol/issues/220). These registries, not the historical roadmap dates, govern the evidence required for launch. Issue #165 explicitly requires the 0.40% Day-0 fee policy and prohibits production launch at 0%; this does not authorize collection or establish homologation.
-
-> **Current truth (2026-12-03 audit): Sails is not production-open.** This is a dated status checkpoint, not a production-readiness certificate; historical roadmap dates and phase labels do not supersede live evidence gates.
+> **Current truth (2026-09-19): Sails is not yet production-open.** The roadmap describes target sequencing and commitments; it is not a production-readiness certificate.
 >
-> The latest formally recorded Day-0 counter located in Issue #105 remains **4/54 (A1, A2, A3, B4)** with **CC12–CC17: 0/6**; the latest project-dashboard snapshot available to this audit is dated 2026-11-22. No newer Project #3 distribution was available for independent revalidation in this pass, so these counts are a last-verified snapshot, not a newly homologated count. Day 0 remains **NO-GO**.
+> Production-open remains gated by the Day-0 / Partner Beta completion program and unresolved MUST-FIX owners, including current work on evidence durability/authorization, economic-limit enforcement, temporal ordering, authority liveness, accounting crash consistency and durable downstream projection completion.
 >
-> Open production-readiness owners include, without implying an exhaustive inventory: [#220 Production Surface Audit](https://github.com/sails-protocol/Sails-Protocol/issues/220); [#234 OpenProof/Dispute evidence lifecycle](https://github.com/sails-protocol/Sails-Protocol/issues/234), including [#265 durable EvidenceProvider/live storage](https://github.com/sails-protocol/Sails-Protocol/issues/265) and [#267 upload idempotency/quotas/cleanup](https://github.com/sails-protocol/Sails-Protocol/issues/267); [#228 external signature-collection testability](https://github.com/sails-protocol/Sails-Protocol/issues/228); [#235 PaymentAccount limit enforcement](https://github.com/sails-protocol/Sails-Protocol/issues/235); [#237 arbiter-disappearance recovery](https://github.com/sails-protocol/Sails-Protocol/issues/237); and [#846 malformed CapabilityGrant expiry](https://github.com/sails-protocol/Sails-Protocol/issues/846), whose bounded implementation candidate is [PR #847](https://github.com/sails-protocol/Sails-Protocol/pull/847) and remains subject to independent review and the Tier-3 gate.
->
-> Canonical operational owners remain GitHub Issue #105 (multi-operator/Day-0 completion), #165 (Beta integration/reality evidence), #220 (production-surface audit), and each bounded child issue. Do not infer Production Eligibility from implementation existence, passing unit tests, documentation publication, provider registration, or roadmap placement. The 0.40% Protocol Fee is a launch requirement; this note does not authorize current collection or economic activation.
+> Canonical operational owners: GitHub Issue #105 (Day-0 completion gate), #220 (Production Surface Audit / remediation program), and their bounded child/related issues. Do not infer Production Eligibility from implementation existence, passing unit tests, provider registration, or roadmap placement.
 
 ---
 
@@ -216,16 +208,10 @@ above only" is historical.
 Specific funding discussions, amounts, and counterparties are intentionally
 not disclosed in this public document — internal only, and not finalized.
 The Months 1-3/4-6/7-9/10-12 phases above stand on their own regardless of
-external funding outcomes. The Day-0 economic gate requires the Protocol
-Fee at 0.40% to be operational from the first real operation at launch;
-this is a launch requirement, not a statement that collection is active
-today. Production collection remains inactive until the applicable
-`FeePolicyVersion` is published and the rail-specific collectability,
-accounting, security and independent-homologation gates are satisfied and
-activation is explicitly authorized. This requirement is independent of
-whether any external funding is secured, so the roadmap does not depend on
-a specific grant landing to fund engineering, security, SDK work, or
-operations.
+external funding outcomes: `PROTOCOL_ECONOMY.md` §3 (**revised 2026-08-11**)
+has the Protocol Fee active from launch, independent of whether any
+external funding is secured, so the roadmap does not depend on a specific
+grant landing to fund engineering, security, SDK work, or operations.
 
 ---
 

@@ -39,6 +39,8 @@ export interface SharedRateLimitOptions {
   // Distinguishes the auth/critical counters from each other and from
   // anything else that might ever share this Redis instance.
   keyPrefix: string
+  // Who the budget belongs to; the client IP unless the route says otherwise (e.g. the authenticated participant).
+  keyBy?: (req: FastifyRequest) => string
 }
 
 export function createSharedRateLimit(opts: SharedRateLimitOptions) {
@@ -54,7 +56,7 @@ export function createSharedRateLimit(opts: SharedRateLimitOptions) {
     // capability/agent routes all share one `criticalRateLimit` const)
     // without pooling their budgets together.
     const route = req.routeOptions.url ?? req.url
-    const key = `ratelimit:${opts.keyPrefix}:${route}:${req.ip}`
+    const key = `ratelimit:${opts.keyPrefix}:${route}:${opts.keyBy ? opts.keyBy(req) : req.ip}`
 
     let count: number
     try {

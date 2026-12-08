@@ -1,8 +1,3 @@
----
-description: >-
-  Evidence-only discovery of policy, eligibility and risk boundaries; it resolves no product, architecture or policy decision.
----
-
 # Policy / Eligibility / Risk Discovery — Evidence Report for CTO Gate
 
 **Mission**: Sails Policy / Eligibility / Risk Discovery (discovery + evidence only — no implementation, no Product/UI work, no architecture redesign, no new policy engine, no RFC acceptance, no Day-0 OpenAgents product commitment).

@@ -1,8 +1,3 @@
----
-description: >-
-  Retired legacy technical whitepaper retained for historical links; use SAILS_TECHNICAL_PAPER and canonical architecture documents.
----
-
 # Sails Protocol — Legacy Technical Whitepaper
 
 > **Status: RETIRED — September 2026**

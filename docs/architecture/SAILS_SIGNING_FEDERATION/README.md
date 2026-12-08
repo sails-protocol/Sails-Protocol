@@ -1,8 +1,3 @@
----
-description: >-
-  Governance and diagram proposal for a federated signing model; Delivery A is conditionally approved, while Gen-2 remains unimplemented and unhomologated.
----
-
 # CTO 28 — Sails Signing Federation: Governance and Diagrams (Day 0 Proposal)
 
 > **Status (CTO 28, 2026-11-21):** Delivery A direction **conditionally approved**, parameters pending; Delivery B **not authorized**; Gen-2 **not implemented, not homologated, activation NO-GO**. Gen-1 P2WSH 2-of-3 remains the only implemented Bitcoin rail. This document is a proposal for Principal/GK review, not merge or economic-activation authorization.

@@ -1,8 +1,3 @@
----
-description: >-
-  Non-normative study of universal settlement and escrow simplification; architecture candidate only, not homologated or authorized for implementation.
----
-
 > **Non-normative companion study.** Candidate constructions only. RFC-024 remains a candidate. This document makes no architecture, production or activation decision. Published on 2026-11-28 as a complementary document, under CTO authorization (decision D-01).
 
 # Sails Protocol — Universal Settlement Architecture & Escrow Simplification

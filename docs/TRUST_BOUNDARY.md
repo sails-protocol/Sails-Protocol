@@ -1,7 +1,3 @@
----
-description: "Trust boundaries and allocation of authority across protocol participants and components."
----
-
 # TRUST_BOUNDARY.md
 ### Sails Protocol — Who Trusts Whom, and What Crosses Each Boundary
 

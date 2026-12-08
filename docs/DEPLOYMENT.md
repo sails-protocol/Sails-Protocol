@@ -1,11 +1,7 @@
----
-description: "Reference runtime deployment guidance, configuration and migration procedures, subject to live production gates."
----
-
 # DEPLOYMENT.md
 ### Sails Protocol — Reference Runtime Deployment Guide
 
-> **Authority / status:** deployment guide for the TypeScript Reference Implementation. It is not a production-readiness certificate. Current production eligibility is governed by [#105](https://github.com/sails-protocol/Sails-Protocol/issues/105), [#165](https://github.com/sails-protocol/Sails-Protocol/issues/165) and [#220](https://github.com/sails-protocol/Sails-Protocol/issues/220) and bounded remediation owners; current scripts/configuration in the repository override dated deployment prose.
+> **Authority / status:** deployment guide for the TypeScript Reference Implementation. It is not a production-readiness certificate. Current production eligibility is governed by #105/#220 and bounded remediation owners; current scripts/configuration in the repository override dated deployment prose.
 >
 > **Rewritten 2026-07-18, updated 2026-08-02** — the 2026-07-18 rewrite
 > predated `RFC-020`/`RFC-021`'s entire build-out and had already drifted
@@ -71,6 +67,7 @@ MOCK_ESCROW=true
 MOCK_SETTLEMENT=true
 DEFAULT_TIMELOCK_HOURS=24
 AUTO_SETTLE_ON_MATCH=false
+FUNDING_OPEN=false   # closed by default: only the literal "true" opens funding (409 FUNDING_CLOSED otherwise)
 TRUSTED_ARBITRATORS=
 WDK_SEED_PHRASE=
 WDK_RPC_URL=https://sepolia.drpc.org
@@ -83,22 +80,12 @@ no `PEAR_PEER_ID` env var either — a participant's `peerId` is generated
 per-node at runtime (`pear.service.ts`'s `PearNode.start()`), not
 configured statically.
 
-**Production safety:** explicitly set both `MOCK_ESCROW=false` and
-`MOCK_SETTLEMENT=false` in any production environment handling real value.
-These are boot-safety controls, not interchangeable provider selectors:
-the production process refuses to boot if `MOCK_ESCROW` is not explicitly
-false, and also refuses if `MOCK_ESCROW=false` while
-`MOCK_SETTLEMENT` remains true (real funds could otherwise be locked
-while release/refund/split are no-ops).
-
-Provider resolution is based on the escrow's persisted `type`.
-`MOCK_ESCROW` is only a creation-time convenience default: when a caller
-omits `type`, it determines whether the new escrow defaults to `MOCK`.
-An explicitly persisted non-`MOCK` type resolves to its registered
-provider regardless of either flag. `MOCK` itself is development/test
-only and is refused in production. `MOCK_SETTLEMENT` participates in the
-production boot guard and non-production health disclosure; it does not
-select or replace the provider for an already-persisted escrow.
+**Important:** `MOCK_ESCROW=true`/`MOCK_SETTLEMENT=true` must be
+`false` in any environment handling real value — `MockSettlementProvider`
+generates fake transaction IDs and moves nothing real. Left `true` in
+`NODE_ENV=production`, the app refuses to boot (`config/index.ts`'s own
+hard stop, `RED_TEAM_REVIEW.md` RT-001) rather than silently running
+theater-escrow in production.
 
 **Low-priority hardening note (2026-09-06):** the `.env.example` values
 shown above (`NODE_ENV=development`, `MOCK_ESCROW=true`,
@@ -121,14 +108,14 @@ letting a non-technical project owner or a brand-new contributor get a
 real, working instance up without installing a JS toolchain first):
 
 ```bash
-git clone https://github.com/sails-protocol/Sails-Protocol.git
+git clone https://github.com/alan-schramm/Sails-Protocol.git
 cd Sails-Protocol
 docker compose up -d --build      # Postgres + Redis + the server itself — http://localhost:3000
 ```
 
 That's the whole setup. `docker-compose.yml` (repo root) now has three
 services: `postgres`/`redis` (real local infra, unchanged from before),
-plus `migrate` (a one-shot role bootstrap and `scripts/migrate-deploy-safe.sh` against `postgres`,
+plus `migrate` (a one-shot `npx prisma db push` against `postgres`,
 built from the Dockerfile's own `builder` stage so the real `prisma` CLI
 is present) and `app` (the server itself, also built from `builder` —
 deliberately not the slim `runtime` stage the production Dockerfile path
@@ -289,6 +276,117 @@ This same procedure applies identically whether the affected database is
 a throwaway local Docker volume or a real production instance — the
 stakes differ, the verification discipline should not.
 
+### 6.1.1 `20261205120000_escrow_client_key_addr_unique` refused: duplicate client-key escrow addresses
+
+This migration creates the partial unique index `escrows_client_key_addr_key`
+on `escrows("multisigAddr")`. It applies to the client-key escrow types
+(`MULTISIG`, `LIGHTNING_HODL`, `SAFE_GUARD_EVM`) and excludes `NULL`. With
+the index, a deposit address can be committed to only one escrow.
+
+Before it creates the index, the migration checks for existing
+duplicates. If two or more client-key escrows already share an address, it
+aborts with:
+
+```
+escrows_client_key_addr_key: client-key escrows already share an address: <address> x<count>, ...
+```
+
+The migration alters and deletes nothing. The abort happens before
+`CREATE UNIQUE INDEX`, so the schema is left exactly as it was. Prisma
+still records the attempt as failed, and every later `migrate deploy`
+stops with **P3009** (section 6.1) until an operator resolves it.
+
+**Procedure:**
+
+1. List the duplicates and the escrows behind them:
+   ```sql
+   SELECT "multisigAddr", array_agg("id" ORDER BY "createdAt") AS escrows, count(*)
+   FROM "escrows"
+   WHERE "type" IN ('MULTISIG', 'LIGHTNING_HODL', 'SAFE_GUARD_EVM') AND "multisigAddr" IS NOT NULL
+   GROUP BY "multisigAddr" HAVING count(*) > 1;
+   ```
+2. Correct the data. For each duplicated address, decide which single
+   escrow keeps it, based on its status and its funding evidence
+   (`txLockId`/`txLockVout`, `escrow_funding_evidence`). This is an
+   operator decision: the migration never makes it, and no script in this
+   repository makes it.
+   - Two escrows on one address cannot have any UTXO at that address
+     attributed to either of them. Treat every escrow involved as
+     needing review before it settles.
+   - Never delete or rewrite funding evidence, signatures or pending
+     rounds to make the check pass. Record the decision and the rows it
+     touched.
+3. Run the query from step 1 again. It must return no rows.
+4. Confirm the index does not exist, which shows the failed attempt had
+   no effect on the schema:
+   ```sql
+   SELECT indexname FROM pg_indexes WHERE indexname = 'escrows_client_key_addr_key';
+   ```
+   This must return no rows. If the index exists, the migration did not
+   fail at the duplicate check: follow section 6.1 instead.
+5. Mark the failed attempt as rolled back, then deploy again:
+   ```bash
+   npx prisma migrate resolve --rolled-back 20261205120000_escrow_client_key_addr_unique
+   npx prisma migrate deploy
+   ```
+   `migrate resolve` only edits Prisma's bookkeeping. The new
+   `migrate deploy` runs the duplicate check again and creates the index.
+6. `npx prisma migrate status` must report a clean state, and the query
+   from step 4 must now return `escrows_client_key_addr_key`.
+
+To reverse the index (not applied automatically):
+`DROP INDEX "escrows_client_key_addr_key";`. This is documented in the
+migration's header.
+
+#### 6.1.1.1 Cutover for exact MULTISIG funding (required for this release)
+
+Before this release, `fundedAmount` was left `NULL` (no fee policy) or
+written in sats into the BTC column (fee policy), and a deposit of at least
+`lockedAmount` was accepted. Every round now requires the exact recorded
+value in BTC, and a lock takes only an exact deposit. This release is
+promoted only when no MULTISIG money exists under the old rules: no funded
+escrow, no pending round, and no UTXO at the address of any MULTISIG
+escrow (unfunded, funded or settled: after settlement the recorded
+outpoint is spent, so anything left there is a deposit not yet recorded).
+
+**Cutover, in this order:**
+
+1. Settle every funded MULTISIG escrow and every pending MULTISIG round on
+   the previous release (release, refund or ruling). Ask the parties of
+   every unfunded MULTISIG escrow not to deposit until the new release is
+   live.
+2. Stop the application (every API and worker instance). With no instance
+   running, no lock, round or escrow can start under the old rules. On-chain
+   deposits can still arrive; after step 5 they are handled by the new
+   rules, like any later deposit.
+3. Run the pre-deploy check with the administrator connection and the
+   explorer of the deployment's network:
+   ```bash
+   ADMIN_DATABASE_URL=postgresql://... MULTISIG_EXPLORER_API_URL=https://.../api \
+     node scripts/db/predeploy-multisig-funds-check.js
+   ```
+   It must print `PREDEPLOY MULTISIG FUNDS CHECK: PASS` and exit 0. It
+   fails when another client is connected to the database (the application
+   is not stopped), when a MULTISIG escrow is funded or has a pending
+   round, when the explorer lists any UTXO at the address of any MULTISIG
+   escrow, and when any explorer request fails. A
+   failure has no override: resolve what it lists and run it again.
+4. `npx prisma migrate deploy`. The migration repeats the database part of
+   the check before any change and aborts with:
+   ```
+   escrow_client_key_addr_unique: MULTISIG escrows hold funds recorded before exact fundedAmount: <id> <status> fundedAmount=<value>, ... / pending rounds: <escrowId> <kind>, ...
+   ```
+   If it aborts, follow steps 4 to 6 of 6.1.1 after resolving what it lists.
+5. Start the new release.
+
+A deposit the check finds at an unfunded escrow's address cannot be locked
+under the new rules unless it is exact. Its return is the refused-deposit
+return path, not this check: the check only stops the promotion.
+
+Never write `fundedAmount` by hand to pass the check. A value that is not
+the verified on-chain value of the recorded outpoint makes every round of
+that escrow refuse, or bind to the wrong value.
+
 ## 6.2 Backup / Restore Procedure (Missão 11 Fase 8.1 LB-06)
 
 Operator-driven for the first controlled launch — no automated backup
@@ -418,9 +516,27 @@ Runtime privileges are per table, from the explicit classification in
 runtime sets once, only that column gets UPDATE: `custody_attestations."supersededAt"`
 (NULL -> timestamp, also trigger-guarded) and `intent_events."publishedAt"` (the
 publication marker of the hash-chained history). TRUNCATE, REFERENCES, TRIGGER,
-`CREATE` on the schema, any table privilege for PUBLIC and any access to `_prisma_migrations` are never granted,
+`CREATE` on the schema, any table privilege for PUBLIC and any direct access to `_prisma_migrations` are never granted,
 and there are no default privileges: a table added by a migration is unreachable
 until it is classified, and the grant step fails while any table is unclassified.
+
+**The one door to the migration bookkeeping (R7, migration `20261129120000_migration_state_reader`).** The runtime
+reads which migrations are applied only through `public.sails_migration_state()`: a `STABLE`, static-SQL
+`SECURITY DEFINER` function with `search_path = pg_catalog, pg_temp`, owned by the migration role, returning exactly
+`migration_name, checksum, finished_at, rolled_back_at` (never `logs`). `EXECUTE` is revoked from PUBLIC and granted to
+the runtime role alone (`scripts/db/runtime-grants.sql`). The production boot check (`runtime-privileges.ts`) refuses
+to start if the function is missing, differently defined, owned by an elevated role or by the runtime, executable by
+PUBLIC, or not executable by the runtime. A function created by the administrator (for example by a restore run as a
+superuser) would execute as a superuser: after such a restore, run `scripts/db/bootstrap-roles.js`, which hands the
+ownership of the functions in schema `public` back to the migration role, and then the migration job.
+
+**Behaviour change and deploy order.** A server of this version in production refuses to start when the function is missing
+(the code is new, the database is not migrated yet): run the migration job of the same version first. The kit's `update`
+does this; anyone who does not use the kit must do it in this order. `scripts/migrate-deploy-safe.sh` applies the migrations
+and then `scripts/db/runtime-grants.sql` in one run, so the runtime never holds the function without its `EXECUTE`, and between the
+two steps the boot is refused (fail-closed). If the migrations were run outside the documented path (by the master or a
+superuser), the function is owned by that role: the boot check refuses to start and names the fix, which the administrator
+applies: `ALTER FUNCTION public.sails_migration_state() OWNER TO sails_migrator;`.
 
 ### Order (new or existing database)
 

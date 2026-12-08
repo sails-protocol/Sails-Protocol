@@ -1,7 +1,3 @@
----
-description: "Technical reference for Sails APIs, their interfaces and documented behavior."
----
-
 # API_REFERENCE.md
 ### Sails Protocol — Detailed Reference API
 
@@ -161,6 +157,8 @@ Legacy equivalents (pre-namespacing): `POST /identity/create`, `GET
 | GET | `/v1/liquidity/offers/:asset/book` | Order book: bids + asks + spread for one asset |
 | GET | `/v1/liquidity/offers/mine` | *(new 2026-08-01)* The authenticated caller's own offers, including non-ACTIVE ones — never a query param, always derived from the session |
 | PATCH | `/v1/liquidity/offers/:id/status` | Pause / activate / cancel an offer |
+| POST | `/v1/liquidity/offers/:id/envelopes` | Requires auth; only the Offer's owner. Body: the OfferEnvelope signed by the owner's key (`logicalOfferId` = the Offer id, `expiresAt` at most 30 days ahead). `201 { id, contentDigest, equivocationDetected? }`. At most 32 revisions per Offer and 1000 per owner (`409 ENVELOPE_LIMIT`); 10 requests per minute per participant. A later `ACTIVE` revision replaces an earlier `CANCELLED` one. |
+| GET | `/v1/liquidity/offers/:id/envelopes/latest` | Requires auth. `{ status: 'RESOLVED', envelopeId, contentDigest, envelope }` or `{ status: 'EQUIVOCATED', revision }`; `envelopeId` is the trade's `acceptedEnvelopeId`. |
 | POST | `/v1/liquidity/match` | Find the best match for a given Intent |
 
 Legacy equivalents: `POST /offers`, `GET /offers`, `GET
@@ -210,7 +208,7 @@ environment. See `rfcs/RFC-020-non-custodial-evm-settlement.md` and
 | POST | `/v1/settlement/escrow/:id/cancel-pending-transaction` | Issue #239, `MULTISIG` only (`LIGHTNING_HODL`/`SAFE_GUARD_EVM` are refused). Body: `{ pendingTransactionId }`, the exact round (`EscrowPendingTransaction.id`). Only the trade's **seller** may call it, only while the escrow is neither `DISPUTED` nor terminal, and only for a cooperative round that is not fully signed, has no execution evidence and whose funding outpoint is provably unspent (a spent or unreadable outpoint is refused). Response `{ outcome: 'CANCELLED', retirementId, note }` or `{ outcome: 'GONE' }` (the round no longer exists). **Retired, not revoked:** Sails stops collecting and executing the round and records it append-only, but signatures already handed out stay valid for that exact transaction until the funding outpoint is spent by another one; if that transaction is broadcast anyway, reconciliation reports it for manual review. In a dispute, only a valid ruling replaces a cooperative round. |
 | POST | `/v1/settlement/escrow/:id/approve-release` | RFC-015 two-person control. Records the caller as having approved this escrow's release — only `Trade.buyerId`/`sellerId` may call it, `403` otherwise. Idempotent (calling twice is a no-op). Response includes `readyToRelease` (`true` once both counterparties have approved). Has no effect unless `REQUIRE_DUAL_APPROVAL_RELEASE=true`. |
 | GET | `/v1/settlement/escrow/:id/release-approvals` | Lists recorded approvals for an escrow plus `readyToRelease`. |
-| POST | `/v1/settlement/escrow/:id/dispute` | `→ DISPUTED`. Delegates to `dispute.service.ts`'s `raiseDispute()` (persists a `Dispute` row + assigns an arbiter), not `escrow.service.ts`'s `openDispute()` directly — that's the lower-level transition `raiseDispute()` calls as its first step. |
+| POST | `/v1/settlement/escrow/:id/dispute` | `→ DISPUTED`. Delegates to `dispute.service.ts`'s `raiseDispute()` (persists a `Dispute` row + assigns an arbiter), not `escrow.service.ts`'s `openDispute()` directly — that's the lower-level transition `raiseDispute()` calls as its first step. Body: `{ reason, evidence? }`. **`evidence` accepts at most 20 descriptors per request** (`MAX_INITIAL_DISPUTE_EVIDENCE`, added 2026-11-29): 21 or more are rejected with `400 VALIDATION_ERROR` (`too_big` on `evidence`) before any lookup or state change. This bounds the opening request only, not the dispute's total evidence; attach more with `POST /v1/settlement/disputes/:id/evidence`, one descriptor per call. |
 | POST | `/v1/settlement/escrow/:id/refund` | `→ REFUNDED`. Same `MULTISIG`/`LIGHTNING_HODL`/`SAFE_GUARD_EVM`-rejects/use-`initiate-refund`-instead note as `release` above. |
 | GET | `/v1/settlement/disputes` | UI-audit gap, closed 2026-08-03 — every dispute action below was already real and callable, but nothing let an arbiter discover which disputes are actually assigned to them. Requires auth; always scoped to the caller's own `arbiterId` (never a client-supplied filter — same "scoped to whoever is authenticated" rule `GET /v1/openp2p/trades`/`GET /v1/liquidity/offers/mine` already follow). Query: `limit`/`offset` (same 1-50/default-10 pagination convention). |
 | GET | `/v1/settlement/disputes/:id` | Requires authentication and is scoped to the trade parties or assigned arbiter. `404` for an unknown id. |
@@ -239,18 +237,23 @@ wrapping `escrow.service.ts`'s class methods (`createEscrow`, `lockFunds`,
 `resolveDispute()` directly — this was previously the gap `TODO.md`
 tracked; see that file's "Resolved Items" section.
 
+**Client-side helper, no route (STG-001-C):** `decodeBitcoinAddressNetwork(address)` in the SDK returns the network
+an address really belongs to (`'mainnet'`, `'testnet'`, `'regtest'`) by full decode, or `null` when it decodes on no
+Bitcoin network. A wallet that may sign only on a test network treats both `null` and `'mainnet'` as a refusal. Base58
+test addresses report `'testnet'`; only bech32 `bcrt1…` reports `'regtest'`.
+
 ---
 
 ## 5. Sails OpenP2P — `/v1/openp2p/`
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/v1/openp2p/trades` | Start a trade from an offer. Refused with `409` and `code: 'RAIL_CLOSED'` when the offer's asset is `LN_BTC`; nothing is created. |
+| POST | `/v1/openp2p/trades` | Start a trade from an offer. Refused with `409` and `code: 'RAIL_CLOSED'` when the offer's asset is `LN_BTC`; nothing is created. Optional `acceptedEnvelopeId` (the signed Offer envelope revision accepted): refused with `400` when it is not an acceptable revision of that Offer. |
 | GET | `/v1/openp2p/trades/:id` | Trade detail with escrow + messages + originating offer |
 | GET | `/v1/openp2p/trades/by-intent/:intentId` | Resolve an `intentId` to the Trade it produced (RFC-018) — new, backs `@satsails/p2p-trading-sdk`'s `dispute()`, `releaseAsset()` and `openp2p.getTradeByIntent()`. Requires auth. **Caller-scoped, 2026-11-15 (E21 slice 1, PR #651):** a trade's own Intent (`tradeIntentId`) resolves to that trade for its buyer and seller; an Offer's Intent resolves to the caller's only trade on that Offer. Several of the caller's trades on it: `409 AMBIGUOUS_INTENT`, `details: { tradeIds }` (the caller's own trades only; before, one was picked arbitrarily). A non-party and an unknown Intent both get the same `404 NOT_FOUND` (a non-party got `403` before). |
 | PATCH | `/v1/openp2p/trades/:id/status` | Update trade status (ACTIVE/DISPUTED/CANCELLED) |
 | WS | `/v1/openp2p/chat` | WebSocket negotiation channel (see below) |
-| GET | `/v1/openp2p/chat/:tradeId/messages` | Authenticated trade participant only. Optional `limit` and `offset` (defaults 50 and 0); returns `{ items, total, hasMore, nextOffset }` in `data`, ordered by `createdAt` ascending. |
+| GET | `/v1/openp2p/chat/:tradeId/messages` | Message history for a trade |
 
 Legacy equivalents: `POST /trade/create`, `GET /trade/:id`, `PATCH
 /trade/:id/status`, `WS /ws`, `GET /chat/:tradeId/messages`, `GET
@@ -304,6 +307,10 @@ confidentiality or economic authorization.
 { "type": "LEAVE_TRADE", "payload": { "tradeId": "..." } }
 { "type": "PING", "payload": {} }
 ```
+
+`msgType` is one of `TEXT` (default), `IMAGE`, `FILE` or `ENCRYPTED_TEXT`; any other value is refused. For
+`ENCRYPTED_TEXT`, `content` is the client's end-to-end ciphertext (at most 10000 characters): the server stores and
+relays it as is and never decrypts or parses it.
 
 ### WebSocket protocol (server → client)
 
@@ -392,8 +399,6 @@ control) is separate follow-up work, not claimed done here.
 
 ## 7C. Sails OpenProof — `/v1/proof/` (RFC-006, RFC-007, RFC-008)
 
-> **HTTP response clarification (SDK-A04):** `POST /v1/proof/claims` returns HTTP 201 with `{ success: true, data: claim }`, not a Proof. The service persists a Claim and emits `claim.asserted`. At the inspected repository revision, the SDK still declares `Promise<Proof>` for `assertClaim`; the typed-contract correction is pending under the existing [institutional alignment record](https://github.com/sails-protocol/Sails-Protocol/issues/125#issuecomment-7297722322). This note describes the existing HTTP behavior, not a changed SDK contract or released fix.
-
 Not previously documented here despite being real, working routes
 (`proof.service.ts`/`proof.routes.ts`) — added alongside the RFC-007
 D1/D2/D6 and RFC-008 D1 work (2026-08-04) that extended this surface,
@@ -406,7 +411,7 @@ rather than leaving the new routes documented next to nothing.
 | POST | `/v1/proof/proofs/:id/verify-nonce` | Issues a single-use nonce required before `verify` below accepts a verdict. |
 | POST | `/v1/proof/proofs/:id/verify` | `{ verdict, nonce, reason? }` |
 | GET | `/v1/proof/claims/:id/bundle` | Per-claim evidence bundle (claim + its proofs + their verifications). |
-| POST | `/v1/proof/proofs/:id/evidence` | *(RFC-007 D2)* `{ mediaBase64, mimeType, signatureHex }` — stores media bytes via the configured `EvidenceProvider` and persists an `EvidenceReference`. The local-filesystem provider is the development/reference default; a generic S3-compatible adapter is implemented, but a live bucket and production durability are not thereby validated (see [#265](https://github.com/sails-protocol/Sails-Protocol/issues/265)). The server has a global 1 MiB HTTP request-body limit; base64/JSON overhead makes the usable raw-media payload smaller. `signatureHex` must verify (Ed25519) against the authenticated caller's own registered `User.publicKey`, over the media's SHA-256 digest — a caller cannot attach evidence "as" someone else. |
+| POST | `/v1/proof/proofs/:id/evidence` | *(new, 2026-08-04, RFC-007 D2)* `{ mediaBase64, mimeType, signatureHex }` — stores real media bytes via `EvidenceProvider` (local filesystem by default) and persists an `EvidenceReference`. `signatureHex` must verify (Ed25519) against the authenticated caller's own registered `User.publicKey`, over the media's own sha256 digest — a caller cannot attach evidence "as" someone else. |
 | POST | `/v1/proof/evidence/:id/anchor` | *(new, 2026-08-04, RFC-008 D1)* Submits the `EvidenceReference`'s hash to a real, live OpenTimestamps calendar server, persisting the resulting `AnchorProof`. A genuine network call/cost — not automatic on every `evidence` submission above; a caller (or a future real Policy Engine hook) decides when it's warranted. |
 | GET | `/v1/proof/trades/:tradeId/bundle` | *(new, 2026-08-04, RFC-007 D6; corrected 2026-11-28)* Requires an authenticated trade participant. Earlier wording described public read with no session; the route requires authentication and the service enforces trade participation (Issue #264). The real per-trade `EvidenceBundle` — every Claim/Proof/Verification/EvidenceReference for a trade, plus its real hash-chained Timeline (RFC-008 D2). Distinct from `GET /v1/proof/claims/:id/bundle` above (per-claim, already has its own real SDK/React-hook surface — kept unchanged). |
 
@@ -443,6 +448,50 @@ All three require an active session (`requireAuth`) and share
 real authority or persist anything (they don't), but because each one
 runs genuine local inference, a meaningfully more expensive operation
 than a typical read or write even with no cloud cost involved.
+
+---
+
+## 7E. Sails Console access — `/v1/console/`
+
+Operator access to the Sails Console. It is separate from participant authentication: no console role signs, moves funds, rules on a dispute or replaces a participant's key. Sign-in is by invitation and passkey only (no password, no e-mail): a passkey proves control of the Console account, never a wallet key, and losing or revoking Console access changes no wallet or fund.
+
+| Sign-in route (public, rate limited) | Purpose |
+|---|---|
+| `POST /v1/console/register/options` `{ token, displayName }` | Start registration with an invitation; returns `{ challengeId, options }` for `navigator.credentials.create` |
+| `POST /v1/console/register/verify` `{ token, challengeId, response }` | Store the passkey, spend the invitation and open a session (one transaction) |
+| `POST /v1/console/login/options` | Returns `{ challengeId, options }` for `navigator.credentials.get` (discoverable credential, user verification required) |
+| `POST /v1/console/login/verify` `{ challengeId, response, grantId? }` | Opens a session in the chosen role (default: the earliest). A fresh login is also how `TREASURY_VIEW` and `ADMIN` are entered |
+
+A challenge works once and for 5 minutes. Every login failure answers `401 Login failed`. The first administrator's invitation is created offline with `npm run console:bootstrap-admin -- --created-by <label> --confirm-bootstrap`; the token is printed once.
+
+All other routes require `Authorization: Bearer <console session token>`. A session holds one role and one scope at a time; account status and the grant are re-read on every request.
+
+| Route | Role | Purpose |
+|---|---|---|
+| `GET /v1/console/me` | any | The account, the active role and scope, and the roles held |
+| `POST /v1/console/session/role` | any | Switch to another held role (new token, old one ends). `TREASURY_VIEW` and `ADMIN` answer `403 REAUTH_REQUIRED` |
+| `DELETE /v1/console/session` | any | End the session |
+| `POST /v1/console/invites/accept` | any | Add the invited role to the signed-in account |
+| `POST /v1/console/invites` | `ADMIN` | Create a single-use invitation; the token is returned once and only its hash is stored. For a scoped role (`WALLET_INTEGRATOR`, `ARBITER`, `NODE_OPERATOR`) `scopeId` must be the `id` of an existing `User` (`400 scopeId is not a registered participant` otherwise) |
+| `POST /v1/console/accounts/:id/suspend` | `ADMIN` | Suspend an account (not your own) |
+| `POST /v1/console/grants/:id/revoke` | `ADMIN` | Revoke a role grant (not your own) |
+
+Roles: `WALLET_INTEGRATOR`, `ARBITER`, `NODE_OPERATOR` (each bound to one `scopeId`), `TREASURY_VIEW`, `ADMIN` (no scope). In production the Console routes answer `503 CONSOLE_UNCONFIGURED` unless `CONSOLE_RP_ID` and `CONSOLE_ORIGIN` are set (HTTPS origin whose host is the RP ID or a subdomain of it). Outside production they default to `localhost` and `http://localhost:5173`.
+
+---
+
+## 7F. Sails Console wallet link — `/v1/console/wallet/`
+
+Lets a `WALLET_INTEGRATOR`, `ARBITER` or `NODE_OPERATOR` (each only for its own scope) link the receiving address that will be paid. The proof is a message signed with the address's own key; the server stores only the public address, the message and the signature, and never asks for a seed or key. `TREASURY_VIEW` and `ADMIN` cannot link, and the link is for receiving, not an arbitral signing key.
+
+| Route | Purpose |
+|---|---|
+| `GET /v1/console/wallet/options` | `{ asset, network, addressType }` the node accepts (v1: `BTC`, the node's network, `P2WPKH`) |
+| `POST /v1/console/wallet/challenge` `{ asset, network, address }` | One-use challenge (5 min) bound to the operation (`LINK` or `REPLACE`), account, grant, asset, network and address; returns `{ challengeId, message, expiresAt }` |
+| `POST /v1/console/wallet/binding` `{ challengeId, address, signature }` | Verifies the BIP-137 signature of `message` (what `account.sign()` of the WDK BTC account produces) and records the link |
+| `GET /v1/console/wallet/bindings` | The scope's links, `ACTIVE` and `REPLACED` |
+
+Every link, the first included, and every replacement needs a passkey presented in the last 5 minutes (`403 REAUTH_REQUIRED` otherwise; switching role does not renew it) and a new proof; the old link is kept as `REPLACED`. One live address per scope, asset and network, and an address live under one scope cannot be linked under another. Every verification failure answers `403 Wallet link refused`. Revoking a grant ends its live link in the same transaction (the row stays as `REPLACED`, so past payouts keep their address). Treasury, admin and unscoped grants, and the node's own collection address, cannot be linked: refused in the service, not only by the route roles.
 
 ---
 
@@ -534,6 +583,14 @@ rather than a fabricated deep link.
 `ZodError` → HTTP 400 with `VALIDATION_ERROR`. Custom `AppError` subclasses
 (`NotFoundError`, `EscrowError`, etc.) → their own `statusCode`. Anything
 else → HTTP 500, message redacted outside development mode.
+
+For `VALIDATION_ERROR`, `details` lists the zod issues (`code`, `path`,
+bounds, `message`). Since zod 4.6 (DEP-058, 2026-12-05), **an array over its
+maximum returns only the array's `too_big` issue** (for example `path:
+["evidence"]`, `maximum: 20`), without one issue per invalid item; before,
+both were listed. Within the maximum, every invalid item still gets its own
+issue and path. Status, `error`, `message` and the `too_big` issue are
+unchanged.
 
 ---
 

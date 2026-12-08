@@ -1,8 +1,3 @@
----
-description: >-
-  Describes the reference transport and node runtime, including Pears and HyperDHT; it does not own Day-0 multi-operator architecture.
----
-
 # NODE_ARCHITECTURE.md
 ### Sails Protocol — Reference Transport & Node Runtime Architecture
 
@@ -125,7 +120,7 @@ const TOPICS = {
   liquidBtc: deriveTopic('offers:LIQUID_BTC'),
   usdtErc20: deriveTopic('offers:USDT_ERC20'),
   usdtLiquid: deriveTopic('offers:USDT_LIQUID'),
-  trade: (tradeId: string) => deriveTopic(`trade:${tradeId}`),  // trade-scoped discovery topic; not an authorization boundary
+  trade: (tradeId: string) => deriveTopic(`trade:${tradeId}`),  // private per-trade channel
 }
 ```
 
@@ -215,5 +210,6 @@ Holepunch public bootstrap infrastructure; supplying custom nodes changes
 that dependency but does not establish tested fallback, independent
 operators, or recovery during a bootstrap outage. The transport fallback
 described in `ARCHITECTURE.md` is narrower: relay fallback covers
-`start()` and the transport abstraction's `sendToPeer()` path after a primary startup failure, **not** DHT topic joins, trade discovery, or offer broadcast. At the inspected revision, `/v1/peers/start` uses the fallback abstraction, while Pears-specific routes still depend directly on `pearNodeRegistry`; a relay-only session does not establish equivalent route coverage. The existing [Issue #498](https://github.com/sails-protocol/Sails-Protocol/issues/498) owns the capability matrix, failure semantics and design/evidence for these gaps. No fallback parity or production readiness is implied. Cross-operator discovery and outage
+`start()`/`sendToPeer()` after a Pears timeout, **not** DHT topic joins,
+trade discovery, or offer broadcast. Cross-operator discovery and outage
 behavior require separate Day-0 evidence (ADR-001 / #105).

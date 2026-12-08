@@ -1,8 +1,3 @@
----
-description: >-
-  Frozen decision binding disputed fund movement to the ruling generation that authorizes it, with implementation and evidence boundaries.
----
-
 # ADR-005 — Ruling-Generation-Bound Economic Disposition Authority
 
 **Status:** Accepted / Frozen  

@@ -902,5 +902,116 @@ describe('Distribution & Entitlement Accounting Foundation (Missão 11 Fase 6.3A
       const gaps = await reconciliation.findReorgedGenerationsNotReversed()
       expect(gaps.find((g) => g.confirmationEvidenceId === confirmationEvidenceId)).toBeDefined()
     })
+
+    it('sweepEntitlementAllocations() allocates on collection, reverses on reorg and allocates the reconfirmation', async () => {
+      requirePostgres('entitlement sweep follows collection and reorg')
+      const { sweepEntitlementAllocations } = require('../../src/modules/open-settlement/entitlement-allocation-sweep')
+      const treasury = await fixtureRecipient('Treasury-sweep')
+      await fixturePublishedPolicy([{ recipientId: treasury.id, weightPct: '100' }])
+      const { obligationId, confirmationEvidenceId } = await fixtureCollectedObligation('0.00000041')
+      const net = async () => (await entitlementLedgerRepository.listForObligation(obligationId))
+        .reduce((acc, e) => acc.plus(e.amount), new Prisma.Decimal(0)).toString()
+
+      expect((await sweepEntitlementAllocations()).allocated).toContain(obligationId)
+      expect(await net()).toBe('41')
+      expect((await sweepEntitlementAllocations()).allocated).not.toContain(obligationId)
+
+      const evidence = await prisma.feeCollectionEvidence.findUniqueOrThrow({ where: { id: confirmationEvidenceId } })
+      await feeCollectionRecognitionService.recordReorgAndRevert(obligationId, evidence.txid!)
+      expect((await sweepEntitlementAllocations()).reversed).toContain(obligationId)
+      expect(await net()).toBe('0')
+
+      await reconfirm(obligationId, 'a'.repeat(64), 800_001)
+      expect((await sweepEntitlementAllocations()).allocated).toContain(obligationId)
+      expect(await net()).toBe('41')
+    })
+  })
+
+  // Issue #887(c) S1: payout batch planning against real Postgres.
+  describe('payout batch planning (#887(c) S1)', () => {
+    const plan = { feeRateSatPerVb: 1, treasuryReserveSats: 100_000n }
+
+    async function fixtureWallet() {
+      const identityKey = `user-${suffix()}`
+      const recipient = await distributionRecipientRepository.create({ class: `WALLET_${suffix().toUpperCase().replace(/[^A-Z0-9]/g, '')}`, label: 'wallet-fixture', identityKey })
+      await fixturePublishedPolicy([{ recipientId: recipient.id, weightPct: '100' }])
+      const { obligationId } = await fixtureCollectedObligation('0.00100000')
+      const [entry] = await entitlementAllocationService.allocate(obligationId)
+      return { identityKey, recipient, entry }
+    }
+
+    it('two simultaneous plans produce exactly one batch, paying the whole recorded value', async () => {
+      requirePostgres('payout concurrent plans')
+      const { planPayoutBatch } = require('../../src/modules/open-settlement/payout-batch.service')
+      const { identityKey, recipient } = await fixtureWallet()
+      const resolver = async (key: string) => (key === identityKey ? 'bcrt1qfixtureaddress' : null)
+
+      const results = await Promise.all([planPayoutBatch(resolver, plan), planPayoutBatch(resolver, plan)])
+      const created = results.filter((r: { batchId: string | null }) => r.batchId)
+      expect(created).toHaveLength(1)
+      const items = await prisma.payoutBatchItem.findMany({ where: { batchId: created[0].batchId } })
+      expect(items).toHaveLength(1)
+      expect(items[0].recipientId).toBe(recipient.id)
+      expect(items[0].amountSats).toBe(100000n)
+      expect(items[0].destinationAddress).toBe('bcrt1qfixtureaddress')
+    })
+
+    it('the database refuses a second active batch entry for the same ledger entry', async () => {
+      requirePostgres('payout double entry guard')
+      const { planPayoutBatch } = require('../../src/modules/open-settlement/payout-batch.service')
+      const { identityKey, entry } = await fixtureWallet()
+      const { batchId } = await planPayoutBatch(async (key: string) => (key === identityKey ? 'bcrt1qfixtureaddress' : null), plan)
+      const live = await prisma.payoutBatchEntry.findFirstOrThrow({ where: { batchId, entryId: entry.id } })
+      await expect(
+        prisma.payoutBatchEntry.create({ data: { batchId, itemId: live.itemId, entryId: entry.id } }),
+      ).rejects.toThrow()
+    })
+
+    it('a void batch releases its entries; the next plan pays them in a new batch', async () => {
+      requirePostgres('payout void and replan')
+      const { planPayoutBatch, voidPayoutBatch } = require('../../src/modules/open-settlement/payout-batch.service')
+      const { identityKey } = await fixtureWallet()
+      const resolver = async (key: string) => (key === identityKey ? 'bcrt1qfixtureaddress' : null)
+      const first = await planPayoutBatch(resolver, plan)
+      expect(await voidPayoutBatch(first.batchId, 'TEST')).toBe(true)
+      const second = await planPayoutBatch(resolver, plan)
+      expect(second.batchId).toBeTruthy()
+      expect(second.batchId).not.toBe(first.batchId)
+    })
+
+    it('the sub-satoshi remainder stays owed and is paid in the next batch once the first is confirmed', async () => {
+      requirePostgres('payout carried remainder')
+      const { planPayoutBatch } = require('../../src/modules/open-settlement/payout-batch.service')
+      const identityKey = `user-${suffix()}`
+      const wallet = await distributionRecipientRepository.create({ class: `WALLET_${suffix().toUpperCase().replace(/[^A-Z0-9]/g, '')}`, label: 'wallet-fixture', identityKey })
+      const other = await fixtureRecipient('retained-fixture')
+      await fixturePublishedPolicy([{ recipientId: wallet.id, weightPct: '10' }, { recipientId: other.id, weightPct: '90' }])
+      const resolver = async (key: string) => (key === identityKey ? 'bcrt1qfixtureaddress' : null)
+
+      await entitlementAllocationService.allocate((await fixtureCollectedObligation('0.00100001')).obligationId) // 10000.1 sats
+      const first = await planPayoutBatch(resolver, plan)
+      const item1 = await prisma.payoutBatchItem.findFirstOrThrow({ where: { batchId: first.batchId } })
+      expect(item1.amountSats).toBe(10000n)
+      const carry = await prisma.payoutCarry.findFirstOrThrow({ where: { recipientId: wallet.id } })
+      expect(carry.amount.toString()).toBe('0.1')
+
+      await entitlementAllocationService.allocate((await fixtureCollectedObligation('0.00100009')).obligationId) // 10000.9 sats
+      await prisma.payoutBatch.update({ where: { id: first.batchId }, data: { status: 'CONFIRMED' } })
+      const second = await planPayoutBatch(resolver, plan)
+      const item2 = await prisma.payoutBatchItem.findFirstOrThrow({ where: { batchId: second.batchId } })
+      expect(item2.amountSats).toBe(10001n) // 10000.9 + 0.1 carried
+      const used = await prisma.payoutCarry.findUniqueOrThrow({ where: { id: carry.id } })
+      expect(used.consumedByBatchId).toBe(second.batchId)
+      expect(await prisma.payoutCarry.count({ where: { recipientId: wallet.id } })).toBe(1) // exact sum: nothing left to carry
+    })
+
+    it('without a proven address the value stays retained and no batch exists', async () => {
+      requirePostgres('payout no address')
+      const { planPayoutBatch } = require('../../src/modules/open-settlement/payout-batch.service')
+      const { recipient } = await fixtureWallet()
+      const result = await planPayoutBatch(async () => null, plan)
+      expect(result.batchId).toBeNull()
+      expect(result.retained).toContainEqual({ recipientId: recipient.id, reason: 'NO_PROVEN_ADDRESS' })
+    })
   })
 })

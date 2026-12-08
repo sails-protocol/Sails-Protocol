@@ -1,8 +1,3 @@
----
-description: >-
-  Discovery of Sails Node network topology and shared-liquidity architecture; no implementation or ADR is authorized.
----
-
 # Sails Node Network & Shared Liquidity Architecture Discovery
 
 **Type:** Architecture Discovery / Network Topology / Economic

@@ -1,8 +1,3 @@
----
-description: >-
-  Evidence record separating observed outputs, protocol properties and claims in the durable protocol-truth work.
----
-
 # DURABLE_PROTOCOL_TRUTH_EVIDENCE.md
 
 ### Durable Protocol Truth Mission — Evidence Record

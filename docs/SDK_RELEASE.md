@@ -1,7 +1,3 @@
----
-description: "P2P Trading SDK release contract, artifact traceability, authorization and partial-failure recovery."
----
-
 # Sails P2P Trading SDK — Release Contract
 
 ## 1. Purpose and authority

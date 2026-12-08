@@ -1,8 +1,3 @@
----
-description: >-
-  Adds real enforcement points for RFC-013 capability grants before intent persistence and settlement execution.
----
-
 # RFC-014: Capability Registry Enforcement — Real Callers for RFC-013's Registry
 
 ## Summary

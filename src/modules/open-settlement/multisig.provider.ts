@@ -83,7 +83,8 @@ import * as bitcoin from 'bitcoinjs-lib'
 import { createHash } from 'crypto'
 import { Prisma } from '@prisma/client'
 import type { BitcoinNetwork } from '@satsails/p2p-schemas'
-import { EscrowError } from '../../common/errors'
+import { AppError, EscrowError } from '../../common/errors'
+import { assertValidCompressedPubkey, verifyEcdsaNoThrow } from './participant-pubkey'
 import { config } from '../../config'
 import type { SettlementProvider } from './escrow.service'
 import { validateOutput, dustThresholdSats } from './bitcoin-dust-policy'
@@ -94,6 +95,10 @@ import { effectiveFeeRate, type BreakEven } from './fee-break-even'
 import { childLogger } from '../../common/logger'
 import { boundedFetch } from './bounded-rpc'
 import { SubmissionDefinitelyFailed, BroadcastRejected } from './broadcast-outcome'
+import { roundInputMismatches } from './multisig-round-input-binding'
+import { btcDecimalToSats } from './btc-amount'
+import { loadCommittedFeeTerms, loadPayoutRecords, loadSignedRulingDecision, requestExternalArbiterSignature } from './arbiter-signer-client'
+import { splitPool } from './split-allocation'
 
 // docs/TECHNICAL_DEBT_AUDIT.md #51 (F1) — bounded, safe retry for
 // read-only explorer queries only. Never applied to broadcast() (a
@@ -104,7 +109,20 @@ bitcoin.initEccLib(ecc)
 const bip32 = BIP32Factory(ecc)
 const log = childLogger('multisig-provider')
 
-type ExplorerUtxo = { txid: string; vout: number; value: number; status: { confirmed: boolean } }
+type ExplorerUtxo = { txid: string; vout: number; value: number; status: { confirmed: boolean; block_height?: number } }
+
+export type DepositClassification = 'BOUND' | 'EXACT_CANDIDATE' | 'AMOUNT_MISMATCH' | 'CLAIMED_BY_OTHER_ESCROW'
+export type DepositReturnable = 'NOT_APPLICABLE' | 'KEY_CONTROL_PROOF_REQUIRED' | 'RESOLUTION_ONLY'
+export interface DepositsView {
+  source: { available: boolean; checkedAt: string }
+  expectedSats: number
+  requiredConfirmations: number
+  deposits: Array<{
+    txid: string; vout: number; sats: number; confirmations: number
+    classification: DepositClassification; returnable: DepositReturnable
+    returnRequest: null; review: null
+  }>
+}
 
 // Missão 11 Fase 5 — exported so escrow-pending-tx.ts's collection-
 // recognition wiring can resolve the same network identifyFeeOutput()
@@ -375,6 +393,18 @@ export async function fetchChainTipHeight(): Promise<number> {
 // Same shape as wdk-settlement.provider.ts's escrowIndexFor/buyerIndexFor —
 // sha256(role:id) -> a stable, evenly-distributed non-hardened BIP-32
 // index. Exported for direct unit testing, same reason those are.
+/** "txid:vout" of each given UTXO already recorded as the funding of an escrow other than this trade's. Required
+ *  lazily: this module is otherwise free of the database, and many tests load it without one. */
+async function outpointsClaimedByOtherEscrows(utxos: readonly ExplorerUtxo[], tradeId: string): Promise<Set<string>> {
+  if (utxos.length === 0) return new Set()
+  const { prisma } = require('../../common/database') // eslint-disable-line @typescript-eslint/no-var-requires
+  const rows: { txLockId: string | null; txLockVout: number | null }[] = await prisma.escrow.findMany({
+    where: { OR: utxos.map((u) => ({ txLockId: u.txid, txLockVout: u.vout })), NOT: { tradeId } },
+    select: { txLockId: true, txLockVout: true },
+  })
+  return new Set(rows.map((r) => `${r.txLockId}:${r.txLockVout}`))
+}
+
 export function keyIndexFor(role: 'buyer' | 'seller' | 'arbiter', id: string): number {
   const hash = createHash('sha256').update(`${role}:${id}`).digest()
   return hash.readUInt32BE(0) % 0x7fffffff
@@ -420,6 +450,8 @@ export type MultisigEscrowInput = {
   txLockVout?: number | null
   status?: string
   triggeredBy?: string
+  // The dispute whose ruling this round executes: the external arbiter signer is sent its signed decision.
+  rulingDisputeId?: string | null
   // Missão 11 Fase 4 — the escrow's own immutable fee-policy snapshot.
   // Undefined/null for a legacy escrow — every method below preserves
   // today's exact behavior in that case (see isPolicyAware()).
@@ -455,6 +487,11 @@ export type MultisigEscrowInput = {
   // escrow anywhere lacks this field — undefined/null here now means
   // "reject," not "fall back to live config" (partiesFor() below).
   arbiterPubkey?: string | null
+  // Funding binding - what reconcilePendingSettlement() binds the round's input to (see
+  // multisig-round-input-binding.ts). Missing = the round is not reconstructed (ANOMALY, fail closed).
+  id?: string
+  multisigAddr?: string | null
+  fundedAmount?: Prisma.Decimal | string | null
 }
 
 export class MultisigProvider implements SettlementProvider {
@@ -530,7 +567,19 @@ export class MultisigProvider implements SettlementProvider {
   // way to call it today; see examples/demo/multisig-testnet-flow.ts's own
   // comment at its call site for the honest scope of what this proves.
   getArbiterPubkeyHex(arbiterId: string): string {
-    return Buffer.from(this.deriveArbiterKey(arbiterId).publicKey).toString('hex')
+    return Buffer.from(this.arbiterPublicKey(arbiterId)).toString('hex')
+  }
+
+  // With an external signer the node holds only the xpub of the arbiter seed's m/0' node: m/0'/0/index is derived
+  // from it, the same key the seed derives. Without one, the seed (today's behaviour).
+  private arbiterPublicKey(arbiterId: string): Uint8Array {
+    if (!config.multisig.arbiterXpub) return this.deriveArbiterKey(arbiterId).publicKey
+    return bip32.fromBase58(config.multisig.arbiterXpub, networkFor(config.multisig.network)).derive(0).derive(keyIndexFor('arbiter', arbiterId)).publicKey
+  }
+
+  /** The arbiter key a deposit address derived now would use. */
+  defaultArbiterPubkeyHex(): string {
+    return this.getArbiterPubkeyHex(this.defaultArbiterId())
   }
 
   // Sorted pubkey order (lexicographic, BIP67-style) — deterministic
@@ -550,6 +599,19 @@ export class MultisigProvider implements SettlementProvider {
     const p2wsh = bitcoin.payments.p2wsh({ redeem: p2ms, network })
 
     return { p2ms, p2wsh, network }
+  }
+
+  // The keys and the deposit address are one commitment: funding, rescans, spends and reconciliation use the script
+  // only when it pays exactly the recorded address. A missing or different address refuses; nothing is re-derived.
+  private recordedScript(escrow: MultisigEscrowInput, parties: MultisigParties = this.partiesFor(escrow)) {
+    const script = this.buildScript(parties)
+    if (!escrow.multisigAddr || script.p2wsh.address !== escrow.multisigAddr) {
+      throw new AppError(
+        `MULTISIG escrow for trade ${escrow.tradeId}: its participant keys do not derive its recorded deposit address - refusing to fund, spend or reconcile from it`,
+        409, 'ESCROW_ADDRESS_MISMATCH'
+      )
+    }
+    return script
   }
 
   private parsePubkey(hex: string | undefined, role: 'buyer' | 'seller' | 'arbiter', tradeId: string): Buffer {
@@ -691,12 +753,15 @@ export class MultisigProvider implements SettlementProvider {
   // cannot diverge by construction.
   async getDepositAddress(tradeId: string, buyerPubkeyHex: string, sellerPubkeyHex: string): Promise<{ address: string; arbiterPubkeyHex: string; arbiterId: string }> {
     const arbiterId = this.defaultArbiterId()
-    const arbiterPubkey = Buffer.from(this.deriveArbiterKey(arbiterId).publicKey)
+    const arbiterPubkey = Buffer.from(this.arbiterPublicKey(arbiterId))
     const parties: MultisigParties = {
       buyerPubkey: this.parsePubkey(buyerPubkeyHex, 'buyer', tradeId),
       sellerPubkey: this.parsePubkey(sellerPubkeyHex, 'seller', tradeId),
       arbiterPubkey,
     }
+    // DEP-065: a new deposit address is only ever derived from real curve points.
+    assertValidCompressedPubkey(parties.buyerPubkey, 'buyer')
+    assertValidCompressedPubkey(parties.sellerPubkey, 'seller')
     const { p2wsh } = this.buildScript(parties)
     if (!p2wsh.address) throw new EscrowError(`Failed to derive a P2WSH address for trade ${tradeId}`)
     return { address: p2wsh.address, arbiterPubkeyHex: arbiterPubkey.toString('hex'), arbiterId }
@@ -714,7 +779,7 @@ export class MultisigProvider implements SettlementProvider {
   }
 
   private expectedSats(lockedAmount: string): number {
-    return Math.round(parseFloat(lockedAmount) * 1e8)
+    return btcDecimalToSats(lockedAmount)
   }
 
   // Missão 11 Fase 3.2-3.4 — the seller-funded Protocol Fee reserve. Every
@@ -730,7 +795,7 @@ export class MultisigProvider implements SettlementProvider {
   // already-integer-at-the-satoshi-level Decimal is an exact conversion,
   // not a second independent rounding step.
   private decimalBtcToSats(amount: Prisma.Decimal): number {
-    return Number(amount.times(1e8).toFixed(0))
+    return btcDecimalToSats(amount)
   }
 
   // Fmax — sized against the worst case (a full release, basis = the
@@ -852,16 +917,70 @@ export class MultisigProvider implements SettlementProvider {
   // null when nothing matches, since "not found" is a normal, expected
   // outcome for a re-scan (unlike lockFunds()'s own first-time call, where
   // it's a real error to surface to the caller).
-  private async findFundingCandidate(escrow: MultisigEscrowInput): Promise<{ address: string; utxo: ExplorerUtxo } | null> {
-    const parties = this.partiesFor(escrow)
-    const { p2wsh } = this.buildScript(parties)
+  // Every UTXO at the address that satisfies the funding rule and is not already recorded as another escrow's funding.
+  // More than one is ambiguous (the caller refuses rather than picking by explorer order). `ambiguous` lists them.
+  // With none, `divergent` lists the confirmed, unclaimed UTXOs of any other value (one explorer read for both).
+  private async findFundingCandidate(escrow: MultisigEscrowInput): Promise<{ address: string; utxo: ExplorerUtxo; ambiguous?: ExplorerUtxo[] } | { address: string; utxo?: undefined; divergent: ExplorerUtxo[] }> {
+    const { p2wsh } = this.recordedScript(escrow)
     const address = p2wsh.address!
     const utxos = await this.fetchUtxos(address)
 
-    const utxo = this.isPolicyAware(escrow)
-      ? utxos.find((u) => u.value === this.requiredFundingSats(escrow) && u.status.confirmed)
-      : utxos.find((u) => u.value >= this.expectedSats(escrow.lockedAmount) && u.status.confirmed)
-    return utxo ? { address, utxo } : null
+    // Exact for every escrow: a deposit one satoshi under or over the expected value never funds it.
+    const expected = this.requiredFundingSats(escrow)
+    const confirmed = utxos.filter((u) => u.status.confirmed)
+    const claimed = await outpointsClaimedByOtherEscrows(confirmed, escrow.tradeId)
+    const unclaimed = confirmed.filter((u) => !claimed.has(`${u.txid}:${u.vout}`))
+    const eligible = unclaimed.filter((u) => u.value === expected)
+    if (eligible.length === 0) return { address, divergent: unclaimed }
+    return { address, utxo: eligible[0], ...(eligible.length > 1 ? { ambiguous: eligible } : {}) }
+  }
+
+  /**
+   * Read-only view of every UTXO at the escrow's stored deposit address, classified against the same expected value
+   * lockFunds() requires. Changes nothing. An explorer failure yields `available: false` and no deposits, never "none".
+   * Only the escrow status (FUNDS_LOCKED) says the escrow is funded; BOUND is only the recorded outpoint.
+   */
+  async observeDeposits(escrow: MultisigEscrowInput & { multisigAddr?: string | null }): Promise<DepositsView> {
+    const expectedSats = this.requiredFundingSats(escrow)
+    const requiredConfirmations = config.multisig.requiredConfirmations
+    const view = (available: boolean, deposits: DepositsView['deposits'] = []): DepositsView =>
+      ({ source: { available, checkedAt: new Date().toISOString() }, expectedSats, requiredConfirmations, deposits })
+    if (!escrow.multisigAddr) return view(true)
+
+    let utxos: ExplorerUtxo[]
+    let tipHeight = 0
+    try {
+      utxos = await this.fetchUtxos(escrow.multisigAddr)
+      if (!Array.isArray(utxos)) throw new EscrowError('MULTISIG provider: explorer UTXO response is not a list')
+      if (utxos.some((u) => u.status.confirmed && !Number.isInteger(u.status.block_height))) {
+        throw new EscrowError('MULTISIG provider: explorer reported a confirmed UTXO without its block height')
+      }
+      if (utxos.some((u) => u.status.confirmed)) tipHeight = await fetchChainTipHeight()
+    } catch (err) {
+      log.warn({ escrowId: escrow.id, err: (err as Error).message }, 'deposits view: explorer unavailable')
+      return view(false)
+    }
+
+    const claimed = await outpointsClaimedByOtherEscrows(utxos, escrow.tradeId)
+    const classify = (u: ExplorerUtxo): DepositClassification => {
+      if (u.txid === escrow.txLockId && u.vout === escrow.txLockVout) return 'BOUND'
+      if (claimed.has(`${u.txid}:${u.vout}`)) return 'CLAIMED_BY_OTHER_ESCROW'
+      return u.value === expectedSats ? 'EXACT_CANDIDATE' : 'AMOUNT_MISMATCH'
+    }
+    const rows = utxos.map((u) => ({ u, classification: classify(u) }))
+    const soleCandidate = escrow.status === 'CREATED' && rows.filter((r) => r.classification === 'EXACT_CANDIDATE').length === 1
+    const returnable = (c: DepositClassification): DepositReturnable => {
+      if (c === 'BOUND' || c === 'CLAIMED_BY_OTHER_ESCROW') return 'NOT_APPLICABLE'
+      if (c === 'EXACT_CANDIDATE' && soleCandidate) return 'NOT_APPLICABLE' // it is this escrow's funding
+      return 'RESOLUTION_ONLY' // shortcut: no automatic return path exists yet; the deposit-return work refines this
+    }
+    return view(true, rows
+      .map(({ u, classification }) => ({
+        txid: u.txid, vout: u.vout, sats: u.value,
+        confirmations: u.status.confirmed ? Math.max(1, tipHeight - u.status.block_height! + 1) : 0, // tip read may lag the UTXO read
+        classification, returnable: returnable(classification), returnRequest: null, review: null,
+      }))
+      .sort((a, b) => (a.txid === b.txid ? a.vout - b.vout : a.txid < b.txid ? -1 : 1)))
   }
 
   private noFundingCandidateError(escrow: MultisigEscrowInput, address: string): EscrowError {
@@ -875,8 +994,9 @@ export class MultisigProvider implements SettlementProvider {
     }
     const expected = this.expectedSats(escrow.lockedAmount)
     return new EscrowError(
-      `No funding UTXO of at least ${expected} sats found at ${address} yet. This is a non-custodial provider — ` +
-      `it verifies external funding, it does not move funds itself. Send the trade's collateral to ${address} first, then retry lockFunds.`
+      `No funding UTXO of EXACTLY ${expected} sats found at ${address} yet. A value below or above it, or split across ` +
+      `multiple UTXOs, does not fund this escrow. This is a non-custodial provider — it verifies external funding, it does not ` +
+      `move funds itself. Send exactly the trade's collateral to ${address}, then retry lockFunds.`
     )
   }
 
@@ -891,6 +1011,11 @@ export class MultisigProvider implements SettlementProvider {
     confirmedAtHeight?: number; tipHeightAtObservation?: number
   }> {
     const required = config.multisig.requiredConfirmations
+    // DEP-065: new funding is only accepted for a script made of real curve points. Matching/recovery paths stay
+    // permissive on purpose (an invalid key never matches a signature; the other two keys can still spend).
+    const fundingParties = this.partiesFor(escrow)
+    assertValidCompressedPubkey(fundingParties.buyerPubkey, 'buyer')
+    assertValidCompressedPubkey(fundingParties.sellerPubkey, 'seller')
     const candidate = await this.findFundingCandidate(escrow)
 
     // Missão 11 Fase 3.4/4 — policy-aware escrows require EXACT,
@@ -902,12 +1027,27 @@ export class MultisigProvider implements SettlementProvider {
     // transitions past its current status (escrow.service.ts's own
     // claimEscrowTransition()/revertEscrowStatus() flow, unchanged) —
     // confirmed structurally, not assumed (Fase 3.4 §4's own audit).
-    if (!candidate) {
-      const parties = this.partiesFor(escrow)
-      const { p2wsh } = this.buildScript(parties)
-      throw this.noFundingCandidateError(escrow, p2wsh.address!)
+    if (!candidate.utxo) {
+      const { address, divergent } = candidate
+      // A confirmed deposit of any other value is a state of its own, not "not funded yet": it never funds this escrow and
+      // stays at the address until the parties and the arbiter decide its return (manual review).
+      if (divergent.length > 0) {
+        throw new AppError(
+          `The deposit at ${address} does not match the expected ${this.requiredFundingSats(escrow)} sats ` +
+          `(${divergent.map((u) => `${u.txid}:${u.vout} = ${u.value} sats`).join(', ')}). It does not fund this escrow; manual review decides its return.`,
+          409, 'FUNDING_AMOUNT_MISMATCH', { address, expectedSats: this.requiredFundingSats(escrow), outpoints: divergent.map((u) => ({ txid: u.txid, vout: u.vout, sats: u.value })) }
+        )
+      }
+      throw this.noFundingCandidateError(escrow, address)
     }
 
+    if (candidate.ambiguous) {
+      throw new AppError(
+        `${candidate.ambiguous.length} UTXOs at ${candidate.address} each satisfy this escrow's funding rule ` +
+        `(${candidate.ambiguous.map((u) => `${u.txid}:${u.vout}`).join(', ')}) — refusing to pick one by explorer order. Manual review decides which one funds it and the return of the others.`,
+        409, 'FUNDING_AMBIGUOUS', { address: candidate.address, outpoints: candidate.ambiguous.map((u) => ({ txid: u.txid, vout: u.vout, sats: u.value })) }
+      )
+    }
     const { address, utxo: funding } = candidate
     const { depth, blockHeight, tipHeight } = await this.confirmationDepth(funding.txid)
     if (depth < required) {
@@ -918,8 +1058,7 @@ export class MultisigProvider implements SettlementProvider {
       )
     }
     return {
-      txId: funding.txid, vout: funding.vout, address,
-      ...(this.isPolicyAware(escrow) ? { fundedAmount: funding.value } : {}),
+      txId: funding.txid, vout: funding.vout, address, fundedAmount: funding.value,
       ...(blockHeight !== null ? { confirmedAtHeight: blockHeight } : {}),
       ...(tipHeight !== null ? { tipHeightAtObservation: tipHeight } : {}),
     }
@@ -935,10 +1074,20 @@ export class MultisigProvider implements SettlementProvider {
   async rescanFunding(escrow: MultisigEscrowInput): Promise<{
     txId: string; vout: number; depth: number; confirmedAtHeight: number | null; tipHeightAtObservation: number | null
   } | null> {
-    const candidate = await this.findFundingCandidate(escrow)
-    if (!candidate) return null
-    const { depth, blockHeight, tipHeight } = await this.confirmationDepth(candidate.utxo.txid)
-    return { txId: candidate.utxo.txid, vout: candidate.utxo.vout, depth, confirmedAtHeight: blockHeight, tipHeightAtObservation: tipHeight }
+    // The recorded outpoint first: while it is still there, other UTXOs at the address say nothing about this escrow.
+    let utxo: ExplorerUtxo | undefined
+    if (escrow.txLockId && escrow.txLockVout !== null && escrow.txLockVout !== undefined) {
+      const { p2wsh } = this.recordedScript(escrow)
+      utxo = (await this.fetchUtxos(p2wsh.address!)).find((u) => u.txid === escrow.txLockId && u.vout === escrow.txLockVout && u.status.confirmed)
+    }
+    if (!utxo) {
+      // Only a single unclaimed candidate can be reported as a replacement; an ambiguous set is reported as nothing.
+      const candidate = await this.findFundingCandidate(escrow)
+      if (!candidate.utxo || candidate.ambiguous) return null
+      utxo = candidate.utxo
+    }
+    const { depth, blockHeight, tipHeight } = await this.confirmationDepth(utxo.txid)
+    return { txId: utxo.txid, vout: utxo.vout, depth, confirmedAtHeight: blockHeight, tipHeightAtObservation: tipHeight }
   }
 
   // docs/TECHNICAL_DEBT_AUDIT.md #51 (F1) — TIMEOUT_ONLY, deliberately no
@@ -1072,7 +1221,7 @@ export class MultisigProvider implements SettlementProvider {
     // The executing identity must still derive the committed arbiter key; checked here (public key only) and again
     // where the arbiter actually signs.
     this.assertArbiterMatchesScript(escrow)
-    const { p2ms, p2wsh, network } = this.buildScript(parties)
+    const { p2ms, p2wsh, network } = this.recordedScript(escrow, parties)
 
     if (!escrow.txLockId) {
       throw new EscrowError(`Escrow for trade ${escrow.tradeId} has no recorded funding txid (txLockId) — cannot spend before lockFunds() has confirmed one`)
@@ -1367,8 +1516,7 @@ export class MultisigProvider implements SettlementProvider {
 
     const { psbt, feeSats } = await this.buildUnsignedSpend(escrow, parties, outputCount, (spendableValue) => {
       const buyerPool = policyAware ? spendableValue - BigInt(fmax) + addBack : spendableValue
-      const buyerValue = (buyerPool * BigInt(buyerBps)) / 10000n
-      const sellerBase = buyerPool - buyerValue
+      const { buyer: buyerValue, seller: sellerBase } = splitPool(buyerPool, buyerBps)
       if (!policyAware || fmax === 0) {
         return [
           { address: buyerAddress, value: buyerValue },
@@ -1421,7 +1569,7 @@ export class MultisigProvider implements SettlementProvider {
     for (const signed of signedPsbtBase64List) {
       const copy = bitcoin.Psbt.fromBase64(signed, { network })
       const sameRound = Buffer.from(copy.data.globalMap.unsignedTx.toBuffer()).equals(Buffer.from(roundTx))
-      const verifies = (k: Buffer) => (copy.data.inputs[0]?.partialSig ?? []).some((p) => Buffer.from(p.pubkey).equals(k)) && copy.validateSignaturesOfInput(0, (pub, msghash, sig) => ecc.verify(msghash, pub, sig), k)
+      const verifies = (k: Buffer) => (copy.data.inputs[0]?.partialSig ?? []).some((p) => Buffer.from(p.pubkey).equals(k)) && copy.validateSignaturesOfInput(0, (pub, msghash, sig) => verifyEcdsaNoThrow(msghash, pub, sig), k)
       if (!sameRound || !keys.some(verifies)) {
         throw new SubmissionDefinitelyFailed(`MULTISIG provider: failed to combine/finalize signatures for trade ${escrow.tradeId}: a stored signature does not verify for a party key`)
       }
@@ -1530,14 +1678,25 @@ export class MultisigProvider implements SettlementProvider {
   ): Promise<
     | { outcome: 'ALREADY_BROADCAST'; txId: string; rawTxHex: string; detail: string }
     | { outcome: 'NEWLY_BROADCAST'; txId: string; rawTxHex: string; detail: string }
-    | { outcome: 'ANOMALY'; detail: string }
+    | { outcome: 'ANOMALY'; detail: string; code?: 'ROUND_INPUT_MISMATCH' }
   > {
+    // Funding binding - same rule as the live path (escrow-pending-tx.ts): a round that does not spend exactly
+    // this escrow's recorded funding is never reconstructed, adopted or broadcast. Checked before any network call,
+    // so no authorization gate, claim, txid write or broadcast follows; the round and its signatures are left as is.
+    const inputMismatches = roundInputMismatches(unsignedPsbtBase64, {
+      id: escrow.id ?? escrow.tradeId, txLockId: escrow.txLockId ?? null, txLockVout: escrow.txLockVout ?? null,
+      multisigAddr: escrow.multisigAddr ?? null, fundedAmount: escrow.fundedAmount ?? null,
+    }, networkFor(config.multisig.network))
+    if (inputMismatches.length > 0) {
+      return { outcome: 'ANOMALY', code: 'ROUND_INPUT_MISMATCH', detail: `ROUND_INPUT_MISMATCH: the round for trade ${escrow.tradeId} does not spend this escrow's recorded funding - not reconstructed, nothing broadcast: ${inputMismatches.join('; ')}` }
+    }
+
     // P2WSH: the txid excludes the witness, so it is known from the unsigned transaction alone. A ruling round no longer
     // carries the arbiter's signature, so it is added only below, after the gates, when a NEW broadcast is needed.
     const network = networkFor(config.multisig.network)
     const expectedTxId = bitcoin.Transaction.fromBuffer(bitcoin.Psbt.fromBase64(unsignedPsbtBase64, { network }).data.globalMap.unsignedTx.toBuffer()).getId()
-    const buildSigned = () => {
-      const arbiterSig = arbiterAtExecution ? this.signAsArbiterAtExecution(escrow, unsignedPsbtBase64) : null
+    const buildSigned = async () => {
+      const arbiterSig = arbiterAtExecution ? await this.signAsArbiterAtExecution(escrow, unsignedPsbtBase64) : null
       return this.buildFinalizedTransaction(escrow.tradeId, unsignedPsbtBase64, arbiterSig ? [...signedPsbtBase64List, arbiterSig] : signedPsbtBase64List)
     }
     // Sails Core Implementation Program M9 (Recovery) — additive, same
@@ -1559,12 +1718,17 @@ export class MultisigProvider implements SettlementProvider {
       return { outcome: 'ANOMALY', detail: `Escrow for trade ${escrow.tradeId} has no recorded funding txLockId — cannot determine outpoint status.` }
     }
 
-    const parties = this.partiesFor(escrow)
-    const { p2wsh } = this.buildScript(parties)
-    if (!p2wsh.address) {
+    let address: string | undefined
+    try {
+      address = this.recordedScript(escrow).p2wsh.address
+    } catch (err) {
+      if ((err as AppError).code !== 'ESCROW_ADDRESS_MISMATCH') throw err
+      return { outcome: 'ANOMALY', detail: (err as Error).message }
+    }
+    if (!address) {
       return { outcome: 'ANOMALY', detail: `Failed to re-derive the P2WSH address for trade ${escrow.tradeId} during reconciliation.` }
     }
-    const utxos = await this.fetchUtxos(p2wsh.address)
+    const utxos = await this.fetchUtxos(address)
     const stillUnspent = escrow.txLockVout !== null && escrow.txLockVout !== undefined
       ? utxos.some((u) => u.txid === escrow.txLockId && u.vout === escrow.txLockVout)
       : utxos.some((u) => u.txid === escrow.txLockId)
@@ -1586,7 +1750,7 @@ export class MultisigProvider implements SettlementProvider {
       }
       if (beforeFirstBroadcast) await beforeFirstBroadcast()
       // After the gates: the arbiter signs in memory.
-      const tx = buildSigned()
+      const tx = await buildSigned()
       const rawTxHex = tx.toHex()
       // N2: checked BEFORE anything is sent.
       if (tx.getId() !== expectedTxId) throw new EscrowError(`MULTISIG provider: the rebuilt transaction for trade ${escrow.tradeId} does not match its round`)
@@ -1622,7 +1786,7 @@ export class MultisigProvider implements SettlementProvider {
     const psbt = bitcoin.Psbt.fromBase64(unsignedPsbtBase64, { network: networkFor(config.multisig.network) })
     if (!(psbt.data.inputs[0]?.partialSig ?? []).some((p) => Buffer.from(p.pubkey).equals(arbiterPubkey))) return 'absent'
     try {
-      return psbt.validateSignaturesOfInput(0, (pub, msghash, sig) => ecc.verify(msghash, pub, sig), arbiterPubkey) ? 'valid' : 'invalid'
+      return psbt.validateSignaturesOfInput(0, (pub, msghash, sig) => verifyEcdsaNoThrow(msghash, pub, sig), arbiterPubkey) ? 'valid' : 'invalid'
     } catch {
       return 'invalid'
     }
@@ -1633,7 +1797,7 @@ export class MultisigProvider implements SettlementProvider {
    * a disputed (ruling) round. The signature lives in memory only: it is never persisted, logged or returned. A
    * round whose PSBT already carries a valid arbiter signature gets none added (returns null).
    */
-  signAsArbiterAtExecution(escrow: MultisigEscrowInput, unsignedPsbtBase64: string): string | null {
+  async signAsArbiterAtExecution(escrow: MultisigEscrowInput, unsignedPsbtBase64: string): Promise<string | null> {
     const arbiterPubkey = escrow.arbiterPubkey ? Buffer.from(escrow.arbiterPubkey, 'hex') : null
     if (!arbiterPubkey) throw new EscrowError(`MULTISIG provider: escrow for trade ${escrow.tradeId} has no persisted arbiter public-key commitment`)
     // The identity executing the ruling must still derive the exact committed key (drift fails closed, before anything else).
@@ -1643,7 +1807,19 @@ export class MultisigProvider implements SettlementProvider {
     const stored = this.storedArbiterSignatureState(escrow, unsignedPsbtBase64)
     if (stored === 'invalid') throw new EscrowError(`MULTISIG provider: the stored arbiter signature on trade ${escrow.tradeId}'s round does not verify`)
     if (stored === 'valid') return null
-    const arbiterKey = this.deriveArbiterKey(this.resolveArbiterSigningId(escrow))
+    const arbiterId = this.resolveArbiterSigningId(escrow)
+    if (config.multisig.arbiterSignerUrl) {
+      if (!escrow.rulingDisputeId) throw new EscrowError(`MULTISIG provider: the ruling round for trade ${escrow.tradeId} names no dispute; the external arbiter signer is not asked`)
+      if (!escrow.txLockId || escrow.txLockVout === null || escrow.txLockVout === undefined) throw new EscrowError(`MULTISIG provider: escrow for trade ${escrow.tradeId} has no recorded outpoint; the external arbiter signer is not asked`)
+      const decision = await loadSignedRulingDecision(escrow.rulingDisputeId)
+      return requestExternalArbiterSignature({
+        psbtBase64: unsignedPsbtBase64, outpoint: { txid: escrow.txLockId, vout: escrow.txLockVout }, arbiterId,
+        decision, payoutRecords: await loadPayoutRecords(decision.escrowId), ...await loadCommittedFeeTerms(decision.escrowId),
+      })
+    }
+    // An xpub without a signer URL means the node has no arbiter key: refuse rather than fall back to the seed.
+    if (config.multisig.arbiterXpub) throw new EscrowError('MULTISIG provider: MULTISIG_ARBITER_XPUB is set without MULTISIG_ARBITER_SIGNER_URL; the node holds no arbiter key')
+    const arbiterKey = this.deriveArbiterKey(arbiterId)
     psbt.signInput(0, arbiterKey as unknown as bitcoin.Signer)
     return psbt.toBase64()
   }

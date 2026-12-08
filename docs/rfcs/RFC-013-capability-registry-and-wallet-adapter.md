@@ -1,8 +1,3 @@
----
-description: >-
-  Introduces the persisted Capability Registry, WalletAdapter boundary and portable participant identity integration.
----
-
 # RFC-013: Capability Registry Implementation, WalletAdapter Pattern, and Portable Identity via peerId
 
 ## Summary

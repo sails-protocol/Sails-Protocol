@@ -1,8 +1,3 @@
----
-description: >-
-  Research proposal for an optional Paykit/Pubky payment-discovery adapter; not accepted or implemented and not a Day-0 dependency.
----
-
 # RFC (Draft) — Optional Paykit / Pubky Payment Discovery Adapter
 
 **Status:** Research / future roadmap; NOT ACCEPTED, NOT IMPLEMENTED.

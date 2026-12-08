@@ -1,8 +1,3 @@
----
-description: >-
-  Separates module functional capabilities from CapabilityGrant permission, clarifying their distinct interfaces and authority roles.
----
-
 # RFC-005: Capability Model — Formal Definition, and Untangling Two Meanings That Were Never Actually Different Interfaces
 
 ## Summary

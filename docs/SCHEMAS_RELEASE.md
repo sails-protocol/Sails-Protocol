@@ -1,7 +1,3 @@
----
-description: "Release contract for the independently versioned P2P schemas artifact, including immutable identity and verification gates."
----
-
 # Sails P2P Schemas — Release Contract
 
 ## 1. Purpose and authority
@@ -72,9 +68,7 @@ This document does **not** claim that the historical npm `0.1.0` artifact contai
 
 The historical `0.1.0` publication must not be republished, replaced, reinterpreted, retagged, or cosmetically made to match current source.
 
-**Historical baseline (superseded by the 2026-09-17 release preparation):** There is currently no dedicated Schemas changelog in this repository. The [Schemas changelog](https://github.com/sails-protocol/Sails-Protocol/blob/a125c10da22115fe76f0d7604369b0c1402e4454/packages/sails-p2p-schemas/CHANGELOG.md) now exists and records version 0.2.0, explicitly preserving 0.1.0 as pre-contract history. The [package manifest](https://github.com/sails-protocol/Sails-Protocol/blob/a125c10da22115fe76f0d7604369b0c1402e4454/packages/sails-p2p-schemas/package.json) also declares 0.2.0 at the inspected revision. This is source evidence, not independent registry or release-completion verification.
-
-**Original forward preparation guidance:** This contract deliberately does not invent historical release entries. The next release-preparation mission should create a forward-looking Schemas release record/changelog beginning with the next legitimately prepared package version and may include a concise historical note explaining that `0.1.0` predates the forward release contract without fabricating missing traceability.
+There is currently no dedicated Schemas changelog in this repository. This contract deliberately does not invent historical release entries. The next release-preparation mission should create a forward-looking Schemas release record/changelog beginning with the next legitimately prepared package version and may include a concise historical note explaining that `0.1.0` predates the forward release contract without fabricating missing traceability.
 
 ## 4. Release states
 

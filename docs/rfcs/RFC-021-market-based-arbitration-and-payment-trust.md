@@ -1,8 +1,3 @@
----
-description: >-
-  Specifies market-based arbitration, reputation-as-collateral and payment-account trust escalation, with production eligibility governed separately.
----
-
 # RFC-021: Market-Based Arbitration — Reputation-as-Collateral, Payment-Account Trust Ramp, and Escalation
 
 ## Summary
@@ -799,6 +794,15 @@ Bitcoin's own well-known theoretical attacks have.
    layer wiring, and neither is attempted by this RFC.
 
 ## Specification
+
+> **Implemented 2026-11-29 (CTO 31 CP081 D1): initial dispute evidence bound.** The request that opens a
+> dispute (`POST /v1/settlement/escrow/:id/dispute` → `DisputeService.raiseDispute()`) accepts at most
+> **20** evidence descriptors (`MAX_INITIAL_DISPUTE_EVIDENCE`,
+> `src/modules/open-settlement/dispute-limits.ts`). The bound is enforced in the route schema and again at the
+> start of `raiseDispute()` for every caller, before any OpenProof or database lookup and before any state
+> change. It is a per-request bound, not a cap on a dispute's total evidence: D8's evidence intake
+> (`POST /v1/settlement/disputes/:id/evidence`, `submitEvidence()`) still attaches further descriptors, one
+> per call. No other part of this RFC changes.
 
 `ArbitrationProvider` (RFC-007 D4) keeps its existing shape —
 `arbitrators: string[]`, `assign(disputeId, tradeId): Promise<string>`

@@ -1,7 +1,3 @@
----
-description: "Stable public API contracts and documented compatibility boundaries."
----
-
 # @satsails/p2p-trading-sdk — Stable API (pre-v1 compatibility contract)
 
 > **Role in the canonical developer journey (Missão 07.4):** "the
@@ -29,6 +25,26 @@ New optional parameters, new methods, and new modules may be added —
 those are additive, not breaking. If a real design mistake is found
 before v1 that genuinely requires a breaking change, it will be called
 out explicitly as an exception here, not made silently.
+
+### Recorded freeze exceptions: Multi-Fiat plan (registered 2026-11-29, before implementation)
+
+These exceptions are recorded **before** any implementation starts, so that no change can arrive silently. The scope is ADR-007 (`docs/adr/ADR-007-market-pair-quote-currency-and-price-semantics.md`), and each change below follows the rules of this section.
+
+| Step | Surface | Kind of change |
+|---|---|---|
+| MF-01 | New SDK exports: currency registry, pair parse and format, exact arithmetic (`HALF_UP_MINOR_V1`), payment-method taxonomy, enablement evaluator | Additive: new exports only |
+| MF-01 | The same monetary module lives in `@satsails/p2p-schemas` (`packages/sails-p2p-schemas/src/money/`), shared by the server and the SDK, and is re-exported by the SDK | Additive: new exports of `@satsails/p2p-schemas` only |
+| MF-02 | A read-only route and SDK method for the enablement state of currencies, pairs and payment methods. Enablement is written only through the operator command-line tooling, never through this API | Additive: new read-only route and method |
+| MF-02 | Offer and Trade read shapes gain optional fields (pair, quote currency, rail, `price`, payment-method descriptor, `quoteTotal`, `roundingRule`); a price-revision operation | Additive: optional fields and a new operation |
+| MF-03 | Offer envelope v2 signer and verifier (`sails-offer-envelope-v2`); v1 stays verifiable unchanged | Additive: new version next to v1 |
+| MF-04 | TradeCommitment V3 (`commitmentVersion: 3`), with its own domain and canonical form; V1 and V2 bytes unchanged | Additive: new version next to V1 and V2 |
+| MF-06 | SDK sends `Sails-Market-Version: 2` and reads the multi-quote fields; legacy behavior is selected by `1` or by an absent header | Additive: new request header, legacy view preserved |
+| E21 (PR #771) | `openp2p.trade()` gains an optional trailing `acceptedEnvelopeId` parameter; `Trade` gains optional `tradeIntentId` and `acceptedEnvelopeId` | Additive: optional parameter and fields |
+| STG-001-C | New export `decodeBitcoinAddressNetwork(address)` and type `DecodedBitcoinNetwork`: the network of an address by full decode, `null` when it decodes on no Bitcoin network | Additive: new export only |
+
+No existing field changes meaning in any of these steps:
+- `priceUsd` and `totalUsd` keep their USD meaning, and they are never filled with another currency.
+- Removing a legacy field is not covered by any of these exceptions. It would need its own entry here.
 
 **Tier legend (Missão 07.4)** — every method below is tagged with one of:
 - 🔒 **FROZEN** — the freeze commitment above applies in full; a
@@ -154,6 +170,7 @@ would just be a synonym, not a real accessibility gain.
 - `submitTransactionSignature(escrowId, signedPsbtBase64)` → `{ complete }` *(requires session)*
 - `getPendingTransaction(escrowId)` → `EscrowPendingTransaction` *(requires session + trade party/assigned arbiter — corrected 2026-09-13, P3-F01/Pre-M3 Reality Gate: this line previously carried no auth annotation at all, describing the method as if it took none, while the server route had independently required `requireAuth` + party/arbiter scoping since "Missão 07.6" — the SDK method itself did not send the session token until this same correction, so every real caller 401'd unconditionally until now. Throws `SailsNotFoundError` if no signing round is in flight for this escrow — a genuine absence, not an error.)*
 - `getReleaseApprovals(escrowId)` → `ReleaseApprovalsResult` (`{ approvals: ReleaseApproval[], readyToRelease: boolean }`) *(requires session + trade party/assigned arbiter — undocumented on this line until 2026-09-13, P3-F02/Pre-M3 Reality Gate: same class of gap as `getPendingTransaction()` above, same fix, same date)*
+- `getDeposits(escrowId)` → `EscrowDeposits` (`{ source, expectedSats, requiredConfirmations, deposits }`) *(requires session + trade party/assigned arbiter; MULTISIG only, other types 409 `DEPOSITS_NOT_SUPPORTED`; read-only; `source.available: false` means the explorer could not be read, never "no deposits"; added 2026-12-05)*
 - `approveRelease(escrowId)` → `{ approval: ReleaseApproval, readyToRelease: boolean }` *(requires session; RFC-015 two-person control — records the caller's own approval for a MULTISIG release; undocumented on this line until 2026-09-13, Pre-M3 Reality Gate documentation sweep — the method itself already sent auth correctly, only this doc's own coverage was missing)*
 - `listDisputes(pagination?)` → `PaginatedDisputes` *(requires session; UI-audit gap closed 2026-08-03 — always scoped to the caller's own arbiterId, never a client-supplied filter)*
 - `getDispute(disputeId)` → `Dispute` *(requires session + trade party/assigned arbiter — was a public read until Missão 06.8; this line was stale until Missão 07.4, same as `get()` above)*

@@ -1,8 +1,3 @@
----
-description: >-
-  Separates server-custodial WDK reference infrastructure from the non-custodial EVM settlement authority candidate and its activation gates.
----
-
 # RFC-019: Settlement Custody — Reference Implementation vs. Normative Protocol
 
 **Frozen status labels (Missão 11 Fase 9.1.1 §4, CTO decision, 2026-08-24):**

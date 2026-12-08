@@ -1,8 +1,3 @@
----
-description: >-
-  Retired legacy SDK paper retained for historical links; use the current Sails P2P Trading SDK Paper and API_STABLE for current contracts.
----
-
 # Sails P2P Trading SDK — Legacy Paper
 
 > **Status: RETIRED — September 2026**

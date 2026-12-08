@@ -1,8 +1,3 @@
----
-description: >-
-  Accepted requirements for real-world P2P operation, documenting constraints that inform protocol architecture and implementation.
----
-
 # RFC-007: Real-World P2P Requirements
 
 **Status:** Accepted (CTO directive, bootstrap-phase governance —

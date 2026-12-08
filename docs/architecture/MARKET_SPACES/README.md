@@ -1,8 +1,3 @@
----
-description: >-
-  Design direction and UI demonstration for independent, customizable P2P markets; the market model and services are not implemented.
----
-
 # Market Spaces (CTO 31): mercados P2P independentes e personalizáveis
 
 > **Implementation status (English summary):** this document is a design direction and a UI demonstration. No market model, route or service exists in the reference implementation yet. Ownership and recovery are specified in [ADR-008](../../adr/ADR-008-portable-identity-market-ownership.md) and summarized in the last section. The rest of this file is still in Portuguese; a translation pass is planned.
@@ -49,7 +44,7 @@ A especificar (recomendações do Gatekeeper para a especificação técnica): a
 CTO define e aprova a visão; EPM registra a decisão, mantém a documentação e o Project #3 e acompanha a execução; Principal avalia e implementa contratos, serviços e SDKs; UI implementa a experiência conforme a especificação aprovada; Gatekeeper verifica que a implementação preserva as garantias de segurança do protocolo.
 
 ## 6. Demonstração (UI)
-A UI pode construir a demonstração completa (Mercado Aberto, Comunidades, Mercados Privados, Meus Mercados, Explorar Mercados, Criar Mercado, convites e regras de entrada, identidade visual e páginas próprias, demonstração de contratação de espaço) com **mocks e fixtures identificados como demonstração**, sem duplicar lógica econômica na interface.
+A UI pode construir a demonstração completa (Mercado Sails, Mercados públicos, Mercados privados, Meus Mercados, Explorar Mercados, Criar Mercado, convites e regras de entrada, identidade visual e páginas próprias, demonstração de contratação de espaço) com **mocks e fixtures identificados como demonstração**, sem duplicar lógica econômica na interface.
 
 ## 7. Escopo
 Por decisão do PO, Market Spaces integra o Day 0; a UI constrói a experiência e o Principal a camada de contratos, em diálogo direto. O mapeamento objetivo (implementado, parcialmente reaproveitável, contratos novos, exclusivamente comercial, roadmap) e a proposta técnica enxuta definem o recorte exato do que entra no Day 0 e o que fica em roadmap; o CTO ratifica o recorte. Os limites de segurança da seção 3 valem desde já.
@@ -58,7 +53,7 @@ Por decisão do PO, Market Spaces integra o Day 0; a UI constrói a experiência
 "Market Spaces" é o nome técnico **provisório**. Como capacidade futura do protocolo, o nome sugerido é **OpenMarkets**, **registrado apenas como nome: nenhum módulo novo é criado agora.** Antes de qualquer módulo, avalia-se como a capacidade se compõe com OpenP2P, OpenIdentity, OpenReputation e OpenSettlement (mapeamento do Principal).
 
 ## 9. Tipos de mercado e experiência de demonstração (aprovados pelo CTO via PO)
-- **Tipos oficiais:** **Mercado aberto** (a rede, gratuito, padrão), **Comunidades** (mercados públicos criados por qualquer pessoa) e **Mercados privados** (por convite).
+- **Nomes oficiais:** **Mercado Sails** (nome próprio do mercado padrão do ecossistema, gratuito; não é um terceiro tipo), **Mercado público** (criado por uma empresa, comunidade ou operador, com visibilidade pública e regras próprias) e **Mercado privado** (acesso por convite ou autorização). *Corrigido 2026-12-05 (CTO 30, 2026-11-28, com o PO): antes "Mercado aberto", "Comunidades" e "Mercados privados"; "Mercado aberto" e "sala privada" não são mais usados. Registro em `packages/sails-ui/DECISIONS.md`.*
 - **Experiência aprovada:** "Meus mercados" (grade ou lista); página própria por mercado; criação de mercado com ícone 1:1 e banner 3:1; política opcional de KYC com o provedor do próprio administrador; login social opcional (X, LinkedIn, GitHub); selo **P2P** ou **Empresa/OTC** por mercado; selo "Verificado" **somente na demonstração**.
 - **Somente demonstração ou roadmap (nada real):** compra de espaço (produto Satsails, pagamento único; **preços fictícios de demonstração: US$ 497 / 997 / 1.997, não são os preços comerciais definitivos**); nó gerenciado ("Em breve"); chat em grupo (roadmap). Nenhum pagamento, KYC ou provisionamento reais nesta etapa.
 - Decisões de interface registradas em `packages/sails-ui/DECISIONS.md`.

@@ -19,6 +19,13 @@ describe('errorMessage', () => {
     expect(errorMessage(new FakeSailsError('Forbidden', 'ESCROW_CREATE_SELLER_ONLY'), 'x')).toBe('Aguardando o vendedor criar o escrow')
   })
 
+  it('translates the node refusal E25_COMMITMENT_MISSING (real 409 from settlement.create) and still names the code', () => {
+    const text = errorMessage(new FakeSailsError('escrow refused: the trade has no executable commitment pair (E25_COMMITMENT_MISSING)', 'ESCROW_ERROR'), 'x')
+    expect(text).toMatch(/par de compromissos/)
+    expect(text).toMatch(/E25_COMMITMENT_MISSING/)
+    expect(text).toMatch(/Nenhum fundo foi movido/)
+  })
+
   it('keeps the error message for unknown codes and plain errors', () => {
     expect(errorMessage(new FakeSailsError('Offer is not active', 'CONFLICT'), 'x')).toBe('Offer is not active')
     expect(errorMessage(new Error('boom'), 'x')).toBe('boom')

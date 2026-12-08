@@ -1,8 +1,3 @@
----
-description: >-
-  Specifies QVAC-generated trade proposals with optional price and reputation bounds, matching offers without opening trades or escrows.
----
-
 # RFC-023: QVAC Negotiated Trade Proposal (price/reputation-bounded discovery)
 
 ## Summary

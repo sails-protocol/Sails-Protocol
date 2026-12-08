@@ -1,8 +1,3 @@
----
-description: >-
-  Evidence and non-binding options prepared for the Pre-State and Lifecycle decision gate; it makes no decision or implementation change.
----
-
 # Pre-State & Lifecycle Decision Gate — Evidence Report for CTO Decision Gate
 
 **Mission**: Pre-State & Lifecycle Decision Gate (bounded decision-preparation, not implementation, not the State & Lifecycle domain mission itself).

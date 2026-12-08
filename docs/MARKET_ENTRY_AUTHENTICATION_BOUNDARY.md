@@ -1,8 +1,3 @@
----
-description: >-
-  Product and UX audit of the Sails Market entry/authentication boundary; no authentication scheme or UI change is authorized here.
----
-
 # Market Entry / Authentication Boundary (`MISSÃO 2A`, 2026-09-13)
 
 **Status:** Product/UX boundary audit, companion to

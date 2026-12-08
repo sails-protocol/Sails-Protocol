@@ -1,8 +1,3 @@
----
-description: >-
-  Architecture candidate for a future Generation-2 Bitcoin settlement script; explicitly not implemented, scheduled or committed.
----
-
 # RFC-024: Generation-2 Bitcoin Settlement — Architecture Candidate (Not Implemented)
 
 ## Status

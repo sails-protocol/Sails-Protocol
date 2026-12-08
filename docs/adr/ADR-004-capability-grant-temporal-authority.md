@@ -1,8 +1,3 @@
----
-description: >-
-  Frozen decision defining CapabilityGrant authority across asynchronous fund movement, including revocation and execution-time checks.
----
-
 # ADR-004: CapabilityGrant temporal authority across asynchronous economic execution
 
 - Status: Accepted / Frozen

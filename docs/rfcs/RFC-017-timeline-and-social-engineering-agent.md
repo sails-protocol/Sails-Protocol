@@ -1,8 +1,3 @@
----
-description: >-
-  Specifies the event-backed Timeline read model and Social Engineering Agent capabilities derived from RFC-007.
----
-
 # RFC-017: Real Timeline Read-Model and Social Engineering Agent
 
 ## Summary

@@ -1,7 +1,3 @@
----
-description: "Getting started with the Sails P2P Trading SDK: setup, integration steps and supported development paths."
----
-
 # Getting Started
 
 > **Role in the canonical developer journey (Missão 07.4):** this
@@ -15,7 +11,7 @@ description: "Getting started with the Sails P2P Trading SDK: setup, integration
 > `API_REFERENCE.md`, in that order.
 
 Commands only — no architectural context here, that's `PROJECT_CONTEXT.md`.
-For the full narrated version of everything below, see [Transaction Walkthrough](TRANSACTION_WALKTHROUGH.md). The [simple-wallet example](https://github.com/sails-protocol/Sails-Protocol/tree/main/examples/simple-wallet) is maintained in the repository; a successful local run is not production eligibility. Consult the [live Beta evidence gate](https://github.com/sails-protocol/Sails-Protocol/issues/165) for that distinction.
+For the full narrated version of everything below, see `TRANSACTION_WALKTHROUGH.md`.
 
 ## Prerequisites: choose the path you are actually using
 
@@ -228,23 +224,8 @@ await sails.capabilities.register({
 ```
 **How to revoke one:** `await sails.capabilities.revoke(grantId)`.
 
-**Automatic onboarding in the reference UI:** after authenticating a participant,
-`packages/sails-ui/src/context/AuthContext.tsx` calls
-`sailsClient.capabilities.ensureCanonicalGrants(participant.id)` on every
-login. The helper is idempotent when the canonical grants are already live;
-when a canonical grant is missing, expired or revoked, it self-issues a
-replacement under the participant's active session. This is self-issued
-participant authority, not independent third-party authorization.
-
-**Revocation consequence:** `revoke(grantId)` revokes that grant, but the
-reference UI's next-login onboarding can issue a replacement canonical grant.
-Therefore revocation is not a persistent opt-out from the reference UI's
-current onboarding behavior. This is the intended recoverable onboarding behavior under ADR-004 /
-Issue #303: a later successful login is the reference UI's onboarding step,
-and the participant self-issues a replacement canonical grant. External
-integrators that need revocation to persist across sessions must not
-automatically rerun the helper after revocation and should require fresh
-consent at their own onboarding point.
+This is documentation only — no automatic onboarding UI/flow exists for
+Capability, and building one is explicitly out of scope for this pass.
 
 ## Settlement providers — what's actually usable today
 

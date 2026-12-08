@@ -1,8 +1,3 @@
----
-description: >-
-  Historical SDK and reference-UI readiness review; current production status is governed by live Day-0 and production evidence.
----
-
 # Production Readiness Review — Sails P2P Trading SDK (Historical Snapshot)
 
 Date: 2026-07-29

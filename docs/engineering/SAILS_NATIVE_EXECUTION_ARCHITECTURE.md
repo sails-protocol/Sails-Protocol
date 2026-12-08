@@ -1,7 +1,3 @@
----
-description: "Approved progressive engineering strategy for TypeScript, native execution targets and semantic equivalence; not an adoption authorization."
----
-
 # Sails Native Execution Architecture (SNEA)
 
 > **Status:** Approved strategic directive — progressive implementation.

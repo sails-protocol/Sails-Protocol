@@ -1,8 +1,3 @@
----
-description: >-
-  Inventory of invisible technical debt affecting maintainability and evolution; current execution ownership belongs to BACKLOG and live issues.
----
-
 # Technical Debt Audit — Dívida Técnica Invisível
 
 > **Data:** 2026-08-07

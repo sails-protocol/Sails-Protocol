@@ -1,8 +1,3 @@
----
-description: >-
-  A map of Sails components, responsibilities, boundaries and governing sources; it does not replace canonical specifications.
----
-
 # Sails Protocol — Anatomy
 
 > **Status:** Draft / CTO-owned consolidated anatomy map.  

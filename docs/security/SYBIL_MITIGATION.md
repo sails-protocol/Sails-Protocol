@@ -1,8 +1,3 @@
----
-description: >-
-  Strategy for Sybil resistance that separates proven mechanisms from proposed controls; it is not an implementation specification.
----
-
 # Sybil Mitigation Strategy
 
 Fase 1 (Red Team), Task 4 — a strategy document, not an implementation.

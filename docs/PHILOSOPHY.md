@@ -1,8 +1,3 @@
----
-description: >-
-  Explains the reasoning behind Sails engineering principles, non-custodial coordination and long-term design beliefs.
----
-
 # PHILOSOPHY.md
 ### Sails Protocol — Engineering Handoff · Document 18 of 20
 

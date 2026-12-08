@@ -1,8 +1,3 @@
----
-description: >-
-  Documents the known MULTISIG disputed-round limitation when a required signer cannot act, plus a read-only operational indicator.
----
-
 # MULTISIG disputes: when the required party can no longer sign (F32, alternative A)
 
 Status: documentation of a **known limitation** plus a **read-only** operational indicator. It changes no behavior of funds, signatures, authority, escrow, settlement or arbitration, and it needs no migration.

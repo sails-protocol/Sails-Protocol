@@ -1,8 +1,3 @@
----
-description: >-
-  Adversarial cross-layer audit for semantic contradictions, hidden coupling, journey breaks and maturity-claim mismatches.
----
-
 # System Coherence & Integration Audit (`SYSTEM-COHERENCE-1`, 2026-09-13)
 
 **Status:** Cross-layer adversarial audit. **Not an implementation

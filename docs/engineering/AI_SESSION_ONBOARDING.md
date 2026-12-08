@@ -1,7 +1,3 @@
----
-description: "Contributor and AI agent onboarding, canonical reading paths and live evidence requirements."
----
-
 # Sails Protocol — Timeless Contributor & AI Session Onboarding
 
 > **Purpose:** a stable entry path for humans, AI-assisted engineers, autonomous coding agents, reviewers, Gatekeepers, and new CTO sessions. This is a **router and readiness protocol**, not a parallel constitution, architecture, backlog, harness specification, or dated handoff.
@@ -10,15 +6,15 @@ description: "Contributor and AI agent onboarding, canonical reading paths and l
 
 ## 1. Read before acting
 
-Start with [repository README](https://github.com/sails-protocol/Sails-Protocol/blob/main/README.md), [documentation router](../00-INDEX.md), [project context](../PROJECT_CONTEXT.md), and [system design](../SYSTEM_DESIGN.md).
+Start with [repository README](../../README.md), [documentation router](../00-INDEX.md), [project context](../PROJECT_CONTEXT.md), and [system design](../SYSTEM_DESIGN.md).
 
-Then read the institutional [engineering philosophy](SAILS_ENGINEERING_PHILOSOPHY.md), [methodology](SATSAILS_ENGINEERING_METHODOLOGY.md), [principles](SATSAILS_ENGINEERING_PRINCIPLES.md), and [engineering governance](../ENGINEERING_GOVERNANCE.md). Follow [CONTRIBUTING](https://github.com/sails-protocol/Sails-Protocol/blob/main/CONTRIBUTING.md) and [CODE_STYLE](../CODE_STYLE.md) before editing code.
+Then read the institutional [engineering philosophy](SAILS_ENGINEERING_PHILOSOPHY.md), [methodology](SATSAILS_ENGINEERING_METHODOLOGY.md), [principles](SATSAILS_ENGINEERING_PRINCIPLES.md), and [engineering governance](../ENGINEERING_GOVERNANCE.md). Follow [CONTRIBUTING](../../CONTRIBUTING.md) and [CODE_STYLE](../CODE_STYLE.md) before editing code.
 
 Do **not** treat a summary, diagram, handoff, old issue comment, or this guide as overriding its canonical owner. Use [00-INDEX](../00-INDEX.md) to find the owner. If sources disagree, identify the conflict rather than silently reconciling it.
 
 ## 2. Understand what must remain true
 
-For protocol-sensitive work, inspect [Semantic Kernel](../SEMANTIC_KERNEL.md) (K1 Valid Transition, K2 Attributed Discretion, K3 Semantic Settlement Independence and Assertion), [Protocol Invariants](../PROTOCOL_INVARIANTS.md), [Protocol Specification](../PROTOCOL_SPECIFICATION.md), [Pure Core Architecture](../CORE_ARCHITECTURE.md), [Core Implementation Architecture](../CORE_IMPLEMENTATION_ARCHITECTURE.md), and relevant [RFCs](../rfcs/00-INDEX.md) / [ADRs](https://github.com/sails-protocol/Sails-Protocol/tree/main/docs/adr).
+For protocol-sensitive work, inspect [Semantic Kernel](../SEMANTIC_KERNEL.md) (K1 Valid Transition, K2 Attributed Discretion, K3 Semantic Settlement Independence and Assertion), [Protocol Invariants](../PROTOCOL_INVARIANTS.md), [Protocol Specification](../PROTOCOL_SPECIFICATION.md), [Pure Core Architecture](../CORE_ARCHITECTURE.md), [Core Implementation Architecture](../CORE_IMPLEMENTATION_ARCHITECTURE.md), and relevant [RFCs](../rfcs/00-INDEX.md) / [ADRs](../adr/).
 
 Understand the difference between protocol semantics, reference implementation, runtime, modules, providers/adapters, and applications. Respect ownership boundaries and the distinction between authority, evidence, economic outcome, external execution, and recovery. No dependency, adapter, network, test double, or framework becomes protocol authority by convenience.
 
@@ -40,7 +36,7 @@ Apply the consequence-weighted workflow and Definition of Ready/Done in [ENGINEE
 
 For financial authority, settlement, signing, concurrency, or recovery, require appropriate adversarial and real-boundary evidence (for example, real PostgreSQL where transaction semantics are at issue). A passing mock, typecheck, or green CI cannot alone prove an external effect, exactly-once behavior, or production readiness. Preserve UNKNOWN vs FAILED and fail-closed behavior.
 
-Use the repository's actual test scripts, [CONTRIBUTING](https://github.com/sails-protocol/Sails-Protocol/blob/main/CONTRIBUTING.md), applicable test/harness documents, and workflow definitions; verify commands against the current repository rather than hardcoding a timeless list. Separate **output, evidence, demonstrated property, and authorized claim**.
+Use the repository's actual test scripts, [CONTRIBUTING](../../CONTRIBUTING.md), applicable test/harness documents, and workflow definitions; verify commands against the current repository rather than hardcoding a timeless list. Separate **output, evidence, demonstrated property, and authorized claim**.
 
 **STOP and record the question** when a frozen invariant would change, evidence contradicts the design, a consequential fact cannot be established, or authority is unclear. Correct STOP > artificial PASS. Escalate architecture/spec changes via [GOVERNANCE](../GOVERNANCE.md) and the relevant RFC/ADR path.
 

@@ -1,8 +1,3 @@
----
-description: >-
-  Evidence report identifying and reconciling business rules; it creates no implementation, fix or new standalone standard.
----
-
 # Business Rules Discovery — Evidence Report for CTO Gate
 
 **Mission**: Sails Business Rules Discovery & Institutionalization.

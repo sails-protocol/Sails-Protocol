@@ -1,8 +1,3 @@
----
-description: >-
-  Investigation of a Jest haste module-map collision in Claude worktrees, kept separate from the repository's distinct pre-existing test-harness finding.
----
-
 # Test-Harness Reliability — `.claude/worktrees/` Haste Module-Map Collision (TECHNICAL_DEBT_AUDIT.md #59)
 
 **Numbering note:** this investigation was labeled "#57" in the mission

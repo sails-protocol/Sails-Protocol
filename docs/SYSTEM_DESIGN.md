@@ -1,7 +1,3 @@
----
-description: "System-level architecture map of Sails Protocol, including component responsibilities and technical boundaries."
----
-
 # Sails Protocol — System Design
 
 > **Execution strategy:** [Sails Native Execution Architecture](engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.

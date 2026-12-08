@@ -1,8 +1,3 @@
----
-description: >-
-  Specifies the generic Proof primitive and submitProof() interface without embedding fiat-specific assumptions in the Intent facade.
----
-
 # RFC-003: Proof Primitive and submitProof() — Removing the Fiat-Specific Leak
 
 ## Summary

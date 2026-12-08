@@ -1,8 +1,3 @@
----
-description: >-
-  Proposal for Sails Market visual and UX direction; the direction remains open and the document authorizes no implementation.
----
-
 # Sails Market — Visual System & UX Direction (2026-09-12)
 
 **Status: Design Direction, not frozen visual specification. No code,

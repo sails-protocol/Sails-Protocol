@@ -20,6 +20,7 @@ import {
   type TrustedActorId,
 } from './escrow-lifecycle'
 import { randomUUID } from 'crypto'
+import { payoutRecordsApply, signedPayoutDestination } from './payout-destination-records'
 import { fetchOutpointSpendStatus, multisigProvider } from './multisig.provider'
 import { verifySignerPartialSignature, RoundSignatureRejected } from './multisig-round-proofs'
 import { SubmissionDefinitelyFailed } from './broadcast-outcome'
@@ -32,6 +33,7 @@ import { tradeRepository } from '../open-p2p/trade-repository'
 import { feeObligationService } from './fee-obligation.service'
 import { feeCollectionRecognitionService } from './fee-collection-recognition.service'
 import { identifyFeeOutput, networkFor } from './multisig.provider'
+import { assertRoundInputBinding } from './multisig-round-input-binding'
 import { recordLiveCorrespondenceIfApplicable } from './dispute-correspondence'
 import { authorizePendingExecution } from './capability-execution-authorization'
 import { authorizeDisputedPendingExecution, economicDispositionLockKey } from './economic-disposition-authority'
@@ -225,6 +227,9 @@ async function initiateSignatureCollectionCore(
           })
         }
       }
+      // A round only ever spends this escrow's recorded funding. Same transaction as retireRound() above: a refusal
+      // rolls the retirement back, so nothing is written.
+      if (escrow.type === 'MULTISIG') assertRoundInputBinding(result.psbtBase64, escrow)
       return tx.escrowPendingTransaction.create({
         data: {
           ...(superseded ? { id: newRoundId } : {}),
@@ -261,6 +266,11 @@ async function initiateSignatureCollectionCore(
   }
 }
 
+// An escrow with signed payout destinations pays each party's record (no fallback to the PayoutAddress); any other escrow
+// keeps resolvePayoutAddress().
+const payoutDestinationFor = (escrow: NonNullable<Awaited<ReturnType<typeof escrowRepository.findById>>>, role: 'buyer' | 'seller', requested: string | undefined, participantId: string): Promise<string> =>
+  payoutRecordsApply(escrow) ? signedPayoutDestination(prisma, escrow, role, requested) : resolvePayoutAddress(requested, participantId, escrow.asset)
+
 export async function initiateRelease(escrowId: string, toAddress: string | undefined, triggeredBy: string, supersession?: RulingSupersessionGrant) {
   // Capability check (RFC-014) now lives in initiateSignatureCollectionCore()
   // above, shared by release/refund/split (Missão 06.9) — this file used
@@ -279,7 +289,7 @@ export async function initiateRelease(escrowId: string, toAddress: string | unde
   }
   const trade = await tradeRepository.findById(escrow.tradeId)
   if (!trade) throw new NotFoundError('Trade', escrow.tradeId)
-  const resolvedToAddress = await resolvePayoutAddress(toAddress, trade.buyerId, escrow.asset)
+  const resolvedToAddress = await payoutDestinationFor(escrow, 'buyer', toAddress, trade.buyerId)
 
   return initiateSignatureCollectionCore(
     escrowId, 'release', 'COMPLETED', triggeredBy,
@@ -314,7 +324,7 @@ export async function initiateRefund(escrowId: string, triggeredBy: string, toAd
   if (!escrow) throw new NotFoundError('Escrow', escrowId)
   const trade = await tradeRepository.findById(escrow.tradeId)
   if (!trade) throw new NotFoundError('Trade', escrow.tradeId)
-  const resolvedToAddress = await resolvePayoutAddress(toAddress, trade.sellerId, escrow.asset)
+  const resolvedToAddress = await payoutDestinationFor(escrow, 'seller', toAddress, trade.sellerId)
 
   return initiateSignatureCollectionCore(
     escrowId, 'refund', 'REFUNDED', triggeredBy,
@@ -331,8 +341,8 @@ export async function initiateSplit(escrowId: string, buyerAddress: string | und
   if (!escrow) throw new NotFoundError('Escrow', escrowId)
   const trade = await tradeRepository.findById(escrow.tradeId)
   if (!trade) throw new NotFoundError('Trade', escrow.tradeId)
-  const resolvedBuyerAddress = await resolvePayoutAddress(buyerAddress, trade.buyerId, escrow.asset)
-  const resolvedSellerAddress = await resolvePayoutAddress(sellerAddress, trade.sellerId, escrow.asset)
+  const resolvedBuyerAddress = await payoutDestinationFor(escrow, 'buyer', buyerAddress, trade.buyerId)
+  const resolvedSellerAddress = await payoutDestinationFor(escrow, 'seller', sellerAddress, trade.sellerId)
 
   return initiateSignatureCollectionCore(
     escrowId, 'split', 'SPLIT', triggeredBy,
@@ -451,6 +461,9 @@ export async function submitTransactionSignature(escrowId: string, participantId
       throw new EscrowError(`Escrow ${escrowId}: the round's stored arbiter signature does not verify`)
     }
   }
+  // The round actually being finalized must still spend this escrow's recorded funding. Pure check, before any gate
+  // writes an authorization and before the claim: a refusal leaves the round and its signatures as they are.
+  if (escrow.type === 'MULTISIG') assertRoundInputBinding(pending.unsignedPsbtBase64, escrow)
 
   // ADR-005 / #218 — Economic Disposition Commit Gate. Runs first: a stale
   // ruling generation must fail closed before Capability/Eligibility is
@@ -485,8 +498,8 @@ export async function submitTransactionSignature(escrowId: string, participantId
     // ADR-004 gates and the escrow claim above, and is never persisted, logged or returned.
     if (escrow.type === 'MULTISIG' && pending.disputeId) {
       const { buyerPubkey, sellerPubkey, arbiterPubkey } = await loadParticipantPubkeys(escrowId)
-      const arbiterSig = multisigProvider.signAsArbiterAtExecution(
-        { tradeId: escrow.tradeId, lockedAmount: escrow.lockedAmount.toString(), buyerPubkey, sellerPubkey, arbiterPubkey, status: 'DISPUTED', triggeredBy: pending.rulingArbiterId ?? pending.triggeredBy },
+      const arbiterSig = await multisigProvider.signAsArbiterAtExecution(
+        { tradeId: escrow.tradeId, lockedAmount: escrow.lockedAmount.toString(), buyerPubkey, sellerPubkey, arbiterPubkey, status: 'DISPUTED', triggeredBy: pending.rulingArbiterId ?? pending.triggeredBy, rulingDisputeId: pending.disputeId, txLockId: escrow.txLockId, txLockVout: escrow.txLockVout },
         pending.unsignedPsbtBase64
       )
       if (arbiterSig) signedList.push(arbiterSig)
@@ -534,7 +547,7 @@ export async function submitTransactionSignature(escrowId: string, participantId
     // real transaction (persisted at initiate-time above), if any, so the
     // recorded obligation cannot diverge from the actual on-chain output.
     const actualCollection = pending.feeCollectionSats !== null && pending.feeCollectionSats !== undefined
-      ? { feeSats: pending.feeCollectionSats, waived: pending.feeCollectionWaived ?? false }
+      ? { feeSats: pending.feeCollectionSats, waived: pending.feeCollectionWaived ?? false, minerFeeSats: pending.minerFeeSats }
       : undefined
     await feeObligationService.recordObligationForEscrowSettlement(escrow, feeOutcome, pending.buyerBps ?? undefined, actualCollection)
 

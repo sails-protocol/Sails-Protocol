@@ -1,7 +1,3 @@
----
-description: "Canonical protocol invariants, derived properties and the rules used to assess conformance."
----
-
 # PROTOCOL_INVARIANTS.md
 ### Sails Protocol — Engineering Handoff · Document 19 of 20
 

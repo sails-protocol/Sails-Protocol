@@ -1,8 +1,3 @@
----
-description: >-
-  Index of visual companions and assets for the protocol, technical and SDK papers; diagrams are explanatory, not architectural authority.
----
-
 # Whitepaper Visual Assets
 
 These files are **visual translations of Institutional Truth**. They are not protocol, architecture, product, or implementation authority.
@@ -11,11 +6,11 @@ These files are **visual translations of Institutional Truth**. They are not pro
 
 ## Structure
 
-- [Protocol visual companion](../SAILS_PROTOCOL_WHITEPAPER_VISUALS.md) — visuals for the Sails Protocol Whitepaper (`protocol/`)
-- [Technical visual companion](../SAILS_TECHNICAL_PAPER_VISUALS.md) — visuals for the Sails Technical Paper (`technical/`)
-- [SDK visual companion](../SAILS_P2P_TRADING_SDK_PAPER_VISUALS.md) — visuals for the Sails P2P Trading SDK Paper (`sdk/`)
+- `protocol/` — visuals for the Sails Protocol Whitepaper
+- `technical/` — visuals for the Sails Technical Paper
+- `sdk/` — visuals for the Sails P2P Trading SDK Paper
 
-Each visual should keep an editable `.mmd` Mermaid source beside its preferred `.svg` render. The companion pages link to revision-pinned editable sources. A source link or an imported SVG does not by itself establish visual rendering or semantic equivalence.
+Each visual should keep an editable `.mmd` Mermaid source beside its preferred `.svg` render.
 
 ## Claim discipline
 

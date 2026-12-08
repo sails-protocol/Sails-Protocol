@@ -1,8 +1,3 @@
----
-description: >-
-  In-force governance policy defining merge authority by risk tier, mandatory independent Gatekeeper review and exact-head controls.
----
-
 # Merge Autonomy Policy (Despacho 058)
 
 Status: **In force since 2026-11-21** (CTO Despacho 064); formalized on GitHub on 2026-11-28 (CTO Despacho 065, [PR #751 comment 7231746187](https://github.com/sails-protocol/Sails-Protocol/pull/751#issuecomment-7231746187)). Tier 3 and 4 keep the CTO authorization; every earlier HOLD not expressly revoked stays binding (express reconciliation in PR #751 comment 7231746187).

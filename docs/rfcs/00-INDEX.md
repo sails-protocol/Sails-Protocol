@@ -1,8 +1,3 @@
----
-description: >-
-  Index of the Sails Protocol RFC series, including each proposal's scope, decision and governance classification.
----
-
 # Sails Protocol — RFCs
 
 Suggested reading index. Each RFC follows a common structure: Summary, Motivation, Alternatives Considered, Decision, Primitives Used or Extended, Principle Alignment, Specification, Backward Compatibility, and Reference Implementation Plan.

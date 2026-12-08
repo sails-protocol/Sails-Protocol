@@ -1,8 +1,3 @@
----
-description: >-
-  Design and bounded implementation record for partner-wallet integration and identity continuity; recovery-model content remains hypotheses unless separately decided.
----
-
 # Partner Wallet Integration & Identity Continuity (Mission 3)
 
 **Status:** Design (sections 1-14, 16-17) + one bounded implementation slice

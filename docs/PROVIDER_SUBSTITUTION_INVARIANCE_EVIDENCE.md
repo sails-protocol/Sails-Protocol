@@ -1,8 +1,3 @@
----
-description: >-
-  Evidence record identifying which economic and authority properties must remain invariant when settlement providers are substituted.
----
-
 # PROVIDER_SUBSTITUTION_INVARIANCE_EVIDENCE.md
 
 ### Provider Substitution Invariance Mission — Evidence Record

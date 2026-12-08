@@ -1,8 +1,3 @@
----
-description: >-
-  Specifies peer-reconnect reconciliation so nodes can detect and resolve missed P2P coordination messages without assuming replay authority.
----
-
 # RFC-011: P2P Reconciliation on Peer Reconnect
 
 **Status:** Accepted. Third and final finding from the same external

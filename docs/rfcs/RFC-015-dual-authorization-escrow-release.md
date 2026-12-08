@@ -1,8 +1,3 @@
----
-description: >-
-  Specifies application-layer two-person approval for ordinary escrow release; it is maker-checker control, not on-chain multisignature.
----
-
 # RFC-015: Two-Person Control for Escrow Release
 
 ## Summary

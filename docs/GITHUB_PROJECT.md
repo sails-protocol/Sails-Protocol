@@ -1,8 +1,3 @@
----
-description: >-
-  Governance and configuration model for the GitHub Project, with dated snapshots; live Project data remains the operational source of truth.
----
-
 # GITHUB_PROJECT.md
 
 > **Status / authority:** this document owns the GitHub Project governance and

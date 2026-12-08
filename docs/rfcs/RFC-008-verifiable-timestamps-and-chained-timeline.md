@@ -1,8 +1,3 @@
----
-description: >-
-  Specifies verifiable timestamps and a hash-chained timeline to strengthen provenance, non-repudiation and tamper evidence.
----
-
 # RFC-008: Verifiable Timestamps and a Hash-Chained Timeline
 
 **Status:** Accepted. Provenance, stated plainly rather than implied:

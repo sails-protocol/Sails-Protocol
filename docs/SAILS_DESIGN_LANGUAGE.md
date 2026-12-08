@@ -1,8 +1,3 @@
----
-description: >-
-  Foundation record for a reusable Sails visual and interaction language; design-system usage does not itself approve the open visual direction or tokens.
----
-
 # Sails Design Language — Foundation (2026-09-12)
 
 > **Corrected/Implemented 2026-11-27 (delimitation):** this is a dated foundation record. A design system being used in code does not mean its visual direction or its token set has been approved or homologated: the companion `SAILS_MARKET_DESIGN_DIRECTION.md` records the visual direction as open pending a decision, and no later approval is recorded in this document.

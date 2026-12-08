@@ -1,8 +1,3 @@
----
-description: >-
-  Historical audit record of a real micro-value Bitcoin mainnet MULTISIG settlement; it is not production homologation or launch authorization.
----
-
 # Bitcoin Mainnet MULTISIG Proof (Missão 09, 2026-08-18)
 
 Historical, auditable record of a real, micro-value Bitcoin mainnet

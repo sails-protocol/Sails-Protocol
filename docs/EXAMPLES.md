@@ -1,8 +1,3 @@
----
-description: >-
-  Validated code examples for the Sails SDK wallet convenience methods, including setup and expected adapter behavior.
----
-
 # Examples for Sails SDK usage
 
 This document provides quick code snippets demonstrating how to use the

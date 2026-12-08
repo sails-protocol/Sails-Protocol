@@ -61,6 +61,7 @@ import { formatByCurrency } from '../lib/currency'
 import { publicationPriceUsd } from '../lib/publicationPrice'
 import { PAYMENT_METHOD_LABELS } from '../lib/labels'
 import { sailsClient } from '../lib/sailsClient'
+import { signFirstEnvelope } from '../lib/signedOffer'
 import { isDemoMode, tagDemoOfferMarket } from '../lib/demoMarkers'
 import { selectablePairs } from '../lib/assetCatalog'
 import { MAX_PAYMENT_METHODS, isFuturePaymentMethod } from '../lib/paymentMethods'
@@ -76,7 +77,7 @@ const NETWORK_BY_ASSET: Partial<Record<AssetType, string>> = {
 }
 
 export function PublishOffer() {
-  const { user } = useAuth()
+  const { user, keypair } = useAuth()
   const navigate = useNavigate()
   const [step, setStep] = useState(1)
 
@@ -232,7 +233,26 @@ export function PublishOffer() {
       })
       offerIdempotencyKeyRef.current = crypto.randomUUID() // this attempt is now settled — a new key for whatever comes next
       if (marketId) tagDemoOfferMarket(published.id, marketId)
-      toast.success(t('publish.published'))
+      // The owner signs the offer's terms on this device and the node stores that signed version (#860). Demo has no node
+      // to store it. A failure here leaves the offer published but unacceptable, so say so instead of "published".
+      let signedSent = true
+      if (!demo) {
+        try {
+          if (!keypair) throw new Error('no session key')
+          // Signed ONCE: a second send is the same bytes, which the node recognises. Signing again would stamp new times
+          // on the same revision, and two different signed versions of one revision make the offer unacceptable for good.
+          const envelope = signFirstEnvelope(published, keypair)
+          try {
+            await sailsClient.liquidity.publishOfferEnvelope(published.id, envelope)
+          } catch {
+            await sailsClient.liquidity.publishOfferEnvelope(published.id, envelope) // one retry for a dropped connection
+          }
+        } catch {
+          signedSent = false
+        }
+      }
+      if (signedSent) toast.success(t('publish.published'))
+      else toast.error(t('publish.envelopeFailed'))
       // Back where the person came from (the conversation or the market), else My offers.
       navigate(backTo ?? TRADES_ROUTES.offers, { state: backTo ? backState : undefined })
     } catch (err) {
@@ -311,7 +331,7 @@ export function PublishOffer() {
               </div>
               <div>
                 <label className="text-xs text-brand-text-muted mb-1.5 block">{t('publish.fiat')}</label>
-                <CurrencyPicker value={currency} onChange={setCurrency} />
+                <CurrencyPicker value={currency} onChange={setCurrency} hideAllOption />
                 <p className="text-xs text-brand-text-muted mt-1.5" role="status">
                   {currency === 'USD'
                     ? t('publish.usdNote')
