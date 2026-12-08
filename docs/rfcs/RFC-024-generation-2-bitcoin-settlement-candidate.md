@@ -241,19 +241,17 @@ escrow is told so before any deposit.
 - **Leaf set.** Three 2-of-2 leaves: buyer+seller, buyer+arbiter,
   seller+arbiter. Any two of the three parties spend and nobody spends
   alone, as in Generation-1, and a spend reveals only the two keys used. No
-  leaf may give one party alone, or the node, the power to spend, except the
-  timeout leaf below if it is adopted.
-- **Timeout leaf (open, constrained).** If adopted it must fix who spends
-  alone and after how many blocks. An on-chain path cannot be stopped by any
-  node-side lock: once its height is reached it is spendable whatever the
-  state of a dispute. A ruling recorded but not yet confirmed would race the
-  timeout spend on-chain, so a ruling must be confirmed on-chain before the
-  timeout height, with margin. The node's deadline to record a ruling and
-  for the arbiter to co-sign it is the timeout height minus a margin that
-  covers the confirmations required and fee bumping (RBF/CPFP); past that
-  deadline the node refuses to open a dispute or record a ruling. Node-side
-  actions on the same outpoint (ruling, agreement, timeout handling) stay
-  serialized by the same per-outpoint lock used today.
+  leaf may give one party alone, or the node, the power to spend.
+- **No timeout leaf.** A unilateral timeout leaf is not part of this
+  candidate. An elapsed deadline gives neither party a right to the funds (a
+  buyer who already paid in local currency would lose both), and an on-chain
+  path cannot be stopped by any node-side state: closing a dispute on the
+  node does not make a leaf unspendable. Recovery when a party or the arbiter
+  is missing is designed per scenario in the recovery design (tracked
+  separately), without a leaf that trades stuck funds for a risk of undue
+  withdrawal. Should a timeout leaf ever be proposed again, a ruling would
+  have to be confirmed on-chain before its height, with a margin for
+  confirmations and fee bumping.
 - **Internal key.** A provably unspendable point unique to each escrow
   (`H + rG`, with H the BIP-341 NUMS point and `r` a fresh random value
   disclosed in the escrow's descriptor), never the bare H shared by every
@@ -261,8 +259,12 @@ escrow is told so before any deposit.
   the target wallets is checked in the compatibility proof.
 - **Keys: only the key of this escrow reaches the node.** The wallet hands
   over the public key of this escrow alone. The node stores no extended
-  public key, no master fingerprint and no derivation path; it cannot link a
-  person's escrows through their keys. The derivation data (fingerprint and
+  public key, no master fingerprint and no derivation path, so the escrow
+  keys themselves give the node no link between a person's escrows. This is
+  not a claim that escrows cannot be correlated: account data, amounts,
+  timing, payout destinations and network metadata may still relate them.
+  Proof of possession of the key is bound to escrow, role and network and is
+  never reusable in another context. The derivation data (fingerprint and
   path) stay with the person: the person's copy of the escrow descriptor
   carries the key origins (`[fingerprint/path]key`), the node's copy never
   does, and the person's device adds them to each PSBT. Recovery therefore
@@ -276,8 +278,9 @@ escrow is told so before any deposit.
   BIP-322 message bound to destination, network, escrow, role and the
   escrow's commitment, built by one canonical, versioned SDK function used
   by node and UI alike. Existing records keep their current format; a failed
-  check is a refusal, never a retry in another format. Support for BIP-322
-  varies by wallet and is recorded per wallet.
+  check is a refusal, never a retry in another format. Open until proven
+  with a compatible wallet: signing a PSBT does not prove BIP-322 support,
+  and support is recorded per wallet.
 - **Recovery without the node.** The escrow's descriptor is in the person's
   hands before any deposit: the deposit address is shown only after the
   descriptor (with the person's key origins) has been exported to, or
@@ -299,7 +302,7 @@ is assumed about a wallet class (desktop, mobile, hardware) without a test.
 
 - Arbiter signer support for tapscript leaves.
 - Recovery and key-backup design (tracked separately) under this key model.
-- Whether to adopt the timeout leaf, and its height relative to the dispute
-  window.
+- Recovery per scenario without a timeout leaf (non-payment, contested
+  payment, absent party, unavailable arbiter, ruling signed but unconfirmed).
 - Proof of possession of the escrow key at registration in a standard
-  format that third-party wallets produce.
+  format that third-party wallets produce, bound to escrow, role and network.
