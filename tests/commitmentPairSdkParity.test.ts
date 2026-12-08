@@ -126,4 +126,14 @@ describe("SDK offer capacity declaration matches the node", () => {
     expect(verifyOfferCapacity(d, 'regtest')).toEqual({ valid: true })
     expect(verifyOfferCapacity(d, 'testnet')).toMatchObject({ valid: false })
   })
+
+  it("a V2 declaration signed by the SDK verifies on the node; its revision and envelope digest are signed, and its bytes are not V1's", () => {
+    const v1 = { ownerPublicKey: hex(maker.publicKey), logicalOfferId: 'offer-1', asset: 'BTC', capacityTotal: '0.01000000', capacityRevision: 1, networkId: 'regtest', issuedAt: '2026-12-07T12:00:00.000Z' }
+    const d = signOfferCapacity({ ...v1, offerEnvelopeDigest: 'ab'.repeat(32), offerRevision: 3 }, maker.secretKey)
+    expect(verifyOfferCapacity(d, 'regtest')).toEqual({ valid: true })
+    expect(verifyOfferCapacity({ ...d, offerRevision: 4 }, 'regtest')).toMatchObject({ valid: false })
+    expect(verifyOfferCapacity({ ...d, offerEnvelopeDigest: 'cd'.repeat(32) }, 'regtest')).toMatchObject({ valid: false })
+    expect(verifyOfferCapacity({ ...v1, signature: d.signature }, 'regtest')).toMatchObject({ valid: false }) // stripped to V1
+    expect(verifyOfferCapacity({ ...d, offerRevision: undefined }, 'regtest')).toMatchObject({ valid: false }) // half V2
+  })
 })

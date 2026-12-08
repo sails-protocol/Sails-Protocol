@@ -17,7 +17,8 @@ import { hashIdempotentPayload, isUniqueConstraintError } from '../../common/ide
 import { offerEnvelopeRepository } from '../open-liquidity/offer-envelope-repository'
 import type { ArbitrationCommitmentV1, ArbitrationPolicyV1, CommitmentPairVerdict } from './arbitration-commitment'
 import { admitCommitmentPair, executionReadiness, type ExecutionReadiness } from './commitment-admission'
-import { feePolicyOf, verifyDigestSignature, type FeePolicyV1, type PartySignature, type TradeCommitmentV1 } from './trade-commitment'
+import { feePolicyOf, isTradeCommitmentV2, verifyDigestSignature, type FeePolicyV1, type PartySignature, type TradeCommitmentV1 } from './trade-commitment'
+import { isOfferCapacityV2, type OfferCapacityDeclarationContent } from '../open-liquidity/offer-capacity-declaration'
 
 export type PairRole = 'maker' | 'taker'
 export type PairState = 'PROPOSED' | 'PARTIALLY_SIGNED' | 'COMMITTED' | 'WITHDRAWN' | 'EXPIRED'
@@ -67,6 +68,22 @@ async function loadEnvelope(c: TradeCommitmentV1) {
   const latest = await offerEnvelopeRepository.getLatest(c.makerPublicKey, c.offerLogicalId)
   if (latest.status !== 'RESOLVED') throw new CommitmentPairRefused('E25_OFFER_ENVELOPE_INVALID', { field: `envelope.${latest.status}` })
   return offerEnvelopeRepository.reconstructSignedEnvelope(latest.row)
+}
+
+/**
+ * Before a V2 pair concludes: the maker's capacity declaration is V2, made for the revision and envelope digest this pair
+ * accepted, in the Offer's asset, and exactly that revision's maxAmount. The row is locked until the COMMITTED write, whose
+ * trigger reserves against it. No declaration at all is left to that trigger (E25_OFFER_CAPACITY_NOT_CONFIGURED).
+ */
+async function assertCapacityBound(tx: Prisma.TransactionClient, c: TradeCommitmentV1, maxAmount: string): Promise<void> {
+  const rows = await tx.$queryRaw<Array<{ declaration: OfferCapacityDeclarationContent | null }>>`SELECT "declaration" FROM "offer_capacity" WHERE "ownerPublicKey" = ${c.makerPublicKey} AND "logicalOfferId" = ${c.offerLogicalId} FOR UPDATE`
+  const d = rows[0]?.declaration
+  if (!d) return
+  const unbound = (field: string) => new CommitmentPairRefused('E25_OFFER_CAPACITY_UNBOUND', { field })
+  if (!isOfferCapacityV2(d)) throw unbound('version')
+  if (d.offerRevision !== c.offerRevision) throw unbound('offerRevision')
+  if (d.offerEnvelopeDigest !== c.offerEnvelopeDigest) throw unbound('offerEnvelopeDigest')
+  if (d.asset !== c.asset || d.capacityTotal !== maxAmount) throw unbound('capacityTotal')
 }
 
 async function assertParty(participantId: string, roleKey: string): Promise<void> {
@@ -192,6 +209,7 @@ export class CommitmentPairService {
           arbitration: { commitment: row.arbitration as unknown as ArbitrationCommitmentV1, declaredDigest: row.arbitrationCommitmentDigest, policy: row.policy as unknown as ArbitrationPolicyV1, ...arbitration },
         })
         if (!v.ok) throw refusal(v)
+        if (v.state === 'COMMITTED' && isTradeCommitmentV2(c)) await assertCapacityBound(tx, c, envelope.maxAmount)
         const updated = await tx.commitmentPair.update({
           where: { id: row.id },
           data: i.role === 'maker'
