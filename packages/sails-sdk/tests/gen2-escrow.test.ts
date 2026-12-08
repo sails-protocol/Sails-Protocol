@@ -68,11 +68,20 @@ describe("Generation-2 escrow policy (BIP-388)", () => {
     const escrow = gen2EscrowFromPolicy(POLICY, 'regtest')
     const tb = bitcoin.address.fromOutputScript(Buffer.from(escrow.outputScript, 'hex'), bitcoin.networks.testnet)
     expect(tb.startsWith('tb1p')).toBe(true)
-    expect(deviceAddressMatchesGen2Escrow(tb, escrow)).toBe(true)
-    expect(deviceAddressMatchesGen2Escrow(ADDRESS, escrow)).toBe(true)
+    expect(deviceAddressMatchesGen2Escrow(tb, escrow, 'regtest')).toBe(true)
+    expect(deviceAddressMatchesGen2Escrow(ADDRESS, escrow, 'regtest')).toBe(true)
     const swapped = gen2EscrowFromPolicy(buildGen2Policy({ buyer: KEYS[1], seller: KEYS[0], arbiters: [KEYS[2], KEYS[3], KEYS[4]] }, 'regtest'), 'regtest')
-    expect(deviceAddressMatchesGen2Escrow(swapped.address, escrow)).toBe(false)
-    expect(deviceAddressMatchesGen2Escrow('not an address', escrow)).toBe(false)
+    expect(deviceAddressMatchesGen2Escrow(swapped.address, escrow, 'regtest')).toBe(false)
+    expect(deviceAddressMatchesGen2Escrow('not an address', escrow, 'regtest')).toBe(false)
+  })
+
+  test("a mainnet escrow matches only a bc1 address of its script, never a device in testnet mode", () => {
+    const script = gen2EscrowFromPolicy(POLICY, 'regtest').outputScript
+    const bc = bitcoin.address.fromOutputScript(Buffer.from(script, 'hex'), bitcoin.networks.bitcoin)
+    const tb = bitcoin.address.fromOutputScript(Buffer.from(script, 'hex'), bitcoin.networks.testnet)
+    expect(deviceAddressMatchesGen2Escrow(bc, { outputScript: script }, 'mainnet')).toBe(true)
+    expect(deviceAddressMatchesGen2Escrow(tb, { outputScript: script }, 'mainnet')).toBe(false)
+    expect(deviceAddressMatchesGen2Escrow(bc, { outputScript: script }, 'regtest')).toBe(false)
   })
 
   test("descriptor checksum matches BIP-380", () => {

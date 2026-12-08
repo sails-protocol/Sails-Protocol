@@ -174,16 +174,22 @@ export function gen2EscrowFromPolicy(policy: Gen2Policy, network: EscrowKeyNetwo
 }
 
 /**
- * True only when `address`, under any Bitcoin network prefix, pays exactly the escrow's output script. Hardware signers
- * register policies on BTC/TBTC only, so a device shows a regtest escrow as tb1p…; same script, no fallback. Never throws.
+ * True only when `address` pays exactly the escrow's output script under a prefix of the escrow's own network:
+ * mainnet only bc1; testnet and regtest tb1 or bcrt1 (hardware signers register policies on BTC/TBTC only, so a device
+ * shows a regtest escrow as tb1p…). Same script, no fallback. Never throws.
  */
-export function deviceAddressMatchesGen2Escrow(address: string, escrow: Pick<Gen2Escrow, 'outputScript'>): boolean {
-  for (const net of [bitcoin.networks.bitcoin, bitcoin.networks.testnet, bitcoin.networks.regtest]) {
-    try {
-      return bytesToHex(bitcoin.address.toOutputScript(address, net)) === escrow.outputScript
-    } catch {
-      /* try the next prefix */
+export function deviceAddressMatchesGen2Escrow(address: string, escrow: Pick<Gen2Escrow, 'outputScript'>, network: EscrowKeyNetwork): boolean {
+  try {
+    const nets = netOf(network) === 'mainnet' ? [bitcoin.networks.bitcoin] : [bitcoin.networks.testnet, bitcoin.networks.regtest]
+    for (const net of nets) {
+      try {
+        return bytesToHex(bitcoin.address.toOutputScript(address, net)) === escrow.outputScript
+      } catch {
+        /* try the next prefix */
+      }
     }
+  } catch {
+    /* unknown network */
   }
   return false
 }
