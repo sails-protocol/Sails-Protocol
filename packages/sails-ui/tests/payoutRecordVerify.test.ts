@@ -57,10 +57,15 @@ describe('own destination on an escrow with signed payout records', () => {
     expect(refusal(MINE, lost)).toBe('')
   })
 
+  const counterparty = generateEscrowKeypair()
+  const buyerRecord = {
+    role: 'BUYER', destination: MINE, network: 'regtest', signerPubkey: counterparty.publicKeyHex.toLowerCase(),
+    signature: signPayoutDestination({ commitmentDigest: 'c'.repeat(64), escrowId: 'e1', role: 'BUYER', destination: MINE, network: 'regtest' }, counterparty.privateKey),
+  }
   const recorded = {
     ...escrow,
-    participantKeys: [{ role: 'buyer', publicKeyHex: '02AA' }, { role: 'seller', publicKeyHex: '03bb' }],
-    payoutDestinations: [{ role: 'BUYER', destination: MINE, signerPubkey: '02aa' }],
+    participantKeys: [{ role: 'buyer', publicKeyHex: counterparty.publicKeyHex }, { role: 'seller', publicKeyHex: '03bb' }],
+    payoutDestinations: [buyerRecord],
   }
   const asSeller = (toAddress: string, from = recorded) => () =>
     assertOwnDestination({ kind: 'release', toAddress }, signingViewer(from, 'seller', null, memory()))
@@ -69,6 +74,25 @@ describe('own destination on an escrow with signed payout records', () => {
     expect(asSeller(MINE)).not.toThrow()
     expect(asSeller(OTHER)).toThrow('recorded for the other party')
     expect(asSeller(MINE, { ...recorded, payoutDestinations: [] })).toThrow('recorded for the other party')
+  })
+
+  it("refuses the co-signer a record whose signature does not verify, and accepts one that does", () => {
+    const buyer = generateEscrowKeypair()
+    const signed = signPayoutDestination({ commitmentDigest: 'c'.repeat(64), escrowId: 'e1', role: 'BUYER', destination: MINE, network: 'regtest' }, buyer.privateKey)
+    const from = (signature: string, destination = MINE) => ({
+      ...escrow,
+      participantKeys: [{ role: 'buyer', publicKeyHex: buyer.publicKeyHex }, { role: 'seller', publicKeyHex: '03bb' }],
+      payoutDestinations: [{ role: 'BUYER', destination, network: 'regtest', signerPubkey: buyer.publicKeyHex.toLowerCase(), signature }],
+    })
+    expect(asSeller(MINE, from(signed))).not.toThrow()
+    // The node swapped the address and kept the signature: the swapped one is not signed for.
+    expect(asSeller(OTHER, from(signed, OTHER))).toThrow('recorded for the other party')
+    expect(asSeller(MINE, from(''))).toThrow('recorded for the other party')
+  })
+
+  it("refuses the co-signer a record that arrives without a signature", () => {
+    const { signature: _signature, ...unsigned } = buyerRecord
+    expect(asSeller(MINE, { ...recorded, payoutDestinations: [unsigned as typeof buyerRecord] })).toThrow('recorded for the other party')
   })
 
   it("never signs a split: its outputs cannot be verified on the device", () => {

@@ -9,7 +9,7 @@ export default defineArea(
     'markets.action.mine': 'Meus mercados',
     'markets.action.create': 'Criar mercado',
     'markets.action.join': 'Entrar com convite',
-    'markets.action.exploreDescription': 'Comunidades de pessoas, traders e empresas',
+    'markets.action.exploreDescription': 'Mercados públicos de pessoas, traders e empresas',
     'markets.action.joinDescription': 'Num mercado privado, com um convite Sails',
     'markets.action.createDescription': 'Para a sua comunidade ou empresa',
     'markets.valueLine': 'Crie o mercado da sua comunidade ou empresa, sem precisar de nó próprio.',
@@ -22,7 +22,7 @@ export default defineArea(
     'markets.portal.actionsTitle': 'Mais mercados',
     'markets.portal.current': 'Selecionado',
     'markets.portal.unavailableReason': 'Não disponível: as ofertas por mercado dependem de uma evolução do protocolo.',
-    'markets.discovery.title': 'Comunidades e mercados privados',
+    'markets.discovery.title': 'Mercados públicos e privados',
 
     'markets.list.visibility.public': 'Mercado público',
     'markets.list.visibility.private': 'Mercado privado',
@@ -39,13 +39,13 @@ export default defineArea(
     'markets.list.infrastructure.own': 'nó próprio',
     'markets.list.illustrative': 'Exemplo ilustrativo',
 
-    'markets.explore.listLabel': 'Comunidades',
+    'markets.explore.listLabel': 'Mercados públicos',
     'markets.explore.participants': 'Participantes:',
     'markets.explore.model': 'Modelo:',
     'markets.explore.open': 'Abrir',
-    'markets.explore.discoveryPlanned': 'Comunidades criadas por pessoas, traders e empresas aparecem aqui, com marca, descrição e participantes, para você seguir.',
+    'markets.explore.discoveryPlanned': 'Mercados públicos criados por pessoas, traders e empresas aparecem aqui, com marca, descrição e participantes, para você seguir.',
 
-    'markets.mine.membershipPlanned': 'As comunidades que você segue ou administra e os mercados privados de que você participa aparecem aqui.',
+    'markets.mine.membershipPlanned': 'Os mercados públicos que você segue ou administra e os mercados privados de que você participa aparecem aqui.',
     'markets.mine.portabilityPlanned': 'Reconhecer seus mercados depois de trocar de aplicativo ou de nó, quando houver suporte verificável. Não é recuperação automática.',
 
     'markets.create.brandingPlanned': 'Logo e cores do mercado.',
@@ -190,7 +190,7 @@ export default defineArea(
       'markets.action.mine': 'My markets',
       'markets.action.create': 'Create market',
       'markets.action.join': 'Join with an invite',
-      'markets.action.exploreDescription': 'Communities of people, traders and companies',
+      'markets.action.exploreDescription': 'Public markets of people, traders and companies',
       'markets.action.joinDescription': 'Join a private market with a Sails invite',
       'markets.action.createDescription': 'For your community or company',
       'markets.valueLine': 'Create a market for your community or company without running your own node.',
@@ -203,7 +203,7 @@ export default defineArea(
       'markets.portal.actionsTitle': 'More markets',
       'markets.portal.current': 'Selected',
       'markets.portal.unavailableReason': 'Not available: offers per market depend on a protocol update.',
-      'markets.discovery.title': 'Communities and private markets',
+      'markets.discovery.title': 'Public and private markets',
 
       'markets.list.visibility.public': 'Public market',
       'markets.list.visibility.private': 'Private market',
@@ -220,13 +220,13 @@ export default defineArea(
       'markets.list.infrastructure.own': 'own node',
       'markets.list.illustrative': 'Illustrative example',
 
-      'markets.explore.listLabel': 'Communities',
+      'markets.explore.listLabel': 'Public markets',
       'markets.explore.participants': 'Participants:',
       'markets.explore.model': 'Model:',
       'markets.explore.open': 'Open',
-      'markets.explore.discoveryPlanned': 'Communities created by people, traders and companies appear here, with their branding, description and participants, for you to follow.',
+      'markets.explore.discoveryPlanned': 'Public markets created by people, traders and companies appear here, with their branding, description and participants, for you to follow.',
 
-      'markets.mine.membershipPlanned': 'The communities you follow or manage and the private markets you belong to appear here.',
+      'markets.mine.membershipPlanned': 'The public markets you follow or manage and the private markets you belong to appear here.',
       'markets.mine.portabilityPlanned': 'Recognize your markets after switching app or node, once there is verifiable support. This is not automatic recovery.',
 
       'markets.create.brandingPlanned': 'Market logo and colors.',
@@ -370,7 +370,7 @@ export default defineArea(
       'markets.action.mine': 'Mis mercados',
       'markets.action.create': 'Crear mercado',
       'markets.action.join': 'Entrar con invitación',
-      'markets.action.exploreDescription': 'Comunidades de personas, traders y empresas',
+      'markets.action.exploreDescription': 'Mercados públicos de personas, traders y empresas',
       'markets.action.joinDescription': 'En un mercado privado, con una invitación Sails',
       'markets.action.createDescription': 'Para tu comunidad o empresa',
       'markets.valueLine': 'Crea el mercado de tu comunidad o empresa, sin necesidad de un nodo propio.',
@@ -383,7 +383,7 @@ export default defineArea(
       'markets.portal.actionsTitle': 'Más mercados',
       'markets.portal.current': 'Seleccionado',
       'markets.portal.unavailableReason': 'No disponible: las ofertas por mercado dependen de una evolución del protocolo.',
-      'markets.discovery.title': 'Comunidades y mercados privados',
+      'markets.discovery.title': 'Mercados públicos y privados',
 
       'markets.list.visibility.public': 'Mercado público',
       'markets.list.visibility.private': 'Mercado privado',
@@ -400,13 +400,13 @@ export default defineArea(
       'markets.list.infrastructure.own': 'nodo propio',
       'markets.list.illustrative': 'Ejemplo ilustrativo',
 
-      'markets.explore.listLabel': 'Comunidades',
+      'markets.explore.listLabel': 'Mercados públicos',
       'markets.explore.participants': 'Participantes:',
       'markets.explore.model': 'Modelo:',
       'markets.explore.open': 'Abrir',
-      'markets.explore.discoveryPlanned': 'Aquí aparecen comunidades creadas por personas, traders y empresas, con marca, descripción y participantes, para que los sigas.',
+      'markets.explore.discoveryPlanned': 'Aquí aparecen mercados públicos creados por personas, traders y empresas, con marca, descripción y participantes, para que los sigas.',
 
-      'markets.mine.membershipPlanned': 'Aquí aparecen las comunidades que sigues o administras y los mercados privados en los que participas.',
+      'markets.mine.membershipPlanned': 'Aquí aparecen los mercados públicos que sigues o administras y los mercados privados en los que participas.',
       'markets.mine.portabilityPlanned': 'Reconocer tus mercados después de cambiar de app o de nodo, cuando haya soporte verificable. No es recuperación automática.',
 
       'markets.create.brandingPlanned': 'Logo y colores del mercado.',
@@ -550,7 +550,7 @@ export default defineArea(
       'markets.action.mine': 'Mes marchés',
       'markets.action.create': 'Créer un marché',
       'markets.action.join': 'Rejoindre sur invitation',
-      'markets.action.exploreDescription': 'Communautés de personnes, de traders et d’entreprises',
+      'markets.action.exploreDescription': 'Marchés publics de personnes, de traders et d’entreprises',
       'markets.action.joinDescription': 'Dans un marché privé, avec une invitation Sails',
       'markets.action.createDescription': 'Pour votre communauté ou votre entreprise',
       'markets.valueLine': 'Créez le marché de votre communauté ou de votre entreprise, sans avoir besoin de votre propre nœud.',
@@ -563,7 +563,7 @@ export default defineArea(
       'markets.portal.actionsTitle': 'Plus de marchés',
       'markets.portal.current': 'Sélectionné',
       'markets.portal.unavailableReason': 'Non disponible : les offres par marché dépendent d’une évolution du protocole.',
-      'markets.discovery.title': 'Communautés et marchés privés',
+      'markets.discovery.title': 'Marchés publics et privés',
 
       'markets.list.visibility.public': 'Marché public',
       'markets.list.visibility.private': 'Marché privé',
@@ -580,13 +580,13 @@ export default defineArea(
       'markets.list.infrastructure.own': 'nœud propre',
       'markets.list.illustrative': 'Exemple illustratif',
 
-      'markets.explore.listLabel': 'Communautés',
+      'markets.explore.listLabel': 'Marchés publics',
       'markets.explore.participants': 'Participants :',
       'markets.explore.model': 'Modèle :',
       'markets.explore.open': 'Ouvrir',
-      'markets.explore.discoveryPlanned': 'Les communautés créées par des personnes, des traders et des entreprises apparaissent ici, avec marque, description et participants, pour que vous les suiviez.',
+      'markets.explore.discoveryPlanned': 'Les marchés publics créés par des personnes, des traders et des entreprises apparaissent ici, avec marque, description et participants, pour que vous les suiviez.',
 
-      'markets.mine.membershipPlanned': 'Les communautés que vous suivez ou administrez et les marchés privés auxquels vous participez apparaissent ici.',
+      'markets.mine.membershipPlanned': 'Les marchés publics que vous suivez ou administrez et les marchés privés auxquels vous participez apparaissent ici.',
       'markets.mine.portabilityPlanned': 'Reconnaître vos marchés après un changement d’application ou de nœud, lorsqu’une prise en charge vérifiable existera. Ce n’est pas une récupération automatique.',
 
       'markets.create.brandingPlanned': 'Logo et couleurs du marché.',
@@ -730,7 +730,7 @@ export default defineArea(
       'markets.action.mine': 'Meine Märkte',
       'markets.action.create': 'Markt erstellen',
       'markets.action.join': 'Mit Einladung beitreten',
-      'markets.action.exploreDescription': 'Communitys von Menschen, Tradern und Unternehmen',
+      'markets.action.exploreDescription': 'Öffentliche Märkte von Menschen, Tradern und Unternehmen',
       'markets.action.joinDescription': 'In einen privaten Markt, mit einer Sails-Einladung',
       'markets.action.createDescription': 'Für deine Community oder dein Unternehmen',
       'markets.valueLine': 'Erstelle den Markt deiner Community oder deines Unternehmens, ganz ohne eigenen Knoten.',
@@ -743,7 +743,7 @@ export default defineArea(
       'markets.portal.actionsTitle': 'Weitere Märkte',
       'markets.portal.current': 'Ausgewählt',
       'markets.portal.unavailableReason': 'Nicht verfügbar: Angebote pro Markt hängen von einer Weiterentwicklung des Protokolls ab.',
-      'markets.discovery.title': 'Communitys und private Märkte',
+      'markets.discovery.title': 'Öffentliche und private Märkte',
 
       'markets.list.visibility.public': 'Öffentlicher Markt',
       'markets.list.visibility.private': 'Privater Markt',
@@ -760,13 +760,13 @@ export default defineArea(
       'markets.list.infrastructure.own': 'eigener Knoten',
       'markets.list.illustrative': 'Anschauungsbeispiel',
 
-      'markets.explore.listLabel': 'Communitys',
+      'markets.explore.listLabel': 'Öffentliche Märkte',
       'markets.explore.participants': 'Teilnehmende:',
       'markets.explore.model': 'Modell:',
       'markets.explore.open': 'Öffnen',
-      'markets.explore.discoveryPlanned': 'Hier erscheinen Communitys von Menschen, Tradern und Unternehmen, mit Marke, Beschreibung und Teilnehmenden, denen du folgen kannst.',
+      'markets.explore.discoveryPlanned': 'Hier erscheinen öffentliche Märkte von Menschen, Tradern und Unternehmen, mit Marke, Beschreibung und Teilnehmenden, denen du folgen kannst.',
 
-      'markets.mine.membershipPlanned': 'Hier erscheinen die Communitys, denen du folgst oder die du verwaltest, und die privaten Märkte, an denen du teilnimmst.',
+      'markets.mine.membershipPlanned': 'Hier erscheinen die öffentlichen Märkte, denen du folgst oder die du verwaltest, und die privaten Märkte, an denen du teilnimmst.',
       'markets.mine.portabilityPlanned': 'Deine Märkte nach einem Wechsel der App oder des Knotens wiedererkennen, sobald es überprüfbare Unterstützung gibt. Das ist keine automatische Wiederherstellung.',
 
       'markets.create.brandingPlanned': 'Logo und Farben des Markts.',
