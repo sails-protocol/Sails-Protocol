@@ -169,6 +169,18 @@ describe("escrow signing response", () => {
     expect(verifyEscrowSigningResponse(req, { requestDigest: d, psbtBase64: none.toBase64() })).toEqual({ ok: false, reason: 'input 0 unsupported sighash' })
   })
 
+  test("refuses an answer that signs only one of two inputs holding the signer key", () => {
+    const two = new bitcoin.Psbt({ network: net })
+    for (const h of ['11', '33']) two.addInput({ hash: h.repeat(32), index: 0, witnessUtxo: { script: p2tr.output!, value: 10_000n }, tapInternalKey: NUMS, tapLeafScript: [{ leafVersion: 0xc0, script: leaf, controlBlock }] })
+    two.addOutput({ address: p2tr.address!, value: 19_000n })
+    const req: EscrowSigningRequest = { ...request, psbtBase64: two.toBase64() }
+    const d = escrowSigningRequestDigest(req)
+    const one = bitcoin.Psbt.fromBase64(req.psbtBase64, { network: net }).signTaprootInput(0, buyer)
+    expect(verifyEscrowSigningResponse(req, { requestDigest: d, psbtBase64: one.toBase64() })).toEqual({ ok: false, reason: 'input 1 not signed' })
+    const both = bitcoin.Psbt.fromBase64(req.psbtBase64, { network: net }).signTaprootInput(0, buyer).signTaprootInput(1, buyer)
+    expect(verifyEscrowSigningResponse(req, { requestDigest: d, psbtBase64: both.toBase64() })).toEqual({ ok: true })
+  })
+
   test("refuses garbage", () => {
     expect(verifyEscrowSigningResponse(request, { requestDigest: digest, psbtBase64: 'nope' })).toEqual({ ok: false, reason: 'PSBT does not decode' })
   })

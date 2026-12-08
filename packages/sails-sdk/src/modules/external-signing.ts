@@ -69,7 +69,9 @@ const hex = (b?: Uint8Array): string => (b ? bytesToHex(b) : '')
 
 function compactSize(n: number): Uint8Array {
   if (n < 0xfd) return Uint8Array.of(n)
-  return Uint8Array.of(0xfd, n & 0xff, n >> 8) // leaf scripts here are far below 2^16 bytes
+  // shortcut: encodes leaf scripts below 2^16 bytes only (escrow leaves are ~70 bytes), extend if leaves ever grow past that.
+  if (n > 0xffff) throw new Error('leaf script too large')
+  return Uint8Array.of(0xfd, n & 0xff, n >> 8)
 }
 
 function tapleafHash(leafVersion: number, script: Uint8Array): Uint8Array {
@@ -111,6 +113,7 @@ export function verifyEscrowSigningResponse(request: EscrowSigningRequest, respo
   const values = prevouts.map((u) => u!.value)
   let added = 0
   for (let i = 0; i < sent.data.inputs.length; i++) {
+    const addedBefore = added
     const a = sent.data.inputs[i]
     const b = back.data.inputs[i]
     if (b.finalScriptWitness || b.finalScriptSig) return { ok: false, reason: `input ${i} finalized by the wallet` }
@@ -143,6 +146,10 @@ export function verifyEscrowSigningResponse(request: EscrowSigningRequest, respo
       if (!ecc.verifySchnorr(hash, p.pubkey, sig.subarray(0, 64))) return { ok: false, reason: `input ${i} invalid signature` }
       added++
     }
+    // Every input whose script holds the signer's key must come back signed by it, not just one of them.
+    const signerHex = signer
+    const involvesSigner = hex(b.witnessScript).includes(signerHex) || (b.tapLeafScript ?? []).some((l) => hex(l.script).includes(signerHex))
+    if (involvesSigner && added === addedBefore) return { ok: false, reason: added > 0 ? `input ${i} not signed` : 'no new signature' }
   }
   return added > 0 ? { ok: true } : { ok: false, reason: 'no new signature' }
 }

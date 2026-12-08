@@ -246,11 +246,14 @@ escrow is told so before any deposit.
 - **Timeout leaf (open, constrained).** If adopted it must fix who spends
   alone and after how many blocks. An on-chain path cannot be stopped by any
   node-side lock: once its height is reached it is spendable whatever the
-  state of a dispute. So the timeout height must fall after the latest point
-  at which a dispute can still be opened and ruled, and the node must refuse
-  to open a dispute or record a ruling past that point. Node-side actions on
-  the same outpoint (ruling, agreement, timeout handling) stay serialized by
-  the same per-outpoint lock used today.
+  state of a dispute. A ruling recorded but not yet confirmed would race the
+  timeout spend on-chain, so a ruling must be confirmed on-chain before the
+  timeout height, with margin. The node's deadline to record a ruling and
+  for the arbiter to co-sign it is the timeout height minus a margin that
+  covers the confirmations required and fee bumping (RBF/CPFP); past that
+  deadline the node refuses to open a dispute or record a ruling. Node-side
+  actions on the same outpoint (ruling, agreement, timeout handling) stay
+  serialized by the same per-outpoint lock used today.
 - **Internal key.** A provably unspendable point unique to each escrow
   (`H + rG`, with H the BIP-341 NUMS point and `r` a fresh random value
   disclosed in the escrow's descriptor), never the bare H shared by every
@@ -260,10 +263,13 @@ escrow is told so before any deposit.
   over the public key of this escrow alone. The node stores no extended
   public key, no master fingerprint and no derivation path; it cannot link a
   person's escrows through their keys. The derivation data (fingerprint and
-  path) stay with the person: their device adds them to each PSBT, and on
-  another device the person's own wallet finds them again from the escrow key
-  (shown in regtest with an unmodified descriptor wallet restored from its
-  seed). A wallet that would require an extended key or descriptor on the
+  path) stay with the person: the person's copy of the escrow descriptor
+  carries the key origins (`[fingerprint/path]key`), the node's copy never
+  does, and the person's device adds them to each PSBT. Recovery therefore
+  does not depend on a wallet scanning its own derivation space; some wallets
+  can also find the origin again from the escrow key (shown in regtest with
+  an unmodified descriptor wallet restored from its seed), but that is not
+  relied on. A wallet that would require an extended key or descriptor on the
   node is an exception that needs its own proof, scope, access and retention
   rules and a separate decision before any real data is kept.
 - **Payout destination.** The party signs its payout destination as a
@@ -274,8 +280,9 @@ escrow is told so before any deposit.
   varies by wallet and is recorded per wallet.
 - **Recovery without the node.** The escrow's descriptor is in the person's
   hands before any deposit: the deposit address is shown only after the
-  descriptor has been exported to, or imported into, the person's wallet or
-  backup (same pattern as the existing backup gate). Seed plus that
+  descriptor (with the person's key origins) has been exported to, or
+  imported into, the person's wallet or backup (same pattern as the existing
+  backup gate). Seed plus that
   descriptor recover the escrow with the node gone; no escrow key is ever
   replaced.
 
