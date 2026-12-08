@@ -8,6 +8,8 @@ import {
   escrowKeyPossessionAddress,
   escrowKeyPossessionMessage,
   escrowSigningRequestDigest,
+  isEscrowKeyPossessionAddress,
+  newEscrowKeyPossessionChallenge,
   payoutDestinationBip322Message,
   verifyEscrowKeyPossession,
   verifyBip322,
@@ -189,28 +191,62 @@ describe("escrow signing response", () => {
   })
 })
 
-// Signature produced by Sparrow 2.5.7 (regtest test seed, m/86'/1'/0'/0/7) in its own BIP322 (Simple) signer.
+// Signature produced by Sparrow 2.5.7 in its own BIP322 (Simple) signer (regtest test seed, reserved account
+// m/86'/1'/1'/0/0), over a challenge issued by the proof script.
 describe("escrow key possession (BIP-322)", () => {
-  const proof = { network: 'regtest' as const, escrowId: 'c0ffee00-0000-4000-8000-000000000001', role: 'BUYER' as const, key: '8cb17723fe17f746503abca6f620f7dbebd828873381dd176f7a602ca59b9f73' }
-  const sparrowSig = 'smpAUFHWO49CM293Ocd7jCwbQJx8HSCV4VutH65Oa8zhbkUmtGm5eRm1UjPmYPHXFay/vOZ09EYhrUmXVr+1qmTLjjJAQ=='
+  const proof = {
+    network: 'regtest' as const,
+    escrowId: 'aba9ac83-13be-406f-bbdd-7ef3be4cd957',
+    role: 'BUYER' as const,
+    key: '3523f615a9b49bbb4af9b1b6b91d9c9261c94f42d82e496dc2d782d07e3f6e24',
+    challenge: 'cb526def3460a1dc977c68beaaf06b26bdb95a84c212bd13404890d80d9561ea',
+  }
+  const sparrowSig = 'smpAUHdVAWK7FjibeZ1ToBppaaj2aebfJ/bZBDp+QASaDOVAL0RLFeZJ+7rGqhkt/dnv1m1HvDCZ5wY58QZBg48X1NIAQ=='
+  const otherKey = '8cb17723fe17f746503abca6f620f7dbebd828873381dd176f7a602ca59b9f73'
+  const oneShot = () => {
+    const used = new Set<string>()
+    return (f: { challenge: string }) => (used.has(f.challenge) ? false : (used.add(f.challenge), true))
+  }
 
-  it("derives the key's own BIP-86 address", () => {
-    expect(escrowKeyPossessionAddress(proof.key, 'regtest')).toBe('bcrt1p7pf5fzxuyyvf0mf9jlxs0rdx87s96h5n6naa7vhndqhaqem6w63q86xftr')
+  it("names its purpose and challenge in the message", () => {
+    const m = escrowKeyPossessionMessage(proof)
+    expect(m).toContain('purpose: register this key for this escrow only')
+    expect(m.endsWith(`challenge: ${proof.challenge}`)).toBe(true)
   })
 
-  it("accepts a third-party wallet's signature over the bound message", () => {
-    expect(verifyEscrowKeyPossession(proof, sparrowSig)).toEqual({ ok: true })
+  it("accepts a third-party wallet's signature once, then refuses the reused challenge", async () => {
+    const consume = oneShot()
+    expect(await verifyEscrowKeyPossession(proof, sparrowSig, consume)).toEqual({ ok: true })
+    expect(await verifyEscrowKeyPossession(proof, sparrowSig, consume)).toEqual({ ok: false, reason: 'challenge unknown or already used' })
   })
 
-  it("refuses the same signature for another role, escrow or network", () => {
-    expect(verifyEscrowKeyPossession({ ...proof, role: 'SELLER' }, sparrowSig).ok).toBe(false)
-    expect(verifyEscrowKeyPossession({ ...proof, escrowId: 'c0ffee00-0000-4000-8000-000000000002' }, sparrowSig).ok).toBe(false)
-    expect(verifyEscrowKeyPossession({ ...proof, network: 'testnet' }, sparrowSig).ok).toBe(false)
+  it("refuses a challenge the node did not issue, without consuming on a bad signature", async () => {
+    expect(await verifyEscrowKeyPossession(proof, sparrowSig, () => false)).toEqual({ ok: false, reason: 'challenge unknown or already used' })
+    const consume = jest.fn(() => true)
+    expect((await verifyEscrowKeyPossession({ ...proof, role: 'SELLER' }, sparrowSig, consume)).ok).toBe(false)
+    expect(consume).not.toHaveBeenCalled()
   })
 
-  it("refuses a malformed or invalid key without throwing", () => {
-    expect(verifyEscrowKeyPossession({ ...proof, key: proof.key.toUpperCase() }, sparrowSig)).toEqual({ ok: false, reason: 'key possession: key must be a valid x-only key' })
-    expect(verifyEscrowKeyPossession({ ...proof, key: 'ff'.repeat(32) }, sparrowSig).ok).toBe(false)
-    expect(() => escrowKeyPossessionMessage({ ...proof, escrowId: 'a\nb' })).toThrow('malformed')
+  it("refuses the same signature for a divergent key, another escrow, network or challenge", async () => {
+    const yes = () => true
+    expect(await verifyEscrowKeyPossession({ ...proof, key: otherKey }, sparrowSig, yes)).toEqual({ ok: false, reason: 'invalid signature' })
+    expect((await verifyEscrowKeyPossession({ ...proof, escrowId: 'c0ffee00-0000-4000-8000-000000000002' }, sparrowSig, yes)).ok).toBe(false)
+    expect((await verifyEscrowKeyPossession({ ...proof, network: 'testnet' }, sparrowSig, yes)).ok).toBe(false)
+    expect((await verifyEscrowKeyPossession({ ...proof, challenge: 'cd'.repeat(32) }, sparrowSig, yes)).ok).toBe(false)
+  })
+
+  it("marks the reserved address so it is never used as deposit or payout", () => {
+    const reserved = escrowKeyPossessionAddress(proof.key, 'regtest')
+    expect(reserved).toBe('bcrt1pzuhrevfllsehs0hcw6czf59y8yu8r53jfva2hmfk6kz8myw95fxq8wqsq2')
+    expect(isEscrowKeyPossessionAddress(reserved, proof.key, 'regtest')).toBe(true)
+    expect(isEscrowKeyPossessionAddress(reserved, otherKey, 'regtest')).toBe(false)
+    expect(isEscrowKeyPossessionAddress(reserved, 'zz', 'regtest')).toBe(false)
+  })
+
+  it("refuses a malformed key or challenge without throwing", async () => {
+    expect(await verifyEscrowKeyPossession({ ...proof, key: proof.key.toUpperCase() }, sparrowSig, () => true)).toEqual({ ok: false, reason: 'key possession: key must be a valid x-only key' })
+    expect((await verifyEscrowKeyPossession({ ...proof, key: 'ff'.repeat(32) }, sparrowSig, () => true)).ok).toBe(false)
+    expect((await verifyEscrowKeyPossession({ ...proof, challenge: 'short' }, sparrowSig, () => true)).ok).toBe(false)
+    expect(newEscrowKeyPossessionChallenge()).toMatch(/^[0-9a-f]{64}$/)
   })
 })
