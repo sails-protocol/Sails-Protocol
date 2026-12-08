@@ -180,6 +180,7 @@ export {
   type EscrowSigningResponse,
   type ExternalSigningCheck,
 } from './modules/external-signing'
+export { buildGen2Escrow, verifyGen2EscrowAddress, descriptorChecksum, type Gen2Escrow, type Gen2EscrowKeys } from './modules/gen2-escrow'
 export { signEscrowArkTx } from './modules/escrow-ark-signing'
 export { signEscrowSafeUserOp } from './modules/escrow-safe-signing'
 export { SailsPeersModule, type StaticTopic } from './modules/peers'
