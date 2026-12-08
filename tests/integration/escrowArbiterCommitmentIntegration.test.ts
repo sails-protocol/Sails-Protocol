@@ -233,7 +233,7 @@ describe('Signature-collection path — real triggeredBy/arbiter-context defense
   function mockExplorerFetch(txid: string) {
     const fetchMock = jest.fn()
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: 100_000, status: { confirmed: true } }] })
-    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: 5 }) })
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': 5 }) })
     ;(global as any).fetch = fetchMock
   }
 

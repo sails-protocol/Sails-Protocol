@@ -49,7 +49,8 @@ deploy/self-host/sails-node status
 - **Back up `secrets/` as well as the database.** With the bundled store, `secrets/seaweedfs.env` holds the\n  key that encrypts the evidence at rest (the server requests AES256 on every upload, which SeaweedFS accepts\n  only when it has that key). Lose the key and the stored evidence cannot be read back.\n- The server listens on `127.0.0.1:3000` only. PostgreSQL, Redis and the evidence store publish no ports.
 - `server.env` must satisfy the production gates (`docs/DEPLOYMENT.md`): the server **refuses to
   boot** on `MOCK_ESCROW`, a missing `MULTISIG_NETWORK`, disabled capability enforcement, local-fs
-  evidence storage, and so on. Real-custody secrets (for example `MULTISIG_SEED`) are yours to supply
+  evidence storage, and so on. With the example's `MULTISIG_NETWORK=regtest` it also
+  refuses to boot until you set `ARBITER_RULING_PUBLIC_KEY` (your arbiter's Ed25519 public key, lowercase hex). Real-custody secrets (for example `MULTISIG_SEED`) are yours to supply
   and protect; see `docs/DEPLOYMENT.md` sections 7 and 8.3.
 
 ### TLS
@@ -113,6 +114,8 @@ universal guarantee:
   added any migration on `deploy/self-host/contract-migrations.list` (exactly the migrations the lint
   extension reviewed as destructive or potentially destructive). It then names them and tells you to
   restore the backup. A missing list, a missing snapshot or an unreadable migration table is a refusal too.
+  The same rule decides whether the previous server is started again after a failed or unfinished migration job, and
+  a retried update is judged against the snapshot of its first attempt.
   Everything else (a migration that is not on the list) is still your review; the tests prove it for an
   additive migration only.
 - A version that ran as the database administrator (an installation created before the separate database
@@ -176,7 +179,8 @@ SHA-256 in its name; it fails if the store runs with the wrong key, if an object
 cannot list or read.
 
 **Rotating the evidence key.** `sails-node rotate-evidence-key` copies every object into a second store that uses a
-NEW key (each copy verified), then swaps the stores and verifies again; any failure before the swap leaves the
+NEW key (each copy verified), then swaps the stores and verifies again. The server is stopped from the safety
+snapshot until the store verifies (and stays stopped if the swap itself fails); any failure before the swap leaves the
 running store untouched, and a failure after it restores the pre-rotation snapshot and the old key. The old key is
 kept in `secrets/seaweedfs.env.prev-<timestamp>`: keep it while old evidence archives may still need restoring,
 then destroy it, and copy the new `secrets/` off the host at once.

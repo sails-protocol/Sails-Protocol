@@ -111,6 +111,13 @@ export interface Trade {
   // without having to have kept the OfferDetail page's own fetch around.
   // Optional because trade()'s create response doesn't include it.
   offer?: Offer
+  // Only populated by openp2p.getTrades(): the release/refund transaction, which also carries the Protocol Fee output.
+  // null when nothing was sent. `confirmations: null` means not read, never zero. Older servers omit the field.
+  settlement?: {
+    txid: string
+    confirmations: number | null
+    fee: { requiredConfirmations: number | null; collectionStatus: string | null } | null
+  } | null
 }
 
 // Fase 2 (SDK React) — GET /v1/openp2p/trades (trade.service.ts's
@@ -251,7 +258,8 @@ export interface Escrow {
   // Party-signed payout destinations (MULTISIG escrows created with them; see submitKey()). Only getEscrow()/
   // getEscrowByTrade() populate these. An escrow that requires them has no `multisigAddr` until both roles have one.
   payoutRecordsRequired?: boolean
-  payoutDestinations?: { role: "BUYER" | "SELLER"; destination: string; network: "mainnet" | "testnet" | "regtest"; signerPubkey: string; createdAt: string }[]
+  // `signature` reaches only the trade's parties (to verify the record on the device); the assigned arbiter reads it without.
+  payoutDestinations?: { role: "BUYER" | "SELLER"; destination: string; network: "mainnet" | "testnet" | "regtest"; signerPubkey: string; signature?: string; createdAt: string }[]
   /** The commitment digest each payout destination record signs over. */
   commitmentPair?: { commitmentDigest: string } | null
 }

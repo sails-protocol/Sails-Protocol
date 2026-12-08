@@ -166,6 +166,23 @@ function resolveMultisigNetwork(): BitcoinNetwork {
 
 const resolvedMultisigNetwork = resolveMultisigNetwork()
 
+// E25: the Ed25519 public key that verifies arbitration rulings, bound into every commitment pair as `arbiterRef`. Never
+// the Bitcoin co-signing key, and its private key never lives on the node. The commitment-pair flow is enabled only on
+// regtest for now (commitment-terms.ts), so a production node on regtest without a valid key refuses to boot; an invalid
+// key refuses everywhere. No generated key, no fallback.
+function resolveArbiterRulingPublicKey(): string | undefined {
+  const raw = process.env.ARBITER_RULING_PUBLIC_KEY
+  if (raw === undefined || raw === '') {
+    if (isProductionEnv && resolvedMultisigNetwork === 'regtest') {
+      throw new Error('FATAL: the commitment-pair flow is enabled (MULTISIG on regtest) but ARBITER_RULING_PUBLIC_KEY is not set. Refusing to boot.')
+    }
+    return undefined
+  }
+  if (!/^[0-9a-f]{64}$/.test(raw)) throw new Error('FATAL: ARBITER_RULING_PUBLIC_KEY must be a 32-byte Ed25519 public key in lowercase hex. Refusing to boot.')
+  return raw
+}
+const resolvedArbiterRulingPublicKey = resolveArbiterRulingPublicKey()
+
 // Missão 11 Fase 8.1 LB-02 — the confirmation-depth requirement for
 // recognizing an escrow's own FUNDING (the trade collateral itself) as
 // safely locked. Deliberately a SEPARATE setting from
@@ -287,10 +304,11 @@ export const config = {
   },
 
   // Sails Console (#885). In production the Console refuses every request until both are set (passkeys are bound to them).
-  // Outside production they default to the local development UI; the definitive domain is configuration, not code.
+  // Outside production, unset or empty (as in a fresh copy of .env.example) means the local development UI; the definitive
+  // domain is configuration, not code. In production there is no fallback: empty stays empty and the Console refuses.
   console: {
-    rpId: process.env.CONSOLE_RP_ID ?? (isProductionEnv ? '' : 'localhost'),
-    origin: process.env.CONSOLE_ORIGIN ?? (isProductionEnv ? '' : 'http://localhost:5173'),
+    rpId: process.env.CONSOLE_RP_ID || (isProductionEnv ? '' : 'localhost'),
+    origin: process.env.CONSOLE_ORIGIN || (isProductionEnv ? '' : 'http://localhost:5173'),
   },
 
   auth: {
@@ -637,6 +655,7 @@ export const config = {
     // Arbitrators," not a protocol-wide list. Empty by default — dispute
     // routes surface a clear config error rather than the app refusing to
     // boot, since a reference deployment with no disputes yet is valid.
+    arbiterRulingPublicKey: resolvedArbiterRulingPublicKey,
     trustedArbitrators: (process.env.TRUSTED_ARBITRATORS ?? '')
       .split(',')
       .map((s) => s.trim())
@@ -732,7 +751,7 @@ export const config = {
     // "excessive fee as a skim" attack (a translator or compromised
     // explorer response claiming an absurd fee to divert value):
     // multisig.provider.ts's own real fee-rate lookup
-    // (fetchFeeRateSatsPerVByte(), mempool.space's `/v1/fees/recommended`)
+    // (fetchFeeRateSatsPerVByte(), Esplora's `/fee-estimates`)
     // has never had any ceiling at all before this. 200 sat/vB is a
     // deliberately generous default — well above any historically
     // observed real-world Bitcoin fee spike — so this never rejects a

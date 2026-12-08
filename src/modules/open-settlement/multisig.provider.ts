@@ -1132,37 +1132,27 @@ export class MultisigProvider implements SettlementProvider {
     throw new BroadcastRejected(`MULTISIG provider: broadcast of ${txid} rejected with ${answer} - not visible on this explorer, outcome unknown (another node may have it)`)
   }
 
-  // Real fee estimation (2026-08-02) — closes this provider's own former
-  // "a real deployment would query the explorer's fee-estimate endpoint"
-  // gap, now that a real deployment is exactly what's happening.
-  // mempool.space's real, documented `/v1/fees/recommended` endpoint
-  // works identically against both its mainnet and testnet hosts (same
-  // path, config.multisig.explorerApiUrl already points at whichever
-  // one is configured). `halfHourFee` — a real confirmation target, not
-  // the priciest `fastestFee` tier — since an escrow release/refund/split
-  // is not typically racing a mempool-fee war. Throws rather than
-  // guessing on failure: a wrong fee for a real Bitcoin spend either
-  // overpays or gets stuck unconfirmed, neither of which this provider
-  // should ever silently risk by falling back to a made-up number.
+  // Fee rate from the node's single explorer, Esplora's GET /fee-estimates: confirmation target (blocks) -> sat/vB.
+  // Target 3 (about half an hour). No floor, no other target, no default: anything else refuses the spend.
   private async fetchFeeRateSatsPerVByte(): Promise<number> {
+    const endpoint = `${config.multisig.explorerApiUrl}/fee-estimates`
+    const refuse = (why: string, detail = '') => new EscrowError(`MULTISIG provider: ${why} (${endpoint}) — refusing to guess a fee for a real Bitcoin spend${detail}`)
     let res: Response
+    let estimates: unknown
     try {
-      res = await boundedFetch(`${config.multisig.explorerApiUrl}/v1/fees/recommended`, {}, {
-        timeoutMs: config.multisig.explorerRequestTimeoutMs,
-        retry: EXPLORER_READ_RETRY,
-      })
+      res = await boundedFetch(endpoint, {}, { timeoutMs: config.multisig.explorerRequestTimeoutMs, retry: EXPLORER_READ_RETRY })
     } catch (err) {
-      throw new EscrowError(
-        `MULTISIG provider: failed to reach the fee-estimate endpoint (${config.multisig.explorerApiUrl}/v1/fees/recommended) — refusing to guess a fee for a real Bitcoin spend: ${err instanceof Error ? err.message : String(err)}`
-      )
+      throw refuse('failed to reach the fee-estimate endpoint', `: ${err instanceof Error ? err.message : String(err)}`)
     }
-    if (!res.ok) {
-      throw new EscrowError(`MULTISIG provider: fee-estimate endpoint returned ${res.status}`)
+    if (!res.ok) throw refuse(`fee-estimate endpoint returned ${res.status}`)
+    try {
+      estimates = await res.json()
+    } catch {
+      throw refuse('fee-estimate endpoint returned a body that is not JSON')
     }
-    const fees = (await res.json()) as { halfHourFee?: number; fastestFee?: number }
-    const rate = fees.halfHourFee ?? fees.fastestFee
-    if (!rate || rate <= 0) {
-      throw new EscrowError(`MULTISIG provider: fee-estimate endpoint returned no usable rate (${JSON.stringify(fees)})`)
+    const rate = (estimates as Record<string, unknown> | null)?.['3']
+    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) {
+      throw refuse('fee-estimate endpoint returned no usable rate for the 3-block target')
     }
     return rate
   }

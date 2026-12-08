@@ -83,6 +83,10 @@ BEGIN
     ('console_audit_events', 'append'),  -- Sails Console access trail
     ('commitment_pairs', 'append'),     -- E25/E26 F3: + UPDATE of the signing/withdraw columns only; the pair itself is immutable (trigger)
     -- mutable state (write-once columns are still guarded by triggers)
+    ('payout_batches', 'mutable'),
+    ('payout_batch_items', 'append'),
+    ('payout_batch_entries', 'mutable'),
+    ('payout_carries', 'mutable'),
     ('users', 'mutable'),
     ('console_accounts', 'mutable'),
     ('console_grants', 'mutable'),

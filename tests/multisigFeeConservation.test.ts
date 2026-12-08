@@ -100,7 +100,7 @@ beforeEach(() => {
  *  recomputable in each assertion. */
 function mockExactFunding(txid: string, valueSats: number, feeRateSatsPerVByte = 5) {
   fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: valueSats, status: { confirmed: true } }] })
-  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: feeRateSatsPerVByte }) })
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': feeRateSatsPerVByte }) })
 }
 
 function btcOf(sats: number): string {

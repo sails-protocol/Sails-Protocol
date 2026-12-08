@@ -20,3 +20,4 @@
 20261122134000_offer_capacity_closure
 20261128160000_fee_policy_signed_document
 20261205120000_escrow_client_key_addr_unique
+20261207120000_commitment_pairs_v2_tag

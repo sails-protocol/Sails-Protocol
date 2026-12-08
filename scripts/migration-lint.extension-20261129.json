@@ -2,10 +2,10 @@
   "schema": 1,
   "source": {
     "repo": "sails-protocol/Sails-Protocol",
-    "main": "0d0c6cb1283c912f88db11f6f557ff5a5346882f",
-    "note": "The 26 migrations that reached main after scripts/migration-lint.baseline.json was written. SQL and checksums are NOT changed; classification and review are recorded here, one entry each."
+    "main": "fdd66eb8987ef803808946b37e0a20b8e09eb075",
+    "note": "The 27 migrations that reached main after scripts/migration-lint.baseline.json was written. SQL and checksums are NOT changed; classification and review are recorded here, one entry each."
   },
-  "expectedCount": 26,
+  "expectedCount": 27,
   "sunset": "Temporary reconciliation, not a permanent exception: at the next release freeze these entries are folded into scripts/migration-lint.baseline.json (node scripts/migration-lint.js --write-baseline, a reviewed change) and this file is removed. It cannot grow: expectedCount is closed and --verify-extension refuses any entry that is not already recorded.",
   "allowedDuplicateTimestamps": [
     {
@@ -224,6 +224,14 @@
       "reviewed": {
         "class": "potentially-destructive",
         "reason": "No rows altered. Refuses on funded or pending-round MULTISIG escrows and on duplicate client-key addresses; creates a partial unique index. App rollback below it is refused: the previous server writes fundedAmount in sats into this BTC column and does not handle the 409."
+      }
+    },
+    "20261207120000_commitment_pairs_v2_tag": {
+      "class": "potentially-destructive",
+      "sha256": "8c40c19c0be389e5ad974d55d8b7bd74ded6b87fb9404f10a1f9aaa60f0a1446",
+      "reviewed": {
+        "class": "potentially-destructive",
+        "reason": "Replaces only the K4 CHECK of commitment_pairs (DROP and ADD CONSTRAINT, lock_timeout 5s; no row rewritten): widens it to TradeCommitmentV2 and requires the domain tag to be present, so a row without it makes the migration fail. The previous server still writes V1 pairs but does not understand V2 pairs: app rollback below it is refused."
       }
     }
   }

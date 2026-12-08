@@ -405,3 +405,7 @@ export function deriveTradeState(i: TradeStateInput): TradeState {
     open,
   }
 }
+
+/** The buyer of an open trade with no escrow yet: the seller creates it, and the page is not told. */
+export const awaitsEscrow = (trade: { buyerId: string; status: string; escrowId?: string | null }, userId: string | undefined): boolean =>
+  userId === trade.buyerId && !trade.escrowId && trade.status !== 'CANCELLED' && trade.status !== 'COMPLETED'
