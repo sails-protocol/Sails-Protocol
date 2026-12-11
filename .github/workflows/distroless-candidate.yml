@@ -80,7 +80,7 @@ jobs:
           done
 
       - name: Self-hosting kit on the distroless images (install, update, failed update, rollback, restore, process contract)
-        run: SAILS_SELF_HOST_TEST_TAG=ci bash ./scripts/self-host-test.sh
+        run: SAILS_SELF_HOST_TEST_TAG=ci SAILS_TEST_TLS=1 bash ./scripts/self-host-test.sh
 
       - name: Self-hosting kit on the distroless images (backup integrity, atomic restore, key rotation)
         run: SAILS_BACKUP_TEST_TAG=ci bash ./scripts/self-host-backup-test.sh

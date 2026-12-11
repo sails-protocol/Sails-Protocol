@@ -1,7 +1,7 @@
 import { useNodeConnection } from '../../hooks/useNodeConnection'
 import type { NodeConnectionStatus } from '../../lib/nodeConnection'
 import { isDemoMode } from '../../lib/demoMarkers'
-import { DOCS_URL } from '../../lib/docs'
+import { DOCS_URL, SUPPORT_EMAIL } from '../../lib/docs'
 import { SAFETY_CENTER_LINK_PROPS, SafetyCenterNewTab, safetyCenterHref } from '../safety/SafetyCenterLink'
 import { cn } from '../../lib/utils'
 import { getLocale, t } from '../../i18n'
@@ -44,7 +44,7 @@ export function StatusFooter() {
         <a href={safetyCenterHref()} {...SAFETY_CENTER_LINK_PROPS} className={link}>
           {t('shell.safetyCenter.label')}<SafetyCenterNewTab />
         </a>
-        {soon(t('shell.footer.support'))}
+        {SUPPORT_EMAIL ? <a href={`mailto:${SUPPORT_EMAIL}`} className={link}>{t('shell.footer.support')}</a> : soon(t('shell.footer.support'))}
         {(['terms', 'privacy', 'riskDisclosure'] as const).map((page) => (
           <a key={page} href={safetyCenterHref(page)} {...SAFETY_CENTER_LINK_PROPS} className={link}>
             {t(`shell.footer.${page}`)}<SafetyCenterNewTab />

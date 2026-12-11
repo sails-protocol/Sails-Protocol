@@ -81,7 +81,7 @@ export {
   type DisputeRulingAttribution,
   type DisputeRulingSemanticRecord,
 } from './modules/settlement'
-export { SailsProofModule, type EvidenceBundle, type AssertClaimInput, type SubmitProofInput, type VerifyProofInput } from './modules/proof'
+export { SailsProofModule, EVIDENCE_SIGNATURE_DOMAIN_V2, evidenceSignatureMessageV2, type EvidenceBundle, type AssertClaimInput, type SubmitProofInput, type VerifyProofInput } from './modules/proof'
 export {
   SailsAgentsModule,
   type GeneratedTradeIntent,

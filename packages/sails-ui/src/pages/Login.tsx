@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { toast } from '../components/ui/toast'
 import { useAuth, hasStoredIdentity, WrongPassphraseError } from '../context/AuthContext'
+import { passwordStrength, tooShort } from '../lib/passwordStrength'
 import { InfoTooltip } from '../components/ui/InfoTooltip'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
@@ -144,7 +145,9 @@ function LocalKeyStep({ onBack, onConnected }: { onBack: () => void; onConnected
   // New key only: a typo here would lock the key away for good.
   const [confirmation, setConfirmation] = useState('')
   const mismatch = !isReturning && confirmation !== '' && confirmation !== passphrase
-  const canConnect = !!passphrase && (isReturning || confirmation === passphrase)
+  const short = passphrase !== '' && tooShort(passphrase, isReturning)
+  const strength = !isReturning && passphrase !== '' ? passwordStrength(passphrase) : null
+  const canConnect = !!passphrase && !short && (isReturning || confirmation === passphrase)
 
   const handleConnect = async () => {
     if (!passphrase) {
@@ -205,6 +208,17 @@ function LocalKeyStep({ onBack, onConnected }: { onBack: () => void; onConnected
       </label>
       {!isReturning && (
         <>
+          <div role="status" className="mt-1.5 flex flex-col gap-1">
+            {strength && (
+              <>
+                <div aria-hidden="true" className="flex gap-1">
+                  {['weak', 'medium', 'strong'].map((level, n) => <span key={level} className={`h-1 flex-1 rounded-full ${n <= ['weak', 'medium', 'strong'].indexOf(strength) ? 'bg-brand-text' : 'bg-brand-elevated'}`} />)}
+                </div>
+                <p className="text-xs font-medium text-brand-text">{t(`auth.local.strength.${strength}`)}</p>
+              </>
+            )}
+            {short && <p className="text-xs text-brand-danger-fg">{t('auth.local.short')}</p>}
+          </div>
           <label className="mt-3 block">
             <span className="text-label">{t('auth.local.confirmLabel')}</span>
             <Input

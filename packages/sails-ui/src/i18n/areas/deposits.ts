@@ -36,7 +36,7 @@ export default defineArea(
       'deposits.outpoint': 'Transaction output',
       'deposits.sats': '{amount} sats',
       'deposits.checkedAt': 'Checked at {time}',
-      'deposits.triedAt': 'Tried at {time}',
+      'deposits.triedAt': 'Attempted at {time}',
       'deposits.unavailable': 'The deposit status is not available right now.',
       'deposits.empty': 'No deposit was found at this address in the last check.',
       'deposits.severalExact': 'More than one deposit has the exact amount. None of them was chosen.',
@@ -97,7 +97,7 @@ export default defineArea(
       'deposits.review.inReview': 'Dépôt en cours d’examen. Rien ne sera déplacé entre-temps.',
       'deposits.review.decided': 'Examen terminé.',
       'deposits.return.resolutionOnly': 'Ce dépôt n’a pas de restitution automatique.',
-      'deposits.return.soon': 'Restitution depuis cet écran : non disponible.',
+      'deposits.return.soon': 'Restitution depuis cet écran : non disponible.',
     },
     de: {
       'deposits.title': 'Einzahlungen an diese Adresse',
