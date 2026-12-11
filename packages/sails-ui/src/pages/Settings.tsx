@@ -269,18 +269,19 @@ export function Settings() {
           <SettingsGroup {...panel('no-sails')} title={t('settings.section.network')} icon={Network}>
             {/* Rede Sails is the default and works behind the scenes; markets live in the Market area, not here. */}
             <NetworkRow />
-            {/* The app talks to one API base fixed by its build config (VITE_API_BASE_URL, lib/sailsClient.ts). */}
-            <SettingsRow icon={Server} label={t('settings.network.node')} description={t('settings.network.nodeDescription')} value={t('markets.node.automatic')} />
-            <SettingsRow
-              icon={Link2}
-              label={t('settings.network.address')}
-              value={<span className="font-mono text-xs">{nodeHost()}</span>}
-              control={<CopyButton value={BASE_URL} ariaLabel={t('settings.network.copyAddress')} className="min-h-9 touch:min-h-11 px-3" />}
-            />
             <SettingsRow icon={Activity} label={t('settings.network.connection')} value={<ConnectionStatus status={nodeStatus} />} />
             {/* "Nós públicos e privados" and "Nó manual" are covered by the node catalogue (nodeCatalog, under Avançado) and
                 "Adicionar nó manualmente" (wire manualServer): node profiles are never market types (DECISIONS). */}
-            <NetworkSettingsRows advanced={<Planned id="connectionDiagnostics" />} />
+            <NetworkSettingsRows advanced={<>
+                <SettingsRow icon={Server} label={t('settings.network.node')} description={t('settings.network.nodeDescription')} value={t('markets.node.automatic')} />
+                <SettingsRow
+                  icon={Link2}
+                  label={t('settings.network.address')}
+                  value={<span className="font-mono text-xs">{nodeHost()}</span>}
+                  control={<CopyButton value={BASE_URL} ariaLabel={t('settings.network.copyAddress')} className="min-h-9 touch:min-h-11 px-3" />}
+                />
+              <Planned id="connectionDiagnostics" />
+            </>} />
           </SettingsGroup>
 
           <SettingsGroup {...panel('wallet')} title={t('settings.section.wallet')} icon={Wallet}>
