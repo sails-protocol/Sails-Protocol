@@ -2651,6 +2651,7 @@ model EvidenceReference {
   sha256      String // real hash of the stored media bytes — recomputed server-side, same discipline as Proof.evidenceHash
   mimeType    String
   signature   String // signed by the submitting Participant's key
+  signatureVersion Int @default(1) // 1 = legacy (bare media digest), 2 = evidenceSignatureDigestV2; history is never relabelled
   anchorProof Json? // RFC-008 D1 — { anchorType, anchorId, submittedAt, upgraded } once/if anchored; null until then
   createdAt   DateTime @default(now())
 

@@ -64,6 +64,14 @@ export function generateKeypair(): Ed25519Keypair {
   return nacl.sign.keyPair()
 }
 
+// The server issues a login challenge as 32 random bytes in lowercase hex. Refusing anything else keeps the login
+// signature from ever covering text that another signature type (or a hostile server) chose.
+function assertLoginChallenge(challenge: unknown): asserts challenge is string {
+  if (typeof challenge !== 'string' || !/^[0-9a-f]{64}$/.test(challenge)) {
+    throw new Error('Login challenge must be exactly 64 lowercase hex characters; refusing to sign')
+  }
+}
+
 function sign(challenge: string, secretKey: Uint8Array): string {
   const signature = nacl.sign.detached(utf8ToBytes(challenge), secretKey)
   return bytesToHex(signature)
@@ -203,6 +211,7 @@ export class SailsIdentityModule {
   async authenticate(keypair: Ed25519Keypair): Promise<AuthenticateResult> {
     const publicKey = bytesToHex(keypair.publicKey)
     const { challenge } = await this.challenge(publicKey)
+    assertLoginChallenge(challenge)
     const signature = sign(challenge, keypair.secretKey)
     const result = await this.transport.post<AuthenticateResult>('/v1/identity/authenticate', { publicKey, signature })
     this.transport.setSessionToken(result.sessionToken)
@@ -224,6 +233,7 @@ export class SailsIdentityModule {
    */
   async authenticateWithWallet(publicKeyHex: string, wallet: { signMessage(message: Uint8Array): Promise<Uint8Array> }): Promise<AuthenticateResult> {
     const { challenge } = await this.challenge(publicKeyHex)
+    assertLoginChallenge(challenge)
     const signatureBytes = await wallet.signMessage(utf8ToBytes(challenge))
     const signature = bytesToHex(signatureBytes)
     const result = await this.transport.post<AuthenticateResult>('/v1/identity/authenticate', { publicKey: publicKeyHex, signature })

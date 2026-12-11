@@ -200,7 +200,7 @@ would just be a synonym, not a real accessibility gain.
 - `issueVerificationNonce(proofId)` → `{ nonce }` *(requires session)*
 - `verifyProof(proofId, { verdict, nonce, reason? })` → `Verification` *(requires session)*
 - `getEvidenceBundle(claimId)` → `EvidenceBundle` *(requires session)*
-- `attachEvidence(proofId, media, mimeType, wallet)` → `EvidenceReference` *(requires session + a `WalletAdapter`; signs the media's own sha256 digest client-side, RFC-007 D2)*
+- `attachEvidence(proofId, media, mimeType, wallet)` → `EvidenceReference` *(requires session + a `WalletAdapter`; signs `evidenceSignatureMessageV2(proofId, sha256hex(media))` client-side, RFC-007 D2; updated 2026-12-08 from the bare media digest — same signature, same return type)*
 - `anchorEvidence(evidenceReferenceId)` → `EvidenceReference` *(requires session; submits to a real, live OpenTimestamps calendar server — a genuine network call/cost, not automatic)*
 - `getTradeEvidenceBundle(tradeId)` → `TradeEvidenceBundle` *(requires session + trade party — was a public read until Missão 06.6 closed a real privacy gap; SDK call itself didn't send auth until Missão 07.1 fixed it)*
 
