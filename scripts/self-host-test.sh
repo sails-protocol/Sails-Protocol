@@ -164,6 +164,56 @@ docker exec "$SERVER" "$NODE" -e "
 " >"$LOGS/evidence-roundtrip.log" 2>&1 || fail "evidence provider roundtrip failed: $(tail -n 3 "$LOGS/evidence-roundtrip.log")"
 pass "S3EvidenceProvider (the production code, with its SSE header) works against the bundled store"
 
+step "Production configuration on the t1 image: mainnet gates refuse unsafe settings, the safe set boots (placeholders only, no keys, no funds)"
+# .invalid never resolves: nothing here can reach a real explorer.
+RUN_ARGS=(--network "${RUN}_default" --env-file "$(host_path "$SAILS_NODE_HOME/secrets/db.env")" --env-file "$(host_path "$SAILS_NODE_HOME/secrets/server.env")" -e HOST=0.0.0.0 -e PORT=3000)
+[ "$SAILS_IMAGE_FLAVOR" != distroless ] || RUN_ARGS+=(--read-only --tmpfs /tmp)
+MAINNET=(-e MULTISIG_NETWORK=mainnet -e MULTISIG_FUNDING_REQUIRED_CONFIRMATIONS=3 -e MULTISIG_EXPLORER_API_URL=http://esplora.invalid/api)
+
+refuses() { # <log name> <expected text> docker-run-args...   (a later -e overrides an earlier one)
+  local name="$1" text="$2" rc=0; shift 2
+  timeout 60 docker run --rm --name "${RUN}-$name" "${RUN_ARGS[@]}" "$@" "sails-server:$RUN-t1" >"$LOGS/$name.log" 2>&1 || rc=$?
+  docker rm -f "${RUN}-$name" >/dev/null 2>&1 || true
+  [ "$rc" -ne 124 ] && [ "$rc" -ne 0 ] || fail "$name: the server must refuse to boot (exit $rc)"
+  grep -q "$text" "$LOGS/$name.log" || fail "$name: refused for another reason: $(tail -n 3 "$LOGS/$name.log")"
+  pass "refused: $name"
+}
+refuses no-confirmations "MULTISIG_FUNDING_REQUIRED_CONFIRMATIONS is not set" -e MULTISIG_NETWORK=mainnet
+refuses testnet-explorer "MULTISIG_EXPLORER_API_URL" "${MAINNET[@]}" -e MULTISIG_EXPLORER_API_URL=http://esplora.invalid/testnet/api
+refuses mock-escrow "MOCK_ESCROW is not explicitly false" "${MAINNET[@]}" -e MOCK_ESCROW=true
+refuses mock-settlement "MOCK_SETTLEMENT is not explicitly false" "${MAINNET[@]}" -e MOCK_SETTLEMENT=true
+refuses capabilities-off "requires ENFORCE_CAPABILITIES=true" "${MAINNET[@]}" -e ENFORCE_CAPABILITIES=false
+refuses server-seed "WDK_SEED_PHRASE is configured" "${MAINNET[@]}" -e WDK_SEED_PHRASE=placeholder-not-a-seed
+refuses superuser-database "Refusing a privileged database connection" "${MAINNET[@]}" -e "DATABASE_URL=postgresql://sails:${PGPASS}@postgres:5432/sails"
+
+docker run -d --name "${RUN}-mainnet-boot" "${RUN_ARGS[@]}" "${MAINNET[@]}" "sails-server:$RUN-t1" >/dev/null
+UP=0
+for _ in $(seq 1 45); do
+  docker exec "${RUN}-mainnet-boot" "$NODE" -e "require('http').get('http://127.0.0.1:3000/health/ready',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))" >/dev/null 2>&1 && { UP=1; break; }
+  sleep 2
+done
+docker logs "${RUN}-mainnet-boot" >"$LOGS/mainnet-boot.log" 2>&1 || true
+docker rm -f "${RUN}-mainnet-boot" >/dev/null
+[ "$UP" -eq 1 ] || fail "the server did not become ready with the production mainnet configuration: $(tail -n 5 "$LOGS/mainnet-boot.log")"
+pass "t1 boots and is ready in NODE_ENV=production with MULTISIG_NETWORK=mainnet and mocks off"
+
+if [ "${SAILS_TEST_TLS:-}" = 1 ]; then # opt-in: the profile publishes ports 80 and 443 of the host
+  step "TLS profile: Caddy terminates HTTPS in front of t1 (SAILS_DOMAIN=localhost, Caddy's own CA)"
+  ( export COMPOSE_PROFILES=evidence-store,tls SAILS_DOMAIN=localhost SAILS_SERVER_IMAGE="sails-server:$RUN-t1" SAILS_MIGRATE_IMAGE="sails-migrate:$RUN-t1" SAILS_HOME_HOST="$(host_path "$SAILS_NODE_HOME")"
+    docker compose -f "$(host_path "$PWD/deploy/self-host/compose.yml")" up -d --no-deps caddy ) >"$LOGS/tls.log" 2>&1 || fail "caddy did not start: $(tail -n 3 "$LOGS/tls.log")"
+  CA="$WORK/caddy-root.crt"; UP=0
+  for _ in $(seq 1 30); do
+    if docker cp "${RUN}-caddy-1:/data/caddy/pki/authorities/local/root.crt" "$CA" >/dev/null 2>&1 \
+      && curl -fsS --max-time 5 --cacert "$CA" https://localhost/health/ready >>"$LOGS/tls.log" 2>&1; then UP=1; break; fi
+    sleep 2
+  done
+  [ "$UP" -eq 1 ] || { docker logs "${RUN}-caddy-1" 2>&1 | tail -n 20; fail "https://localhost/health/ready did not answer through Caddy"; }
+  rc=0; curl -sS --max-time 5 https://localhost/health/ready >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 60 ] || fail "without Caddy's CA the certificate must be rejected (curl exit 60), got $rc"
+  docker rm -f "${RUN}-caddy-1" >/dev/null
+  pass "HTTPS answers through Caddy with a verified certificate chain (local CA; a public certificate is NOT exercised)"
+fi
+
 step "Update to t2 (additive migration): data persists"
 node_cmd update-t2 0 update "$RUN-t2"
 [ "$(running_image)" = "sails-server:$RUN-t2" ] || fail "the running server is $(running_image)"
