@@ -19,6 +19,7 @@ import { getPartyAbsenceSignals } from './party-absence-signals.service'
 import { marketArbitrationProvider } from './market-arbitration.provider'
 import { paymentAccountService } from './payment-account.service'
 import { payoutAddressService } from './payout-address.service'
+import { getFeeStatement } from './fee-statement.service'
 import { tradeService } from '../open-p2p/trade.service'
 import { requireAuth } from '../../common/middleware/auth'
 import type { AuthenticatedRequest } from '../../common/middleware/auth'
@@ -231,6 +232,11 @@ const setPayoutAddressSchema = z.object({
 // zod validation, so an out-of-range limit was silently coerced instead
 // of returning 400 VALIDATION_ERROR like every sibling list endpoint
 // (trade/reputation/chat/liquidity) already does.
+const feeStatementQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(MAX_PAGE_LIMIT).default(MAX_PAGE_LIMIT),
+  offset: z.coerce.number().int().min(0).default(0),
+})
+
 const disputeListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(MAX_PAGE_LIMIT).optional(),
   offset: z.coerce.number().int().min(0).optional(),
@@ -890,6 +896,15 @@ export async function settlementRoutes(app: FastifyInstance): Promise<void> {
     // this projection exists to keep that from.
     const view = account.ownerId === caller ? account : paymentAccountService.toPublicView(account)
     return reply.code(200).send(success(view))
+  })
+
+  // Issue #888: the caller's own fee entitlements. No participant id in the request, so none to spoof.
+  app.get('/v1/settlement/fee-statement', {
+    preHandler: requireAuth,
+    ...docsOnlySchema({ tags: ['open-settlement'], querystring: feeStatementQuerySchema }),
+  }, async (request, reply) => {
+    const page = feeStatementQuerySchema.parse(request.query)
+    return reply.code(200).send(success(await getFeeStatement(participantId(request), page)))
   })
 
   // BACKLOG.md's own "Participant payout address" gap, closed 2026-08-04

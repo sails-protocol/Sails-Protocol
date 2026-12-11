@@ -73,6 +73,9 @@ describe('keyIndexFor (deterministic per-role-and-id derivation)', () => {
   })
 })
 
+/** A node that accepted the POSTed bytes: it answers with their txid. */
+const broadcastAccepted = async (_url: unknown, init: any) => ({ ok: true, text: async () => require('bitcoinjs-lib').Transaction.fromHex(init.body).getId() })
+
 describe('MultisigProvider.custodyModel', () => {
   it('declares itself client-held-buyer-seller-keys, not server-derived', () => {
     const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
@@ -666,15 +669,8 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     const sellerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
     sellerCopy.signInput(0, sellerKey)
 
-    // Sails Core Implementation Program M9-R (R6, provider txid
-    // integrity) — the broadcast response's own claimed txid ('f'.repeat(64))
-    // is DELIBERATELY wrong here, proving finalizeRelease() ignores it:
-    // the persisted txId must be the one Sails itself derived from the
-    // exact transaction it constructed and sent, never the provider's
-    // claim.
-    fetchMock.mockResolvedValueOnce({ ok: true, text: async () => 'f'.repeat(64) })
+    fetchMock.mockImplementationOnce(broadcastAccepted)
     const result = await multisigProvider.finalizeRelease({ tradeId: 't1' }, psbtBase64, [buyerCopy.toBase64(), sellerCopy.toBase64()])
-    expect(result.txId).not.toBe('f'.repeat(64))
     expect(result.txId).toBe(bitcoin.Transaction.fromHex(result.rawTxHex).getId())
   })
 
@@ -734,10 +730,8 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     const arbiterSig = bitcoin.Psbt.fromBase64(arbiterCopy, { network }).data.inputs[0].partialSig![0].signature
     expect(arbiterSig[arbiterSig.length - 1]).toBe(bitcoin.Transaction.SIGHASH_ALL)
 
-    // R6 — same deliberately-wrong-provider-response proof as above.
-    fetchMock.mockResolvedValueOnce({ ok: true, text: async () => '3'.repeat(64) })
+    fetchMock.mockImplementationOnce(broadcastAccepted)
     const result = await multisigProvider.finalizeRelease({ tradeId: 't1' }, psbtBase64, [buyerCopy.toBase64(), arbiterCopy])
-    expect(result.txId).not.toBe('3'.repeat(64))
     expect(result.txId).toBe(bitcoin.Transaction.fromHex(result.rawTxHex).getId())
   })
 
@@ -759,7 +753,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       buyerCopy.signInput(0, buyerKey)
       const arbiterCopy = (await multisigProvider.signAsArbiterAtExecution(escrow, psbtBase64))!
       expect(multisigProvider.storedArbiterSignatureState(escrow, arbiterCopy)).toBe('valid')
-      fetchMock.mockResolvedValueOnce({ ok: true, text: async () => 'c'.repeat(64) })
+      fetchMock.mockImplementationOnce(broadcastAccepted)
       const result = await multisigProvider.finalizeRelease({ tradeId: 't1' }, psbtBase64, [buyerCopy.toBase64(), arbiterCopy])
       expect(result.txId).toBe(bitcoin.Transaction.fromHex(result.rawTxHex).getId())
     })
@@ -775,7 +769,7 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       const sellerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
       sellerCopy.signInput(0, sellerKey)
       const arbiterCopy = (await multisigProvider.signAsArbiterAtExecution(escrow, psbtBase64))!
-      fetchMock.mockResolvedValueOnce({ ok: true, text: async () => 'd'.repeat(64) })
+      fetchMock.mockImplementationOnce(broadcastAccepted)
       const result = await multisigProvider.finalizeRefund({ tradeId: 't1' }, psbtBase64, [sellerCopy.toBase64(), arbiterCopy])
       expect(result.txId).toBe(bitcoin.Transaction.fromHex(result.rawTxHex).getId())
     })
@@ -922,10 +916,8 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     const buyerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
     buyerCopy.signInput(0, buyerKey)
 
-    // R6 — same deliberately-wrong-provider-response proof as above.
-    fetchMock.mockResolvedValueOnce({ ok: true, text: async () => '6'.repeat(64) })
+    fetchMock.mockImplementationOnce(broadcastAccepted)
     const result = await multisigProvider.finalizeRefund({ tradeId: 't1' }, psbtBase64, [sellerCopy.toBase64(), buyerCopy.toBase64()])
-    expect(result.txId).not.toBe('6'.repeat(64))
     expect(result.txId).toBe(bitcoin.Transaction.fromHex(result.rawTxHex).getId())
   })
 
@@ -947,10 +939,8 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
     const arbiterSig = await multisigProvider.signAsArbiterAtExecution(disputedRefund, psbtBase64)
     expect(arbiterSig).not.toBeNull()
 
-    // R6 — same deliberately-wrong-provider-response proof as above.
-    fetchMock.mockResolvedValueOnce({ ok: true, text: async () => '8'.repeat(64) })
+    fetchMock.mockImplementationOnce(broadcastAccepted)
     const result = await multisigProvider.finalizeRefund({ tradeId: 't1' }, psbtBase64, [sellerCopy.toBase64(), arbiterSig!])
-    expect(result.txId).not.toBe('8'.repeat(64))
     expect(result.txId).toBe(bitcoin.Transaction.fromHex(result.rawTxHex).getId())
   })
 
@@ -1013,11 +1003,9 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
       const buyerCopy = bitcoin.Psbt.fromBase64(psbtBase64, { network })
       buyerCopy.signInput(0, buyerKey)
 
-      // R6 — same deliberately-wrong-provider-response proof as above.
-      fetchMock.mockResolvedValueOnce({ ok: true, text: async () => 'bb'.repeat(32) })
+      fetchMock.mockImplementationOnce(broadcastAccepted)
       const arbiterCopy = (await multisigProvider.signAsArbiterAtExecution({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, status: 'DISPUTED', triggeredBy: 'arb-1' }, psbtBase64))!
       const result = await multisigProvider.finalizeSplit({ tradeId: 't1' }, psbtBase64, [buyerCopy.toBase64(), arbiterCopy])
-      expect(result.txId).not.toBe('bb'.repeat(32))
       expect(result.txId).toBe(bitcoin.Transaction.fromHex(result.rawTxHex).getId())
     })
 
@@ -1123,8 +1111,9 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     const { escrow, unsignedPsbtBase64, signedList, expectedTxId, networkHex } = await buildRealSignedRelease(multisigProvider, txid)
     fetchMock.mockClear() // discard buildUnsignedRelease()'s own setup fetches — only reconcilePendingSettlement()'s own calls should count below
 
-    // Two fetch calls expected: the existence check, then the network's own bytes of that transaction (never re-signed
-    // locally to reconstruct them). No UTXO lookup, no broadcast — this is the whole point of asking the chain first.
+    // Three reads: does the source have it (/hex), is it confirmed (/status), then the network's own bytes (never
+    // re-signed locally). No UTXO lookup, no broadcast — this is the whole point of asking the chain first.
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => networkHex })
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ confirmed: true }) })
     fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => networkHex })
 
@@ -1133,9 +1122,7 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     expect(result.outcome).toBe('ALREADY_BROADCAST')
     expect(result.txId).toBe(expectedTxId)
     expect((result as { rawTxHex: string }).rawTxHex).toBe(networkHex)
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(String(fetchMock.mock.calls[0][0])).toContain(`/tx/${expectedTxId}/status`)
-    expect(String(fetchMock.mock.calls[1][0])).toContain(`/tx/${expectedTxId}/hex`)
+    expect(fetchMock.mock.calls.map(([url]) => String(url).split(`/tx/${expectedTxId}/`)[1])).toEqual(['hex', 'status', 'hex'])
   })
 
   it('Estado A (funds never moved) — reconstructed transaction unknown to the network, funding outpoint still unspent — broadcasts it for the first time', async () => {
@@ -1146,7 +1133,7 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
 
     fetchMock.mockResolvedValueOnce({ status: 404, ok: false }) // existence check: not found
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: 100_000, status: { confirmed: true } }] }) // outpoint still unspent
-    fetchMock.mockResolvedValueOnce({ ok: true, text: async () => expectedTxId }) // broadcast
+    fetchMock.mockImplementationOnce(broadcastAccepted) // broadcast
 
     const result = await multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList)
 
@@ -1173,12 +1160,8 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  // Sails Core Implementation Program M9-R (R6, provider txid integrity)
-  // — the reconciliation NEWLY_BROADCAST path independently derives
-  // expectedTxId BEFORE ever calling broadcast(); if the explorer's own
-  // POST /tx response disagrees with it, that disagreement must never be
-  // persisted as the recovered txId.
-  it('R6: a provider broadcast response that disagrees with the locally-derived txid is ignored — the locally-derived one is always what is returned', async () => {
+  // A node answers a broadcast with the txid of what it accepted: another one says nothing about these bytes.
+  it("a 200 with another txid is unknown, never sent", async () => {
     const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
     const txid = 'a5'.repeat(32)
     const { escrow, unsignedPsbtBase64, signedList, expectedTxId } = await buildRealSignedRelease(multisigProvider, txid)
@@ -1188,11 +1171,37 @@ describe('MultisigProvider — reconcilePendingSettlement() (Missão 11 Fase 9.6
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: 100_000, status: { confirmed: true } }] }) // outpoint still unspent
     fetchMock.mockResolvedValueOnce({ ok: true, text: async () => 'ff'.repeat(32) }) // broadcast — deliberately wrong txid in the response body
 
-    const result = await multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList)
+    await expect(multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList)).rejects.toThrow(`without the txid ${expectedTxId}`)
+  })
 
-    expect(result.outcome).toBe('NEWLY_BROADCAST')
-    expect(result.txId).toBe(expectedTxId)
-    expect(result.txId).not.toBe('ff'.repeat(32))
+  // An explorer answer that is not a valid one is indeterminate: no convergence, no broadcast.
+  it.each([
+    ["a 429 on /hex", [{ ok: false, status: 429 }]],
+    ["a 503 on /hex", [{ ok: false, status: 503 }]],
+    ["a page instead of transaction bytes", [{ ok: true, status: 200, text: async () => '<html>busy</html>' }]],
+    ["a 404 on /status for a transaction /hex returned", [{ ok: true, status: 200, text: async () => '00' }, { ok: false, status: 404 }]],
+    ["a status without a confirmed flag", [{ ok: true, status: 200, text: async () => '00' }, { ok: true, status: 200, json: async () => ({}) }]],
+  ])("reconciliation treats %s as indeterminate", async (_name, answers) => {
+    const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+    const { escrow, unsignedPsbtBase64, signedList } = await buildRealSignedRelease(multisigProvider, 'a8'.repeat(32))
+    fetchMock.mockReset()
+    for (const answer of answers) fetchMock.mockResolvedValueOnce(answer)
+    fetchMock.mockResolvedValue(answers[answers.length - 1])
+
+    await expect(multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList)).rejects.toThrow(/checking existence/)
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true)
+  })
+
+  it("a 200 answer to the broadcast that carries no txid is an unknown outcome, never a send", async () => {
+    const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+    const txid = 'a9'.repeat(32)
+    const { escrow, unsignedPsbtBase64, signedList } = await buildRealSignedRelease(multisigProvider, txid)
+    fetchMock.mockClear()
+    fetchMock.mockResolvedValueOnce({ status: 404, ok: false })
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: 100_000, status: { confirmed: true } }] })
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => '<html>ok</html>' })
+
+    await expect(multisigProvider.reconcilePendingSettlement(recordedAddress(escrow), unsignedPsbtBase64, signedList)).rejects.toThrow(/without the txid/)
   })
 
   it('anomaly — reconstructed transaction unknown to the network AND the funding outpoint is no longer unspent — fails closed, no broadcast attempted', async () => {
