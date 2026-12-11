@@ -4,6 +4,7 @@
  * need a schema + SDK change (LOOSE_WIRES.multiPaymentMethods, issue #735).
  */
 import type { PaymentMethod } from '../types'
+import { PAYMENT_METHODS } from '../data/mock'
 
 /** Product rule (PO, 2026-11-20): at most 5 methods per offer. Issue #735 makes it a contract rule. */
 export const MAX_PAYMENT_METHODS = 5
@@ -38,3 +39,6 @@ export function splitOverflow<T>(items: readonly T[], max: number): { shown: T[]
 export function acceptsAnyMethod<T>(offerMethods: readonly T[], selected: readonly T[]): boolean {
   return selected.length === 0 || offerMethods.some((m) => selected.includes(m))
 }
+
+/** True when the node accepts this method today; everything else is shown with "Em breve" (PO 2026-12-11). */
+export const isPaymentMethodAvailable = (m: PaymentMethod): boolean => (PAYMENT_METHODS as readonly string[]).includes(m) && !isFuturePaymentMethod(m)

@@ -125,6 +125,23 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   AIRTM: 'Airtm',
   ASTROPAY: 'AstroPay',
   BINANCE_PAY: 'Binance Pay',
+  SEPA: 'SEPA',
+  SEPA_INSTANT: 'SEPA Instant',
+  FASTER_PAYMENTS: 'Faster Payments',
+  SWIFT: 'SWIFT',
+  ACH: 'ACH',
+  SPEI: 'SPEI',
+  PAYID: 'PayID',
+  SWISH: 'Swish',
+  TWINT: 'TWINT',
+  BLIK: 'BLIK',
+  IDEAL: 'iDEAL',
+  GCASH: 'GCash',
+  PROMPTPAY: 'PromptPay',
+  STRIKE: 'Strike',
+  DAVIPLATA: 'DaviPlata',
+  PAPARA: 'Papara',
+  WERO: 'Wero',
 }
 
 // De-duplicated 2026-08-11 — Disputes.tsx and TradeDisputePanel.tsx
