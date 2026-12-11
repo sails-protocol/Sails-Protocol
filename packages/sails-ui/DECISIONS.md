@@ -204,7 +204,7 @@ O "como" (tokens, componentes, estados, contraste) está em `DESIGN_SYSTEM.md`. 
 - **Aparência:** padrão do sistema, escuro ou claro. O padrão segue o tema do aparelho; quando o aparelho não informa, abre no escuro (item 43, avaliação do Architect feita nesta sessão por ordem do PO (Alan, 21/11; Issue #217)). Substitui "até o Architect decidir, o app abre no escuro" (2026-11-20).
 - **Idiomas:** padrão do sistema, Português (Brasil), English, Español, Français e Deutsch. Números, moedas e datas seguem o idioma escolhido (2026-11-20).
   - **Formato do dólar** (Product Owner, 2026-11-21): cada idioma mostra no formato local, pelas normas CLDR do navegador. Em português, "US$ 97.800,00"; em inglês, "$97,800.00"; em alemão, "97.800,00 USD", porque o "$" sozinho ali seria ambíguo (item 38 da avaliação do Architect).
-  - **Textos de dinheiro e de disputa sem revisão nativa ficam fora da publicação** (2026-11-21). As chaves de dinheiro, disputa, prazo, reputação, custódia e confirmação em inglês, espanhol, francês e alemão só vão para produção depois de um falante nativo revisar (lista `NEEDS_NATIVE_REVIEW`, DESIGN_SYSTEM.md §7.3).
+  - **Textos de dinheiro e de disputa sem revisão nativa ficam fora da publicação** (2026-11-21). **Substituída em 2026-12-07** (ver \"Publicação dos cinco idiomas\"). As chaves de dinheiro, disputa, prazo, reputação, custódia e confirmação em inglês, espanhol, francês e alemão só vão para produção depois de um falante nativo revisar (lista `NEEDS_NATIVE_REVIEW`, DESIGN_SYSTEM.md §7.3).
 - Referências de qualidade: Apple HIG, Material 3 e WCAG 2.2 AA. Para padrões de mercado P2P: Binance P2P e Hodl Hodl. Nunca copiar nenhuma delas (2026-11-20).
 - **Um só laranja sólido por tela** (Product Owner, 2026-11-21). Sem sessão, o laranja sólido é o "Conectar wallet" do topo, porque ele destrava todas as ações; o "Nova oferta" do Market fica tonal até a pessoa entrar e volta a ser laranja sólido com sessão.
 - **Ícone de 14 px oficial** (`size-icon-xs`), só ao lado de texto de 12 px: selos, chips e linhas de meta. A escala fica 14/16/20/24 (Product Owner, 2026-11-21; aplicado, o Architect pode ajustar na ratificação).
@@ -499,6 +499,13 @@ Origem: áudios do PO (22/11) organizados pela sessão de UI (`ui-mercados-audio
 
 - **Depósitos no endereço do escrow (P-1)** (CTO 31, 2026-12-05; contrato fechado com o Principal em `CONTRATO_UI_P1_P4_depositos_2026-12-05.md`): `DepositStatusPanel` lista cada depósito lido pelo servidor. "Depósito confirmado" só com o escrow em `FUNDS_LOCKED`; antes disso, "Depósito detectado, x de n confirmações"; depois (pagamento, disputa, estados finais), a linha neutra "Depósito vinculado a este trade", até o CTO decidir. Vários depósitos exatos aparecem todos, e nenhum é marcado como escolhido. Com o explorador fora do ar, a tela diz "não está disponível agora", nunca "nenhum depósito". A devolução diz "não disponível" por esta tela, sem "ainda": depósito divergente não é devolução prometida (CTO D6, 2026-12-06); um depósito exato não vinculado diz "Não vinculado a este trade", também sem "ainda", "em análise" aparece sem prazo nem promessa, e uma análise concluída não mostra resultado (HOLD do CTO). Desde a CTO D6 (2026-12-06) o painel aparece na tela do trade para todo escrow MULTISIG, lido de `settlement.getDeposits()` (#877), sem flag de build; uma leitura que falha diz "não está disponível agora".
 - **Gasto em espera por rede cara** (CTO, via EPM, 2026-12-06): quando uma assinatura, liquidação ou devolução fica em espera por causa do custo da rede, a tela diz que o gasto está "aguardando condições de rede", sem prometer prazo e sem dizer que já foi transmitido. Aplica-se quando essas telas existirem.
+
+## Publicação dos cinco idiomas (PO, 2026-12-07)
+
+- pt-BR, en, es, fr e de são publicados juntos; nenhum idioma ou texto fica escondido à espera de revisor.
+- en, es, fr e de passam por revisão de IA, não de falante nativo. Isso não é apresentado como revisão nativa.
+- A comunidade aponta erros pelo suporte. O endereço está escolhido, mas ainda não está ativo: na tela "Suporte" segue como "Em breve" até o canal receber mensagens.
+- A lista `NEEDS_NATIVE_REVIEW` continua como marcação dos textos sensíveis, para priorizar correções.
 
 ## Pendente de decisão (não tratar como fechado)
 

@@ -156,7 +156,7 @@ export default defineArea(
       'shop.pay.quote': 'Demo-Kurs: {quote} pro {asset}. Fest und fiktiv, kein Marktpreis.',
       'shop.toPayment': 'Zur Zahlung',
       'shop.await.panelTitle': 'Die Zahlungsadresse erscheint hier, sobald es den Kauf gibt',
-      'shop.await.panelBody': 'In dieser Demo gibt es keine Adresse, keinen QR-Code und keine Rechnung. Sende keine Mittel, egal wohin.',
+      'shop.await.panelBody': 'In dieser Demo gibt es keine Adresse, keinen QR-Code und keine Rechnung. Sende nirgendwohin Mittel.',
       'shop.await.simulate': 'Zahlungseingang simulieren',
       'shop.status.awaiting': 'Zahlung ausstehend',
       'shop.status.confirming': 'Wird bestätigt (simuliert)',

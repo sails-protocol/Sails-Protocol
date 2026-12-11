@@ -12,8 +12,8 @@ export type PluralMessage = { other: string } & Partial<Record<Intl.LDMLPluralRu
 export type Message = string | PluralMessage
 
 /**
- * Areas whose en/es/fr/de strings must not ship to production before a native speaker reviews them
- * (DECISIONS.md: "textos de dinheiro e de disputa sem revisão nativa ficam fora da publicação").
+ * Areas whose en/es/fr/de strings are sensitive and first in line for native correction. They ship
+ * (DECISIONS.md, "Publicação dos cinco idiomas", PO 2026-12-07).
  */
 export const REVIEW_AREAS = ['money', 'dispute', 'deadline', 'reputation', 'custody', 'confirmation'] as const
 export type ReviewArea = (typeof REVIEW_AREAS)[number]

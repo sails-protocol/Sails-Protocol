@@ -27,7 +27,7 @@ export interface FaqItem {
 }
 
 /** In-app destinations an answer can link to. */
-export const FAQ_LINKS = { merchant: '/profile#merchant', myMarkets: '/markets/mine' } as const
+export const FAQ_LINKS = { merchant: '/profile#merchant', myMarkets: '/markets/mine', trades: '/trades' } as const
 export type FaqLink = keyof typeof FAQ_LINKS
 
 // Order on screen = the approved proposal (13 questions, plus "corrigir-pagamento", CTO D6), then the Merchant group (PO 2026-11-23).
@@ -45,7 +45,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   { slug: 'reputacao', key: 'reputation', group: 'account' },
   { slug: 'senha', key: 'password', group: 'account' },
   // CTO 29 (2026-11-23): the honest "lose everything" answer for the portable identity, which is in preparation.
-  { slug: 'perder-tudo', key: 'loseAll', group: 'account' },
+  { slug: 'perder-tudo', key: 'loseAll', group: 'account', links: ['trades'] },
   { slug: 'mercados', key: 'markets', group: 'markets' },
   { slug: 'kyc', key: 'kyc', group: 'markets' },
   { slug: 'merchant-how', key: 'merchantHow', group: 'merchant', links: ['merchant'] },
