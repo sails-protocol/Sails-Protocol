@@ -3,7 +3,7 @@ import { toast } from '../components/ui/toast'
 import { SimulatedBadge } from '../components/ui/SimulatedBadge'
 import { Link, useOutletContext, useSearchParams } from 'react-router'
 import {
-  Activity, Award, Bell, HelpCircle, KeyRound, Languages, LogOut, Monitor, Moon, Link2, Network, Server, Shield, ShieldCheck, Sun, SunMoon,
+  Activity, Award, Bell, HelpCircle, KeyRound, PlayCircle, Languages, LogOut, Monitor, Moon, Link2, Network, Server, Shield, ShieldCheck, Sun, SunMoon,
   Globe, LayoutGrid, MessageCircleQuestion, Ticket, UsersRound, Wallet, ArrowLeft, Fingerprint, BookOpen, LifeBuoy, FileText, Lock, AlertTriangle, type LucideIcon,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
@@ -380,17 +380,27 @@ export function Settings() {
 
           {/* No notification system exists (LOOSE_WIRES notify*): planned rows only, no toggles that do nothing. */}
           <SettingsGroup {...panel('notificacoes')} title={t('settings.section.notifications')} icon={Bell}>
-            <Planned id="notifyTrades" />
-            <Planned id="notifyChat" />
-            <Planned id="notifyDisputes" />
+            {isDemoMode() ? (
+              <>
+                <Planned id="notifyTrades" />
+                <Planned id="notifyChat" />
+                <Planned id="notifyDisputes" />
+              </>
+            ) : (
+              <SettingsRow icon={LOOSE_WIRES.notifyTrades.icon} label={t('settings.notifications.soon')} plannedLabel={t('common.soon')} />
+            )}
           </SettingsGroup>
 
           <SettingsGroup {...panel('seguranca')} title={t('settings.section.security')} icon={Shield}>
             {/* CTO R1 (2026-11-23): what is true today, in both modes; the backup itself is "Em breve". */}
             <SettingsRow icon={LOOSE_WIRES.keyBackup.icon} label={LOOSE_WIRES.keyBackup.label} description={t('settings.security.recovery')} plannedLabel={t('common.soon')} />
-            <Planned id="keyBackupExport" />
-            <Planned id="keyBackupImport" />
-            <Planned id="sessionLock" />
+            {isDemoMode() && (
+              <>
+                <Planned id="keyBackupExport" />
+                <Planned id="keyBackupImport" />
+                <Planned id="sessionLock" />
+              </>
+            )}
           </SettingsGroup>
 
           <SettingsGroup {...panel('identidade')} title={t('identity.section')} icon={Fingerprint}>
@@ -419,7 +429,7 @@ export function Settings() {
             />
             {/* Real content (CTO/PO 2026-11-23): second in Ajuda e Sobre, no "Simulado" marker. */}
             <SettingsRow icon={MessageCircleQuestion} label={t('faq.title')} description={t('faq.rowDescription')} to={FAQ_ROUTE} />
-            <SettingsRow icon={HelpCircle} label={t('settings.help.tour')} description={t('settings.help.tourDescription')} onClick={replayTour} />
+            <SettingsRow icon={PlayCircle} label={t('settings.help.tour')} description={t('settings.help.tourDescription')} onClick={replayTour} />
             <SettingsRow
               icon={Award}
               label={REPUTATION_EXPLANATION.title}
@@ -428,12 +438,11 @@ export function Settings() {
             />
             {/* Footer links (PO 2026-11-29): the same as the bottom bar from 600 px, here at every width. */}
             <SettingsRow icon={BookOpen} label={t('shell.footer.docs')} description={t('shell.footer.docsDescription')} href={DOCS_URL} newTabLabel={t('shell.safetyCenter.newTab')} />
-            <SettingsRow icon={LifeBuoy} label={t('shell.footer.support')} {...(SUPPORT_EMAIL ? { description: SUPPORT_EMAIL, href: `mailto:${SUPPORT_EMAIL}` } : { plannedLabel: t('common.soon') })} />
+            <SettingsRow icon={LifeBuoy} label={t('shell.footer.support')} description={t('settings.help.supportDescription')} {...(SUPPORT_EMAIL ? { value: SUPPORT_EMAIL, href: `mailto:${SUPPORT_EMAIL}` } : { plannedLabel: t('common.soon') })} />
             {/* Legal pages on the Safety Center, in the user's language (English for fr and de). */}
             {([['terms', FileText], ['privacy', Lock], ['riskDisclosure', AlertTriangle]] as const).map(([page, icon]) => (
               <SettingsRow key={page} icon={icon} label={t(`shell.footer.${page}`)} href={safetyCenterHref(page)} newTabLabel={`${safetyCenterLanguageNote()} ${t('shell.safetyCenter.newTab')}`.trim()} />
             ))}
-            <Planned id="helpCenter" />
           </SettingsGroup>
         </div>
       </div>
