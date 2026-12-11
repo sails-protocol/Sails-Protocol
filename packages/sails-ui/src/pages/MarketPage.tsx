@@ -423,7 +423,7 @@ function MarketPageView({ id }: { id: string }) {
           )}
         </div>
       </div>
-      {/* "Regras da comunidade": one decision, one button. */}
+      {/* "Regras do mercado": one decision, one button. */}
       <Dialog open={rulesOpen} onOpenChange={setRulesOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader className="pr-10 text-left">

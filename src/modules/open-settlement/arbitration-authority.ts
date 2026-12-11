@@ -22,10 +22,11 @@
  * asserts about its own database. See `INV-12`'s own NON-REQUIREMENTS —
  * this is exactly, and deliberately, the bar it sets, no more.
  *
- * Reuses the EXACT signing convention `proof.service.ts`'s
- * `attachEvidence()` already established (sha256 digest, `tweetnacl`
- * detached signature, verified against the signer's already-registered
- * `User.publicKey`) — no new key type, no new cryptographic primitive,
+ * Signs the sha256 digest of the decision's own domain-tagged canonical
+ * text with `tweetnacl` (detached), verified against the signer's
+ * already-registered `User.publicKey` — the same identity key and
+ * primitive evidence signatures use, each under its own domain (updated
+ * 2026-12-08: evidence no longer signs a bare digest) — no new key type, no new cryptographic primitive,
  * per Missão 13 Fase 1's own Task 2 finding that the arbiter already has
  * a usable Ed25519 identity.
  */

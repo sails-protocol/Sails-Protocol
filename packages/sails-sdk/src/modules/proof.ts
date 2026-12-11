@@ -12,7 +12,15 @@ import type { SailsTransport } from '../transport'
 import type { Proof, Verification } from '../types'
 import type { WalletAdapter } from '../wallet-adapter'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { bytesToHex, bytesToBase64 } from '../encoding'
+import { bytesToHex, bytesToBase64, utf8ToBytes } from '../encoding'
+
+/** Evidence signature domain (V2): binds the signature to this kind of message, the proof and the file hash. */
+export const EVIDENCE_SIGNATURE_DOMAIN_V2 = 'SAILS_EVIDENCE_V2'
+
+/** The 32 bytes an evidence signature covers: sha256("SAILS_EVIDENCE_V2|" + proofId + "|" + sha256hex(media)). */
+export function evidenceSignatureMessageV2(proofId: string, mediaSha256Hex: string): Uint8Array {
+  return sha256(utf8ToBytes(`${EVIDENCE_SIGNATURE_DOMAIN_V2}|${proofId}|${mediaSha256Hex}`))
+}
 
 export interface EvidenceBundle {
   claim: {
@@ -124,8 +132,10 @@ export class SailsProofModule {
   }
 
   /**
-   * RFC-007 D2, closed 2026-08-04. Requires an active session. Signs the
-   * media's own sha256 digest with `wallet.signMessage()` — the private
+   * RFC-007 D2, closed 2026-08-04. Requires an active session. Signs
+   * `evidenceSignatureMessageV2(proofId, sha256hex(media))` (updated
+   * 2026-12-08: the evidence domain V2, no longer the bare media digest)
+   * with `wallet.signMessage()` — the private
    * key never leaves the caller's own wallet, the same "sign a hash, not
    * the identity key itself" shape `identity.ts`'s
    * `authenticateWithWallet()` already established. The server
@@ -144,8 +154,7 @@ export class SailsProofModule {
     mimeType: 'image' | 'video' | 'document' | 'ocr' | 'external_reference',
     wallet: WalletAdapter
   ): Promise<EvidenceReference> {
-    const digest = sha256(media)
-    const signature = await wallet.signMessage(digest)
+    const signature = await wallet.signMessage(evidenceSignatureMessageV2(proofId, bytesToHex(sha256(media))))
     return this.transport.post<EvidenceReference>(
       `/v1/proof/proofs/${proofId}/evidence`,
       { mediaBase64: bytesToBase64(media), mimeType, signatureHex: bytesToHex(signature) },

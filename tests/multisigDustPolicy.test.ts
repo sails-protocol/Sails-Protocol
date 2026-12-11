@@ -38,7 +38,7 @@ beforeEach(() => {
 
 function mockExplorerThenFee(utxoValue: number, feeRateSatsPerVByte = 1, txid = 'd'.repeat(64)) {
   fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: utxoValue, status: { confirmed: true } }] })
-  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: feeRateSatsPerVByte }) })
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': feeRateSatsPerVByte }) })
 }
 
 // Mainnet-network provider so P2WPKH destination addresses (real,

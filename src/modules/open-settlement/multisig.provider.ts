@@ -250,30 +250,39 @@ export interface TransactionExistence {
   confirmed: boolean
 }
 
-// Missão 11 Fase 9.6 — CONC-03 crash-recovery. The one query
-// reconcilePendingSettlement() below actually needs that
-// fetchTransactionConfirmationStatus() above can't answer safely: "is
-// ANY transaction with this exact txid known to the network at all" —
-// distinguishing a genuine 404 (never broadcast, or broadcast then
-// evicted/never relayed) from every other failure mode, which must keep
-// failing loud rather than being silently read as "doesn't exist."
-// Esplora/mempool.space's own convention (same REST family every other
-// explorer call in this file already relies on): `GET /tx/{txid}/status`
-// 404s only when the txid is genuinely unknown; a known-but-unconfirmed
-// (mempool) tx 200s with `confirmed: false`.
+// Missão 11 Fase 9.6 — CONC-03 crash-recovery: "does this source know a transaction with this exact txid". Only
+// GET /tx/{txid}/hex answers that: GET /tx/{txid}/status replies 200 {"confirmed":false} to a txid it never saw, so it
+// only says whether a known transaction is confirmed. A 404 on /hex is "not found on this source", not a final
+// rejection; anything else that is not a valid answer throws (indeterminate, never success).
+// /hex alone is not enough: Esplora keeps serving a transaction a reorg removed. An unconfirmed one only counts while
+// the same source still shows its first input spent by it.
 const BROADCAST_BODY_LIMIT = 500
 
 export async function fetchTransactionExistence(txid: string): Promise<TransactionExistence> {
-  const res = await boundedFetch(`${config.multisig.explorerApiUrl}/tx/${txid}/status`, {}, {
+  const get = (path: 'hex' | 'status') => boundedFetch(`${config.multisig.explorerApiUrl}/tx/${txid}/${path}`, {}, {
     timeoutMs: config.multisig.explorerRequestTimeoutMs,
     retry: EXPLORER_READ_RETRY,
   })
-  if (res.status === 404) return { exists: false, confirmed: false }
-  if (!res.ok) {
-    throw new EscrowError(`MULTISIG provider: explorer API returned ${res.status} checking existence for ${txid}`)
+  const invalid = (what: string) => new EscrowError(`MULTISIG provider: explorer API ${what} checking existence for ${txid}`)
+  const raw = await get('hex')
+  if (raw.status === 404) return { exists: false, confirmed: false }
+  if (!raw.ok) throw invalid(`returned ${raw.status}`)
+  const hex = (await raw.text()).trim()
+  if (!/^(?:[0-9a-f]{2})+$/i.test(hex)) throw invalid('returned no transaction bytes')
+  const res = await get('status')
+  if (!res.ok) throw invalid(`returned ${res.status}`)
+  const body = (await res.json()) as { confirmed?: unknown } | null
+  if (typeof body?.confirmed !== 'boolean') throw invalid('returned an invalid status')
+  if (body.confirmed) return { exists: true, confirmed: true }
+  let tx: bitcoin.Transaction
+  try {
+    tx = bitcoin.Transaction.fromHex(hex)
+  } catch {
+    throw invalid('returned unreadable transaction bytes')
   }
-  const body = (await res.json()) as { confirmed: boolean }
-  return { exists: true, confirmed: !!body.confirmed }
+  if (tx.getId() !== txid) throw invalid('returned the bytes of another transaction')
+  const spend = await fetchOutpointSpendStatus(Buffer.from(tx.ins[0].hash).reverse().toString('hex'), tx.ins[0].index)
+  return { exists: spend.spent && spend.spendingTxid === txid, confirmed: false }
 }
 
 // Missão 11 Fase 5 §7 — the one real chain query the confirmation-
@@ -1105,7 +1114,7 @@ export class MultisigProvider implements SettlementProvider {
   // and the caller keeps its claim. Two answers are told apart: a 400 for a transaction the explorer already has is
   // success (positive evidence, locally-derived txid), and a 400 carrying an identifiable RPC rejection is
   // BroadcastRejected, so PASS 1 can route it to manual review instead of retrying blindly.
-  private async broadcast(txHex: string): Promise<string> {
+  private async broadcast(txHex: string): Promise<void> {
     let res: Response
     try {
       res = await boundedFetch(`${config.multisig.explorerApiUrl}/tx`, { method: 'POST', body: txHex }, {
@@ -1114,11 +1123,16 @@ export class MultisigProvider implements SettlementProvider {
     } catch (err) {
       throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, no answer: ${err instanceof Error ? err.message : String(err)}`)
     }
-    if (res.ok) return (await res.text()).trim()
+    const txid = bitcoin.Transaction.fromHex(txHex).getId()
+    if (res.ok) {
+      // The node answers a broadcast with the txid of what it accepted; anything else (another txid, a proxy page, an
+      // empty body) proves nothing about these bytes.
+      if ((await res.text()).trim().toLowerCase() === txid) return
+      throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${res.status} without the txid ${txid}`)
+    }
     // Bounded (GK S4): the remote body reaches error messages, manual-review reasons and logs.
     const body = await res.text()
     const answer = `${res.status}: ${body.length > BROADCAST_BODY_LIMIT ? `${body.slice(0, BROADCAST_BODY_LIMIT)}... [${body.length - BROADCAST_BODY_LIMIT} more chars]` : body}`
-    const txid = bitcoin.Transaction.fromHex(txHex).getId()
     if (res.status !== 400 || !/sendrawtransaction RPC error/i.test(answer)) {
       throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${answer}`)
     }
@@ -1128,41 +1142,31 @@ export class MultisigProvider implements SettlementProvider {
     } catch (err) {
       throw new EscrowError(`MULTISIG provider: broadcast of ${txid} rejected with ${answer}, and the explorer could not be read back - outcome unknown: ${err instanceof Error ? err.message : String(err)}`)
     }
-    if (known) return txid
+    if (known) return
     throw new BroadcastRejected(`MULTISIG provider: broadcast of ${txid} rejected with ${answer} - not visible on this explorer, outcome unknown (another node may have it)`)
   }
 
-  // Real fee estimation (2026-08-02) — closes this provider's own former
-  // "a real deployment would query the explorer's fee-estimate endpoint"
-  // gap, now that a real deployment is exactly what's happening.
-  // mempool.space's real, documented `/v1/fees/recommended` endpoint
-  // works identically against both its mainnet and testnet hosts (same
-  // path, config.multisig.explorerApiUrl already points at whichever
-  // one is configured). `halfHourFee` — a real confirmation target, not
-  // the priciest `fastestFee` tier — since an escrow release/refund/split
-  // is not typically racing a mempool-fee war. Throws rather than
-  // guessing on failure: a wrong fee for a real Bitcoin spend either
-  // overpays or gets stuck unconfirmed, neither of which this provider
-  // should ever silently risk by falling back to a made-up number.
+  // Fee rate from the node's single explorer, Esplora's GET /fee-estimates: confirmation target (blocks) -> sat/vB.
+  // Target 3 (about half an hour). No floor, no other target, no default: anything else refuses the spend.
   private async fetchFeeRateSatsPerVByte(): Promise<number> {
+    const endpoint = `${config.multisig.explorerApiUrl}/fee-estimates`
+    const refuse = (why: string, detail = '') => new EscrowError(`MULTISIG provider: ${why} (${endpoint}) — refusing to guess a fee for a real Bitcoin spend${detail}`)
     let res: Response
+    let estimates: unknown
     try {
-      res = await boundedFetch(`${config.multisig.explorerApiUrl}/v1/fees/recommended`, {}, {
-        timeoutMs: config.multisig.explorerRequestTimeoutMs,
-        retry: EXPLORER_READ_RETRY,
-      })
+      res = await boundedFetch(endpoint, {}, { timeoutMs: config.multisig.explorerRequestTimeoutMs, retry: EXPLORER_READ_RETRY })
     } catch (err) {
-      throw new EscrowError(
-        `MULTISIG provider: failed to reach the fee-estimate endpoint (${config.multisig.explorerApiUrl}/v1/fees/recommended) — refusing to guess a fee for a real Bitcoin spend: ${err instanceof Error ? err.message : String(err)}`
-      )
+      throw refuse('failed to reach the fee-estimate endpoint', `: ${err instanceof Error ? err.message : String(err)}`)
     }
-    if (!res.ok) {
-      throw new EscrowError(`MULTISIG provider: fee-estimate endpoint returned ${res.status}`)
+    if (!res.ok) throw refuse(`fee-estimate endpoint returned ${res.status}`)
+    try {
+      estimates = await res.json()
+    } catch {
+      throw refuse('fee-estimate endpoint returned a body that is not JSON')
     }
-    const fees = (await res.json()) as { halfHourFee?: number; fastestFee?: number }
-    const rate = fees.halfHourFee ?? fees.fastestFee
-    if (!rate || rate <= 0) {
-      throw new EscrowError(`MULTISIG provider: fee-estimate endpoint returned no usable rate (${JSON.stringify(fees)})`)
+    const rate = (estimates as Record<string, unknown> | null)?.['3']
+    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) {
+      throw refuse('fee-estimate endpoint returned no usable rate for the 3-block target')
     }
     return rate
   }
@@ -1596,26 +1600,10 @@ export class MultisigProvider implements SettlementProvider {
   private async finalizeSpend(escrow: MultisigEscrowInput, unsignedPsbtBase64: string, signedPsbtBase64List: string[]): Promise<{ txId: string; rawTxHex: string }> {
     const tx = this.buildFinalizedTransaction(escrow.tradeId, unsignedPsbtBase64, signedPsbtBase64List)
     const rawTxHex = tx.toHex()
-    // Sails Core Implementation Program M9-R (R6, provider txid
-    // integrity) — a Bitcoin txid is the hash of the exact bytes that
-    // were broadcast; Sails itself constructed `tx` and computed its id
-    // BEFORE ever calling the provider, so that id is what gets
-    // persisted, unconditionally. The explorer's own POST /tx response
-    // body is never treated as the source of truth for what was
-    // broadcast — a provider must not be able to make Sails persist a
-    // different id than the one Sails itself derived from the
-    // transaction it constructed and sent. A disagreement is logged as a
-    // loud diagnostic (it would indicate something is wrong with the
-    // explorer integration itself) but never allowed to override the
-    // locally-derived value.
+    // M9-R (R6, provider txid integrity): the id persisted is the one Sails derived from the bytes it built; broadcast()
+    // treats an answer naming anything else as an unknown outcome.
     const locallyDerivedTxId = tx.getId()
-    const providerReturnedTxId = await this.broadcast(rawTxHex)
-    if (providerReturnedTxId !== locallyDerivedTxId) {
-      log.error({
-        msg: 'MULTISIG provider: broadcast response txid disagrees with the locally-derived txid of the exact transaction that was sent — ignoring the provider-reported value, persisting the locally-derived one',
-        locallyDerivedTxId, providerReturnedTxId,
-      })
-    }
+    await this.broadcast(rawTxHex)
     // Sails Core Implementation Program M8.6 — additive: the raw,
     // finalized transaction hex is what dispute-correspondence.ts needs
     // to independently decode real delivered outputs for the live
@@ -1755,18 +1743,7 @@ export class MultisigProvider implements SettlementProvider {
       // N2: checked BEFORE anything is sent.
       if (tx.getId() !== expectedTxId) throw new EscrowError(`MULTISIG provider: the rebuilt transaction for trade ${escrow.tradeId} does not match its round`)
 
-      // Sails Core Implementation Program M9-R (R6, provider txid
-      // integrity) — same discipline as finalizeSpend(): `expectedTxId`
-      // was already independently derived from `tx` before this
-      // broadcast; the provider's own response text is never persisted
-      // as the txid, only compared against it as a diagnostic.
-      const providerReturnedTxId = await this.broadcast(tx.toHex())
-      if (providerReturnedTxId !== expectedTxId) {
-        log.error({
-          msg: 'MULTISIG provider: reconciliation broadcast response txid disagrees with the locally-derived txid of the exact transaction that was sent — ignoring the provider-reported value, persisting the locally-derived one',
-          escrowId: escrow.tradeId, expectedTxId, providerReturnedTxId,
-        })
-      }
+      await this.broadcast(tx.toHex())
       return {
         outcome: 'NEWLY_BROADCAST', txId: expectedTxId, rawTxHex,
         detail: `Funding outpoint ${escrow.txLockId}:${escrow.txLockVout ?? '(no vout)'} was still unspent — broadcast the deterministically-reconstructed transaction for the first time.`,

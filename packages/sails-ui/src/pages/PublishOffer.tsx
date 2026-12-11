@@ -61,7 +61,7 @@ import { formatByCurrency } from '../lib/currency'
 import { publicationPriceUsd } from '../lib/publicationPrice'
 import { PAYMENT_METHOD_LABELS } from '../lib/labels'
 import { sailsClient } from '../lib/sailsClient'
-import { signFirstEnvelope } from '../lib/signedOffer'
+import { assertPublishedAsTyped, signFirstEnvelope } from '../lib/signedOffer'
 import { isDemoMode, tagDemoOfferMarket } from '../lib/demoMarkers'
 import { selectablePairs } from '../lib/assetCatalog'
 import { MAX_PAYMENT_METHODS, isFuturePaymentMethod } from '../lib/paymentMethods'
@@ -241,6 +241,7 @@ export function PublishOffer() {
           if (!keypair) throw new Error('no session key')
           // Signed ONCE: a second send is the same bytes, which the node recognises. Signing again would stamp new times
           // on the same revision, and two different signed versions of one revision make the offer unacceptable for good.
+          assertPublishedAsTyped(published, { asset, side, paymentMethod: method, priceUsd, minAmount, maxAmount })
           const envelope = signFirstEnvelope(published, keypair)
           try {
             await sailsClient.liquidity.publishOfferEnvelope(published.id, envelope)

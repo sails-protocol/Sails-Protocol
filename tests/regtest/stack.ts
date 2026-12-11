@@ -66,14 +66,29 @@ export function sendFromMiner(address: string, btc: string): string {
   return minerCli('-named', 'sendtoaddress', `address=${address}`, `amount=${btc}`, 'fee_rate=2')
 }
 
+/** bitcoind estimates only from fee-paying transactions it saw confirmed: send some and mine until target 3 answers. */
+export async function seedFeeEstimates(): Promise<number> {
+  for (let block = 1; block <= 60; block++) {
+    for (let i = 0; i < 4; i++) sendFromMiner(minerCli('getnewaddress'), '0.0001')
+    await mine(1)
+    const rate = (JSON.parse(await esplora('/fee-estimates')) as Record<string, number>)['3']
+    if (rate) {
+      console.log(`[harness] real estimate after ${block} blocks: ${rate} sat/vB (target 3)`)
+      return rate
+    }
+  }
+  // Esplora refreshes its estimates on a timer, so the last blocks may not show yet.
+  return waitFor('a real fee estimate', async () => (JSON.parse(await esplora('/fee-estimates')) as Record<string, number>)['3'])
+}
+
 // The Esplora routes the multisig provider calls. Anything else is refused by the shim, so a request never chooses where
 // the shim connects: the origin is fixed and every path segment is matched and re-encoded.
 const FORWARDED = /^(GET \/(tx\/[0-9a-f]{64}(\/(hex|status|outspend\/\d+))?|blocks\/tip\/height|address\/[0-9a-z]+\/utxo)|POST \/tx)$/
 
 /**
- * The product reads GET /v1/fees/recommended (mempool.space's API), which plain Esplora does not serve. This shim
- * answers only that path, with a declared fixed rate, and passes the routes above through 1:1. Whether it is allowed
- * in the integrated rehearsal is an open decision: HARNESS_FEE_SHIM=off removes it entirely.
+ * The product reads GET /fee-estimates. A fresh regtest chain has no estimate ({}), so this shim answers only that
+ * path, with a declared fixed rate tests can move, and passes the routes above through 1:1. HARNESS_FEE_SHIM=off removes
+ * it and seedFeeEstimates() makes bitcoind produce a real estimate instead.
  */
 export const SHIM_FEE_SATS_PER_VBYTE = 2
 /** What the node's market estimate says; a test may raise it to simulate a fee peak. */
@@ -85,9 +100,9 @@ export async function startExplorer(): Promise<{ url: string; close: () => Promi
   }
   const server: Server = createServer((req, res) => {
     void (async () => {
-      if (req.method === 'GET' && req.url === '/v1/fees/recommended') {
+      if (req.method === 'GET' && req.url === '/fee-estimates') {
         res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ fastestFee: market.feeRate, halfHourFee: market.feeRate }))
+        res.end(JSON.stringify({ '3': market.feeRate }))
         return
       }
       if (!FORWARDED.test(`${req.method} ${req.url}`)) {
@@ -112,6 +127,6 @@ export async function startExplorer(): Promise<{ url: string; close: () => Promi
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  console.log(`[harness] FEE SHIM ACTIVE on ${url}: GET /v1/fees/recommended = ${SHIM_FEE_SATS_PER_VBYTE} sat/vB (test value), provider routes passed through`)
+  console.log(`[harness] FEE SHIM ACTIVE on ${url}: GET /fee-estimates = ${SHIM_FEE_SATS_PER_VBYTE} sat/vB (test value), provider routes passed through`)
   return { url, close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()) }) }
 }

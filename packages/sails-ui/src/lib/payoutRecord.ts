@@ -28,9 +28,19 @@ function verifiedNodeRecord(
   // `signature` is returned by nodes that send the whole record; without it there is nothing to verify.
   const record: (NonNullable<Escrow['payoutDestinations']>[number] & { signature?: string }) | undefined =
     escrow.payoutDestinations?.find((d) => d.role === party && d.signerPubkey === own)
-  if (!record?.signature || record.network !== releaseProfile.network) return null
-  const fields: PayoutDestinationFields = { commitmentDigest, escrowId: escrow.id, role: party, destination: record.destination, network: record.network }
-  return verifyPayoutDestination(fields, record.signature, own) ? record.destination : null
+  return record && recordVerifies(escrow, record, own) ? record.destination : null
+}
+
+/** The record's own signature, over this escrow, its commitment, the role, the destination and the build's network. */
+function recordVerifies(
+  escrow: Pick<Escrow, 'id' | 'commitmentPair'>,
+  record: NonNullable<Escrow['payoutDestinations']>[number] & { signature?: string },
+  signer: string,
+): boolean {
+  const commitmentDigest = escrow.commitmentPair?.commitmentDigest
+  if (!commitmentDigest || !record.signature || record.network !== releaseProfile.network) return false
+  const fields: PayoutDestinationFields = { commitmentDigest, escrowId: escrow.id, role: record.role as PayoutDestinationFields['role'], destination: record.destination, network: record.network }
+  return verifyPayoutDestination(fields, record.signature, signer)
 }
 
 /**
@@ -43,10 +53,14 @@ export function signingViewer(
   registered: string | null | undefined,
   storage: KeyValueStore = localStorage,
 ): SigningViewer {
-  if (escrow.type !== 'MULTISIG' || !escrow.payoutRecordsRequired || role === 'other') return { role, ownPayoutAddress: registered }
+  // A destination signed on this device stays binding even if the node stops saying the escrow requires records.
+  if (escrow.type !== 'MULTISIG' || role === 'other' || (!escrow.payoutRecordsRequired && !storage.getItem(storageKey(escrow.id, role)))) return { role, ownPayoutAddress: registered }
   const recordedFor = (party: 'buyer' | 'seller') => {
     const key = escrow.participantKeys?.find((k) => k.role.toLowerCase() === party)?.publicKeyHex.toLowerCase()
-    return escrow.payoutDestinations?.find((d) => d.role === party.toUpperCase() && d.signerPubkey === key)?.destination
+    const record: (NonNullable<Escrow['payoutDestinations']>[number] & { signature?: string }) | undefined =
+      escrow.payoutDestinations?.find((d) => d.role === party.toUpperCase() && d.signerPubkey === key)
+    // No signature, or one that does not verify, is the same as no record: the round is refused.
+    return record && recordVerifies(escrow, record, key!) ? record.destination : undefined
   }
   return {
     role, ownPayoutAddress: storage.getItem(storageKey(escrow.id, role)) ?? verifiedNodeRecord(escrow, role, storage), signedOnDevice: true,

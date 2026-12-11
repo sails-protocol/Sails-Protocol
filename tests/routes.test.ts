@@ -157,6 +157,7 @@ jest.mock('../src/modules/open-p2p/commitment-pair.service', () => ({
   lockPairForEffect: (...args: unknown[]) => (mockLockPair as any)(...args),
 }))
 
+const mockEntitlementFindMany = jest.fn()
 jest.mock('../src/common/database', () => ({
   prisma: {
     intent: {
@@ -228,6 +229,9 @@ jest.mock('../src/common/database', () => ({
     },
     payoutAddress: {
       findUnique: (...args: unknown[]) => mockPayoutAddressFindUnique(...args),
+    },
+    entitlementLedgerEntry: {
+      findMany: (...args: unknown[]) => mockEntitlementFindMany(...args),
     },
     message: {
       findMany: (...args: unknown[]) => mockMessageFindMany(...args),
@@ -1934,6 +1938,39 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
     // route exists). tests/payoutAddress.test.ts proves the same field
     // boundary directly against the service; these prove the corrected
     // access boundary survives the real HTTP/JSON wire path end to end.
+    describe('GET /v1/settlement/fee-statement', () => {
+      it('two accounts each read only their own receivables, cannot choose the beneficiary, and nothing shows as paid', async () => {
+        const line = (id: string, owner: string, amount: string) => ({
+          owner, id, createdAt: new Date('2026-12-05T00:00:00Z'), kind: 'ALLOCATION', amount: { toFixed: () => amount },
+          asset: 'BTC', rail: 'MULTISIG', feeObligationId: `ob-${id}`, confirmationEvidenceId: 'conf', reversedBy: [],
+          feeObligation: { collectionStatus: 'COLLECTED', evidence: [{ id: 'conf' }], feePolicyVersion: { requiredConfirmations: 6 } },
+        })
+        const ledger = [line('a1', 'buyer-1', '11'), line('b1', 'seller-1', '22')]
+        // the store answers by the owner the service asks for, as the database would
+        mockEntitlementFindMany.mockImplementation(async (q: { where: { recipient: { identityKey: string } } }) =>
+          ledger.filter((l) => l.owner === q.where.recipient.identityKey))
+        const read = async (who: string, query = '') => {
+          const token = await authedSession(who)
+          return app.inject({ method: 'GET', url: `/v1/settlement/fee-statement${query}`, headers: { authorization: `Bearer ${token}` } })
+        }
+        for (const [who, id, other] of [['buyer-1', 'a1', 'seller-1'], ['seller-1', 'b1', 'buyer-1']]) {
+          const res = await read(who, `?participantId=${other}&identityKey=${other}`)
+          expect(res.statusCode).toBe(200)
+          const { entries } = res.json().data
+          expect(entries.map((e: { id: string }) => e.id)).toEqual([id])
+          expect(entries[0]).toMatchObject({ status: 'RECEIVABLE', txid: null, batch: null, confirmations: { current: null } })
+        }
+        expect((await app.inject({ method: 'GET', url: `/v1/settlement/fee-statement?participantId=buyer-1` })).statusCode).toBe(401)
+      })
+
+      it('requires a session and refuses a page above the limit', async () => {
+        expect((await app.inject({ method: 'GET', url: '/v1/settlement/fee-statement' })).statusCode).toBe(401)
+        const token = await authedSession('buyer-1')
+        const res = await app.inject({ method: 'GET', url: '/v1/settlement/fee-statement?limit=51', headers: { authorization: `Bearer ${token}` } })
+        expect(res.statusCode).toBe(400)
+      })
+    })
+
     describe('GET /v1/settlement/payout-addresses/:participantId/:asset — privacy/verifiability boundary (Missão 11 Fase 9.3.4, corrected F-06)', () => {
       const fullRow = {
         id: 'internal-row-id-should-never-leak',

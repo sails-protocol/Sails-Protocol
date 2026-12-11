@@ -111,10 +111,10 @@ describe('MULTISIG dust policy — rejection happens before any pending transact
     // Missão 11 Fase 8.1 LB-02 — lockFunds() now makes two more explorer
     // calls beyond the UTXO listing to verify real confirmation depth
     // (fetchTransactionConfirmationStatus, fetchChainTipHeight); routed
-    // here the same way /fees/recommended already was.
+    // here the same way /fee-estimates already was.
     global.fetch = jest.fn(async (url: any) => {
       const u = String(url)
-      if (u.includes('/fees/recommended')) return { ok: true, json: async () => ({ halfHourFee: 1 }) } as any
+      if (u.includes('/fee-estimates')) return { ok: true, json: async () => ({ '3': 1 }) } as any
       if (u.includes('/blocks/tip/height')) return { ok: true, text: async () => '100' } as any
       if (u.includes(`/tx/${dustTxid}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 100 }) } as any
       return { ok: true, json: async () => [{ txid: dustTxid, vout: 0, value: 293 + RELEASE_FEE_1SAT, status: { confirmed: true } }] } as any

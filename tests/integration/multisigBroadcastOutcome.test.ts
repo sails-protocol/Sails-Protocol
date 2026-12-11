@@ -29,7 +29,7 @@ type Mode = 'accept' | 'refuse' | 'flood' | 'stale' | 'lost' | 'timeout' | 'down
 const RPC_REJECTION = 'sendrawtransaction RPC error: {"code":-26,"message":"non-mandatory-script-verify-flag (Non-canonical signature: S value is unnecessarily high)"}'
 
 /** What the network answers to POST /tx, every POST attempt (txid), what a second node holds out of sight, and
- *  whether GET /tx/:txid/status is unreadable. */
+ *  whether GET /tx/:txid/hex and /status are unreadable. */
 interface Net { mode: Mode; posts: string[]; onLost: (() => Promise<void>) | null; elsewhere: Map<string, string>; statusDown: boolean }
 
 export function network(chain: Chain, net: Net): typeof fetch {
@@ -67,7 +67,7 @@ export function network(chain: Chain, net: Net): typeof fetch {
       const unspent = [...chain.fundings].filter((f) => !chain.spentBy.has(`${f}:0`))
       return reply(200, JSON.stringify((chain.locking ? [chain.locking] : unspent).map((txid) => ({ txid, vout: 0, value: 100_000, status: { confirmed: true } }))))
     }
-    if (net.statusDown && /\/tx\/[0-9a-f]{64}\/status$/.test(url)) return reply(503, 'Service Unavailable')
+    if (net.statusDown && /\/tx\/[0-9a-f]{64}\/(status|hex)$/.test(url)) return reply(503, 'Service Unavailable')
     return base(input as string, init as RequestInit)
   }) as typeof fetch
 }

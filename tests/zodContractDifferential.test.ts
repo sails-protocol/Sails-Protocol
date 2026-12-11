@@ -178,7 +178,7 @@ const CASES: Case[] = [
   { group: 'OpenProof', name: 'assert claim: valid', method: 'POST', url: '/v1/proof/claims', auth: true, payload: { claimType: 'payment', assertion: { paid: true } } },
   { group: 'OpenProof', name: 'submit proof: evidence missing', method: 'POST', url: '/v1/proof/proofs', auth: true, payload: { claimId: 'c-1' } },
   { group: 'OpenProof', name: 'verify proof: invalid verdict', method: 'POST', url: '/v1/proof/proofs/p-1/verify', auth: true, payload: { verdict: 'MAYBE', nonce: 'n' } },
-  { group: 'OpenProof', name: 'attach evidence: invalid mimeType', method: 'POST', url: '/v1/proof/proofs/p-1/evidence', auth: true, payload: { mediaBase64: 'aGk=', mimeType: 'audio', signatureHex: 'ab' } },
+  { group: 'OpenProof', name: 'attach evidence: invalid mimeType', method: 'POST', url: '/v1/proof/proofs/p-1/evidence', auth: true, payload: { mediaBase64: 'aGk=', mimeType: 'audio', signatureHex: 'ab'.repeat(64) } },
 
   // Economic values
   ...ECONOMIC_VALUES.map((value): Case => ({ group: 'Economic values', name: `create offer: priceUsd=${JSON.stringify(value)}`, method: 'POST', url: '/v1/liquidity/offers', auth: true, payload: { ...validOffer, priceUsd: value } })),

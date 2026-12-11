@@ -61,6 +61,14 @@ export function firstEnvelopeContent(offer: PublishedOffer, ownerPublicKey: stri
 
 const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
 
+/** The node echoes the offer back and that echo is what gets signed: refuse any term the owner did not type. */
+export function assertPublishedAsTyped(published: PublishedOffer, typed: Omit<PublishedOffer, 'id'>): void {
+  // An amount field may give ".5"; the node writes it back as "0.5".
+  const amount = (v: string) => toDecimal8(v.startsWith('.') ? `0${v}` : v)
+  const terms = (o: Omit<PublishedOffer, 'id'>) => [o.asset, o.side, o.paymentMethod, amount(o.priceUsd), amount(o.minAmount), amount(o.maxAmount)].join('|')
+  if (terms(published) !== terms(typed)) throw new Error('The node answered with terms other than the ones published')
+}
+
 /** The owner's first signed version of a just-published Offer. The secret key stays in this call. */
 export function signFirstEnvelope(offer: PublishedOffer, keypair: { publicKey: Uint8Array; secretKey: Uint8Array }, now = new Date()): SignedOfferEnvelope {
   return signOfferEnvelope(firstEnvelopeContent(offer, hexOf(keypair.publicKey), now), keypair.secretKey)
@@ -140,10 +148,13 @@ export function afterRefusal(err: unknown, sentId: string, fresh: AcceptCheck): 
 }
 
 /** The taker's gate: the offer can be accepted only with a signed version that verifies for this offer and owner. */
-export function checkAcceptable(latest: LatestOfferEnvelope, offer: { id: string; ownerPublicKey: string }, now = new Date()): AcceptCheck {
+export function checkAcceptable(latest: LatestOfferEnvelope, offer: { id: string; ownerPublicKey: string; asset: string; side: string }, now = new Date()): AcceptCheck {
   if (latest.status === 'EQUIVOCATED') return { ok: false, kind: 'equivocated' }
   const verdict = verifyOfferEnvelope(latest.envelope, { offerId: offer.id, ownerPublicKey: offer.ownerPublicKey, now })
   // The SDK words expiry as 'envelope has expired'; the one place that reads it, pinned by a test against the real SDK.
   if (!verdict.valid) return { ok: false, kind: verdict.reason === 'envelope has expired' ? 'expired' : 'invalid', reason: verdict.reason }
+  // What is bought or sold, and in which asset, is on screen from the ordinary view: it must be what the owner signed.
+  const { asset, side } = verdict.content
+  if (asset !== offer.asset || side !== offer.side) return { ok: false, kind: 'invalid', reason: 'asset or side differs from the signed version' }
   return { ok: true, envelopeId: latest.envelopeId, terms: verdict.content }
 }

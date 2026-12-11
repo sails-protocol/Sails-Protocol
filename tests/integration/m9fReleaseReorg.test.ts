@@ -64,16 +64,9 @@ describe('M9-F — release-leg reorg closure (C18): real Postgres + real Bitcoin
     global.fetch = jest.fn(async (url: string, init?: any) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '100' } as any
       if (url.includes(`/tx/${txid}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 100 }) } as any
-      if (url.includes('/v1/fees/recommended')) return { ok: true, json: async () => ({ halfHourFee: 5, fastestFee: 8 }) } as any
-      // The real broadcast() call — POST .../tx, no txid in the path yet
-      // (the explorer assigns/echoes one back in its response body).
-      // Deliberately real-shaped (a plausible-looking 64-hex-char string,
-      // computed here rather than hardcoded) — R6's own provider-txid-
-      // integrity fix means this value is NEVER actually trusted as the
-      // persisted txid anyway (multisig.provider.ts derives that from the
-      // real signed transaction itself), but a real Response needs a
-      // real .text() method regardless.
-      if (init?.method === 'POST') return { ok: true, text: async () => require('crypto').createHash('sha256').update(String(init.body)).digest('hex') } as any
+      if (url.includes('/fee-estimates')) return { ok: true, json: async () => ({ '3': 5 }) } as any
+      // A broadcast answers with the txid of the bytes it received.
+      if (init?.method === 'POST') return { ok: true, text: async () => require('bitcoinjs-lib').Transaction.fromHex(String(init.body)).getId() } as any
       return { ok: true, json: async () => [{ txid, vout, value: valueSats, status: { confirmed: true } }] } as any
     }) as any
   }
@@ -173,6 +166,7 @@ describe('M9-F — release-leg reorg closure (C18): real Postgres + real Bitcoin
 
     global.fetch = jest.fn(async (url: string) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '150' } as any
+      if (url.includes(`/tx/${txReleaseId}/hex`)) return { ok: true, text: async () => '00' } as any
       if (url.includes(`/tx/${txReleaseId}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 120 }) } as any
       return { ok: true, json: async () => ({}) } as any
     }) as any
@@ -194,6 +188,7 @@ describe('M9-F — release-leg reorg closure (C18): real Postgres + real Bitcoin
     // First sweep: real baseline observation (World A).
     global.fetch = jest.fn(async (url: string) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '150' } as any
+      if (url.includes(`/tx/${txReleaseId}/hex`)) return { ok: true, text: async () => '00' } as any
       if (url.includes(`/tx/${txReleaseId}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 120 }) } as any
       return { ok: true, json: async () => ({}) } as any
     }) as any
@@ -205,7 +200,7 @@ describe('M9-F — release-leg reorg closure (C18): real Postgres + real Bitcoin
     // the ORIGINAL funding outpoint is reported still unspent (World C).
     global.fetch = jest.fn(async (url: string) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '160' } as any
-      if (url.includes(`/tx/${txReleaseId}/status`)) return { status: 404, ok: false } as any
+      if (url.includes(`/tx/${txReleaseId}/hex`)) return { status: 404, ok: false } as any
       if (url.includes(`/tx/${txLockId}/outspend/${txLockVout}`)) return { ok: true, json: async () => ({ spent: false }) } as any
       return { ok: true, json: async () => ({}) } as any
     }) as any
@@ -238,6 +233,7 @@ describe('M9-F — release-leg reorg closure (C18): real Postgres + real Bitcoin
 
     global.fetch = jest.fn(async (url: string) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '150' } as any
+      if (url.includes(`/tx/${txReleaseId}/hex`)) return { ok: true, text: async () => '00' } as any
       if (url.includes(`/tx/${txReleaseId}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 120 }) } as any
       return { ok: true, json: async () => ({}) } as any
     }) as any

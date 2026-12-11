@@ -80,9 +80,9 @@ describe("SDK expected outputs == the PSBT the provider builds", () => {
           }
           const R = T + fmax
           const fund = () => {
-            if (withBreakEven) fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: market }) })
+            if (withBreakEven) fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': market }) })
             fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: R, status: { confirmed: true } }] })
-            if (!withBreakEven) fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: market }) })
+            if (!withBreakEven) fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': market }) })
           }
           const outcomes = [
             { kind: 'RELEASE', buyer }, { kind: 'REFUND', seller },
