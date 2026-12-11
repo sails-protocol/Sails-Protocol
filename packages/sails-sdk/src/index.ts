@@ -187,11 +187,8 @@ export {
   type EscrowSigningResponse,
   type ExternalSigningCheck,
 } from './modules/external-signing'
-export {
-  GEN2_POLICY_TEMPLATE, GEN2_POSSESSION_NOTE, buildGen2Policy, verifyGen2Policy, gen2EscrowFromPolicy, deviceAddressMatchesGen2Escrow, descriptorChecksum,
-  gen2PossessionMessage, gen2PossessionRequest, verifyGen2KeyPossession,
-  type Gen2Escrow, type Gen2Policy, type Gen2PolicyKeys, type Gen2PolicyCheck, type Gen2Role, type Gen2PossessionFields, type ConsumeGen2PossessionChallenge,
-} from './modules/gen2-escrow'
+// Gen-2 escrow (modules/gen2-escrow, gen2-spend) is internal while it is a regtest candidate: an integrating wallet
+// never builds policies or PSBTs (SDK acceptance criterion). Internal callers import the modules directly.
 export { signEscrowArkTx } from './modules/escrow-ark-signing'
 export { signEscrowSafeUserOp } from './modules/escrow-safe-signing'
 export { SailsPeersModule, type StaticTopic } from './modules/peers'

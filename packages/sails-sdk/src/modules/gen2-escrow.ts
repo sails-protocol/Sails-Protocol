@@ -175,12 +175,14 @@ export function gen2EscrowFromPolicy(policy: Gen2Policy, network: EscrowKeyNetwo
 
 /**
  * True only when `address` pays exactly the escrow's output script under a prefix of the escrow's own network:
- * mainnet only bc1; testnet and regtest tb1 or bcrt1 (hardware signers register policies on BTC/TBTC only, so a device
- * shows a regtest escrow as tb1p…). Same script, no fallback. Never throws.
+ * mainnet only bc1; testnet only tb1; regtest bcrt1 or tb1 (hardware signers register policies on BTC/TBTC only, so a
+ * device shows a regtest escrow as tb1p…). Same script, no fallback. Never throws.
  */
 export function deviceAddressMatchesGen2Escrow(address: string, escrow: Pick<Gen2Escrow, 'outputScript'>, network: EscrowKeyNetwork): boolean {
   try {
-    const nets = netOf(network) === 'mainnet' ? [bitcoin.networks.bitcoin] : [bitcoin.networks.testnet, bitcoin.networks.regtest]
+    // mainnet only bc1; testnet only tb1; regtest bcrt1, or tb1 as a hardware signer shows it.
+    const n = netOf(network)
+    const nets = n === 'mainnet' ? [bitcoin.networks.bitcoin] : n === 'testnet' ? [bitcoin.networks.testnet] : [bitcoin.networks.testnet, bitcoin.networks.regtest]
     for (const net of nets) {
       try {
         return bytesToHex(bitcoin.address.toOutputScript(address, net)) === escrow.outputScript
@@ -244,7 +246,8 @@ function taggedHash(tag: string, msg: Uint8Array): Uint8Array {
 }
 
 /** BIP-341 tapleaf hash, leaf version 0xc0 (Gen-2 leaves are well under 253 bytes). */
-function tapleafHash(script: Uint8Array): Uint8Array {
+export function gen2TapleafHash(script: Uint8Array): Uint8Array {
+  if (script.length >= 253) throw new Error('gen2 leaf: script too long for a one-byte length')
   return taggedHash('TapLeaf', Uint8Array.from([0xc0, script.length, ...script]))
 }
 
@@ -273,7 +276,7 @@ export async function verifyGen2KeyPossession(f: Gen2PossessionFields, signature
   try {
     if (!/^[0-9a-f]{128}$/.test(String(signatureHex))) return false
     const { toSign } = gen2PossessionRequest(f, escrow)
-    const sighash = toSign.hashForWitnessV1(0, [hexToBytes(escrow.outputScript)], [POSSESSION_VALUE], bitcoin.Transaction.SIGHASH_DEFAULT, tapleafHash(hexToBytes(escrow.leaves.buyerSeller)))
+    const sighash = toSign.hashForWitnessV1(0, [hexToBytes(escrow.outputScript)], [POSSESSION_VALUE], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(hexToBytes(escrow.leaves.buyerSeller)))
     if (!ecc.verifySchnorr(sighash, hexToBytes(roleKey(escrow, f.role)), hexToBytes(signatureHex))) return false
     return (await consumeChallenge(f)) === true
   } catch {
