@@ -1,3 +1,8 @@
+---
+description: >-
+  Reference-runtime persistence model; the Prisma schema is authoritative for current models, while PostgreSQL and Prisma are not protocol requirements.
+---
+
 # DATABASE.md
 ### Sails Protocol — Reference Runtime Persistence Model
 
@@ -1083,10 +1088,14 @@ Policy-gating, most `EvidenceReference` rows will never use.
 
 The protocol never stores the media itself — `EvidenceReference` is a
 signed pointer into whichever `EvidenceProvider` the submitting Reference
-Implementation configured (`LocalFilesystemEvidenceProvider` by default —
-real, content-addressed, zero external credentials; a real S3/R2/IPFS
-provider is a separate, still-unbuilt implementation of the same
-interface).
+Implementation configured. `LocalFilesystemEvidenceProvider` remains the
+zero-credential, content-addressed development/reference default. A generic
+S3-compatible provider adapter is now implemented, but adapter code and
+mocked contract tests do not prove that a live bucket has been provisioned
+or validated. Cross-instance access, restart/redeploy durability, backup,
+restore and disaster recovery require operational evidence under the
+[EvidenceProvider production gate](https://github.com/sails-protocol/Sails-Protocol/issues/265).
+Do not infer production readiness from the existence of the adapter.
 
 **`EvidenceBundle` (RFC-007 D6) is not a table.** It is a query —
 `ProofService.getEvidenceBundleForTrade(tradeId)`, real as of 2026-08-04
