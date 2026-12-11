@@ -287,7 +287,7 @@ interface SailsClient {
     getTradeByIntent(intentId: string): Promise<Trade>
     updateTradeStatus(tradeId: string, status: 'ACTIVE' | 'CANCELLED'): Promise<Trade>   // requires an active session
     chat(tradeId: string, options?: WebSocketChannelOptions): WebSocketChannel   // requires an active session — real reconnect-with-backoff by default (2026-08-02); onConnectionStateChange() reports 'open'/'reconnecting'/'closed'
-    getMessages(tradeId: string): Promise<Message[]>   // requires an active session
+    getMessages(tradeId: string, pagination?: { limit?: number; offset?: number }): Promise<PaginatedMessages>   // active session and trade participation required; use items / nextOffset
     reconcileTrade(tradeId: string, sinceMessageCreatedAt: Date | null): Promise<ReconciliationResult>   // requires an active session — RFC-011 client-side reconciliation: { tradeId, currentTradeStatus, currentEscrowStatus, missedMessages[] } (an object, not an array; at most 100 messages, oldest first)
   }
 
@@ -312,7 +312,7 @@ interface SailsClient {
   // above is the path most applications should use to write evidence, this
   // namespace is for reading it back and managing proof lifecycle
   proof: {
-    assertClaim(input: { claimType: string; assertion: unknown }): Promise<Proof>   // requires an active session
+    assertClaim(input: { claimType: string; assertion: unknown }): Promise<Proof>   // existing SDK declaration; HTTP returns Claim (SDK-A04 discrepancy, correction pending)
     submitProof(input: { claimId: string; evidence: unknown; claimedHash?: string }): Promise<Proof>   // requires an active session
     issueVerificationNonce(proofId: string): Promise<{ nonce: string }>   // requires an active session
     verifyProof(proofId: string, input: { verdict: 'ACCEPTED' | 'REJECTED'; nonce: string; reason?: string }): Promise<Verification>   // requires an active session
