@@ -85,6 +85,7 @@ silently as a side effect of tagging a release candidate.
   `MULTISIG_MAX_FEE_*` limits than the defaults will have such transactions refused by the wallet. No option loosens it.
 
 ### Added
+- `verifyAndSignWithChainReadings()`: signs only after `agreeChainReadings()` accepts both readings; a missing or refused reading signs nothing.
 - Commitment pair (E25/E26, regtest rehearsal): `openp2p.getArbitrationPolicy()`, `getCommitmentTerms()`, `proposeCommitmentPair()`, `getCommitmentPairs()`, `signCommitmentPair()`, `withdrawCommitmentPair()`; `prepareCommitmentPair()` checks the node's terms and completes them with the payment destination digest, `signCommitmentDigest()` signs a digest with the participant's identity key (never a Bitcoin key), `withdrawProofDigest()`. Contract: `docs/E25_COMMITMENT_PAIR_API.md`.
 - `sealPaymentDestination()` / `openPaymentDestination()`: the seller's salt and payment instruction (`payment-destination-v1`) on the trade's encrypted chat, signed by the seller's identity key and bound to the trade and the accepted Offer revision. The buyer refuses it with `PaymentDestinationRefused` (`UNREADABLE`, `MALFORMED`, `OTHER_TRADE`, `OLD_REVISION`, `NOT_FROM_SELLER`). Nothing is sent to the node in clear.
 - `signOfferCapacity()` / `offerCapacityDigest()` and `liquidity.declareOfferCapacity()`: the owner's capacity declaration (`sails-offer-capacity-v1`) a pair needs to reach COMMITTED; `networkId` is the node's MULTISIG network.
