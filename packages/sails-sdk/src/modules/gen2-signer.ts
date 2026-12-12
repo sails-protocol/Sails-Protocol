@@ -23,7 +23,7 @@ import { gen2EscrowFromPolicy, gen2TapleafHash, verifyGen2Policy, verifyGen2Publ
 import { GEN2_ESCROW_ID, checkGen2SignedPsbt, finalizeGen2Psbt, gen2RecoveryFile, gen2SpendPsbt, openGen2RecoveryFile, type Gen2Funded, type Gen2RecoveryOpen, type Gen2SpendPath } from './gen2-spend'
 import type { EscrowKeyNetwork } from './escrow-key-derivation'
 import { checkEscrowSigningRequest, escrowSigningRequestDigest, type EscrowSigningRequest, type EscrowSigningResponse } from './escrow-signing'
-import { gen2SpendRequestSummary, registerBitcoinEscrowChain, type Gen2SignedPayloadV1, type Gen2SpendPayloadV1 } from './gen2-escrow-verifier'
+import { gen2SpendRequestSummary, registerBitcoinEscrowChain, type Gen2ProofPayloadV1, type Gen2SignedPayloadV1, type Gen2SpendPayloadV1 } from './gen2-escrow-verifier'
 
 bitcoin.initEccLib(ecc)
 
@@ -301,6 +301,48 @@ export class Gen2Signer {
     const sighash = tx.hashForWitnessV1(0, [hexToBytes(p.policy.outputScript)], [BigInt(p.funded.amountSats)], bitcoin.Transaction.SIGHASH_DEFAULT, leafHash)
     psbt.updateInput(0, { tapScriptSig: [{ pubkey: key.publicKey!.subarray(1), leafHash, signature: ecc.signSchnorr(sighash, key.privateKey!) }] })
     return { envelope: 1, escrowId: request.escrowId, requestDigest: escrowSigningRequestDigest(request), status: 'signed', payload: { psbt: psbt.toBase64() } }
+  }
+
+  /**
+   * Reads a proof request (key possession, or a party's payout address for one deposit) and returns what to show.
+   * Proofs move no funds. Checked here: the envelope and the proof payload (the public policy, the exact text and note
+   * the node issued, the round, the proof transaction and its leaf), then that the role asked is this signer's own key.
+   */
+  async reviewProof(request: EscrowSigningRequest<Gen2ProofPayloadV1>): Promise<{ escrowId: string; network: Net; role: Gen2Role; operation: 'KEY_POSSESSION' | 'PAYOUT_DESTINATION'; address?: string; funded?: { txid: string; vout: number } }> {
+    const { net } = await this.checkedProof(request)
+    const p = request.payload
+    return request.operation === 'PAYOUT_DESTINATION'
+      ? { escrowId: request.escrowId, network: net, role: p.role, operation: 'PAYOUT_DESTINATION', address: String(p.address), funded: { txid: String(p.funded?.txid), vout: Number(p.funded?.vout) } }
+      : { escrowId: request.escrowId, network: net, role: p.role, operation: 'KEY_POSSESSION' }
+  }
+
+  /** Signs a reviewed proof with the role's /0/0 key on the proof leaf (one signature, prevout value 1) and answers it. */
+  async signProof(request: EscrowSigningRequest<Gen2ProofPayloadV1>): Promise<EscrowSigningResponse<Gen2SignedPayloadV1>> {
+    const { net } = await this.checkedProof(request)
+    const p = request.payload
+    const psbt = bitcoin.Psbt.fromBase64(p.psbt, { network: btcNet(net) })
+    if ((psbt.data.inputs[0].tapScriptSig ?? []).length) throw new Error('gen2 signer: this request already carries a signature')
+    const leafHash = gen2TapleafHash(psbt.data.inputs[0].tapLeafScript![0].script)
+    const key = this.account(net, p.role, request.escrowId).deriveChild(0).deriveChild(0)
+    const tx = bitcoin.Transaction.fromBuffer(psbt.data.getTransaction())
+    const sighash = tx.hashForWitnessV1(0, [hexToBytes(p.policy.outputScript)], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, leafHash)
+    psbt.updateInput(0, { tapScriptSig: [{ pubkey: key.publicKey!.subarray(1), leafHash, signature: ecc.signSchnorr(sighash, key.privateKey!) }] })
+    return { envelope: 1, escrowId: request.escrowId, requestDigest: escrowSigningRequestDigest(request), status: 'signed', payload: { psbt: psbt.toBase64() } }
+  }
+
+  private async checkedProof(request: EscrowSigningRequest<Gen2ProofPayloadV1>): Promise<{ net: Net }> {
+    if (request?.chain !== 'bitcoin') throw new Error('gen2 signer: this request is not for a Bitcoin escrow')
+    if (request.operation !== 'KEY_POSSESSION' && request.operation !== 'PAYOUT_DESTINATION') throw new Error('gen2 signer: this is not a proof request')
+    registerBitcoinEscrowChain()
+    const check = checkEscrowSigningRequest(request)
+    if (!check.ok) throw new Error(`gen2 signer: ${check.reason}`)
+    if (!ESCROW_ID.test(request.escrowId)) throw new Error('gen2 signer: bad escrow id')
+    const net = netOf(request.network as EscrowKeyNetwork)
+    const role = request.payload.role
+    if (!ROLES.includes(role) || !verifyGen2PublicPolicy(request.payload.policy, net, { role, xpub: this.account(net, role, request.escrowId).publicExtendedKey }).ok) throw new Error('gen2 signer: your key is not at this role in this escrow')
+    const registered = await this.store.get(request.escrowId)
+    if (registered && (registered.outputScript !== request.payload.policy.outputScript || registered.network !== net || registered.role !== role)) throw new Error('gen2 signer: this request is for another escrow than the one registered here')
+    return { net }
   }
 
   /** The envelope and payload checks, then which party this signer is in the request's policy (by its own key). */

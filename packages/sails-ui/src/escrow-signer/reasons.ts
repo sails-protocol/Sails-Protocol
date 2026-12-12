@@ -109,6 +109,9 @@ const FIXED: Record<string, string> = {
   'the PSBT offers another leaf than the decided path': 'A transação do pedido usa outro caminho de saída que não o decidido. Não assine e avise quem enviou o pedido.',
   'bad outputs': 'As saídas da transação do pedido são inválidas. Não assine e avise quem enviou o pedido.',
   // Requests from the Market (cooperative release)
+  'this is not a proof request': 'Este pedido não é uma prova. Não assine e avise quem enviou o pedido.',
+  'your key is not at this role in this escrow': 'A sua chave não está no papel que o pedido pede neste escrow. Confira se abriu o pedido no assinador certo.',
+  'this request already carries a signature': 'Este pedido já vem assinado. Não assine e peça o pedido de novo.',
   'this version signs a cooperative release only': 'Este assinador, nesta versão, só assina a liberação feita pelas duas partes juntas. Não assine por aqui; avise quem enviou o pedido.',
   'your key is not a party in this escrow': 'A sua chave não é de nenhuma das partes deste escrow. Confira se abriu o pedido no assinador certo.',
   'this request is for another escrow than the one registered here': 'Este pedido é de outro escrow que não o registrado aqui. Não assine e avise quem enviou o pedido.',

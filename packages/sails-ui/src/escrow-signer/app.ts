@@ -4,11 +4,13 @@
  */
 import { Gen2Signer, type Gen2Decision, type Gen2Review } from '../../../sails-sdk/src/modules/gen2-signer'
 import type { EscrowSigningRequest } from '../../../sails-sdk/src/modules/escrow-signing'
-import type { Gen2SpendPayloadV1 } from '../../../sails-sdk/src/modules/gen2-escrow-verifier'
+import type { Gen2ProofPayloadV1, Gen2SpendPayloadV1 } from '../../../sails-sdk/src/modules/gen2-escrow-verifier'
 import { cancelEscrowSigningRequest } from '../../../sails-sdk/src/modules/escrow-signing'
 import { allowedReturn, returnToMarket } from './return'
 
 type SpendRequest = EscrowSigningRequest<Gen2SpendPayloadV1>
+type ProofRequest = EscrowSigningRequest<Gen2ProofPayloadV1>
+const PROOFS = ['KEY_POSSESSION', 'PAYOUT_DESTINATION']
 import { gen2EscrowFromPolicy, verifyGen2Policy, type Gen2Role } from '../../../sails-sdk/src/modules/gen2-escrow'
 import { gen2RecoveryFile, type Gen2SpendPath } from '../../../sails-sdk/src/modules/gen2-spend'
 import {
@@ -274,7 +276,46 @@ export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pending
     }
 
     // A signing request from the Market: the same review and confirmation; opening it never signs (the person confirms).
+    // A proof request: what is proved, no funds; the same confirmation, cancellation and return as a release.
+    const proofFlow = async (req: ProofRequest, err: HTMLElement) => {
+      let shown: Awaited<ReturnType<Gen2Signer['reviewProof']>>
+      try { shown = await signer.reviewProof(req) } catch (e) { fail(err, e); return }
+      const back = allowedReturn(req.returnTo) !== null
+      const confirmed = await new Promise<boolean>((resolve) => {
+        const ok = button(T.sign, () => resolve(true))
+        armAfterDelay(ok)
+        show(h('h1', { tabindex: '-1' }, T.proofTitle), h('p', {}, T.noFunds),
+          h('dl', {},
+            h('dt', {}, T.escrow), h('dd', {}, shown.escrowId),
+            h('dt', {}, T.role), h('dd', {}, ROLE[shown.role]),
+            h('dt', {}, T.network), h('dd', {}, shown.network),
+            ...(shown.operation === 'PAYOUT_DESTINATION'
+              ? [h('dt', {}, T.proofDestination), h('dd', { class: 'long' }, String(shown.address)), h('dt', {}, T.forDeposit), h('dd', { class: 'long' }, `${shown.funded!.txid}:${shown.funded!.vout}`)]
+              : [h('dt', {}, T.proofPossession), h('dd', {}, T.proofPossessionText)])),
+          back ? h('p', { class: 'note' }, T.returnNote) : null, ok, button(T.cancel, () => resolve(false), 'secondary'), h('p', { class: 'note' }, T.cancelText))
+      })
+      if (!confirmed) {
+        let gone = false
+        try { gone = back && returnToMarket(req.returnTo, cancelEscrowSigningRequest(req)) } catch { /* fall through */ }
+        if (!gone) home()
+        return
+      }
+      try {
+        const answer = await signer.signProof(req)
+        if (returnToMarket(req.returnTo, answer)) return
+        const res = JSON.stringify(answer)
+        const name = `${shown.escrowId}-${shown.role.toLowerCase()}-prova.json`
+        download(name, res, 'application/json')
+        show(h('h1', { tabindex: '-1' }, T.signedRequest), button(T.downloadResponse, () => download(name, res, 'application/json')), button(T.back, home, 'secondary'))
+      } catch (e) {
+        const line = errorLine()
+        fail(line, e)
+        show(h('h1', { tabindex: '-1' }, T.notSigned), line, button(T.back, home, 'secondary'))
+      }
+    }
+
     const requestFlow = async (req: SpendRequest, err: HTMLElement) => {
+      if (PROOFS.includes(String(req?.operation))) { await proofFlow(req as unknown as ProofRequest, err); return }
       let review: Gen2Review
       try { review = await signer.reviewRequest(req) } catch (e) { fail(err, e); return }
       const back = allowedReturn(req.returnTo) !== null

@@ -1,4 +1,4 @@
-import { buildGen2Policy, gen2DestinationRequest, gen2EscrowFromPolicy, gen2PublicPolicy, gen2TapleafHash, type Gen2Policy, type Gen2Role } from '../src/modules/gen2-escrow'
+import { buildGen2Policy, gen2DestinationRequest, gen2EscrowFromPolicy, gen2PublicPolicy, gen2TapleafHash, gen2ProofPsbt, gen2PossessionMessage, gen2DestinationMessage, GEN2_POSSESSION_NOTE, verifyGen2KeyPossession, verifyGen2PublicDestination, type Gen2Policy, type Gen2Role } from '../src/modules/gen2-escrow'
 import { checkGen2SignedPsbt, finalizeGen2Psbt, gen2RecoveryFile } from '../src/modules/gen2-spend'
 import {
   Gen2Signer, gen2AccountIndex, gen2AccountPath, outputFromPastedTx,
@@ -7,7 +7,8 @@ import {
 import * as bitcoin from 'bitcoinjs-lib'
 import { gen2SpendPsbt } from '../src/modules/gen2-spend'
 import { checkEscrowSigningRequest, verifyEscrowSigningResponse } from '../src/modules/escrow-signing'
-import { gen2SpendSigningRequest, type Gen2NodeSpendRequest } from '../src/modules/gen2-escrow-verifier'
+import { gen2SpendSigningRequest, type Gen2NodeSpendRequest, type Gen2ProofPayloadV1 } from '../src/modules/gen2-escrow-verifier'
+import type { EscrowSigningRequest } from '../src/modules/escrow-signing'
 import { HDKey } from '@scure/bip32'
 import * as ecc from '@bitcoinerlab/secp256k1'
 
@@ -277,5 +278,56 @@ describe("gen2 reference signer: release requests from the Market (signing envel
     await expect(lowCap.reviewRequest(ok)).rejects.toThrow('above the cap set in this signer')
     const once = await buyer.signRequest(ok)
     await expect(buyer.signRequest(request({ psbt: once.payload!.psbt }))).rejects.toThrow('already carries your signature')
+  })
+})
+
+describe("gen2 reference signer: proof requests from the Market (key possession, payout address)", () => {
+  const ORIGIN = { fingerprint: '00000000', path: 'm' }
+  const CHALLENGE = '76'.repeat(32)
+  const FUNDED = { txid: 'cd'.repeat(32), vout: 0 }
+  const expiresAt = '2999-01-01T00:00:00Z'
+  function possession(policy: Gen2Policy, role: Gen2Role): EscrowSigningRequest<Gen2ProofPayloadV1> {
+    const pub = gen2PublicPolicy(policy, 'regtest')
+    const message = gen2PossessionMessage({ network: 'regtest', escrowId: ESCROW, role, challenge: CHALLENGE }, gen2EscrowFromPolicy(policy, 'regtest'))
+    return { envelope: 1, chain: 'bitcoin', network: 'regtest', escrowId: ESCROW, roundId: CHALLENGE, operation: 'KEY_POSSESSION', payloadVersion: 1, expiresAt,
+      payload: { psbt: gen2ProofPsbt(pub, 'regtest', role, { message, opReturnNote: GEN2_POSSESSION_NOTE }, ORIGIN), policy: pub, role, message, opReturnNote: GEN2_POSSESSION_NOTE, challenge: CHALLENGE } }
+  }
+  function destination(policy: Gen2Policy, role: 'BUYER' | 'SELLER'): EscrowSigningRequest<Gen2ProofPayloadV1> {
+    const pub = gen2PublicPolicy(policy, 'regtest')
+    const message = gen2DestinationMessage({ network: 'regtest', escrowId: ESCROW, role, funded: FUNDED, address: PAYOUT }, gen2EscrowFromPolicy(policy, 'regtest'))
+    const opReturnNote = `Sails payout to ${PAYOUT}`
+    return { envelope: 1, chain: 'bitcoin', network: 'regtest', escrowId: ESCROW, roundId: `${FUNDED.txid}:${FUNDED.vout}`, operation: 'PAYOUT_DESTINATION', payloadVersion: 1, expiresAt,
+      payload: { psbt: gen2ProofPsbt(pub, 'regtest', role, { message, opReturnNote }, ORIGIN), policy: pub, role, message, opReturnNote, funded: FUNDED, address: PAYOUT } }
+  }
+  const sigOf = (b64: string) => Buffer.from(bitcoin.Psbt.fromBase64(b64).data.inputs[0].tapScriptSig![0].signature).toString('hex')
+
+  it("a party and an operator answer key possession; the Market's check and the node's own check both accept it", async () => {
+    const { signers, policy } = await setup()
+    for (const i of [0, 2]) {
+      const r = possession(policy, ROLES[i])
+      await expect(signers[i].reviewProof(r)).resolves.toMatchObject({ escrowId: ESCROW, role: ROLES[i], operation: 'KEY_POSSESSION' })
+      const a = await signers[i].signProof(r)
+      expect(verifyEscrowSigningResponse(r, a)).toEqual({ ok: true })
+      expect(await verifyGen2KeyPossession({ network: 'regtest', escrowId: ESCROW, role: ROLES[i], challenge: CHALLENGE }, sigOf(a.payload!.psbt), gen2EscrowFromPolicy(policy, 'regtest'), () => true)).toBe(true)
+    }
+  })
+
+  it("the seller authorizes its payout address for one deposit; the signature is the one the spend request later carries", async () => {
+    const { signers, policy } = await setup()
+    const r = destination(policy, 'SELLER')
+    await expect(signers[1].reviewProof(r)).resolves.toEqual({ escrowId: ESCROW, network: 'regtest', role: 'SELLER', operation: 'PAYOUT_DESTINATION', address: PAYOUT, funded: FUNDED })
+    const a = await signers[1].signProof(r)
+    expect(verifyEscrowSigningResponse(r, a)).toEqual({ ok: true })
+    expect(verifyGen2PublicDestination({ network: 'regtest', escrowId: ESCROW, role: 'SELLER', funded: FUNDED, address: PAYOUT }, sigOf(a.payload!.psbt), gen2PublicPolicy(policy, 'regtest'))).toBe(true)
+  })
+
+  it("refuses a proof for another role's key, an altered text, a spend sent as a proof and a proof it already signed", async () => {
+    const { signers, policy } = await setup()
+    await expect(signers[0].reviewProof(destination(policy, 'SELLER'))).rejects.toThrow('your key is not at this role in this escrow')
+    const r = possession(policy, 'BUYER')
+    await expect(signers[0].reviewProof({ ...r, payload: { ...r.payload, message: r.payload.message + ' ' } })).rejects.toThrow('the proof text is not the one for this escrow and operation')
+    await expect(signers[0].reviewProof({ ...r, operation: 'RELEASE' })).rejects.toThrow('this is not a proof request')
+    const once = await signers[0].signProof(r)
+    await expect(signers[0].signProof({ ...r, payload: { ...r.payload, psbt: once.payload!.psbt } })).rejects.toThrow('already carries a signature')
   })
 })
