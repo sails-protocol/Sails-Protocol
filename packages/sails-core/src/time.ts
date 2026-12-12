@@ -20,9 +20,11 @@ import { Brand } from './identifiers'
 
 export type EvaluationTime = Brand<number, 'EvaluationTime'>
 
+// A safe integer, per the semantic profile's integer time rule: a fraction is refused, never rounded, and beyond
+// Number.MAX_SAFE_INTEGER two different instants can compare equal. Negative values (before 1970) stay valid.
 export function createEvaluationTime(millisecondsSinceEpoch: number): EvaluationTime {
-  if (!Number.isFinite(millisecondsSinceEpoch)) {
-    throw new Error('EvaluationTime must be a finite number of milliseconds since the Unix epoch')
+  if (!Number.isSafeInteger(millisecondsSinceEpoch)) {
+    throw new Error(`EvaluationTime must be a safe integer number of milliseconds since the Unix epoch, got ${millisecondsSinceEpoch}`)
   }
   return millisecondsSinceEpoch as EvaluationTime
 }
