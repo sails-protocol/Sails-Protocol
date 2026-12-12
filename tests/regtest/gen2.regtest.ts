@@ -1,0 +1,202 @@
+// Gen-2 Taproot escrow on a real regtest chain, through the node's own services on PostgreSQL and Redis. Test keys only:
+// five software accounts per escrow (fresh random seeds), never printed.
+//   G2-C cooperative: all five roles prove possession (v2), both parties confirm the descriptor, the deposit is offered,
+//        an outside wallet pays exactly the trade amount, the node binds that outpoint, the buyer authorizes its payout
+//        address once, both parties sign the recorded plan (fee at the cap), the node records and broadcasts it and
+//        moves the escrow once the outpoint is seen spent; mined and confirmed.
+//   G2-D dispute: same setup, the buyer opens a dispute, the arbiter is the holder of the pair's ruling key, its decision
+//        v2 (REFUND) is bound to the funding outpoint; the seller authorizes its address; the losing party has no key in
+//        the leaf; the seller with one operator does not complete it (outpoint unspent); a swapped destination is
+//        refused; the seller plus two of the three operators complete it; mined and confirmed.
+import { randomBytes } from 'crypto'
+import nacl from 'tweetnacl'
+import * as ecc from 'tiny-secp256k1'
+import * as bitcoin from 'bitcoinjs-lib'
+import { ECPairFactory } from 'ecpair'
+import { HDKey } from '@scure/bip32'
+import { createExternalWallet } from './externalWallet'
+import { esplora, mine, startChain, startExplorer, waitFor } from './stack'
+
+const ECPair = ECPairFactory(ecc)
+const network = bitcoin.networks.regtest
+const TPUB = { private: 0x04358394, public: 0x043587cf }
+const ROLES = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3'] as const
+type Role = (typeof ROLES)[number]
+const OPERATORS = ['gen2-regtest-op-1', 'gen2-regtest-op-2', 'gen2-regtest-op-3']
+const SATS = 100_000
+const freshAddress = () => bitcoin.payments.p2wpkh({ pubkey: Buffer.from(ECPair.makeRandom({ network }).publicKey), network }).address!
+
+describe('BTC regtest: Gen-2 Taproot escrow', () => {
+  jest.setTimeout(600_000)
+  let explorer: Awaited<ReturnType<typeof startExplorer>>
+  let wallet: ReturnType<typeof createExternalWallet>
+  let prisma: any, escrowService: any, identityService: any, liquidityRouter: any, tradeService: any, gen2: any, spend: any, gate: any, terms: any, btc: any
+  let zeroFeePolicyId: string
+  let fixtures: any, identity: any
+
+  beforeAll(async () => {
+    await startChain()
+    explorer = await startExplorer()
+    // Set before the product is loaded: its config is read at import time.
+    Object.assign(process.env, {
+      MULTISIG_EXPLORER_API_URL: explorer.url, MULTISIG_NETWORK: 'regtest', MOCK_ESCROW: 'false', GEN2_TAPROOT_ESCROW: 'true',
+      FUNDING_OPEN: 'true', TRUSTED_ARBITRATORS: OPERATORS.join(','), MULTISIG_SEED: randomBytes(32).toString('hex'),
+    })
+    ;({ prisma } = require('../../src/common/database'))
+    ;({ escrowService } = require('../../src/modules/open-settlement/escrow.service'))
+    ;({ identityService } = require('../../src/modules/open-identity/identity.service'))
+    ;({ liquidityRouter } = require('../../src/modules/open-liquidity/liquidity.service'))
+    ;({ tradeService } = require('../../src/modules/open-p2p/trade.service'))
+    gen2 = require('../../src/modules/open-settlement/gen2-escrow.service')
+    spend = require('../../src/modules/open-settlement/gen2-spend.service')
+    gate = require('../../src/modules/open-settlement/gen2-gate')
+    terms = require('../../src/modules/open-p2p/commitment-terms')
+    btc = require('../../src/modules/open-settlement/gen2-btc')
+    fixtures = require('../integration/helpers/committedPairFixture')
+    identity = require('../integration/identityTestHelpers')
+    const { intentEngine } = require('../../src/core/intent-engine')
+    const { OpenP2PTradeIntentHandler } = require('../../src/modules/open-p2p/intent-handler')
+    intentEngine.registerHandler(OpenP2PTradeIntentHandler)
+    for (const id of OPERATORS) {
+      await prisma.user.upsert({ where: { id }, update: {}, create: { id, publicKey: Buffer.from(nacl.sign.keyPair().publicKey).toString('hex'), displayName: 'Gen-2 Regtest Operator' } })
+    }
+    const live = await prisma.feePolicyVersion.findFirst({ where: { railScope: 'MULTISIG_TAPROOT', status: 'PUBLISHED' } })
+    zeroFeePolicyId = live?.id ?? (await prisma.feePolicyVersion.create({
+      data: { label: 'gen2-zero', railScope: 'MULTISIG_TAPROOT', status: 'PUBLISHED', publishedAt: new Date(), protocolFeeRate: '0', payerModel: 'SELLER_PAYS', economicBasis: 'SELLER_DELIVERED_VALUE', requiredConfirmations: 1, createdBy: 'regtest' },
+    })).id
+    wallet = createExternalWallet()
+    await wallet.fund('0.01')
+  })
+  afterAll(async () => {
+    await explorer?.close()
+    if (prisma) await prisma.$disconnect()
+    await identity?.closeTestRedis?.()
+  })
+
+  /** Signs a virtual proof (possession or destination) with the role's …/0/0 key through the leaf the SDK names. */
+  function signProof(toSign: bitcoin.Transaction, escrow: any, accounts: Record<Role, HDKey>, role: Role): string {
+    const leaf = Buffer.from(role.startsWith('ARBITER') ? escrow.leaves.buyerQuorum : escrow.leaves.buyerSeller, 'hex')
+    const sighash = toSign.hashForWitnessV1(0, [Buffer.from(escrow.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, btc.gen2TapleafHash(leaf))
+    return Buffer.from(ecc.signSchnorr(sighash, accounts[role].deriveChild(0).deriveChild(0).privateKey!)).toString('hex')
+  }
+
+  const BRANCH: Record<string, Record<string, number>> = {
+    BILATERAL: { BUYER: 0, SELLER: 0 },
+    BUYER_WITH_QUORUM: { BUYER: 2, ARBITER_1: 0, ARBITER_2: 0, ARBITER_3: 0 },
+    SELLER_WITH_QUORUM: { SELLER: 2, ARBITER_1: 2, ARBITER_2: 2, ARBITER_3: 2 },
+  }
+  /** A signer's answer to the node's PSBT: the role's key for the offered leaf. */
+  function signSpend(psbtB64: string, path: string, accounts: Record<Role, HDKey>, role: Role): string {
+    const psbt = bitcoin.Psbt.fromBase64(psbtB64, { network })
+    const input = psbt.data.inputs[0]
+    const leafHash = input.tapBip32Derivation![0].leafHashes[0]
+    const sighash = bitcoin.Transaction.fromBuffer(psbt.data.getTransaction()).hashForWitnessV1(0, [input.witnessUtxo!.script], [input.witnessUtxo!.value], bitcoin.Transaction.SIGHASH_DEFAULT, leafHash)
+    const key = accounts[role].deriveChild(BRANCH[path][role]).deriveChild(0)
+    psbt.updateInput(0, { tapScriptSig: [{ pubkey: Buffer.from(key.publicKey!.subarray(1)), leafHash, signature: Buffer.from(ecc.signSchnorr(sighash, key.privateKey!)) }] })
+    return psbt.toBase64()
+  }
+
+  /** An escrow funded on chain and bound by the node, with every proof the deposit needs. */
+  async function fundedEscrow() {
+    const seller = await identity.registerTestParticipantWithKey(identityService, 'Seller')
+    const buyer = await identity.registerTestParticipantWithKey(identityService, 'Buyer')
+    const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: '0.001', maxAmount: '0.001', paymentMethod: 'OTHER' })
+    const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: buyer.id, amount: '0.001', acceptedEnvelopeId: await fixtures.acceptedEnvelopeFor(prisma, seller, offer) })
+    const set = await gate.currentGen2OperatorSet()
+    await gate.recordGen2OperatorSet(set)
+    await fixtures.commitTradePair(prisma, trade.id, seller, buyer, { rail: 'MULTISIG_TAPROOT', feePolicyVersionId: zeroFeePolicyId, policy: { ...terms.gen2ArbitrationPolicy(set.digest) } })
+    const created = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG_TAPROOT', lockedAmount: '0.001', asset: 'BTC' }, seller.id)
+    await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: created.id } })
+    const ids: Record<Role, string> = { BUYER: buyer.id, SELLER: seller.id, ARBITER_1: OPERATORS[0], ARBITER_2: OPERATORS[1], ARBITER_3: OPERATORS[2] }
+    const accounts = Object.fromEntries(ROLES.map((r) => [r, HDKey.fromMasterSeed(randomBytes(32), TPUB).derive("m/86'/1'/0'")])) as Record<Role, HDKey>
+    for (const role of ROLES) await gen2.registerGen2AccountKey(created.id, role, ids[role], accounts[role].publicExtendedKey)
+    const { escrow, checksum } = await gen2.loadPolicyEscrow(created.id)
+    for (const role of ROLES) {
+      const c = await gen2.issueGen2PossessionChallenge(created.id, role, ids[role])
+      const toSign = btc.gen2PossessionRequest({ network: 'regtest', escrowId: created.id, role, challenge: c.challenge }, escrow).toSign
+      await gen2.submitGen2Possession(created.id, role, ids[role], c.challenge, signProof(toSign, escrow, accounts, role))
+    }
+    for (const role of ['BUYER', 'SELLER'] as const) await gen2.confirmGen2Descriptor(created.id, role, ids[role], checksum)
+    const offerAddr = await gen2.gen2DepositOffer(created.id, ids.SELLER, escrow.address)
+    expect(offerAddr.address).toBe(escrow.address)
+
+    const txid = await wallet.pay(escrow.address, SATS)
+    await waitFor('the deposit in the mempool', async () =>
+      (JSON.parse(await esplora(`/address/${escrow.address}/utxo`)) as { txid: string }[]).some((u) => u.txid === txid) ? true : undefined)
+    await mine(2)
+    const locked = await escrowService.lockFunds(created.id, ids.SELLER)
+    expect(locked).toMatchObject({ status: 'FUNDS_LOCKED', txLockId: txid })
+    return { escrowId: created.id, tradeId: trade.id, ids, accounts, escrow, funded: { txid, vout: locked.txLockVout as number } }
+  }
+
+  async function authorize(e: Awaited<ReturnType<typeof fundedEscrow>>, role: 'BUYER' | 'SELLER', address: string) {
+    const r = await gen2.gen2DestinationRequestFor(e.escrowId, role, e.ids[role], address)
+    const toSign = btc.gen2DestinationRequest({ network: 'regtest', escrowId: e.escrowId, role, funded: e.funded, address }, e.escrow).toSign
+    expect(r.message).toBe(btc.gen2DestinationMessage({ network: 'regtest', escrowId: e.escrowId, role, funded: e.funded, address }, e.escrow))
+    await gen2.submitGen2Destination(e.escrowId, role, e.ids[role], address, signProof(toSign, e.escrow, e.accounts, role))
+  }
+
+  async function confirmedPayout(txid: string, destination: { address: string; amountSats: string }) {
+    await mine(1)
+    const tx = JSON.parse(await esplora(`/tx/${txid}`)) as { status: { confirmed: boolean }; vout: { scriptpubkey_address: string; value: number }[] }
+    expect(tx.status.confirmed).toBe(true)
+    expect(tx.vout).toHaveLength(1)
+    expect(tx.vout[0]).toMatchObject({ scriptpubkey_address: destination.address, value: Number(destination.amountSats) })
+  }
+  const unspent = async (e: { funded: { txid: string; vout: number } }) =>
+    expect(JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))).toMatchObject({ spent: false })
+
+  it('G2-C: cooperative release, both parties sign, mined', async () => {
+    const e = await fundedEscrow()
+    await escrowService.markPaymentSent(e.escrowId, e.ids.BUYER)
+    const payout = freshAddress()
+    await authorize(e, 'BUYER', payout)
+    await expect(authorize(e, 'BUYER', freshAddress())).rejects.toThrow(/cannot be changed/)
+    const r = await spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'RELEASE')
+    expect(r).toMatchObject({ path: 'BILATERAL', destination: { role: 'BUYER', address: payout } })
+    expect(await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, signSpend(r.psbt, r.path, e.accounts, 'BUYER'), 'RELEASE')).toMatchObject({ complete: false })
+    await unspent(e)
+    const done = await spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'RELEASE')
+    expect(done).toMatchObject({ complete: true, status: 'COMPLETED' })
+    await confirmedPayout(done.txid, r.destination)
+    console.log(`[gen2] cooperative ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
+    console.log('REGTEST GEN2 COOPERATIVE: PASS')
+  })
+
+  it('G2-D: dispute, the ruling key decides, the seller plus two operators execute, mined; refusals hold', async () => {
+    const e = await fundedEscrow()
+    const { getDisputeService } = require('../../src/modules/open-settlement/dispute.service')
+    const { signAuthorityDecision } = require('../../src/modules/open-settlement/arbitration-authority')
+    const pair = await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId }, include: { commitmentPair: true } })
+    const arbiterRef = (pair.commitmentPair.arbitration as { arbiterRef: string }).arbiterRef
+    const rulingKey = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(0x53)) // the fixture's deterministic ruling key (test only)
+    expect(Buffer.from(rulingKey.publicKey).toString('hex')).toBe(arbiterRef)
+    const ruler = (await prisma.user.findUnique({ where: { publicKey: arbiterRef } })) ?? (await prisma.user.create({ data: { id: `gen2-regtest-ruler-${randomBytes(4).toString('hex')}`, publicKey: arbiterRef, displayName: 'Gen-2 Regtest Authority' } }))
+
+    const dispute = await getDisputeService().raiseDispute(e.tradeId, e.ids.BUYER, 'gen-2 regtest dispute')
+    expect(dispute.arbiterId).toBe(ruler.id)
+    const issuedAt = new Date().toISOString()
+    const decide = (outpoint: string) => signAuthorityDecision({ disputeId: dispute.id, escrowId: e.escrowId, appealRound: 0, authorityId: ruler.id, outcome: 'REFUND', buyerBps: null, issuedAt, version: 2, outpoint }, rulingKey.secretKey)
+    await expect(getDisputeService().resolveDispute(dispute.id, ruler.id, 'REFUND', undefined, undefined, undefined, decide(`${e.funded.txid}:${e.funded.vout + 1}`), issuedAt, 2)).rejects.toMatchObject({ statusCode: 403 })
+    await getDisputeService().resolveDispute(dispute.id, ruler.id, 'REFUND', undefined, undefined, undefined, decide(`${e.funded.txid}:${e.funded.vout}`), issuedAt, 2)
+
+    const payout = freshAddress()
+    await authorize(e, 'SELLER', payout)
+    await expect(spend.gen2SpendRequestFor(e.escrowId, e.ids.BUYER)).rejects.toThrow(/Not a signer/) // the losing party
+    const r = await spend.gen2SpendRequestFor(e.escrowId, OPERATORS[0])
+    expect(r).toMatchObject({ kind: 'REFUND', path: 'SELLER_WITH_QUORUM', destination: { role: 'SELLER', address: payout }, decision: { arbiterRef } })
+
+    const swapped = bitcoin.Psbt.fromBase64(r.psbt, { network })
+    ;(swapped as any).__CACHE.__TX.outs[0].script = bitcoin.address.toOutputScript(freshAddress(), network)
+    await expect(spend.submitGen2SpendSignature(e.escrowId, OPERATORS[0], signSpend(swapped.toBase64(), r.path, e.accounts, 'ARBITER_1'))).rejects.toThrow(/not the transaction of this decision/)
+
+    await spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'))
+    expect(await spend.submitGen2SpendSignature(e.escrowId, OPERATORS[0], signSpend(r.psbt, r.path, e.accounts, 'ARBITER_1'))).toMatchObject({ complete: false })
+    await unspent(e)
+    const done = await spend.submitGen2SpendSignature(e.escrowId, OPERATORS[2], signSpend(r.psbt, r.path, e.accounts, 'ARBITER_3'))
+    expect(done).toMatchObject({ complete: true, status: 'REFUNDED', signers: expect.arrayContaining(['SELLER', 'ARBITER_1', 'ARBITER_3']) })
+    await confirmedPayout(done.txid, r.destination)
+    console.log(`[gen2] dispute ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
+    console.log('REGTEST GEN2 DISPUTE: PASS')
+  })
+})

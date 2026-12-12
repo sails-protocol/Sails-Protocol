@@ -78,6 +78,8 @@ jobs:
           grep -q 'REGTEST ARBITER SIGNER A6 NO FEE COLLECTED: PASS' harness.log
           grep -q 'REGTEST BROADCAST REJECTED NOT SENT: PASS' harness.log
           grep -q 'REGTEST BROADCAST RECOVERY SAME TX: PASS' harness.log
+          grep -q 'REGTEST GEN2 COOPERATIVE: PASS' harness.log
+          grep -q 'REGTEST GEN2 DISPUTE: PASS' harness.log
           grep -q 'REGTEST BROADCAST REORG REMOVED: PASS' harness.log
       - name: Mutant without mining must fail
         run: |
