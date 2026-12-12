@@ -83,7 +83,7 @@ none of the examples in this starter use it directly.
 ## `capabilities` — `packages/sails-sdk/src/modules/capabilities.ts`
 
 `register(input)`, `list(participantId)`, `revoke(grantId)`,
-`registerFromWallet(wallet)` (RFC-013/014 capability grants).
+`registerFromWallet(wallet, participantId)` (RFC-013/014 capability grants; the participantId is required, it throws without it).
 
 ## `@satsails/sdk-react` — `packages/sdk-react/src/index.ts`
 

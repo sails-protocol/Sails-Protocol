@@ -79,7 +79,7 @@ describe('Issue #303 - canonical vocabulary and SDK onboarding', () => {
 
   it('registerFromWallet() (deprecated) now also yields gate-satisfying grants, regardless of wallet flags', async () => {
     const { sdk, registry } = sdkAgainstRegistry('p1', inMemoryRepo())
-    await sdk.registerFromWallet({} as any)
+    await sdk.registerFromWallet({} as any, 'p1') // the participantId is required: the SDK checks existing grants first
     expect(await registry.check('p1', CAPABILITY_IMPLEMENTATIONS.opensettlement, 'settlement.escrow.released')).toBe(true)
   })
 
