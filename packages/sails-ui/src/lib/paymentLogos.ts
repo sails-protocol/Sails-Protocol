@@ -20,11 +20,13 @@ const FILES: Partial<Record<PaymentMethod, string>> = {
   WISE: 'wise.svg', REVOLUT: 'revolut.svg', ZELLE: 'zelle.png', NEQUI: 'nequi.svg', SKRILL: 'skrill.svg',
   NETELLER: 'neteller.svg', INTERAC: 'interac.svg', PAYONEER: 'payoneer.png', PIX: 'pix.png', BIZUM: 'bizum.svg',
   YAPE: 'yape.png', BANCOLOMBIA: 'bancolombia.svg',
+  ALIPAY: 'alipay.svg', WECHAT_PAY: 'wechat-pay.svg', ASTROPAY: 'astropay.svg', AIRTM: 'airtm.svg', PICPAY: 'picpay.png',
+  PLIN: 'plin.png', STRIKE: 'strike.svg', SWISH: 'swish.svg', IDEAL: 'ideal.svg', GCASH: 'gcash.svg', DAVIPLATA: 'daviplata.svg',
 }
 
 /** Logos that vanish on one theme sit on a small chip: dark-ink logos on a light chip, white/light logos on a dark chip. */
-const LIGHT_CHIP = new Set<PaymentMethod>(['MERCADO_PAGO', 'NEQUI', 'NETELLER', 'BIZUM', 'BANCOLOMBIA', 'PIX'])
-const DARK_CHIP = new Set<PaymentMethod>(['WISE', 'REVOLUT', 'ZELLE', 'SKRILL'])
+const LIGHT_CHIP = new Set<PaymentMethod>(['MERCADO_PAGO', 'NEQUI', 'NETELLER', 'BIZUM', 'BANCOLOMBIA', 'PIX', 'WECHAT_PAY', 'ASTROPAY', 'AIRTM', 'STRIKE', 'SWISH'])
+const DARK_CHIP = new Set<PaymentMethod>(['WISE', 'REVOLUT', 'ZELLE', 'SKRILL', 'ALIPAY', 'DAVIPLATA'])
 export const paymentLogoChip = (m: PaymentMethod): 'light' | 'dark' | undefined => (LIGHT_CHIP.has(m) ? 'light' : DARK_CHIP.has(m) ? 'dark' : undefined)
 
 /** URL of the method's logo, or undefined when it has none. */
