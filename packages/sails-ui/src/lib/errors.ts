@@ -47,5 +47,7 @@ const SDK_ERROR_MESSAGES: Record<string, MessageKey> = {
 export function errorMessage(err: unknown, fallback: string): string {
   const code = (err as { code?: unknown } | null)?.code
   if (typeof code === 'string' && SDK_ERROR_MESSAGES[code]) return t(SDK_ERROR_MESSAGES[code])
+  // The node refuses settlement.create with ESCROW_ERROR and only names this reason in the message text.
+  if (err instanceof Error && err.message.includes('E25_COMMITMENT_MISSING')) return t('trade.actionError.noCommitments')
   return err instanceof Error && err.message ? err.message : fallback
 }

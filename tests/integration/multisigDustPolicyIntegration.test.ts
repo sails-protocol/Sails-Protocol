@@ -22,6 +22,7 @@ import { createPostgresIntegrationHarness } from './postgresTestHarness'
 import { registerTestParticipant, registerTestParticipantWithKey, closeTestRedis } from './identityTestHelpers'
 import { commitTradePair, acceptedEnvelopeFor } from './helpers/committedPairFixture'
 import { MULTISIG_CAPABILITY_PROFILE_V1 } from '@satsails/p2p-schemas'
+import { participantKeys } from './pendingRoundLifecycleHarness'
 
 describe('MULTISIG dust policy — rejection happens before any pending transaction (real Postgres, Missão 10)', () => {
   jest.setTimeout(30_000)
@@ -36,8 +37,6 @@ describe('MULTISIG dust policy — rejection happens before any pending transact
   let intentEngine: typeof import('../../src/core/intent-engine').intentEngine
   let OpenP2PTradeIntentHandler: any
 
-  const BUYER_PUBKEY = '021744d7bd3cd8e7f62e7aa8f7db8292680b745d09f8f40377c4bbbc0136d4e299'
-  const SELLER_PUBKEY = '038e41e2cb09677fd4bde9f232871533925c4b628c25efdb9d572546293850ddd4'
   const P2WPKH_ADDR = 'bc1q7mrvhs3xxzg9jyesd60nvda26ueukn9nc404xk'
   const RELEASE_FEE_1SAT = 164
 
@@ -97,8 +96,9 @@ describe('MULTISIG dust policy — rejection happens before any pending transact
     await commitTradePair(prisma, trade.id, seller, buyer, { amount: '0.00000457' }) // F4 deny-by-default: the COMMITTED pair of this trade
     const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.00000457', asset: 'BTC' }, seller.id)
     // Missão 11 Fase 9.1.1 — fail-closed capability declaration required.
-    await escrowService.submitParticipantKey(escrow.id, buyer.id, BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
-    await escrowService.submitParticipantKey(escrow.id, seller.id, SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
+    const keys = participantKeys() // one MULTISIG address per escrow
+    await escrowService.submitParticipantKey(escrow.id, buyer.id, keys.BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
+    await escrowService.submitParticipantKey(escrow.id, seller.id, keys.SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
 
     // Real lockFunds() against a mocked explorer — a real UTXO exists,
     // just small enough that the release output (after the real fee)
@@ -111,10 +111,10 @@ describe('MULTISIG dust policy — rejection happens before any pending transact
     // Missão 11 Fase 8.1 LB-02 — lockFunds() now makes two more explorer
     // calls beyond the UTXO listing to verify real confirmation depth
     // (fetchTransactionConfirmationStatus, fetchChainTipHeight); routed
-    // here the same way /fees/recommended already was.
+    // here the same way /fee-estimates already was.
     global.fetch = jest.fn(async (url: any) => {
       const u = String(url)
-      if (u.includes('/fees/recommended')) return { ok: true, json: async () => ({ halfHourFee: 1 }) } as any
+      if (u.includes('/fee-estimates')) return { ok: true, json: async () => ({ '3': 1 }) } as any
       if (u.includes('/blocks/tip/height')) return { ok: true, text: async () => '100' } as any
       if (u.includes(`/tx/${dustTxid}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 100 }) } as any
       return { ok: true, json: async () => [{ txid: dustTxid, vout: 0, value: 293 + RELEASE_FEE_1SAT, status: { confirmed: true } }] } as any

@@ -795,6 +795,15 @@ Bitcoin's own well-known theoretical attacks have.
 
 ## Specification
 
+> **Implemented 2026-11-29 (CTO 31 CP081 D1): initial dispute evidence bound.** The request that opens a
+> dispute (`POST /v1/settlement/escrow/:id/dispute` → `DisputeService.raiseDispute()`) accepts at most
+> **20** evidence descriptors (`MAX_INITIAL_DISPUTE_EVIDENCE`,
+> `src/modules/open-settlement/dispute-limits.ts`). The bound is enforced in the route schema and again at the
+> start of `raiseDispute()` for every caller, before any OpenProof or database lookup and before any state
+> change. It is a per-request bound, not a cap on a dispute's total evidence: D8's evidence intake
+> (`POST /v1/settlement/disputes/:id/evidence`, `submitEvidence()`) still attaches further descriptors, one
+> per call. No other part of this RFC changes.
+
 `ArbitrationProvider` (RFC-007 D4) keeps its existing shape —
 `arbitrators: string[]`, `assign(disputeId, tradeId): Promise<string>`
 — as the interface `DisputeService` depends on
@@ -931,3 +940,7 @@ settles its outcome (FORFEITED/REFUNDED). Still tracked separately
 (`docs/BACKLOG.md`, `docs/DATABASE.md`'s own §2 note):
 `docs/DATABASE.md` does not yet document
 `ArbiterProfile`/`PaymentAccount`/`DisputeAppealFee`/`Vouch`.
+
+## Historical status clarification — reconciliation of the 2026-10-26 amendment
+
+The market-mode implementation and tests do not establish production eligibility. The historical Day-0 trusted-list direction must be read with ADR-003 and the later rail-specific authority decisions in BACKLOG (including CTO 104); do not promise appeal or liveness for current Bitcoin MULTISIG. The 0.40% protocol fee is a Day-0 launch requirement (owner clarification 2026-12-01), not an active charge today. Historical appeal fees and the proposed 10% arbitration reserve are not authorized charges or published distribution policy; see PROTOCOL_ECONOMY and CTO 36/38. No treasury entitlement or automatic arbiter payout follows from a proposal. Self-declared collateral must not be represented as economically backed without independent evidence (historical Issue #255). Formal acceptance and the historical B2 review obligations remain subject to current evidence; this note closes none of them.

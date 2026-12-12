@@ -25,7 +25,7 @@ interface Props {
   onRefund?: () => void
 }
 
-const ICONS = { createEscrow: Unlock, lock: Lock, markPaymentSent: Banknote, release: CheckCircle2 }
+const ICONS = { createEscrow: Unlock, lock: Lock, markPaymentSent: Banknote, release: CheckCircle2, expiryRecovery: AlertTriangle }
 
 export function CurrentActionCard({ view, acting, onAction, onOpenDispute, children, disputeTriggerRef, onCancelTrade, onRefund }: Props) {
   const ActorIcon = view.tone === 'waiting' ? Hourglass : view.tone === 'action' ? AlertTriangle : Info

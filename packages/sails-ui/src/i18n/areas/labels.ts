@@ -207,10 +207,10 @@ export default defineArea(
       'labels.paymentCategory.wallet': 'Portefeuilles numériques',
       'labels.paymentCategory.cash': 'Espèces / en personne',
       'labels.paymentCategory.crypto': 'Crypto',
-      'labels.paymentCategory.remittance': 'International / transferts',
+      'labels.paymentCategory.remittance': 'International / envois d’argent',
       'labels.paymentCategory.other': 'Autres',
 
-      'labels.disputeRuling.release': 'libérer à l’acheteur',
+      'labels.disputeRuling.release': 'libérer au profit de l’acheteur',
       'labels.disputeRuling.refund': 'restituer les fonds au vendeur',
       'labels.disputeRuling.split': 'partager entre les parties',
 

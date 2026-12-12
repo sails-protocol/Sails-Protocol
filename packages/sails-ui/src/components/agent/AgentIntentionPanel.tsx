@@ -18,6 +18,8 @@ import { useT } from '../../i18n'
 import { SEGMENT_TRACK, segmentItemClass } from '../ui/SegmentedControl'
 import { SideArrow } from '../ui/StatusBadges'
 import { cn } from '../../lib/utils'
+import { formatAmount } from '../../lib/format'
+import { isTradableCurrency } from '../../lib/currency'
 
 // Corrected 2026-08-15 (RFC-023) — "a negociação automática... ainda é
 // uma simulação" was true when this copy was written; POST
@@ -122,8 +124,11 @@ export function AgentIntentionPanel({ onIntentGenerated, matchCount, onResetFilt
   // (handleApprove below), preserving the CTO's own boundary: QVAC
   // negotiates, the human approves, only then does escrow ever enter
   // the picture.
+  // A currency the backend doesn't price yet (CP093 D1) never becomes a real intent or proposal.
+  const tradable = result ? isTradableCurrency(result.currency) : false
+
   const handleDelegate = async () => {
-    if (!result) return
+    if (!result || !isTradableCurrency(result.currency)) return
     const qty = Number(quantity)
     if (!qty || qty <= 0) {
       toast.error(t('agent.toast.enterQuantity'))
@@ -306,10 +311,13 @@ export function AgentIntentionPanel({ onIntentGenerated, matchCount, onResetFilt
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs mb-3">
                 <Field label={t('agent.intent.asset')} value={ASSET_LABELS[result.asset]} />
                 <Field label={t('agent.intent.side')} value={t(result.side === 'BUY' ? 'agent.intent.buy' : 'agent.intent.sell')} />
-                <Field label={t('agent.intent.currency')} value={result.currency} />
+                <Field label={t('agent.intent.currency')} value={isTradableCurrency(result.currency) ? result.currency : `${result.currency} · ${t('common.soon')}`} />
                 <Field label={t('agent.intent.method')} value={PAYMENT_METHOD_LABELS[result.fiatMethod]} />
                 <Field label={t('agent.intent.range')} value={`${result.currency} ${result.minValue} – ${result.maxValue}`} />
               </div>
+              {/* Currency the agent guessed (USD fallback) or one that is not tradable yet (CP093 D1): say so, never imply it trades. */}
+              {result.currencyGuessed && <p className="mb-3 text-xs text-brand-text-secondary">{t('agent.currencyFallback')}</p>}
+              {!isTradableCurrency(result.currency) && <p className="mb-3 text-xs text-brand-text-secondary">{t('market.currency.usdOnlyNote')}</p>}
 
               {matchCount !== undefined && (
                 matchCount > 0 ? (
@@ -374,7 +382,7 @@ export function AgentIntentionPanel({ onIntentGenerated, matchCount, onResetFilt
               </div>
 
               <div className="flex gap-2">
-                <Button variant="secondary" onClick={handleDelegate} loading={proposing} className="px-3 py-1.5 text-xs">
+                <Button variant="secondary" onClick={handleDelegate} loading={proposing} disabled={!tradable} className="px-3 py-1.5 text-xs">
                   <Bot className="size-icon-xs" />
                   {t(proposing ? 'agent.searching' : 'agent.delegate')}
                 </Button>
@@ -395,7 +403,7 @@ export function AgentIntentionPanel({ onIntentGenerated, matchCount, onResetFilt
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs mb-3">
                     <Field label={t('agent.proposal.price')} value={`USD ${proposal.priceUsd}`} />
-                    <Field label={t('agent.proposal.quantity')} value={`${proposal.amount} ${ASSET_SHORT_LABELS[result.asset]}`} />
+                    <Field label={t('agent.proposal.quantity')} value={`${formatAmount(Number(proposal.amount))} ${ASSET_SHORT_LABELS[result.asset]}`} />
                     <Field label={t('agent.proposal.reputation')} value={proposal.traderReputation !== null ? String(proposal.traderReputation) : '—'} />
                     <Field label={t('agent.proposal.payment')} value={proposal.paymentMethods.map((m) => PAYMENT_METHOD_LABELS[m as keyof typeof PAYMENT_METHOD_LABELS] ?? m).join(', ')} />
                   </div>

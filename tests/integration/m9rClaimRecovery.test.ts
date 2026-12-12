@@ -26,6 +26,7 @@ import { commitTradePair, acceptedEnvelopeFor } from './helpers/committedPairFix
 import { MULTISIG_CAPABILITY_PROFILE_V1 } from '@satsails/p2p-schemas'
 import type { AuthorityDecisionPayload } from '../../src/modules/open-settlement/arbitration-authority'
 import nacl from 'tweetnacl'
+import { participantKeys } from './pendingRoundLifecycleHarness'
 
 bitcoin.initEccLib(ecc)
 const ECPair = ECPairFactory(ecc)
@@ -58,10 +59,8 @@ describe('M9-R — C8 recovery: all signatures persisted, transition never claim
   const arbiterKeypair = nacl.sign.keyPair()
   const arbiterPublicKeyHex = Buffer.from(arbiterKeypair.publicKey).toString('hex')
 
-  const buyerKey = ECPair.fromPrivateKey(createHash('sha256').update('m9r-c8-buyer').digest(), { network: NETWORK })
-  const sellerKey = ECPair.fromPrivateKey(createHash('sha256').update('m9r-c8-seller').digest(), { network: NETWORK })
-  const BUYER_PUBKEY = Buffer.from(buyerKey.publicKey).toString('hex')
-  const SELLER_PUBKEY = Buffer.from(sellerKey.publicKey).toString('hex')
+  // One MULTISIG address per escrow: fresh participant keys for each escrow, looked up by escrow id when signing.
+  const escrowKeys = new Map<string, ReturnType<typeof participantKeys>>()
 
   let realFetch: typeof fetch
 
@@ -72,8 +71,8 @@ describe('M9-R — C8 recovery: all signatures persisted, transition never claim
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '100' } as any
       if (url.includes(`/tx/${txid}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 100 }) } as any
       // Any other transaction is unknown to this explorer until it is broadcast.
-      if (/\/tx\/[0-9a-f]{64}\/status/.test(url)) return { ok: false, status: 404 } as any
-      if (url.includes('/v1/fees/recommended')) return { ok: true, json: async () => ({ halfHourFee: 5, fastestFee: 8 }) } as any
+      if (/\/tx\/[0-9a-f]{64}\/hex/.test(url)) return { ok: false, status: 404 } as any
+      if (url.includes('/fee-estimates')) return { ok: true, json: async () => ({ '3': 5 }) } as any
       return { ok: true, json: async () => [{ txid, vout, value: valueSats, status: { confirmed: true } }] } as any
     }) as any
   }
@@ -135,8 +134,9 @@ describe('M9-R — C8 recovery: all signatures persisted, transition never claim
     await commitTradePair(prisma, trade.id, seller, buyer) // F4 deny-by-default: the COMMITTED pair of this trade
     const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' }, seller.id)
     await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: escrow.id } })
-    await escrowService.submitParticipantKey(escrow.id, buyer.id, BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
-    await escrowService.submitParticipantKey(escrow.id, seller.id, SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
+    const keys = participantKeys(); escrowKeys.set(escrow.id, keys)
+    await escrowService.submitParticipantKey(escrow.id, buyer.id, keys.BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
+    await escrowService.submitParticipantKey(escrow.id, seller.id, keys.SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
 
     const fundingTxid = createHash('sha256').update(`m9r-c8-funding-${Date.now()}`).digest('hex')
     mockExplorerForUtxo(fundingTxid, 0, 100_000)
@@ -163,7 +163,7 @@ describe('M9-R — C8 recovery: all signatures persisted, transition never claim
     // REAL persisted unsigned PSBT, same technique
     // tests/multisigProvider.test.ts's own buildRealSignedRelease() uses.
     const buyerCopy = bitcoin.Psbt.fromBase64(pendingBefore!.unsignedPsbtBase64, { network: NETWORK })
-    buyerCopy.signInput(0, buyerKey)
+    buyerCopy.signInput(0, escrowKeys.get(escrow.id)!.buyerKey)
     const buyerSignedBase64 = buyerCopy.toBase64()
 
     // Reproduces C8 exactly: the signature is inserted DIRECTLY (bypassing
@@ -210,15 +210,16 @@ describe('M9-R — C8 recovery: all signatures persisted, transition never claim
     await commitTradePair(prisma, trade.id, seller, buyer) // F4 deny-by-default: the COMMITTED pair of this trade
     const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' }, seller.id)
     await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: escrow.id } })
-    await escrowService.submitParticipantKey(escrow.id, buyer.id, BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
-    await escrowService.submitParticipantKey(escrow.id, seller.id, SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
+    const keys = participantKeys(); escrowKeys.set(escrow.id, keys)
+    await escrowService.submitParticipantKey(escrow.id, buyer.id, keys.BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
+    await escrowService.submitParticipantKey(escrow.id, seller.id, keys.SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
     const fundingTxid = createHash('sha256').update(`${label}-${Date.now()}`).digest('hex')
     mockExplorerForUtxo(fundingTxid, 0, 100_000)
     await escrowService.lockFunds(escrow.id, seller.id)
     // From here the release transaction is unknown to the network and the funding outpoint unspent: PASS 0 would broadcast.
     const funded = global.fetch
     global.fetch = jest.fn(async (url: string, init?: unknown) =>
-      /\/tx\/[0-9a-f]{64}\/status/.test(url) && !url.includes(fundingTxid) ? ({ ok: false, status: 404 } as any) : (funded as any)(url, init)) as any
+      /\/tx\/[0-9a-f]{64}\/hex/.test(url) && !url.includes(fundingTxid) ? ({ ok: false, status: 404 } as any) : (funded as any)(url, init)) as any
     await escrowService.markPaymentSent(escrow.id, buyer.id)
     await payoutAddressService.setPayoutAddress(buyer.id, 'BTC', testnetAddress(`${label}-buyer-dest`))
     await escrowService.initiateRelease(escrow.id, undefined, seller.id)
@@ -226,7 +227,7 @@ describe('M9-R — C8 recovery: all signatures persisted, transition never claim
     // Both required signatures persisted directly: the process died before submitTransactionSignature() claimed.
     const pending = (await prisma.escrowPendingTransaction.findUnique({ where: { escrowId: escrow.id } }))!
     expect(pending.disputeId).toBeNull()
-    const keyOf: Record<string, ReturnType<typeof ECPair.fromPrivateKey>> = { [buyer.id]: buyerKey, [seller.id]: sellerKey }
+    const keyOf: Record<string, ReturnType<typeof ECPair.fromPrivateKey>> = { [buyer.id]: escrowKeys.get(escrow.id)!.buyerKey, [seller.id]: escrowKeys.get(escrow.id)!.sellerKey }
     for (const signer of pending.requiredSigners) {
       const copy = bitcoin.Psbt.fromBase64(pending.unsignedPsbtBase64, { network: NETWORK })
       copy.signInput(0, keyOf[signer])
@@ -303,6 +304,7 @@ describe('M9-R — C8 recovery: all signatures persisted, transition never claim
     global.fetch = jest.fn(async (url: string, init?: unknown) =>
       url.includes(`/tx/${releaseTxid}/status`) ? ({ ok: true, status: 200, json: async () => ({ confirmed: false }) } as any)
         : url.includes(`/tx/${releaseTxid}/hex`) ? ({ ok: true, status: 200, text: async () => releaseHex } as any)
+        : url.includes('/outspend/') ? ({ ok: true, status: 200, json: async () => ({ spent: true, txid: releaseTxid }) } as any)
         : (unknown as any)(url, init)) as any
     broadcast.mockClear()
     await reconcilePendingSettlements()
@@ -322,8 +324,9 @@ describe('M9-R — C8 recovery: all signatures persisted, transition never claim
     await commitTradePair(prisma, trade.id, seller, buyer) // F4 deny-by-default: the COMMITTED pair of this trade
     const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' }, seller.id)
     await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: escrow.id } })
-    await escrowService.submitParticipantKey(escrow.id, buyer.id, BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
-    await escrowService.submitParticipantKey(escrow.id, seller.id, SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
+    const keys = participantKeys(); escrowKeys.set(escrow.id, keys)
+    await escrowService.submitParticipantKey(escrow.id, buyer.id, keys.BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
+    await escrowService.submitParticipantKey(escrow.id, seller.id, keys.SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
 
     const fundingTxid = createHash('sha256').update(`m9r-c8-dup-funding-${Date.now()}`).digest('hex')
     mockExplorerForUtxo(fundingTxid, 0, 100_000)
@@ -339,7 +342,7 @@ describe('M9-R — C8 recovery: all signatures persisted, transition never claim
 
     const pendingBefore = await prisma.escrowPendingTransaction.findUnique({ where: { escrowId: escrow.id } })
     const buyerCopy = bitcoin.Psbt.fromBase64(pendingBefore!.unsignedPsbtBase64, { network: NETWORK })
-    buyerCopy.signInput(0, buyerKey)
+    buyerCopy.signInput(0, escrowKeys.get(escrow.id)!.buyerKey)
     await prisma.escrowTransactionSignature.create({
       data: { pendingTxId: pendingBefore!.id, participantId: buyer.id, signedPsbtBase64: buyerCopy.toBase64() },
     })

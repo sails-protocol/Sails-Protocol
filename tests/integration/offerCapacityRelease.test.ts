@@ -99,7 +99,7 @@ describe('M-1b release: L1/L2/L3 fail-closed (real PG)', () => {
   run('L3: COMPLETED/SPLIT/REFUNDED after funding release ONLY with confirmed release evidence at the policy depth (2); depth, reorg, tie, dispute and nominal status all KEEP', async () => {
     // fixture fee policy requiredConfirmations = 2
     const mk = async (seed: number, status: string) => {
-      const s = await reserved(seed, { status: 'CREATED', multisigAddr: 'tb1qfundedaddress', txLockId: `lock-${seed}`, txLockVout: 0 })
+      const s = await reserved(seed, { status: 'CREATED', multisigAddr: `tb1qfunded-${randomUUID()}`, txLockId: `lock-${seed}`, txLockVout: 0 })
       await setEscrow(s.escrow.id, `status='${status}'::"EscrowStatus", "feePolicyVersionId"=(SELECT "feePolicyVersionId" FROM commitment_pairs WHERE id='${s.pairId}')`)
       await funding(s.escrow.id, 'OBSERVED_CONFIRMED', T(1))
       return s

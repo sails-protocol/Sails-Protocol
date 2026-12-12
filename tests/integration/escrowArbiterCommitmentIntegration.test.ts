@@ -149,7 +149,7 @@ describe('Escrow arbiter public-key commitment — real lifecycle + DB-native im
   it('DB-native trigger rejects UPDATE and DELETE of an arbiter row, while a buyer row remains freely mutable', async () => {
     requirePostgres('DB trigger')
     const { buyer, seller, trade, boundPairId } = await fixtureTrade()
-    const escrow = await prisma.escrow.create({ data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' } })
+    const escrow = await prisma.escrow.create({ data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', payoutRecordsRequired: false, lockedAmount: '0.001', asset: 'BTC' } })
 
     const arbiterRow = await prisma.escrowParticipantKey.create({
       data: { escrowId: escrow.id, role: 'arbiter', participantId: 'arb-1', pubkey: `02${'aa'.repeat(32)}` },
@@ -233,7 +233,7 @@ describe('Signature-collection path — real triggeredBy/arbiter-context defense
   function mockExplorerFetch(txid: string) {
     const fetchMock = jest.fn()
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: 100_000, status: { confirmed: true } }] })
-    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ halfHourFee: 5 }) })
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': 5 }) })
     ;(global as any).fetch = fetchMock
   }
 
@@ -254,7 +254,7 @@ describe('Signature-collection path — real triggeredBy/arbiter-context defense
     await svc.submitParticipantKey(escrow.id, seller.id, sellerPubkeyHex, MULTISIG_CAPABILITY_PROFILE_V1)
 
     const txid = createHash('sha256').update(escrow.id).digest('hex')
-    await prisma.escrow.update({ where: { id: escrow.id }, data: { status: 'DISPUTED', txLockId: txid, txLockVout: 0 } })
+    await prisma.escrow.update({ where: { id: escrow.id }, data: { status: 'DISPUTED', txLockId: txid, txLockVout: 0, fundedAmount: '0.001' } }) // what lockFunds() records for the stub's 100 000 sat funding
     await prisma.dispute.create({
       // A disputed round only executes a recorded ruling of the same kind (DISPUTE_RULING_REQUIRED): every case below initiates a release.
       data: { tradeId: trade.id, escrowId: escrow.id, openedBy: buyer.id, reason: 'fixture', arbiterId: arbiterIdForDispute, status: 'RESOLVED', ruling: 'RELEASE' },
@@ -330,7 +330,7 @@ describe('Signature-collection path — real triggeredBy/arbiter-context defense
     const txid = createHash('sha256').update(`legacy-${trade.id}`).digest('hex')
 
     const escrow = await prisma.escrow.create({
-      data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', status: 'DISPUTED', lockedAmount: '0.001', asset: 'BTC', txLockId: txid, txLockVout: 0 },
+      data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', payoutRecordsRequired: false, status: 'DISPUTED', lockedAmount: '0.001', asset: 'BTC', txLockId: txid, txLockVout: 0 },
     })
     await prisma.escrowParticipantKey.create({ data: { escrowId: escrow.id, role: 'buyer', participantId: buyer.id, pubkey: buyerPubkeyHex } })
     await prisma.escrowParticipantKey.create({ data: { escrowId: escrow.id, role: 'seller', participantId: seller.id, pubkey: sellerPubkeyHex } })
@@ -363,7 +363,7 @@ describe('Signature-collection path — real triggeredBy/arbiter-context defense
     await escrowService.submitParticipantKey(escrow.id, seller.id, sellerPubkeyHex, MULTISIG_CAPABILITY_PROFILE_V1)
 
     const txid = createHash('sha256').update(`hp-${escrow.id}`).digest('hex')
-    await prisma.escrow.update({ where: { id: escrow.id }, data: { status: 'PAYMENT_PENDING', txLockId: txid, txLockVout: 0 } })
+    await prisma.escrow.update({ where: { id: escrow.id }, data: { status: 'PAYMENT_PENDING', txLockId: txid, txLockVout: 0, fundedAmount: '0.001' } })
     mockExplorerFetch(txid)
 
     const pending = await escrowService.initiateRelease(escrow.id, RELEASE_ADDR, seller.id)

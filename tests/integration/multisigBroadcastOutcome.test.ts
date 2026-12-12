@@ -22,14 +22,14 @@ import nacl from 'tweetnacl'
 import { PrismaClient } from '@prisma/client'
 import { createPostgresIntegrationHarness } from './postgresTestHarness'
 import { closeTestRedis } from './identityTestHelpers'
-import { buyerKey, sellerKey, newChain, explorer, signRound, completeOutsideSails, buildCooperative, chainToJson, type Chain } from './pendingRoundLifecycleHarness'
+import { newChain, explorer, signRound, completeOutsideSails, buildCooperative, chainToJson, type Chain } from './pendingRoundLifecycleHarness'
 
 const WORKER = path.join(__dirname, 'multisigBroadcastOutcome.worker.ts')
 type Mode = 'accept' | 'refuse' | 'flood' | 'stale' | 'lost' | 'timeout' | 'down' | 'throttled' | 'moved' | 'gateway'
 const RPC_REJECTION = 'sendrawtransaction RPC error: {"code":-26,"message":"non-mandatory-script-verify-flag (Non-canonical signature: S value is unnecessarily high)"}'
 
 /** What the network answers to POST /tx, every POST attempt (txid), what a second node holds out of sight, and
- *  whether GET /tx/:txid/status is unreadable. */
+ *  whether GET /tx/:txid/hex and /status are unreadable. */
 interface Net { mode: Mode; posts: string[]; onLost: (() => Promise<void>) | null; elsewhere: Map<string, string>; statusDown: boolean }
 
 export function network(chain: Chain, net: Net): typeof fetch {
@@ -67,7 +67,7 @@ export function network(chain: Chain, net: Net): typeof fetch {
       const unspent = [...chain.fundings].filter((f) => !chain.spentBy.has(`${f}:0`))
       return reply(200, JSON.stringify((chain.locking ? [chain.locking] : unspent).map((txid) => ({ txid, vout: 0, value: 100_000, status: { confirmed: true } }))))
     }
-    if (net.statusDown && /\/tx\/[0-9a-f]{64}\/status$/.test(url)) return reply(503, 'Service Unavailable')
+    if (net.statusDown && /\/tx\/[0-9a-f]{64}\/(status|hex)$/.test(url)) return reply(503, 'Service Unavailable')
     return base(input as string, init as RequestInit)
   }) as typeof fetch
 }
@@ -166,7 +166,7 @@ describe('Issue #299 - MULTISIG broadcast outcome: UNKNOWN is never FAILED (real
     return c
   }
   type Coop = Awaited<ReturnType<typeof refundRound>>
-  const keyOf = (c: Coop, id: string) => (id === c.buyer.id ? buyerKey : sellerKey)
+  const keyOf = (c: Coop, id: string) => (id === c.buyer.id ? c.buyerKey : c.sellerKey)
   const sign = (c: Coop, id: string) => deps.escrowService.submitTransactionSignature(c.escrow.id, id, signRound(c.round.unsignedPsbtBase64, keyOf(c, id)))
   /** Every required signature persisted, no finalize: PASS 0's "fully signed, never claimed" state. */
   async function persistAllSignatures(c: Coop) {
@@ -494,7 +494,7 @@ describe('Issue #299 - MULTISIG broadcast outcome: UNKNOWN is never FAILED (real
     const live = track(sign(c, c.buyer.id).finally(() => { liveSettled = true }))
     await within(atRollback, 30_000, 'the live rollback')
     expect(await escrowOf(c)).toMatchObject({ status: 'REFUNDED', txReleaseId: null })
-    await prisma.escrowTransactionSignature.updateMany({ where: { pendingTxId: c.round.id, participantId: c.seller.id }, data: { signedPsbtBase64: signRound(c.round.unsignedPsbtBase64, sellerKey) } })
+    await prisma.escrowTransactionSignature.updateMany({ where: { pendingTxId: c.round.id, participantId: c.seller.id }, data: { signedPsbtBase64: signRound(c.round.unsignedPsbtBase64, c.sellerKey) } })
 
     // A rollback that does not take the lock finishes at once instead of waiting: the run then reaches the end state.
     const rollbackWaitsOrEnds = async (n: number) => {
@@ -553,14 +553,17 @@ describe('Issue #299 - MULTISIG broadcast outcome: UNKNOWN is never FAILED (real
     }))
   }
 
-  it.each([['before'], ['after']] as Array<['before' | 'after']>)('R-1 the signing process dies %s the network takes the transaction; a fresh process converges with one distinct transaction', async (when) => {
+  it.each([['refund', 'before'], ['refund', 'after'], ['release', 'before'], ['release', 'after']] as Array<['refund' | 'release', 'before' | 'after']>)("R-1 %s: the signing process dies %s the network takes the transaction; a fresh process converges with one transaction on the chain and no second round", async (kind, when) => {
     requireDb()
-    const c = await refundRound(`crash-${when}`)
+    const status = kind === 'refund' ? 'REFUNDED' : 'COMPLETED'
+    const c: Coop = await buildCooperative(deps, chain, `crash-${kind}-${when}`, kind)
+    mine.push(c.escrow.id)
+    expect((await escrowOf(c)).fundedAmount?.toString()).toBe('0.001') // exact funding: 100000 sats recorded in BTC
     await sign(c, c.seller.id)
     const accepted = path.join(os.tmpdir(), `i299-${c.escrow.id}.json`)
-    const crashed = await worker({ OP: 'sign', CRASH: when, ACCEPTED_FILE: accepted, ESCROW_ID: c.escrow.id, ACTOR: c.buyer.id, SIGNED_PSBT: signRound(c.round.unsignedPsbtBase64, buyerKey) })
+    const crashed = await worker({ OP: 'sign', CRASH: when, ACCEPTED_FILE: accepted, ESCROW_ID: c.escrow.id, ACTOR: c.buyer.id, SIGNED_PSBT: signRound(c.round.unsignedPsbtBase64, c.buyerKey) })
     expect(crashed.code).toBe(137)
-    expect(await escrowOf(c)).toMatchObject({ status: 'REFUNDED', txReleaseId: null }) // claimed before the broadcast
+    expect(await escrowOf(c)).toMatchObject({ status, txReleaseId: null }) // claimed before the broadcast
     if (when === 'after') {
       accept(chain, JSON.parse(fs.readFileSync(accepted, 'utf8')).hex)
       fs.unlinkSync(accepted)
@@ -568,7 +571,14 @@ describe('Issue #299 - MULTISIG broadcast outcome: UNKNOWN is never FAILED (real
     const restarted = await worker({ OP: 'reconcile', ESCROW_ID: c.escrow.id })
     expect(restarted).toMatchObject({ ok: true, code: 0 })
     expect(restarted.value.recovered).toEqual([{ txId: roundTxid(c), outcome: when === 'after' ? 'ALREADY_BROADCAST' : 'NEWLY_BROADCAST' }])
-    expect(await escrowOf(c)).toMatchObject({ status: 'REFUNDED', txReleaseId: roundTxid(c) })
+    expect(await escrowOf(c)).toMatchObject({ status, txReleaseId: roundTxid(c) })
+    // Exactly once: one record of the round's transaction on the network ('before': the restart POSTs it once;
+    // 'after': the accepted one, and the restart finds it without POSTing), the original round only (no second
+    // PSBT), one terminal event.
+    expect(restarted.value.broadcasts).toEqual([roundTxid(c)])
+    const rounds = await prisma.escrowPendingTransaction.findMany({ where: { escrowId: c.escrow.id }, select: { id: true } })
+    expect(rounds.every((r) => r.id === c.round.id)).toBe(true)
+    expect(await prisma.escrowEvent.count({ where: { escrowId: c.escrow.id, toStatus: status } })).toBe(1)
   })
 
   // GK 6789395732 V1/V2: C-2's rollback-first window (rollback won, the refund is on the network, the escrow is
@@ -593,7 +603,7 @@ describe('Issue #299 - MULTISIG broadcast outcome: UNKNOWN is never FAILED (real
     }) as never)
     const live = track(sign(c, c.buyer.id))
     await within(atRollback, 30_000, 'the live rollback')
-    await prisma.escrowTransactionSignature.updateMany({ where: { pendingTxId: c.round.id, participantId: c.seller.id }, data: { signedPsbtBase64: signRound(c.round.unsignedPsbtBase64, sellerKey) } })
+    await prisma.escrowTransactionSignature.updateMany({ where: { pendingTxId: c.round.id, participantId: c.seller.id }, data: { signedPsbtBase64: signRound(c.round.unsignedPsbtBase64, c.sellerKey) } })
     const unlock = await holdEscrowLock(c.escrow.id)
     proceed()
     await untilWaiting(1)

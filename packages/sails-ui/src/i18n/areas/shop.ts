@@ -7,8 +7,8 @@ import { defineArea } from '../define'
 export default defineArea(
   {
     'shop.demoNotice': 'Demonstração · preços fictícios · nenhum pagamento é processado',
-    'shop.product.community': 'Comunidade pública',
-    'shop.product.communityDescription': 'Uma comunidade listada em Explorar mercados, com nome, ícone, banner e regras próprias.',
+    'shop.product.community': 'Mercado público',
+    'shop.product.communityDescription': 'Um mercado público listado em Explorar mercados, com nome, ícone, banner e regras próprias.',
     'shop.product.private': 'Mercado privado',
     'shop.product.privateDescription': 'Um mercado por convite, com ofertas só para os participantes.',
     'shop.product.business': 'Mercado empresarial / OTC',
@@ -41,8 +41,8 @@ export default defineArea(
   {
     en: {
       'shop.demoNotice': 'Demo · fictional prices · no payment is processed',
-      'shop.product.community': 'Public community',
-      'shop.product.communityDescription': 'A community listed in Explore markets, with its own name, icon, banner and rules.',
+      'shop.product.community': 'Public market',
+      'shop.product.communityDescription': 'A public market listed in Explore markets, with its own name, icon, banner and rules.',
       'shop.product.private': 'Private market',
       'shop.product.privateDescription': 'An invite-only market where only participants see the offers.',
       'shop.product.business': 'Business / OTC market',
@@ -74,8 +74,8 @@ export default defineArea(
     },
     es: {
       'shop.demoNotice': 'Demostración · precios ficticios · no se procesa ningún pago',
-      'shop.product.community': 'Comunidad pública',
-      'shop.product.communityDescription': 'Una comunidad listada en Explorar mercados, con nombre, icono, banner y reglas propias.',
+      'shop.product.community': 'Mercado público',
+      'shop.product.communityDescription': 'Un mercado público listado en Explorar mercados, con nombre, icono, banner y reglas propias.',
       'shop.product.private': 'Mercado privado',
       'shop.product.privateDescription': 'Un mercado por invitación, con ofertas solo para los participantes.',
       'shop.product.business': 'Mercado empresarial / OTC',
@@ -107,8 +107,8 @@ export default defineArea(
     },
     fr: {
       'shop.demoNotice': 'Démonstration · prix fictifs · aucun paiement n’est traité',
-      'shop.product.community': 'Communauté publique',
-      'shop.product.communityDescription': 'Une communauté listée dans Explorer les marchés, avec son nom, son icône, sa bannière et ses règles.',
+      'shop.product.community': 'Marché public',
+      'shop.product.communityDescription': 'Un marché public listé dans Explorer les marchés, avec son nom, son icône, sa bannière et ses règles.',
       'shop.product.private': 'Marché privé',
       'shop.product.privateDescription': 'Un marché sur invitation, avec des offres réservées aux participants.',
       'shop.product.business': 'Marché entreprise / OTC',
@@ -140,8 +140,8 @@ export default defineArea(
     },
     de: {
       'shop.demoNotice': 'Demo · fiktive Preise · es wird keine Zahlung verarbeitet',
-      'shop.product.community': 'Öffentliche Community',
-      'shop.product.communityDescription': 'Eine Community in „Märkte entdecken“, mit eigenem Namen, Symbol, Banner und eigenen Regeln.',
+      'shop.product.community': 'Öffentlicher Markt',
+      'shop.product.communityDescription': 'Ein öffentlicher Markt in „Märkte entdecken“, mit eigenem Namen, Symbol, Banner und eigenen Regeln.',
       'shop.product.private': 'Privater Markt',
       'shop.product.privateDescription': 'Ein Markt nur auf Einladung, mit Angeboten nur für Teilnehmende.',
       'shop.product.business': 'Unternehmens- / OTC-Markt',
@@ -156,7 +156,7 @@ export default defineArea(
       'shop.pay.quote': 'Demo-Kurs: {quote} pro {asset}. Fest und fiktiv, kein Marktpreis.',
       'shop.toPayment': 'Zur Zahlung',
       'shop.await.panelTitle': 'Die Zahlungsadresse erscheint hier, sobald es den Kauf gibt',
-      'shop.await.panelBody': 'In dieser Demo gibt es keine Adresse, keinen QR-Code und keine Rechnung. Sende keine Mittel, egal wohin.',
+      'shop.await.panelBody': 'In dieser Demo gibt es keine Adresse, keinen QR-Code und keine Rechnung. Sende nirgendwohin Mittel.',
       'shop.await.simulate': 'Zahlungseingang simulieren',
       'shop.status.awaiting': 'Zahlung ausstehend',
       'shop.status.confirming': 'Wird bestätigt (simuliert)',
