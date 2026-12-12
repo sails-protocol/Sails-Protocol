@@ -1,0 +1,57 @@
+// A separate Sails node process for the Gen-2 regtest. It starts from nothing in memory on the same database, Redis
+// and chain as the test, registers the event handlers as the server does, runs one operation, prints the result as one
+// JSON line and stops. `close-and-stop` closes the escrow with no event handler attached and stops: the published
+// transition is never handled in that process, as when a node crashes during publish. (Events reach other processes
+// only through the cross-instance fan-out, which app.ts enables and these processes do not load.)
+import { writeSync } from 'fs'
+
+const [op, escrowId, participantId, signature, kind] = process.argv.slice(2)
+
+const out = (value: unknown) => writeSync(1, `\nGEN2_NODE_RESULT ${JSON.stringify(value)}\n`)
+
+async function projected(): Promise<boolean> {
+  const { prisma } = require('../../src/common/database')
+  const closing = await prisma.escrowEvent.findMany({ where: { escrowId, toStatus: { in: ['COMPLETED', 'REFUNDED'] } }, select: { id: true } })
+  if (closing.length === 0) return false
+  const claims = await prisma.eventProjectionClaim.count({ where: { projectionKey: 'transition.projected', subjectId: { in: closing.map((c: { id: string }) => c.id) } } })
+  return claims === closing.length
+}
+
+async function run(): Promise<unknown> {
+  if (op !== 'close-and-stop') require('../../src/common/events/handlers').registerEventHandlers()
+  const spend = require('../../src/modules/open-settlement/gen2-spend.service')
+  switch (op) {
+    case 'sign':
+      return spend.submitGen2SpendSignature(escrowId, participantId, signature, kind)
+    case 'reconcile':
+    case 'close-and-stop':
+      return spend.submitGen2SpendSignature(escrowId, participantId, 'new process')
+    case 'refund':
+      return spend.gen2SpendRequestFor(escrowId, participantId, 'REFUND', true).then(() => ({ refused: false }), (e: Error) => ({ refused: true, by: e.constructor.name, error: e.message }))
+    case 'sweep':
+      return require('../../src/modules/open-settlement/multisig-release-reorg-sweep').sweepMultisigReleaseReorgs()
+    case 'recover': {
+      const wasProjected = await projected()
+      const report = await require('../../src/modules/open-settlement/escrow-settlement-reconciliation.service').reconcilePendingSettlements({ projectionGraceMs: 0 })
+      // A server keeps running while its handlers apply the re-driven event; this process waits for them before stopping.
+      for (let i = 0; i < 120 && !(await projected()); i++) await new Promise((r) => setTimeout(r, 500))
+      return { wasProjected, projected: await projected(), failed: report.failed.filter((f: { escrowId: string }) => f.escrowId === escrowId) }
+    }
+    default:
+      throw new Error(`unknown operation ${op}`)
+  }
+}
+
+run().then(
+  async (result) => {
+    out({ ok: true, pid: process.pid, result })
+    if (op === 'close-and-stop') process.exit(0)
+    await require('../../src/common/database').prisma.$disconnect()
+    require('../../src/common/redis').redis.disconnect()
+    process.exit(0)
+  },
+  (e: Error) => {
+    out({ ok: false, pid: process.pid, error: e.message })
+    process.exit(1)
+  },
+)
