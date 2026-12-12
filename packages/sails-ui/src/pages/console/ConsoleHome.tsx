@@ -39,7 +39,7 @@ export function ConsoleHome() {
     setStatus('')
     try { await fn() } catch (e) {
       if (e instanceof ConsoleApiError && e.status === 401 && e.code === 'AUTH_ERROR') clearSession()
-      setStatus(e instanceof Error && e.name === 'NotAllowedError' ? t('console.cancelled') : consoleErrorText(e))
+      setStatus(e instanceof Error && (e.name === 'NotAllowedError' || e.message === 'passkey cancelled') ? t('console.cancelled') : consoleErrorText(e))
     }
   }, [])
 
@@ -161,7 +161,7 @@ function ReceivingAddress({ guard }: { guard: Guard }) {
           <p className="text-body-sm text-brand-text-secondary" data-testid="active-binding">{t(view === 'loading' ? 'console.addr.loading' : view === 'failed' ? 'console.addr.failed' : 'console.addr.none')}</p>
         )}
         {bindings.filter((b) => b.status === 'REPLACED').map((b) => (
-          <p key={b.id} className="text-body-sm text-brand-text-secondary">{t('console.addr.replaced')} <span className="break-all font-mono">{b.address}</span> {t('console.addr.until', { when: b.replacedAt ? when(b.replacedAt) : '' })}</p>
+          <p key={b.id} className="text-body-sm text-brand-text-secondary">{t('console.addr.replaced')} <span className="break-all font-mono">{b.address}</span> {b.replacedAt ? t('console.addr.until', { when: when(b.replacedAt) }) : null}</p>
         ))}
       </Card>
 
