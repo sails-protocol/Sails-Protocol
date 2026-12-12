@@ -44,6 +44,7 @@
  * comment: "cross-module read is fine, cross-module write requires the
  * owning module's abstraction" applied evenly to same-module reads too.
  */
+import { unilateralRevocationBlocker } from '../open-settlement/unilateral-revocation'
 import { prisma } from '../../common/database'
 import type { Prisma } from '@prisma/client'
 import type { AssetType, TradeStatus } from '../../common/types'
@@ -154,6 +155,7 @@ export type TradeProjectionResult =
 export type ManualTradeTransitionResult =
   | { ok: true; trade: NonNullable<Awaited<ReturnType<typeof prisma.trade.findUnique>>> }
   | { ok: false; reason: 'STALE_STATUS' | 'ESCROW_GOVERNED'; escrowStatus?: string }
+  | { ok: false; reason: 'ECONOMIC_COMMITMENT'; detail: string }
 
 // Escrow (authoritative) -> the Trade status it projects. EXPIRED/CREATED project nothing.
 const ESCROW_TO_TRADE_STATUS: Record<string, TradeStatus | undefined> = {
@@ -165,7 +167,8 @@ const ESCROW_TO_TRADE_STATUS: Record<string, TradeStatus | undefined> = {
   REFUNDED: 'CANCELLED',
 }
 const TRADE_RANK: Record<string, number> = { PENDING: 0, ACTIVE: 1, DISPUTED: 2, COMPLETED: 3, CANCELLED: 3 }
-const ESCROW_GOVERNED_STATUSES = new Set(['DISPUTED', 'COMPLETED', 'SPLIT', 'REFUNDED'])
+// EXPIRED is governed too: a past deadline does not prove that no deposit was made to the address already shown.
+const ESCROW_GOVERNED_STATUSES = new Set(['DISPUTED', 'COMPLETED', 'SPLIT', 'REFUNDED', 'EXPIRED'])
 
 const ACTIVE_TRADE_STATUSES = ['PENDING', 'ACTIVE'] as const
 // A trade whose lifecycle has not ended (TradeStatus minus COMPLETED/CANCELLED).
@@ -353,6 +356,11 @@ class PrismaTradeRepository implements TradeRepository {
         const fresh = await tx.escrow.findUnique({ where: { id: escrow.id } })
         if (fresh && ESCROW_GOVERNED_STATUSES.has(fresh.status)) {
           return { ok: false, reason: 'ESCROW_GOVERNED', escrowStatus: fresh.status } as const
+        }
+        // #403: a simple cancellation is allowed only while the protocol can prove no funds can exist.
+        if (fresh && to === 'CANCELLED') {
+          const blocker = await unilateralRevocationBlocker(tx, fresh)
+          if (blocker) return { ok: false, reason: 'ECONOMIC_COMMITMENT', detail: blocker } as const
         }
       }
       const claimed = await tx.trade.updateMany({
