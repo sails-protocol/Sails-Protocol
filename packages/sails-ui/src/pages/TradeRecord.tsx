@@ -41,6 +41,8 @@ function sections(trade: Trade, escrow: Escrow | null, deposits: EscrowDepositsR
       rows: [
         [t('record.id'), trade.id],
         [t('record.date'), formatDateTime(trade.createdAt)],
+        // The offer revision this trade accepted, as the server recorded it. Shown only when recorded; the page does not check it.
+        ...(trade.acceptedEnvelopeId ? [[t('record.offerRevision'), trade.acceptedEnvelopeId] as [string, string]] : []),
         [t('record.side'), t(trade.buyerId === viewerId ? 'trades.role.buyer' : 'trades.role.seller')],
         [t('record.crypto'), `${trade.amount} ${trade.asset}`],
         [t('record.price'), trade.priceUsd],
