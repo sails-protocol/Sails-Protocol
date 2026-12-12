@@ -165,6 +165,12 @@ describe("Generation-2 proofs: key possession v2 and payout destination", () => 
   test("a party's destination authorization verifies for that outpoint and address only; the device shows the address", () => {
     const { toSign, opReturnNote } = gen2DestinationRequest(D, escrow)
     expect(opReturnNote).toBe(`Sails payout to ${PAYOUT}`)
+    // A virtual spend, like the possession proof: never a payment.
+    expect(toSign.version).toBe(2)
+    expect(toSign.ins).toHaveLength(1)
+    expect(toSign.outs).toHaveLength(1)
+    expect(Number(toSign.outs[0].value)).toBe(0)
+    expect(Buffer.from(toSign.outs[0].script).toString('hex')).toBe('6a' + opReturnNote.length.toString(16) + Buffer.from(opReturnNote).toString('hex'))
     expect(gen2DestinationMessage(D, escrow)).toContain('it cannot be changed')
     const sig = signProof(toSign, 'SELLER')
     expect(verifyGen2Destination(D, sig, escrow)).toBe(true)

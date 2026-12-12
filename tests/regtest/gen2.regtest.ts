@@ -2,7 +2,8 @@
 // five software accounts per escrow (fresh random seeds), never printed.
 //   G2-C cooperative: all five roles prove possession (v2), both parties confirm the descriptor, the deposit is offered,
 //        an outside wallet pays exactly the trade amount, the node binds that outpoint, the buyer authorizes its payout
-//        address once, both parties sign the recorded plan (fee at the cap), the node records and broadcasts it and
+//        address once, both parties sign the recorded plan (fee from the network's estimate, paid by the receiver; an estimate above
+//        25 sat/vB proposes nothing), the node records and broadcasts it and
 //        moves the escrow once the outpoint is seen spent; mined and confirmed.
 //   G2-D dispute: same setup, the buyer opens a dispute, the arbiter is the holder of the pair's ruling key, its decision
 //        v2 (REFUND) is bound to the funding outpoint; the seller authorizes its address; the losing party has no key in
@@ -18,7 +19,7 @@ import * as bitcoin from 'bitcoinjs-lib'
 import { ECPairFactory } from 'ecpair'
 import { HDKey } from '@scure/bip32'
 import { createExternalWallet } from './externalWallet'
-import { esplora, mine, startChain, startExplorer, waitFor } from './stack'
+import { esplora, market, mine, SHIM_FEE_SATS_PER_VBYTE, startChain, startExplorer, waitFor } from './stack'
 
 const ECPair = ECPairFactory(ecc)
 const network = bitcoin.networks.regtest
@@ -141,7 +142,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
   }
 
   /** The last signature sends the spend; the escrow and its trade move only once it is mined, on the next call. */
-  async function minedPayout(e: { escrowId: string; tradeId: string }, last: Promise<{ txid: string; complete: boolean }>, by: string, terminal: 'COMPLETED' | 'REFUNDED', destination: { address: string; amountSats: string }) {
+  async function minedPayout(e: { escrowId: string; tradeId: string }, last: Promise<{ txid: string; complete: boolean }>, by: string, terminal: 'COMPLETED' | 'REFUNDED', request: { feeSats: string; funded: { amountSats: string }; destination: { address: string; amountSats: string } }) {
     const sent = await last
     expect(sent).toMatchObject({ complete: false, sent: true, seen: true })
     expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId } })).status).not.toBe(terminal)
@@ -149,14 +150,22 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     expect(await spend.submitGen2SpendSignature(e.escrowId, by, 'mined')).toMatchObject({ complete: true, status: terminal, txid: sent.txid })
     const tradeStatus = terminal === 'COMPLETED' ? 'COMPLETED' : 'CANCELLED'
     await waitFor(`the trade ${tradeStatus}`, async () => ((await prisma.trade.findUniqueOrThrow({ where: { id: e.tradeId } })).status === tradeStatus ? true : undefined))
-    await confirmedPayout(sent.txid, destination)
+    await confirmedPayout(sent.txid, request)
     return sent
   }
-  async function confirmedPayout(txid: string, destination: { address: string; amountSats: string }) {
-    const tx = JSON.parse(await esplora(`/tx/${txid}`)) as { status: { confirmed: boolean }; vout: { scriptpubkey_address: string; value: number }[] }
+  /** Mined, one output to the destination; the receiver paid the fee proposed from the estimate, within the pilot limits. */
+  async function confirmedPayout(txid: string, request: { feeSats: string; funded: { amountSats: string }; destination: { address: string; amountSats: string } }) {
+    const tx = JSON.parse(await esplora(`/tx/${txid}`)) as { status: { confirmed: boolean }; fee: number; weight: number; vout: { scriptpubkey_address: string; value: number }[] }
     expect(tx.status.confirmed).toBe(true)
     expect(tx.vout).toHaveLength(1)
-    expect(tx.vout[0]).toMatchObject({ scriptpubkey_address: destination.address, value: Number(destination.amountSats) })
+    expect(tx.vout[0]).toMatchObject({ scriptpubkey_address: request.destination.address, value: Number(request.destination.amountSats) })
+    expect(tx.fee).toBe(Number(request.feeSats))
+    expect(Number(request.funded.amountSats) - tx.fee).toBe(Number(request.destination.amountSats)) // net = gross - fee
+    const rate = tx.fee / (tx.weight / 4)
+    expect(rate).toBeGreaterThanOrEqual(SHIM_FEE_SATS_PER_VBYTE) // the estimate, over a size bound a little above the real size
+    expect(rate).toBeLessThan(SHIM_FEE_SATS_PER_VBYTE * 1.2)
+    expect(tx.fee * 20).toBeLessThanOrEqual(Number(request.funded.amountSats)) // within 5%
+    console.log(`[gen2] fee ${tx.fee} sats at ${rate.toFixed(2)} sat/vB (estimate ${SHIM_FEE_SATS_PER_VBYTE}), net ${tx.vout[0].value} of ${request.funded.amountSats}`)
   }
   const unspent = async (e: { funded: { txid: string; vout: number } }) =>
     expect(JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))).toMatchObject({ spent: false })
@@ -167,11 +176,15 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     const payout = freshAddress()
     await authorize(e, 'BUYER', payout)
     await expect(authorize(e, 'BUYER', freshAddress())).rejects.toThrow(/cannot be changed/)
+    // A fee peak above the pilot limit proposes nothing; once the estimate is back within it, the plan is proposed.
+    market.feeRate = 30
+    await expect(spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'RELEASE')).rejects.toThrow(/above the cap of 25 sat\/vB/)
+    market.feeRate = SHIM_FEE_SATS_PER_VBYTE
     const r = await spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'RELEASE')
-    expect(r).toMatchObject({ path: 'BILATERAL', destination: { role: 'BUYER', address: payout } })
+    expect(r).toMatchObject({ path: 'BILATERAL', destination: { role: 'BUYER', address: payout }, maxFeeRateSatPerVb: 25, maxFeeProportionBps: 500 })
     expect(await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, signSpend(r.psbt, r.path, e.accounts, 'BUYER'), 'RELEASE')).toMatchObject({ complete: false })
     await unspent(e)
-    const done = await minedPayout(e, spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'RELEASE'), e.ids.BUYER, 'COMPLETED', r.destination)
+    const done = await minedPayout(e, spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'RELEASE'), e.ids.BUYER, 'COMPLETED', r)
     console.log(`[gen2] cooperative ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
     console.log('REGTEST GEN2 COOPERATIVE: PASS')
   })
@@ -207,7 +220,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     expect(await spend.submitGen2SpendSignature(e.escrowId, OPERATORS[0], signSpend(r.psbt, r.path, e.accounts, 'ARBITER_1'))).toMatchObject({ complete: false })
     await unspent(e)
     const last = spend.submitGen2SpendSignature(e.escrowId, OPERATORS[2], signSpend(r.psbt, r.path, e.accounts, 'ARBITER_3'))
-    const done = await minedPayout(e, last.then((x: any) => { expect(x.signers).toEqual(expect.arrayContaining(['SELLER', 'ARBITER_1', 'ARBITER_3'])); return x }), e.ids.SELLER, 'REFUNDED', r.destination)
+    const done = await minedPayout(e, last.then((x: any) => { expect(x.signers).toEqual(expect.arrayContaining(['SELLER', 'ARBITER_1', 'ARBITER_3'])); return x }), e.ids.SELLER, 'REFUNDED', r)
     expect(await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).toMatchObject({ status: 'RESOLVED', ruling: 'REFUND' })
     console.log(`[gen2] dispute ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
     console.log('REGTEST GEN2 DISPUTE: PASS')
@@ -223,7 +236,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     const r = await spend.gen2SpendRequestFor(e.escrowId, e.ids.BUYER, 'REFUND', true)
     expect(r).toMatchObject({ kind: 'REFUND', path: 'BILATERAL', destination: { role: 'SELLER', address: payout } })
     await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, signSpend(r.psbt, r.path, e.accounts, 'BUYER'), 'REFUND', true)
-    const done = await minedPayout(e, spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'REFUND', true), e.ids.SELLER, 'REFUNDED', r.destination)
+    const done = await minedPayout(e, spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'REFUND', true), e.ids.SELLER, 'REFUNDED', r)
     expect(await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).toMatchObject({ status: 'RESOLVED', ruling: null })
     console.log(`[gen2] agreement ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
     console.log('REGTEST GEN2 AGREEMENT DURING DISPUTE: PASS')

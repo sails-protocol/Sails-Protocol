@@ -34,6 +34,8 @@ export interface Gen2SpendRequest {
   outputs: { address: string; valueSats: bigint }[]
   /** Finite, positive cap on the miner fee rate, as for the P2WSH settlement check. */
   maxFeeRateSatPerVb: number
+  /** Optional cap on the miner fee as a share of the escrow amount, in basis points (500 = 5%). */
+  maxFeeProportionBps?: number
   origins?: Partial<Record<Gen2Role, Gen2KeyOrigin>>
 }
 
@@ -75,6 +77,7 @@ function build(policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequ
   if (!/^[0-9a-f]{64}$/.test(String(req.funded.txid)) || !Number.isInteger(req.funded.vout) || req.funded.vout < 0) throw new Error('gen2 spend: bad funded outpoint')
   if (typeof req.funded.amountSats !== 'bigint' || req.funded.amountSats <= 0n) throw new Error('gen2 spend: bad funded amount')
   if (!Number.isFinite(req.maxFeeRateSatPerVb) || req.maxFeeRateSatPerVb <= 0) throw new Error('gen2 spend: a finite, positive fee-rate cap is required')
+  if (req.maxFeeProportionBps !== undefined && (!Number.isInteger(req.maxFeeProportionBps) || req.maxFeeProportionBps <= 0 || req.maxFeeProportionBps > 10_000)) throw new Error('gen2 spend: the fee share cap must be whole basis points in 1..10000')
   if (!Array.isArray(req.outputs) || req.outputs.length === 0) throw new Error('gen2 spend: at least one output')
   const leaf = leafOf(escrow, req.path)
   const leafHash = gen2TapleafHash(leaf.script)
@@ -117,16 +120,51 @@ function build(policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequ
   if (fee <= 0n) throw new Error('gen2 spend: outputs exceed the escrow amount')
   const vsize = estimatedVsize(bitcoin.Transaction.fromBuffer(psbt.data.getTransaction()), leaf, req.path)
   if (Number(fee) > req.maxFeeRateSatPerVb * vsize) throw new Error(`gen2 spend: miner fee ${fee} is above the cap of ${req.maxFeeRateSatPerVb} sat/vB`)
-  return { psbt, escrow, leaf, leafHash }
+  if (req.maxFeeProportionBps !== undefined && fee * 10_000n > req.funded.amountSats * BigInt(req.maxFeeProportionBps)) throw new Error(`gen2 spend: miner fee ${fee} is above ${req.maxFeeProportionBps / 100}% of the escrow amount`)
+  return { psbt, escrow, leaf, leafHash, fee, vsize }
 }
 
+/** Pilot limits of a Gen-2 spend's miner fee: the smaller of 25 sat/vB and 5% of the escrow amount. */
+export const GEN2_MAX_FEE_RATE_SAT_PER_VB = 25
+export const GEN2_MAX_FEE_PROPORTION_BPS = 500
+
 /**
- * The miner fee that pays exactly the cap for a one-output spend to `address`: floor(cap × the finalized size bound of
- * the path's leaf). The size does not depend on the output value, so this is the fee the spend pays.
+ * The miner fee for a one-output spend to `address` at the network's estimated rate: ceil(rate × the finalized size
+ * bound of the path's leaf). The receiver pays it (output = amount − fee). Refuses a rate that is not finite and
+ * positive or is above the cap, and a fee above the share cap or leaving an output below dust: nothing is proposed,
+ * the caller waits and estimates again. The cap is never raised here.
  */
-export function gen2SpendFeeAtCap(policy: Gen2Policy, network: EscrowKeyNetwork, req: Omit<Gen2SpendRequest, 'outputs'> & { address: string }): bigint {
-  const { psbt, leaf } = build(policy, network, { ...req, outputs: [{ address: req.address, valueSats: req.funded.amountSats - 1n }] })
-  return BigInt(Math.floor(req.maxFeeRateSatPerVb * estimatedVsize(bitcoin.Transaction.fromBuffer(psbt.data.getTransaction()), leaf, req.path)))
+export function gen2SpendFee(policy: Gen2Policy, network: EscrowKeyNetwork, req: Omit<Gen2SpendRequest, 'outputs'> & { address: string; feeRateSatPerVb: number }): bigint {
+  if (!Number.isFinite(req.feeRateSatPerVb) || req.feeRateSatPerVb <= 0) throw new Error('gen2 spend: no usable fee estimate')
+  if (req.feeRateSatPerVb > req.maxFeeRateSatPerVb) throw new Error(`gen2 spend: the estimated fee rate ${req.feeRateSatPerVb} sat/vB is above the cap of ${req.maxFeeRateSatPerVb} sat/vB`)
+  const { feeRateSatPerVb, address, ...rest } = req
+  const probe = build(policy, network, { ...rest, maxFeeProportionBps: undefined, outputs: [{ address, valueSats: req.funded.amountSats - 1n }] })
+  const fee = BigInt(Math.ceil(feeRateSatPerVb * probe.vsize))
+  if (fee >= req.funded.amountSats) throw new Error('gen2 spend: outputs exceed the escrow amount')
+  build(policy, network, { ...rest, outputs: [{ address, valueSats: req.funded.amountSats - fee }] }) // share cap and dust
+  return fee
+}
+
+export interface Gen2SpendSummary { grossSats: bigint; feeSats: bigint; netSats: bigint; address: string; feeRateSatPerVb: number }
+
+/**
+ * What a signer shows before confirming, computed from the PSBT itself: escrow amount (gross), miner fee, what the
+ * receiver gets (net) and where. The PSBT must be the one rebuilt from the same decision, and its fee within the
+ * pilot limits whatever the request says; anything else throws and nothing is signed.
+ */
+export function gen2SpendSummary(psbtBase64: string, policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequest): Gen2SpendSummary {
+  const limits = { ...req, maxFeeRateSatPerVb: Math.min(req.maxFeeRateSatPerVb, GEN2_MAX_FEE_RATE_SAT_PER_VB), maxFeeProportionBps: Math.min(req.maxFeeProportionBps ?? GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_PROPORTION_BPS) }
+  const built = build(policy, network, limits)
+  let given: bitcoin.Psbt
+  try {
+    given = bitcoin.Psbt.fromBase64(psbtBase64)
+  } catch {
+    throw new Error('gen2 spend: not a PSBT')
+  }
+  const tx = (p: bitcoin.Psbt) => bitcoin.Transaction.fromBuffer(p.data.getTransaction()).toHex()
+  if (tx(given) !== tx(built.psbt)) throw new Error('gen2 spend: the PSBT is not the transaction of this decision')
+  const out = req.outputs[0]
+  return { grossSats: req.funded.amountSats, feeSats: built.fee, netSats: req.funded.amountSats - built.fee, address: out.address, feeRateSatPerVb: Number(built.fee) / built.vsize }
 }
 
 const u32 = (v: number) => Uint8Array.from([v >>> 24, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff])

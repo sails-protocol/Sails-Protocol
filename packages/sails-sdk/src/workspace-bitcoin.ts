@@ -29,7 +29,10 @@ export {
 } from './modules/gen2-escrow'
 export {
   gen2SpendPsbt,
-  gen2SpendFeeAtCap,
+  gen2SpendFee,
+  gen2SpendSummary,
+  GEN2_MAX_FEE_RATE_SAT_PER_VB,
+  GEN2_MAX_FEE_PROPORTION_BPS,
   checkGen2SignedPsbt,
   finalizeGen2Psbt,
   type Gen2SpendPath,
@@ -37,4 +40,5 @@ export {
   type Gen2KeyOrigin,
   type Gen2SpendRequest,
   type Gen2SignedCheck,
+  type Gen2SpendSummary,
 } from './modules/gen2-spend'

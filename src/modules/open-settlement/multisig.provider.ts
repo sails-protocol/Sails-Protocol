@@ -407,6 +407,31 @@ export async function fetchTransactionOutput(txid: string, vout: number): Promis
   return out && typeof out.scriptpubkey === 'string' && typeof out.value === 'number' ? { scriptpubkey: out.scriptpubkey, value: out.value } : null
 }
 
+// Fee rate from the node's single explorer, Esplora's GET /fee-estimates: confirmation target (blocks) -> sat/vB.
+// Target 3 (about half an hour). No floor, no other target, no default: anything else refuses the spend.
+export async function fetchFeeRateSatsPerVByte(): Promise<number> {
+  const endpoint = `${config.multisig.explorerApiUrl}/fee-estimates`
+  const refuse = (why: string, detail = '') => new EscrowError(`MULTISIG provider: ${why} (${endpoint}) — refusing to guess a fee for a real Bitcoin spend${detail}`)
+  let res: Response
+  let estimates: unknown
+  try {
+    res = await boundedFetch(endpoint, {}, { timeoutMs: config.multisig.explorerRequestTimeoutMs, retry: EXPLORER_READ_RETRY })
+  } catch (err) {
+    throw refuse('failed to reach the fee-estimate endpoint', `: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  if (!res.ok) throw refuse(`fee-estimate endpoint returned ${res.status}`)
+  try {
+    estimates = await res.json()
+  } catch {
+    throw refuse('fee-estimate endpoint returned a body that is not JSON')
+  }
+  const rate = (estimates as Record<string, unknown> | null)?.['3']
+  if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) {
+    throw refuse('fee-estimate endpoint returned no usable rate for the 3-block target')
+  }
+  return rate
+}
+
 /** POSTs a raw transaction to the explorer; outcome rules in MultisigProvider.broadcast()'s comment (also used by Gen-2). */
 export async function broadcastRawTransaction(txHex: string): Promise<void> {
   let res: Response
@@ -1168,29 +1193,9 @@ export class MultisigProvider implements SettlementProvider {
     return broadcastRawTransaction(txHex)
   }
 
-  // Fee rate from the node's single explorer, Esplora's GET /fee-estimates: confirmation target (blocks) -> sat/vB.
-  // Target 3 (about half an hour). No floor, no other target, no default: anything else refuses the spend.
+  // Fee rate from the node's single explorer: see fetchFeeRateSatsPerVByte() below.
   private async fetchFeeRateSatsPerVByte(): Promise<number> {
-    const endpoint = `${config.multisig.explorerApiUrl}/fee-estimates`
-    const refuse = (why: string, detail = '') => new EscrowError(`MULTISIG provider: ${why} (${endpoint}) — refusing to guess a fee for a real Bitcoin spend${detail}`)
-    let res: Response
-    let estimates: unknown
-    try {
-      res = await boundedFetch(endpoint, {}, { timeoutMs: config.multisig.explorerRequestTimeoutMs, retry: EXPLORER_READ_RETRY })
-    } catch (err) {
-      throw refuse('failed to reach the fee-estimate endpoint', `: ${err instanceof Error ? err.message : String(err)}`)
-    }
-    if (!res.ok) throw refuse(`fee-estimate endpoint returned ${res.status}`)
-    try {
-      estimates = await res.json()
-    } catch {
-      throw refuse('fee-estimate endpoint returned a body that is not JSON')
-    }
-    const rate = (estimates as Record<string, unknown> | null)?.['3']
-    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) {
-      throw refuse('fee-estimate endpoint returned no usable rate for the 3-block target')
-    }
-    return rate
+    return fetchFeeRateSatsPerVByte()
   }
 
   // Conservative, documented vByte estimate for a 2-of-3 P2WSH spend —

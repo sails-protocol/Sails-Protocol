@@ -39,7 +39,8 @@ The call is idempotent: after the move it changes nothing and sends nothing.
 
 The escrow stays where it is. The outpoint stays locked to that one transaction.
 
-- **Fee below the mempool minimum.** The fee is the plan's cap over the leaf's size bound. Re-drive when the mempool minimum drops.
+- **Fee below the mempool minimum.** The fee was proposed from the network's estimate when the plan was recorded and is fixed with it. Re-drive when the mempool minimum drops.
+- **No plan: estimate unavailable or above the limit.** A plan is proposed only from a usable 3-block estimate, and only when its fee is within the smaller of 25 sat/vB and 5% of the escrow, with the receiver's output above dust. Otherwise nothing is recorded or signed: request the spend again later. The limit is never raised automatically.
 - **Missing inputs or non-final.** The funding was reorganized away. Wait until the funding is confirmed again, then re-drive.
 - **Script or signature failure.** This should not happen: the node checks and finalizes against the recorded policy.
   Treat it as a defect and escalate with the escrow id, the plan id and the node's reject reason. Any way out needs

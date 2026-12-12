@@ -5,7 +5,7 @@ import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
 import nacl from 'tweetnacl'
 import { Prisma } from '@prisma/client'
-import { buildGen2Policy, gen2EscrowFromPolicy, gen2SpendFeeAtCap } from '../src/modules/open-settlement/gen2-btc'
+import { buildGen2Policy, gen2EscrowFromPolicy, gen2SpendFee } from '../src/modules/open-settlement/gen2-btc'
 import { BroadcastRejected } from '../src/modules/open-settlement/broadcast-outcome'
 import { signAuthorityDecision, type AuthorityDecisionPayload } from '../src/modules/open-settlement/arbitration-authority'
 
@@ -87,6 +87,7 @@ jest.mock('../src/modules/open-settlement/gen2-gate', () => ({
 let tip: number
 let onTip: () => void
 let mined: boolean
+let feeEstimate: number | null // the network's 3-block estimate, sat/vB; null = unavailable
 const broadcasts: string[] = []
 let spentBy: string | null
 let network: 'accept' | 'unknown' | 'rejected' | 'unseen'
@@ -96,6 +97,7 @@ jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
   // The funding is mined at 100; the spend is mined only when the test says so.
   fetchTransactionConfirmationStatus: async (txid: string) => (txid === FUNDED || mined ? { confirmed: true, blockHeight: 100 } : { confirmed: false, blockHeight: null }),
   fetchChainTipHeight: async () => { onTip(); return tip },
+  fetchFeeRateSatsPerVByte: async () => { if (feeEstimate === null) throw new Error('fee-estimate endpoint returned no usable rate'); return feeEstimate },
   broadcastRawTransaction: async (hex: string) => {
     if (network === 'unknown') throw new Error('explorer timeout')
     if (network === 'rejected') throw new BroadcastRejected('bad-txns')
@@ -144,7 +146,7 @@ function ruling(outcome: 'RELEASE' | 'REFUND', outpoint = `${FUNDED}:1`) {
 }
 
 beforeEach(() => {
-  mockConfig = { features: { gen2TaprootEscrow: true, fundingOpen: true }, multisig: { network: 'regtest', requiredConfirmations: 2, maxFeeRateSatsPerVByte: 200 }, settlement: { trustedArbitrators: [] } }
+  mockConfig = { features: { gen2TaprootEscrow: true, fundingOpen: true }, multisig: { network: 'regtest', requiredConfirmations: 2 }, settlement: { trustedArbitrators: [] } }
   escrowRow = { id: ESCROW_ID, type: 'MULTISIG_TAPROOT', status: 'PAYMENT_PENDING', commitmentPairId: 'pair-1', txLockId: FUNDED, txLockVout: 1, fundedAmount: new Prisma.Decimal('0.001'), trade: { buyerId: 'buyer-1', sellerId: 'seller-1' } }
   disputeRow = null
   destinations = [{ role: 'BUYER', fundingTxid: FUNDED, fundingVout: 1, address: BUYER_ADDR }, { role: 'SELLER', fundingTxid: FUNDED, fundingVout: 1, address: SELLER_ADDR }]
@@ -158,15 +160,16 @@ beforeEach(() => {
   tip = 101
   onTip = () => undefined
   mined = true
+  feeEstimate = 10
   published.length = 0
 })
 
 describe("gen-2 cooperative spend (both parties)", () => {
-  it("RELEASE pays the buyer's authorized destination, input minus the fee at the cap, no change; broadcast only when both signed", async () => {
+  it("RELEASE pays the buyer's authorized destination, input minus the estimated fee (the receiver pays it), no change; broadcast only when both signed", async () => {
     const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')
-    const fee = gen2SpendFeeAtCap(policy, 'regtest', { funded: { txid: FUNDED, vout: 1, amountSats: 100_000n }, path: 'BILATERAL', address: BUYER_ADDR, maxFeeRateSatPerVb: 200 })
-    expect(fee).toBeGreaterThan(200n * 100n) // pays the cap over the leaf's size bound, not a fixed amount
-    expect(r).toMatchObject({ kind: 'RELEASE', path: 'BILATERAL', destination: { role: 'BUYER', address: BUYER_ADDR, amountSats: (100_000n - fee).toString() }, feeSats: fee.toString(), maxFeeRateSatPerVb: 200, decision: null })
+    const fee = gen2SpendFee(policy, 'regtest', { funded: { txid: FUNDED, vout: 1, amountSats: 100_000n }, path: 'BILATERAL', address: BUYER_ADDR, maxFeeRateSatPerVb: 25, feeRateSatPerVb: 10 })
+    expect(fee).toBeLessThan(25n * 100n) // the estimate (10 sat/vB) over the leaf's size bound, not the cap
+    expect(r).toMatchObject({ kind: 'RELEASE', path: 'BILATERAL', destination: { role: 'BUYER', address: BUYER_ADDR, amountSats: (100_000n - fee).toString() }, feeSats: fee.toString(), maxFeeRateSatPerVb: 25, maxFeeProportionBps: 500, decision: null })
     const tx = bitcoin.Psbt.fromBase64(r.psbt).txOutputs
     expect(tx).toHaveLength(1)
     expect(await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'RELEASE')).toMatchObject({ complete: false, signers: ['BUYER'] })
@@ -191,6 +194,30 @@ describe("gen-2 cooperative spend (both parties)", () => {
     await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')).rejects.toThrow(/BUYER has not authorized a payout destination/)
     destinations.push({ role: 'BUYER', fundingTxid: FUNDED, fundingVout: 0, address: BUYER_ADDR }) // for another outpoint
     await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')).rejects.toThrow(/BUYER has not authorized a payout destination/)
+  })
+})
+
+describe("gen-2 pilot fee rule: the estimate proposes, within the smaller of 25 sat/vB and 5%", () => {
+  it("no estimate, or one above 25 sat/vB, records no plan and signs nothing; a later usable estimate proposes it", async () => {
+    feeEstimate = null
+    await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')).rejects.toThrow(/no usable rate/)
+    feeEstimate = 26
+    await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')).rejects.toThrow(/Gen-2 spend refused: the estimated fee rate 26 sat\/vB is above the cap of 25 sat\/vB/)
+    expect(plans).toHaveLength(0)
+    expect(broadcasts).toHaveLength(0)
+    feeEstimate = 25
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')
+    expect(BigInt(r.destination.amountSats) + BigInt(r.feeSats)).toBe(100_000n) // net = gross - fee
+    expect(plans).toHaveLength(1)
+  })
+
+  it("5% of a small escrow limits before 25 sat/vB does; an output below dust is refused", async () => {
+    escrowRow.fundedAmount = new Prisma.Decimal('0.00010000') // 10,000 sats: 5% = 500 sats, under 10 sat/vB x the leaf size
+    await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')).rejects.toThrow(/above 5% of the escrow amount/)
+    escrowRow.fundedAmount = new Prisma.Decimal('0.00000300')
+    feeEstimate = 1
+    await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')).rejects.toThrow(/dust|above 5%/)
+    expect(plans).toHaveLength(0)
   })
 })
 
@@ -249,14 +276,14 @@ describe("gen-2 spend after a ruling (favoured party + 2 of 3 operators)", () =>
 })
 
 describe("the recorded plan, one spend per outpoint, and the recorded broadcast", () => {
-  it("the plan is recorded once before the first signature; a later fee-cap change never rebuilds it", async () => {
+  it("the plan is recorded once before the first signature; a later estimate never rebuilds it", async () => {
     const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')
     expect(plans).toHaveLength(1)
-    expect(plans[0]).toMatchObject({ kind: 'RELEASE', path: 'BILATERAL', payee: 'BUYER', txid: r.txid, psbt: r.psbt, maxFeeRateSatPerVb: 200 })
+    expect(plans[0]).toMatchObject({ kind: 'RELEASE', path: 'BILATERAL', payee: 'BUYER', txid: r.txid, psbt: r.psbt, maxFeeRateSatPerVb: 25 })
     await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'RELEASE')
-    mockConfig.multisig.maxFeeRateSatsPerVByte = 2
+    feeEstimate = 2
     const again = await gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'RELEASE')
-    expect(again).toMatchObject({ txid: r.txid, psbt: r.psbt, feeSats: r.feeSats, maxFeeRateSatPerVb: 200 })
+    expect(again).toMatchObject({ txid: r.txid, psbt: r.psbt, feeSats: r.feeSats, maxFeeRateSatPerVb: 25 })
     expect(plans).toHaveLength(1)
     expect(await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'RELEASE')).toMatchObject({ complete: true, txid: r.txid })
     plans[0] = { ...plans[0], txid: '00'.repeat(32) } // a record that does not rebuild to its own transaction

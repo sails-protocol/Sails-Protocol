@@ -5,7 +5,7 @@ import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
 import { buildGen2Policy, deviceAddressMatchesGen2Escrow, gen2DestinationRequest, gen2EscrowFromPolicy, gen2PossessionRequest, gen2TapleafHash, type Gen2Role } from '../src/modules/gen2-escrow'
 import {
-  checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFeeAtCap, gen2SpendPsbt, type Gen2SpendRequest,
+  checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFee, gen2SpendPsbt, gen2SpendSummary, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2SpendRequest,
 } from '../src/modules/gen2-spend'
 
 bitcoin.initEccLib(ecc)
@@ -61,12 +61,60 @@ describe("gen2 spend PSBT", () => {
 
   it("the fee at the cap is accepted exactly; one sat more is refused; the quorum leaf costs more than the bilateral one", () => {
     for (const path of ['BILATERAL', 'BUYER_WITH_QUORUM', 'SELLER_WITH_QUORUM'] as const) {
-      const fee = gen2SpendFeeAtCap(policy, 'regtest', { funded, path, address: PAYOUT, maxFeeRateSatPerVb: 10 })
+      const fee = gen2SpendFee(policy, 'regtest', { funded, path, address: PAYOUT, maxFeeRateSatPerVb: 10, feeRateSatPerVb: 10 })
       expect(() => gen2SpendPsbt(policy, 'regtest', req({ path, outputs: [{ address: PAYOUT, valueSats: funded.amountSats - fee }] }))).not.toThrow()
       expect(() => gen2SpendPsbt(policy, 'regtest', req({ path, outputs: [{ address: PAYOUT, valueSats: funded.amountSats - fee - 1n }] }))).toThrow('above the cap')
     }
-    const at = (path: 'BILATERAL' | 'SELLER_WITH_QUORUM') => gen2SpendFeeAtCap(policy, 'regtest', { funded, path, address: PAYOUT, maxFeeRateSatPerVb: 10 })
+    const at = (path: 'BILATERAL' | 'SELLER_WITH_QUORUM') => gen2SpendFee(policy, 'regtest', { funded, path, address: PAYOUT, maxFeeRateSatPerVb: 10, feeRateSatPerVb: 10 })
     expect(at('SELLER_WITH_QUORUM')).toBeGreaterThan(at('BILATERAL'))
+  })
+})
+
+describe("gen2 pilot fee rule: the estimate proposes, the receiver pays, the smaller of 25 sat/vB and 5% limits", () => {
+  const limits = { maxFeeRateSatPerVb: GEN2_MAX_FEE_RATE_SAT_PER_VB, maxFeeProportionBps: GEN2_MAX_FEE_PROPORTION_BPS }
+  const fee = (rate: number, amountSats = 100_000n, path: 'BILATERAL' | 'SELLER_WITH_QUORUM' = 'BILATERAL') =>
+    gen2SpendFee(policy, 'regtest', { funded: { ...funded, amountSats }, path, address: PAYOUT, ...limits, feeRateSatPerVb: rate })
+
+  it("uses the estimate, not the cap: ceil(rate x size); a fractional estimate rounds up", () => {
+    expect(GEN2_MAX_FEE_RATE_SAT_PER_VB).toBe(25)
+    expect(GEN2_MAX_FEE_PROPORTION_BPS).toBe(500)
+    const f2 = fee(2)
+    expect(fee(4)).toBe(f2 * 2n)
+    expect(fee(1.5)).toBe(BigInt(Math.ceil(Number(f2) * 0.75)))
+    expect(fee(GEN2_MAX_FEE_RATE_SAT_PER_VB)).toBeGreaterThan(fee(2))
+  })
+
+  it("refuses no estimate or one above 25 sat/vB; nothing is proposed and the cap is never raised", () => {
+    for (const bad of [0, -1, NaN, Infinity]) expect(() => fee(bad)).toThrow('no usable fee estimate')
+    expect(() => fee(25.01)).toThrow('above the cap of 25 sat/vB')
+  })
+
+  it("the limit is the smaller one: 5% of a small escrow refuses a rate that 25 sat/vB would allow", () => {
+    const f = fee(10, 100_000n)
+    expect(f * 20n).toBeLessThanOrEqual(100_000n) // within 5% at 100k
+    const small = (f * 20n) - 1n // 5% of this amount is just under the fee
+    expect(() => fee(10, small)).toThrow('above 5% of the escrow amount')
+    expect(() => gen2SpendPsbt(policy, 'regtest', { ...req({ funded: { ...funded, amountSats: small }, outputs: [{ address: PAYOUT, valueSats: small - f }] }), ...limits })).toThrow('above 5%')
+  })
+
+  it("net = gross - fee, below dust is refused", () => {
+    const f = fee(3)
+    const r: Gen2SpendRequest = { funded, path: 'BILATERAL', outputs: [{ address: PAYOUT, valueSats: funded.amountSats - f }], ...limits }
+    expect(gen2SpendSummary(gen2SpendPsbt(policy, 'regtest', r), policy, 'regtest', r)).toMatchObject({ grossSats: 100_000n, feeSats: f, netSats: 100_000n - f, address: PAYOUT })
+    expect(() => gen2SpendFee(policy, 'regtest', { funded: { ...funded, amountSats: 300n }, path: 'BILATERAL', address: PAYOUT, maxFeeRateSatPerVb: 25, feeRateSatPerVb: 1 })).toThrow('dust')
+  })
+
+  it("the signer's summary comes from the PSBT: another transaction, or a fee over the pilot limit whatever the request says, is refused", () => {
+    const f = fee(3)
+    const r: Gen2SpendRequest = { funded, path: 'BILATERAL', outputs: [{ address: PAYOUT, valueSats: funded.amountSats - f }], ...limits }
+    const s = gen2SpendSummary(gen2SpendPsbt(policy, 'regtest', r), policy, 'regtest', r)
+    expect(s.feeRateSatPerVb).toBeGreaterThan(2.9)
+    expect(s.feeRateSatPerVb).toBeLessThanOrEqual(3)
+    const other = gen2SpendPsbt(policy, 'regtest', { ...r, outputs: [{ address: PAYOUT, valueSats: funded.amountSats - f - 1n }] })
+    expect(() => gen2SpendSummary(other, policy, 'regtest', r)).toThrow('not the transaction of this decision')
+    const loose: Gen2SpendRequest = { funded, path: 'BILATERAL', outputs: [{ address: PAYOUT, valueSats: 90_000n }], maxFeeRateSatPerVb: 200 }
+    expect(() => gen2SpendSummary(gen2SpendPsbt(policy, 'regtest', loose), policy, 'regtest', loose)).toThrow(/above/)
+    expect(() => gen2SpendSummary('not a psbt', policy, 'regtest', r)).toThrow('not a PSBT')
   })
 })
 

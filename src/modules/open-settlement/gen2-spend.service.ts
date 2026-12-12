@@ -22,9 +22,9 @@ import { config } from '../../config'
 import { verifyAuthorityDecisionSignature, type AuthorityDecisionPayload } from './arbitration-authority'
 import { claimEscrowTransition, publishEscrowTransition, recordEscrowTransition, VALID_TRANSITIONS, withEscrowFundingLock } from './escrow-lifecycle'
 import { BroadcastRejected } from './broadcast-outcome'
-import { broadcastRawTransaction, fetchOutpointSpendStatus, fetchTransactionConfirmationStatus } from './multisig.provider'
+import { broadcastRawTransaction, fetchFeeRateSatsPerVByte, fetchOutpointSpendStatus, fetchTransactionConfirmationStatus } from './multisig.provider'
 import { assertActsFor, gen2FundingDepth, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
-import { checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFeeAtCap, gen2SpendPsbt, type Gen2Role, type Gen2SpendPath, type Gen2SpendRequest } from './gen2-btc'
+import { checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFee, gen2SpendPsbt, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2Role, type Gen2SpendPath, type Gen2SpendRequest } from './gen2-btc'
 
 export type Gen2SpendKind = 'RELEASE' | 'REFUND'
 type Payee = 'BUYER' | 'SELLER'
@@ -117,10 +117,12 @@ async function planFor(escrowId: string, kindInput: string | undefined, cooperat
   const key = { escrowId_path_kind: { escrowId, path: f.path, kind: f.kind } }
   let stored = await prisma.gen2SpendPlan.findUnique({ where: key })
   if (!stored) {
-    const maxFeeRateSatPerVb = config.multisig.maxFeeRateSatsPerVByte
-    // The fee pays exactly the cap over the leaf's size bound; it is recorded with the plan as its limit.
-    const feeSats = refused(() => gen2SpendFeeAtCap(policy.policy, net, { funded: f.funded, path: f.path, address: f.address, maxFeeRateSatPerVb }))
-    const request: Gen2SpendRequest = { funded: f.funded, path: f.path, outputs: [{ address: f.address, valueSats: f.funded.amountSats - feeSats }], maxFeeRateSatPerVb }
+    // Pilot rule: the network's current estimate proposes the fee, the receiver pays it, and it must stay within the
+    // smaller of 25 sat/vB and 5% of the escrow. No estimate, or one above the limit: no plan, the caller retries later.
+    const maxFeeRateSatPerVb = GEN2_MAX_FEE_RATE_SAT_PER_VB
+    const feeRateSatPerVb = await fetchFeeRateSatsPerVByte()
+    const feeSats = refused(() => gen2SpendFee(policy.policy, net, { funded: f.funded, path: f.path, address: f.address, maxFeeRateSatPerVb, maxFeeProportionBps: GEN2_MAX_FEE_PROPORTION_BPS, feeRateSatPerVb }))
+    const request: Gen2SpendRequest = { funded: f.funded, path: f.path, outputs: [{ address: f.address, valueSats: f.funded.amountSats - feeSats }], maxFeeRateSatPerVb, maxFeeProportionBps: GEN2_MAX_FEE_PROPORTION_BPS }
     const psbt = refused(() => gen2SpendPsbt(policy.policy, net, request))
     await prisma.gen2SpendPlan.createMany({
       data: [{ escrowId, kind: f.kind, path: f.path, payee: f.payee, address: f.address, valueSats: request.outputs[0].valueSats, feeSats, maxFeeRateSatPerVb, txid: txidOf(psbt), psbt }],
@@ -130,7 +132,7 @@ async function planFor(escrowId: string, kindInput: string | undefined, cooperat
     if (!stored) throw new EscrowError(`The spend plan of escrow ${escrowId} could not be recorded.`)
   }
   if (stored.address !== f.address || stored.payee !== f.payee) throw new EscrowError(`The recorded spend plan of escrow ${escrowId} no longer matches its authorized destination.`)
-  const request: Gen2SpendRequest = { funded: f.funded, path: f.path, outputs: [{ address: stored.address, valueSats: BigInt(stored.valueSats) }], maxFeeRateSatPerVb: stored.maxFeeRateSatPerVb }
+  const request: Gen2SpendRequest = { funded: f.funded, path: f.path, outputs: [{ address: stored.address, valueSats: BigInt(stored.valueSats) }], maxFeeRateSatPerVb: stored.maxFeeRateSatPerVb, maxFeeProportionBps: GEN2_MAX_FEE_PROPORTION_BPS }
   const psbt = refused(() => gen2SpendPsbt(policy.policy, net, request))
   if (psbt !== stored.psbt || txidOf(psbt) !== stored.txid) throw new EscrowError(`The recorded spend plan of escrow ${escrowId} does not rebuild to its own transaction: nothing is signed or sent.`)
   return { id: stored.id, escrowId, kind: f.kind, path: f.path, payee: f.payee, request, feeSats: BigInt(stored.feeSats), txid: stored.txid, psbt: stored.psbt, decision: f.decision, policy }
@@ -170,7 +172,7 @@ export async function gen2SpendRequestFor(escrowId: string, participantId: strin
     escrowId, kind: p.kind, path: p.path, txid: p.txid, psbt: p.psbt,
     funded: { txid: p.request.funded.txid, vout: p.request.funded.vout, amountSats: p.request.funded.amountSats.toString() },
     destination: { role: p.payee, address: out.address, amountSats: out.valueSats.toString() },
-    feeSats: p.feeSats.toString(), maxFeeRateSatPerVb: p.request.maxFeeRateSatPerVb,
+    feeSats: p.feeSats.toString(), maxFeeRateSatPerVb: p.request.maxFeeRateSatPerVb, maxFeeProportionBps: p.request.maxFeeProportionBps,
     decision: p.decision,
   }
 }
