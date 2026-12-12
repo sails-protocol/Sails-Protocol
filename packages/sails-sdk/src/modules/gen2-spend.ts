@@ -15,7 +15,7 @@ import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
 import { normalizeBitcoinNetwork } from '@satsails/p2p-schemas'
 import { bytesToHex, hexToBytes } from '../encoding'
-import { gen2EscrowFromPolicy, gen2TapleafHash, type Gen2Escrow, type Gen2Policy, type Gen2Role } from './gen2-escrow'
+import { gen2EscrowFromPolicy, gen2TapleafHash, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
 import type { EscrowKeyNetwork } from './escrow-key-derivation'
 
 bitcoin.initEccLib(ecc)
@@ -165,6 +165,43 @@ export function gen2SpendSummary(psbtBase64: string, policy: Gen2Policy, network
   if (tx(given) !== tx(built.psbt)) throw new Error('gen2 spend: the PSBT is not the transaction of this decision')
   const out = req.outputs[0]
   return { grossSats: req.funded.amountSats, feeSats: built.fee, netSats: req.funded.amountSats - built.fee, address: out.address, feeRateSatPerVb: Number(built.fee) / built.vsize }
+}
+
+export interface Gen2PublicSpendSummary { grossSats: bigint; feeSats: bigint; netSats: bigint; outputs: { address: string; valueSats: bigint }[]; feeRateSatPerVb: number; path: Gen2SpendPath; txid: string }
+
+/**
+ * The signer's own summary, from the PSBT and the escrow's public policy only (no account key, nothing the node says
+ * about amounts): the PSBT must spend exactly the given funded outpoint of this escrow through the leaf of `path`, and
+ * nothing else, with a miner fee within the pilot limits. `committed` is the escrow output the party already holds.
+ * Throws on anything else; nothing is to be signed then.
+ */
+export function gen2PublicSpendSummary(psbtBase64: string, pub: Gen2PublicPolicy, network: EscrowKeyNetwork, path: Gen2SpendPath, funded: Gen2Funded, committed?: { outputScript: string }): Gen2PublicSpendSummary {
+  const check = verifyGen2PublicPolicy(pub, network, undefined, committed)
+  if (!check.ok) throw new Error(`gen2 spend: ${check.reason}`)
+  const net = btcNet(netOf(network))
+  const leaf = { script: hexToBytes(path === 'BILATERAL' ? pub.leaves.buyerSeller : path === 'BUYER_WITH_QUORUM' ? pub.leaves.buyerQuorum : path === 'SELLER_WITH_QUORUM' ? pub.leaves.sellerQuorum : ''), depth: path === 'BILATERAL' ? 1 : 2 }
+  if (leaf.script.length === 0) throw new Error('gen2 spend: unknown path')
+  let psbt: bitcoin.Psbt
+  try {
+    psbt = bitcoin.Psbt.fromBase64(psbtBase64, { network: net })
+  } catch {
+    throw new Error('gen2 spend: not a PSBT')
+  }
+  const tx = bitcoin.Transaction.fromBuffer(psbt.data.getTransaction())
+  if (tx.ins.length !== 1 || psbt.data.inputs.length !== 1) throw new Error('gen2 spend: exactly one input')
+  const ins = tx.ins[0], input = psbt.data.inputs[0]
+  if (bytesToHex(Uint8Array.from(ins.hash).reverse()) !== funded.txid || ins.index !== funded.vout) throw new Error('gen2 spend: the input is not the funded outpoint')
+  if (tx.locktime !== 0 || ins.sequence !== SEQUENCE) throw new Error('gen2 spend: unexpected locktime or sequence')
+  if (!input.witnessUtxo || bytesToHex(input.witnessUtxo.script) !== pub.outputScript || input.witnessUtxo.value !== funded.amountSats) throw new Error('gen2 spend: the input is not this escrow\'s funded output')
+  if (input.tapLeafScript?.length !== 1 || bytesToHex(input.tapLeafScript[0].script) !== bytesToHex(leaf.script)) throw new Error('gen2 spend: the PSBT offers another leaf than the decided path')
+  const outputs = tx.outs.map((o) => ({ address: bitcoin.address.fromOutputScript(o.script, net), valueSats: o.value }))
+  const total = outputs.reduce((a, o) => a + o.valueSats, 0n)
+  const fee = funded.amountSats - total
+  if (outputs.length === 0 || fee <= 0n) throw new Error('gen2 spend: bad outputs')
+  const vsize = estimatedVsize(tx, leaf, path)
+  if (Number(fee) > GEN2_MAX_FEE_RATE_SAT_PER_VB * vsize) throw new Error(`gen2 spend: miner fee ${fee} is above the cap of ${GEN2_MAX_FEE_RATE_SAT_PER_VB} sat/vB`)
+  if (fee * 10_000n > funded.amountSats * BigInt(GEN2_MAX_FEE_PROPORTION_BPS)) throw new Error(`gen2 spend: miner fee ${fee} is above ${GEN2_MAX_FEE_PROPORTION_BPS} bps of the escrow`)
+  return { grossSats: funded.amountSats, feeSats: fee, netSats: funded.amountSats - fee, outputs, feeRateSatPerVb: Number(fee) / vsize, path, txid: tx.getId() }
 }
 
 const u32 = (v: number) => Uint8Array.from([v >>> 24, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff])

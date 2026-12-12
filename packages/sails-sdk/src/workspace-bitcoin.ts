@@ -46,4 +46,13 @@ export {
   type Gen2SpendRequest,
   type Gen2SignedCheck,
   type Gen2SpendSummary,
+  gen2PublicSpendSummary,
+  type Gen2PublicSpendSummary,
 } from './modules/gen2-spend'
+export {
+  bitcoinEscrowVerifier,
+  registerBitcoinEscrowChain,
+  gen2SpendRequestSummary,
+  type Gen2SpendPayloadV1,
+  type Gen2SignedPayloadV1,
+} from './modules/gen2-escrow-verifier'
