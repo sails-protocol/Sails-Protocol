@@ -932,9 +932,7 @@ arbitration fee %) are **defaults proposed for the bootstrap phase**, owned
 by Satsails during Months 1-12 while the ecosystem was still early in its reference-implementation phase. This sentence is historical rationale, not a current module-count statement. As the ecosystem
 matures per the roadmap:
 
-- **Months 1-12:** Satsails proposes and can adjust these defaults as
-  needed to support adoption (e.g., keeping the Protocol Fee at 0% longer
-  if that better serves growth).
+- **Months 1-12 (historical rationale):** the original bootstrap proposal allowed adjustment of defaults, including keeping the fee at 0% longer. This example is superseded by the [Day-0 gate (#165)](https://github.com/sails-protocol/Sails-Protocol/issues/165), which prohibits production launch at 0% and specifies a 0.40% launch target through an explicitly frozen and activated policy. The target does not establish current collection, frozen distribution shares or payout authorization. The seller-pays rule and subsequent economic authority decisions above remain applicable.
 - **Months 10-12 onward:** "Governance layer v1" (already committed in
   `ROADMAP.md`) becomes the body that reviews and approves changes to fee
   parameters — composed of recognized ecosystem stakeholders (reference
