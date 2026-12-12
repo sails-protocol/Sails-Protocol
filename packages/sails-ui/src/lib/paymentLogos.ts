@@ -1,9 +1,9 @@
 /**
  * Official logos, taken from each brand's own kit and shown only to say the method is accepted. If a brand ever asks
  * for one to be removed, delete its file and its line here: nothing else depends on it.
- * Official logos, only for methods whose company publishes a public brand kit. Files live in
+ * Official logos (PO authorised 2026-12-12 for all listed methods; files taken from each brand's own site or kit). Files live in
  * public/payment-logos (SVG, 3 to 14 KB each, served from the app itself: never load a logo from the brand's
- * site, that would tell a third party who is browsing). Every other method keeps the neutral category icon.
+ * site, that would tell a third party who is browsing). A method without a file keeps the neutral category icon.
  * Source and rule status of each file: EPM-registros/UI_moedas_e_meios_de_pagamento_levantamento_2026-12-11.md.
  * Adding a logo = drop a small SVG in that folder and one line here, after checking the brand's own rules.
  */
