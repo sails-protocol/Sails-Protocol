@@ -357,7 +357,7 @@ class PrismaTradeRepository implements TradeRepository {
         if (fresh && ESCROW_GOVERNED_STATUSES.has(fresh.status)) {
           return { ok: false, reason: 'ESCROW_GOVERNED', escrowStatus: fresh.status } as const
         }
-        // #403 (CTO option a): a simple cancellation is allowed only while the protocol can prove no funds can exist.
+        // #403: a simple cancellation is allowed only while the protocol can prove no funds can exist.
         if (fresh && to === 'CANCELLED') {
           const blocker = await unilateralRevocationBlocker(tx, fresh)
           if (blocker) return { ok: false, reason: 'ECONOMIC_COMMITMENT', detail: blocker } as const
