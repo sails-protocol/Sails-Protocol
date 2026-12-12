@@ -20,6 +20,8 @@ export {
   type Gen2DestinationFields,
   gen2PublicPolicy,
   gen2PublicPolicyFromKeys,
+  gen2PublicPossessionMessage,
+  gen2PublicDestinationMessage,
   verifyGen2PublicPolicy,
   gen2ProofPsbt,
   type Gen2PublicPolicy,
@@ -55,4 +57,5 @@ export {
   gen2SpendRequestSummary,
   type Gen2SpendPayloadV1,
   type Gen2SignedPayloadV1,
+  type Gen2ProofPayloadV1,
 } from './modules/gen2-escrow-verifier'

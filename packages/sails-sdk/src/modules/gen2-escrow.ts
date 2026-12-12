@@ -536,3 +536,18 @@ export function gen2ProofPsbt(p: Gen2PublicPolicy, network: EscrowKeyNetwork, ro
   psbt.addOutput({ script: toSign.outs[0].script, value: 0n })
   return psbt.toBase64()
 }
+
+/** The proof messages read only the leaf keys, the leaves, the output and the policy id; the descriptor stands only for that id here. */
+const proofViewOf = (p: Gen2PublicPolicy): Gen2Escrow => ({
+  descriptor: `#${p.policyVersion}`, address: p.address, outputScript: p.outputScript, internalKey: p.internalKey, leaves: p.leaves, derivedKeys: { ...p.derivedKeys, internal: p.internalKey },
+})
+
+/** gen2PossessionMessage() from the public policy (no account key); the same text the node verifies. */
+export function gen2PublicPossessionMessage(f: Gen2PossessionFields, p: Gen2PublicPolicy): string {
+  return gen2PossessionMessage(f, proofViewOf(p))
+}
+
+/** gen2DestinationMessage() from the public policy (no account key); the same text the node verifies. */
+export function gen2PublicDestinationMessage(f: Gen2DestinationFields, p: Gen2PublicPolicy): string {
+  return gen2DestinationMessage(f, proofViewOf(p))
+}
