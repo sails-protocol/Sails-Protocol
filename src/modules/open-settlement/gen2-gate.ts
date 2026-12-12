@@ -1,0 +1,65 @@
+/**
+ * Gen-2 Taproot escrow (MULTISIG_TAPROOT): the creation gate and the operator set a commitment pair fixes.
+ * Kept free of the Bitcoin code, so the trade and escrow paths can ask "is Gen-2 open?" without loading it.
+ */
+import { createHash } from 'crypto'
+import { prisma } from '../../common/database'
+import { EscrowError } from '../../common/errors'
+import { config } from '../../config'
+
+export const GEN2_RAIL = 'MULTISIG_TAPROOT'
+export const GEN2_OPERATOR_SET_DOMAIN_TAG = 'sails-gen2-operator-set-v1'
+
+/** Open only with GEN2_TAPROOT_ESCROW=true on regtest. Existing escrows never pass through here. */
+export function gen2CreationOpen(): boolean {
+  return config.features?.gen2TaprootEscrow === true && config.multisig?.network === 'regtest'
+}
+
+export function assertGen2CreationOpen(): void {
+  if (config.features?.gen2TaprootEscrow !== true) {
+    throw new EscrowError('Gen-2 Taproot escrow creation is turned off on this node (GEN2_TAPROOT_ESCROW).', 'DISABLED')
+  }
+  if (config.multisig?.network !== 'regtest') {
+    throw new EscrowError(`Gen-2 Taproot escrow creation is regtest-only; this node runs on ${config.multisig?.network}.`, 'DISABLED')
+  }
+}
+
+export interface Gen2OperatorSet { digest: string; operatorIds: string[]; operatorPublicKeys: string[] }
+
+/** The arbiterRef of a Gen-2 pair: the three operators, in order, with their identity keys. */
+export function gen2OperatorSetDigest(operatorIds: readonly string[], operatorPublicKeys: readonly string[]): string {
+  const fields = [GEN2_OPERATOR_SET_DOMAIN_TAG, ...operatorIds.flatMap((id, i) => [id, operatorPublicKeys[i]])]
+  return createHash('sha256').update(fields.join('\x1f'), 'utf8').digest('hex')
+}
+
+/** The operator set a new Gen-2 pair would fix: the three configured operators and their current identity keys. */
+export async function currentGen2OperatorSet(): Promise<Gen2OperatorSet> {
+  const operatorIds = [...(config.settlement?.trustedArbitrators ?? [])]
+  if (operatorIds.length !== 3 || new Set(operatorIds).size !== 3) {
+    throw new EscrowError('Gen-2 needs exactly three different operators (TRUSTED_ARBITRATORS).', 'DISABLED')
+  }
+  const users = await prisma.user.findMany({ where: { id: { in: operatorIds } }, select: { id: true, publicKey: true } })
+  const operatorPublicKeys = operatorIds.map((id) => {
+    const key = users.find((u) => u.id === id)?.publicKey
+    if (!key) throw new EscrowError(`Gen-2 operator ${id} has no identity key.`, 'DISABLED')
+    return key
+  })
+  return { digest: gen2OperatorSetDigest(operatorIds, operatorPublicKeys), operatorIds, operatorPublicKeys }
+}
+
+/** Records a set by its digest (append-only, content-addressed: recording it again writes nothing). */
+export async function recordGen2OperatorSet(set: Gen2OperatorSet): Promise<void> {
+  await prisma.gen2OperatorSet.createMany({ data: [set], skipDuplicates: true })
+}
+
+/** The operators fixed by an escrow's signed commitment pair; never the current configuration. */
+export async function gen2OperatorsOfPair(commitmentPairId: string | null): Promise<string[]> {
+  const pair = commitmentPairId ? await prisma.commitmentPair.findUnique({ where: { id: commitmentPairId }, select: { rail: true, arbitration: true } }) : null
+  if (!pair || pair.rail !== GEN2_RAIL) throw new EscrowError('This escrow has no Gen-2 commitment pair.')
+  const ref = (pair.arbitration as { arbiterRef?: unknown } | null)?.arbiterRef
+  const set = typeof ref === 'string' ? await prisma.gen2OperatorSet.findUnique({ where: { digest: ref } }) : null
+  if (!set || gen2OperatorSetDigest(set.operatorIds, set.operatorPublicKeys) !== set.digest) {
+    throw new EscrowError('The operator set of this escrow\'s commitment pair is not recorded.')
+  }
+  return set.operatorIds
+}

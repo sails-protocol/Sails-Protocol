@@ -5,14 +5,16 @@
  * The node derives everything from the five per-escrow account xpubs it recorded: it never takes a policy, address or
  * internal key from a client. A deposit address is offered only after both parties proved possession of their key,
  * both returned the checksum of the descriptor they saved, and the client's own derivation matches the node's.
- * Creation of new escrows of this type is open only with GEN2_TAPROOT_ESCROW=true on regtest; an escrow that already
- * exists keeps its whole lifecycle regardless of the flag.
+ * Creation is gated in gen2-gate.ts; an escrow that already exists keeps its whole lifecycle regardless of the flag.
+ * The arbitrators are the operators fixed by the escrow's signed commitment pair, never the current configuration.
  */
 import { randomBytes } from 'crypto'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../../common/database'
 import { redis } from '../../common/redis'
 import { atomicConsume } from '../../common/redis/atomic-consume'
+import { gen2OperatorsOfPair } from './gen2-gate'
+import { assertFundingOpen } from '../../common/funding-gate'
 import { config } from '../../config'
 import { EscrowError, ForbiddenError, NotFoundError, ValidationError } from '../../common/errors'
 import {
@@ -26,16 +28,6 @@ type PartyRole = (typeof PARTY_ROLES)[number]
 const CHALLENGE_TTL_SECONDS = 600
 const challengeKey = (challenge: string) => `gen2:possession:${challenge}`
 
-/** Creation gate: refused unless the flag is on and the node runs on regtest. Existing escrows never pass here. */
-export function assertGen2CreationOpen(): void {
-  if (config.features.gen2TaprootEscrow !== true) {
-    throw new EscrowError('Gen-2 Taproot escrow creation is turned off on this node (GEN2_TAPROOT_ESCROW).', 'DISABLED')
-  }
-  if (config.multisig.network !== 'regtest') {
-    throw new EscrowError(`Gen-2 Taproot escrow creation is regtest-only; this node runs on ${config.multisig.network}.`, 'DISABLED')
-  }
-}
-
 const network = () => config.multisig.network
 
 async function loadEscrow(escrowId: string) {
@@ -45,12 +37,12 @@ async function loadEscrow(escrowId: string) {
   return escrow
 }
 
-/** Who may act for a role: the trade's buyer/seller, or the configured arbitrator at that position. */
-function assertActsFor(escrow: { trade: { buyerId: string; sellerId: string } }, role: Gen2Role, participantId: string): void {
+/** Who may act for a role: the trade's buyer/seller, or the operator at that position in the escrow's signed pair. */
+async function assertActsFor(escrow: { commitmentPairId: string | null; trade: { buyerId: string; sellerId: string } }, role: Gen2Role, participantId: string): Promise<void> {
   const expected =
     role === 'BUYER' ? escrow.trade.buyerId
     : role === 'SELLER' ? escrow.trade.sellerId
-    : config.settlement.trustedArbitrators[Number(role.slice(-1)) - 1]
+    : (await gen2OperatorsOfPair(escrow.commitmentPairId))[Number(role.slice(-1)) - 1]
   if (!expected || expected !== participantId) throw new ForbiddenError(`Not the ${role} of this escrow.`)
 }
 
@@ -68,7 +60,7 @@ const isUniqueViolation = (e: unknown) => e instanceof Prisma.PrismaClientKnownR
 export async function registerGen2AccountKey(escrowId: string, roleInput: string, participantId: string, accountXpub: string) {
   const role = asRole(roleInput, GEN2_ROLES)
   const escrow = await loadEscrow(escrowId)
-  assertActsFor(escrow, role, participantId)
+  await assertActsFor(escrow, role, participantId)
   if (escrow.status !== 'CREATED') throw new EscrowError(`Escrow ${escrowId} no longer accepts keys (status ${escrow.status}).`)
   let keyId: string
   try {
@@ -114,7 +106,7 @@ async function loadPolicyEscrow(escrowId: string): Promise<{ escrow: Gen2Escrow;
 /** Issues a single-use possession challenge for a party, and what its device must sign. */
 export async function issueGen2PossessionChallenge(escrowId: string, roleInput: string, participantId: string) {
   const role = asRole(roleInput, PARTY_ROLES) as PartyRole
-  assertActsFor(await loadEscrow(escrowId), role, participantId)
+  await assertActsFor(await loadEscrow(escrowId), role, participantId)
   const { escrow } = await loadPolicyEscrow(escrowId)
   const challenge = randomBytes(32).toString('hex')
   const fields = { network: network(), escrowId, role, challenge }
@@ -126,7 +118,7 @@ export async function issueGen2PossessionChallenge(escrowId: string, roleInput: 
 /** Verifies and records a party's possession proof; the challenge is consumed only by a valid signature. */
 export async function submitGen2Possession(escrowId: string, roleInput: string, participantId: string, challenge: string, signatureHex: string) {
   const role = asRole(roleInput, PARTY_ROLES) as PartyRole
-  assertActsFor(await loadEscrow(escrowId), role, participantId)
+  await assertActsFor(await loadEscrow(escrowId), role, participantId)
   const { escrow } = await loadPolicyEscrow(escrowId)
   const fields = { network: network(), escrowId, role, challenge: String(challenge) }
   const consume = async () => {
@@ -150,7 +142,7 @@ export async function submitGen2Possession(escrowId: string, roleInput: string, 
 /** S4: a party returns the checksum of the descriptor it saved; accepted only after its possession and when it matches. */
 export async function confirmGen2Descriptor(escrowId: string, roleInput: string, participantId: string, descriptorChecksum: string) {
   const role = asRole(roleInput, PARTY_ROLES) as PartyRole
-  assertActsFor(await loadEscrow(escrowId), role, participantId)
+  await assertActsFor(await loadEscrow(escrowId), role, participantId)
   const { checksum } = await loadPolicyEscrow(escrowId)
   if (!(await prisma.gen2KeyPossession.findUnique({ where: { escrowId_role: { escrowId, role } } }))) {
     throw new EscrowError(`The ${role} must prove key possession before confirming the descriptor.`)
@@ -169,6 +161,7 @@ export async function confirmGen2Descriptor(escrowId: string, roleInput: string,
  * requesting party's own derivation (clientAddress) pays the same script. A mismatch offers nothing.
  */
 export async function gen2DepositOffer(escrowId: string, participantId: string, clientAddress: string) {
+  assertFundingOpen('deposit address') // the same gate as a MULTISIG deposit address
   const escrowRow = await loadEscrow(escrowId)
   if (participantId !== escrowRow.trade.buyerId && participantId !== escrowRow.trade.sellerId) throw new ForbiddenError('Not a party of this escrow.')
   const { escrow, checksum } = await loadPolicyEscrow(escrowId)

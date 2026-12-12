@@ -1,0 +1,62 @@
+/**
+ * Gen-2 Taproot escrow routes (regtest candidate). Every route needs a session; who may act for a role is decided by
+ * gen2-escrow.service.ts from the trade and the escrow's signed commitment pair, never from the request.
+ */
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+import { requireAuth } from '../../common/middleware/auth'
+import type { AuthenticatedRequest } from '../../common/middleware/auth'
+import { createSharedRateLimit } from '../../common/middleware/redis-rate-limit'
+import { docsOnlySchema } from '../../common/openapi'
+import { config } from '../../config'
+import {
+  registerGen2AccountKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer,
+} from './gen2-escrow.service'
+
+// A challenge costs a Redis entry: issuance is limited like the identity challenges.
+const challengeRateLimit = createSharedRateLimit({ max: config.rateLimit.authMax, windowMs: config.rateLimit.authWindowMs, keyPrefix: 'gen2-challenge' })
+
+const params = z.object({ id: z.string().uuid() })
+const role = z.enum(['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3'])
+const partyRole = z.enum(['BUYER', 'SELLER'])
+const keySchema = z.object({ role, accountXpub: z.string().min(100).max(120) }).strict()
+const challengeSchema = z.object({ role: partyRole }).strict()
+const possessionSchema = z.object({ role: partyRole, challenge: z.string().regex(/^[0-9a-f]{64}$/), signature: z.string().regex(/^[0-9a-f]{128}$/) }).strict()
+const confirmSchema = z.object({ role: partyRole, descriptorChecksum: z.string().regex(/^[0-9a-z]{8}$/) }).strict()
+const depositSchema = z.object({ clientAddress: z.string().min(14).max(100) }).strict()
+
+const participant = (request: unknown) => (request as AuthenticatedRequest).participantId
+const tags = ['open-settlement']
+
+export async function gen2EscrowRoutes(app: FastifyInstance): Promise<void> {
+  app.post('/v1/settlement/gen2/escrows/:id/keys', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: keySchema }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    const b = keySchema.parse(request.body)
+    const r = await registerGen2AccountKey(id, b.role, participant(request), b.accountXpub)
+    return reply.code(201).send({ success: true, data: { escrowId: r.escrowId, role: r.role, policyBuilt: r.policy !== null } })
+  })
+
+  app.post('/v1/settlement/gen2/escrows/:id/possession-challenge', { preHandler: [requireAuth, challengeRateLimit], ...docsOnlySchema({ tags, params, body: challengeSchema }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    const b = challengeSchema.parse(request.body)
+    return reply.code(201).send({ success: true, data: await issueGen2PossessionChallenge(id, b.role, participant(request)) })
+  })
+
+  app.post('/v1/settlement/gen2/escrows/:id/possession', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: possessionSchema }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    const b = possessionSchema.parse(request.body)
+    return reply.code(201).send({ success: true, data: await submitGen2Possession(id, b.role, participant(request), b.challenge, b.signature) })
+  })
+
+  app.post('/v1/settlement/gen2/escrows/:id/descriptor-confirmation', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: confirmSchema }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    const b = confirmSchema.parse(request.body)
+    return reply.code(201).send({ success: true, data: await confirmGen2Descriptor(id, b.role, participant(request), b.descriptorChecksum) })
+  })
+
+  app.post('/v1/settlement/gen2/escrows/:id/deposit-offer', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: depositSchema }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    const b = depositSchema.parse(request.body)
+    return reply.code(200).send({ success: true, data: await gen2DepositOffer(id, participant(request), b.clientAddress) })
+  })
+}

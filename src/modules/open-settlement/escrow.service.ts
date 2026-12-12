@@ -1,6 +1,7 @@
 import { prisma } from '../../common/database'
 import { NotFoundError, EscrowError, ForbiddenError, ValidationError, SettlementExecutedError, AppError } from '../../common/errors'
 import { assertRailOpen } from '../../common/day0-closed-rails'
+import { assertGen2CreationOpen } from './gen2-gate'
 import { assertFundingOpen } from '../../common/funding-gate'
 import { EscrowType } from '../../common/types/trade'
 import type { AssetType } from '../../common/types'
@@ -319,6 +320,12 @@ function resolveEscrowType(asset: AssetType, explicitType: EscrowType | undefine
 
 function resolveEscrowTypeCandidate(asset: AssetType, explicitType: EscrowType | undefined): EscrowType {
   if (explicitType === 'MOCK') return 'MOCK'
+  // Gen-2 only when asked for by name and creation is open; otherwise refused, never swapped for the legacy type.
+  if (explicitType === 'MULTISIG_TAPROOT') {
+    assertGen2CreationOpen()
+    if (translateLegacyAssetType(asset)?.asset !== 'BTC') throw new EscrowError(`A MULTISIG_TAPROOT escrow holds BTC, not ${asset}.`)
+    return explicitType
+  }
   if (!explicitType && config.features.mockEscrow) return 'MOCK'
 
   const scope = translateLegacyAssetType(asset)

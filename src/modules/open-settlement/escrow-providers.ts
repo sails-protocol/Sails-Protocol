@@ -178,6 +178,13 @@ class MockSettlementProvider implements SettlementProvider {
   }
 }
 
+const refuseGen2Movement = async (): Promise<never> => {
+  throw new EscrowError('A Gen-2 Taproot escrow has no spend path on this node yet: nothing is locked, released, refunded or split.', 'DISABLED')
+}
+const gen2TaprootProvider: SettlementProvider = {
+  name: 'MULTISIG_TAPROOT', lockFunds: refuseGen2Movement, releaseFunds: refuseGen2Movement, refundFunds: refuseGen2Movement, splitFunds: refuseGen2Movement,
+}
+
 export const PROVIDERS: Record<string, SettlementProvider> = {
   MOCK: new MockSettlementProvider(),
   // Real Arkade (Ark protocol) VTXO/Taproot escrow — lightning-hodl.provider.ts's
@@ -209,6 +216,8 @@ export const PROVIDERS: Record<string, SettlementProvider> = {
   // verifyLock() has since been removed from the interface entirely,
   // see this file's own SettlementProvider header comment).
   SAFE_GUARD_EVM: safeGuardEvmProvider,
+  // Gen-2 Taproot escrow (gen2-escrow.service.ts): registered so an existing escrow resolves; nothing moves until its spend path exists.
+  MULTISIG_TAPROOT: gen2TaprootProvider,
 }
 
 // Providers that never push funds into escrow themselves (MULTISIG,

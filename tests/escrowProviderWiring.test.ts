@@ -38,11 +38,14 @@ export {} // see chatUnification.test.ts's identical comment
 
 let mockEscrowFeatureFlag = false // MULTISIG/LIGHTNING_HODL only matter with mockEscrow off
 let isProductionFlag = false // Issue #229 — MOCK escrow production-eligibility gate
+let gen2Flag: boolean | undefined // Gen-2 creation gate (GEN2_TAPROOT_ESCROW)
+let gen2Network: string | undefined // config.multisig.network, only for the Gen-2 tests
 jest.mock('../src/config', () => ({
   get config() {
     return {
       isProduction: isProductionFlag,
-      features: { fundingOpen: true, mockEscrow: mockEscrowFeatureFlag, enforceCapabilities: false, requireDualApprovalForRelease: false },
+      features: { fundingOpen: true, mockEscrow: mockEscrowFeatureFlag, enforceCapabilities: false, requireDualApprovalForRelease: false, gen2TaprootEscrow: gen2Flag },
+      ...(gen2Network ? { multisig: { network: gen2Network } } : {}),
       trade: { defaultTimelockHours: 24 },
       settlement: { trustedArbitrators: ['arb-1'] },
       // Empty on purpose — lightning-hodl.provider.ts (real since the
@@ -1925,33 +1928,52 @@ describe('getEscrow() / getEscrowByTrade() — includes custodyModel (Missão 11
   })
 })
 
-// Gen-2 Taproot escrow: the type exists in the database enum only. No provider is registered, so creation refuses on every
-// asset before persistence, no dispatch can resolve it, no fee policy can go live for it, and production refuses it.
-describe("MULTISIG_TAPROOT — present in the enum, refused everywhere until its provider exists", () => {
+// Gen-2 Taproot escrow: created only when asked for by name, with the flag on regtest and a committed pair on the same
+// rail; never swapped for MULTISIG (or the reverse). Its provider is registered and moves nothing; production refuses it.
+describe("MULTISIG_TAPROOT — explicit, gated, never swapped, moves nothing", () => {
   beforeEach(() => {
     jest.clearAllMocks()
     mockEscrowFeatureFlag = false
     isProductionFlag = false
+    gen2Flag = true
+    gen2Network = 'regtest'
   })
+  afterAll(() => { gen2Flag = undefined; gen2Network = undefined })
+  const create = (tradeId: string, type?: string, asset = 'BTC', amount = '0.001') =>
+    escrowService.createEscrow({ tradeId, ...(type ? { type: type as any } : {}), lockedAmount: amount, asset: asset as any }, 'buyer-1')
 
-  it("a BTC trade asking for MULTISIG_TAPROOT is refused before persistence, never resolved to MULTISIG", async () => {
-    mockCommittedTrade('trade-tr-1', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
-    await expect(
-      escrowService.createEscrow({ tradeId: 'trade-tr-1', type: 'MULTISIG_TAPROOT' as any, lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')
-    ).rejects.toThrow(/MULTISIG_TAPROOT/)
+  it("refused while the flag is off or off regtest, before persistence, never resolved to MULTISIG", async () => {
+    mockCommittedTrade('trade-tr-1', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG_TAPROOT' })
+    gen2Flag = undefined
+    await expect(create('trade-tr-1', 'MULTISIG_TAPROOT')).rejects.toThrow(/turned off/)
+    gen2Flag = true
+    gen2Network = 'testnet'
+    await expect(create('trade-tr-1', 'MULTISIG_TAPROOT')).rejects.toThrow(/regtest-only/)
     expect(mockEscrowCreate).not.toHaveBeenCalled()
   })
 
-  it("an asset outside the registry asking for MULTISIG_TAPROOT is refused UNAVAILABLE, never falls back to MOCK", async () => {
-    mockCommittedTrade('trade-tr-2', { asset: 'SPARK', amount: '1' })
-    await expect(
-      escrowService.createEscrow({ tradeId: 'trade-tr-2', type: 'MULTISIG_TAPROOT' as any, lockedAmount: '1', asset: 'SPARK' as any }, 'buyer-1')
-    ).rejects.toThrow("No SettlementProvider registered for escrow type 'MULTISIG_TAPROOT'")
+  it("Q3: no swap in either direction between the pair's rail and the escrow type", async () => {
+    mockCommittedTrade('trade-tr-2', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
+    await expect(create('trade-tr-2', 'MULTISIG_TAPROOT')).rejects.toThrow(/committed rail/)
+    mockCommittedTrade('trade-tr-3', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG_TAPROOT' })
+    await expect(create('trade-tr-3')).rejects.toThrow(/committed rail/)
+    await expect(create('trade-tr-3', 'MULTISIG')).rejects.toThrow(/committed rail/)
     expect(mockEscrowCreate).not.toHaveBeenCalled()
   })
 
-  it("no dispatch registry resolves it, and it never counts as a client-key (P2WSH) rail", () => {
-    expect(() => getSettlementProvider('MULTISIG_TAPROOT')).toThrow(/No SettlementProvider registered/)
+  it("created as MULTISIG_TAPROOT when asked for by name, open, and committed on that rail; a non-BTC asset is refused", async () => {
+    mockCommittedTrade('trade-tr-4', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG_TAPROOT' })
+    await create('trade-tr-4', 'MULTISIG_TAPROOT')
+    expect(mockEscrowCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ type: 'MULTISIG_TAPROOT', commitmentPairId: 'pair-1' }) })
+    mockCommittedTrade('trade-tr-5', { asset: 'USDT', amount: '1', rail: 'MULTISIG_TAPROOT' })
+    await expect(create('trade-tr-5', 'MULTISIG_TAPROOT', 'USDT', '1')).rejects.toThrow(/holds BTC/)
+  })
+
+  it("its provider resolves and refuses every movement (DISABLED); it is neither a signature-collection nor a client-key (P2WSH) rail", async () => {
+    const provider = getSettlementProvider('MULTISIG_TAPROOT')
+    for (const move of [() => provider.lockFunds({} as any), () => provider.releaseFunds({} as any, 'x'), () => provider.refundFunds({} as any), () => provider.splitFunds!({} as any, 'a', 'b', 5000)]) {
+      await expect(move()).rejects.toMatchObject({ reason: 'DISABLED' })
+    }
     expect(getSignatureCollectionProvider('MULTISIG_TAPROOT')).toBeUndefined()
     expect(Object.keys(NON_CUSTODIAL_PROVIDERS)).not.toContain('MULTISIG_TAPROOT')
   })

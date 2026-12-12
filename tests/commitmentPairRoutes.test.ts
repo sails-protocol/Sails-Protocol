@@ -66,11 +66,12 @@ describe('commitment pair routes', () => {
 })
 
 describe('commitment pair rail and policy rules', () => {
+  const BTC_TRADE = { id: 't1', buyerId: 'u1', sellerId: 'u2', asset: 'BTC', amount: 1, tradeIntentId: 'i1', acceptedEnvelopeId: null, offer: { userId: 'u2' } }
   const load = (env: Record<string, string | undefined>) => {
     for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
     let mod: any
     jest.isolateModules(() => {
-      jest.doMock('../src/common/database', () => ({ prisma: {} }))
+      jest.doMock('../src/common/database', () => ({ prisma: { trade: { findUnique: async () => BTC_TRADE } } }))
       mod = jest.requireActual('../src/modules/open-p2p/commitment-terms')
     })
     return mod
@@ -82,6 +83,49 @@ describe('commitment pair rail and policy rules', () => {
     expect([...load({ NODE_ENV: 'development', MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: 'ab'.repeat(32) }).commitmentEnabledRails()]).toEqual(['MULTISIG'])
     expect([...load({ NODE_ENV: 'development', MULTISIG_NETWORK: 'testnet', ARBITER_RULING_PUBLIC_KEY: 'ab'.repeat(32) }).commitmentEnabledRails()]).toEqual([])
     expect([...load({ NODE_ENV: 'development', MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: undefined }).commitmentEnabledRails()]).toEqual([])
+  })
+
+  const RULING = 'ab'.repeat(32)
+  it("item 1b: Gen-2 is enabled only with its flag on regtest, beside MULTISIG and never instead of it", () => {
+    const rails = (env: Record<string, string | undefined>) => [...load({ NODE_ENV: 'development', ...env }).commitmentEnabledRails()]
+    expect(rails({ MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: undefined })).toEqual(['MULTISIG'])
+    expect(rails({ MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: '1' })).toEqual(['MULTISIG'])
+    expect(rails({ MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true' })).toEqual(['MULTISIG', 'MULTISIG_TAPROOT'])
+    expect(rails({ MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: undefined, GEN2_TAPROOT_ESCROW: 'true' })).toEqual(['MULTISIG_TAPROOT'])
+    expect(rails({ MULTISIG_NETWORK: 'testnet', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true' })).toEqual([])
+  })
+
+  it("item 1c (Q3): no step swaps rails, in either direction; an unopened rail asked for by name is refused", async () => {
+    const refused = { code: 'E25_RAIL_NOT_ENABLED' }
+    const proposeWith = (rail: unknown) => ({ idempotencyKey: 'k', trade: { commitment: { rail }, declaredDigest: 'd', takerSignature: 's' }, arbitration: { commitment: {}, declaredDigest: 'd', takerSignature: 's' } })
+    // Gen-2 closed, MULTISIG open: Gen-2 asked for is refused, not served as MULTISIG.
+    let m = load({ NODE_ENV: 'development', MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: undefined })
+    await expect(m.commitmentTerms('t1', 'u1', 'MULTISIG_TAPROOT')).rejects.toMatchObject(refused)
+    await expect(m.proposeCommitmentPair('t1', 'u1', proposeWith('MULTISIG_TAPROOT'))).rejects.toMatchObject(refused)
+    // Only Gen-2 open: the default (MULTISIG) is refused, not served as Gen-2; MULTISIG asked for by name too.
+    m = load({ NODE_ENV: 'development', MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: undefined, GEN2_TAPROOT_ESCROW: 'true' })
+    await expect(m.commitmentTerms('t1', 'u1')).rejects.toMatchObject(refused)
+    await expect(m.proposeCommitmentPair('t1', 'u1', proposeWith('MULTISIG'))).rejects.toMatchObject(refused)
+    // A rail that is not the asset's is refused whatever is open.
+    m = load({ NODE_ENV: 'development', MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true' })
+    for (const rail of ['LIGHTNING_HODL', 'MOCK', 'toString', 7]) await expect(m.commitmentTerms('t1', 'u1', rail)).rejects.toMatchObject(refused)
+    // Both open: each asked-for rail gets past the rail check (it stops later, at the accepted revision).
+    for (const rail of [undefined, 'MULTISIG', 'MULTISIG_TAPROOT']) await expect(m.commitmentTerms('t1', 'u1', rail)).rejects.toMatchObject({ code: 'E25_OFFER_ENVELOPE_INVALID' })
+  })
+
+  it("item 2b: the Gen-2 quorum policy is its own frozen version; neither rail accepts the other's policy", () => {
+    const { ARBITRATION_POLICIES } = load({ NODE_ENV: 'development' })
+    const { validateArbitrationTerms } = jest.requireActual('../src/modules/open-p2p/arbitration-commitment')
+    const gen2 = ARBITRATION_POLICIES.MULTISIG_TAPROOT
+    expect(gen2).toEqual({
+      policyVersion: 'sails-arbitration-gen2-quorum-v1', capability: 'FIXED_ARBITER_COMMITMENT', mode: 'trusted-list', rail: 'MULTISIG_TAPROOT',
+      arbiterSelection: 'fixed', appeal: 'NONE_SCRIPT_FIXED', hosting: 'PARTIES_KEEP_EVIDENCE_NODE_MAY_HOST_NOT_SOLE_SOURCE', liveness: 'NONE_UNDER_CURRENT_SCRIPT',
+    })
+    expect(Object.isFrozen(gen2)).toBe(true)
+    const on = (rail: string) => ({ arbitrationCapability: 'FIXED_ARBITER_COMMITMENT', rail, arbiterRef: 'cd'.repeat(32) })
+    expect(validateArbitrationTerms(on('MULTISIG_TAPROOT'), gen2, 'FIXED_ARBITER_COMMITMENT')).toEqual([])
+    expect(validateArbitrationTerms(on('MULTISIG_TAPROOT'), ARBITRATION_POLICIES.MULTISIG, 'FIXED_ARBITER_COMMITMENT')).toContain('E26_CONTRADICTORY_ARBITRATION_TERMS:policy.rail')
+    expect(validateArbitrationTerms(on('MULTISIG'), gen2, 'FIXED_ARBITER_COMMITMENT')).toContain('E26_CONTRADICTORY_ARBITRATION_TERMS:policy.rail')
   })
 
   it("item 2: the first MULTISIG policy version, with the fixed-arbiter values R1-R7 require, frozen", () => {

@@ -38,8 +38,12 @@ function table(name: string, uniques: string[][]) {
     },
   }
 }
+let pairRow: Row | null
+let operatorSets: Row[]
 const mockDb: any = {
   escrow: { findUnique: async () => escrowRow },
+  commitmentPair: { findUnique: async () => pairRow },
+  gen2OperatorSet: { findUnique: async ({ where }: { where: Row }) => operatorSets.find((o) => o.digest === where.digest) ?? null },
   gen2EscrowKey: table('keys', [['escrowId', 'role'], ['keyId']]),
   gen2EscrowPolicy: table('policies', [['escrowId'], ['address']]),
   gen2KeyPossession: table('possessions', [['escrowId', 'role'], ['challenge']]),
@@ -53,18 +57,23 @@ mockDb.$transaction = async (fn: (tx: any) => Promise<unknown>) => {
 }
 jest.mock('../src/common/database', () => ({ get prisma() { return mockDb } }))
 
+import { assertGen2CreationOpen, gen2OperatorSetDigest } from '../src/modules/open-settlement/gen2-gate'
 import {
-  assertGen2CreationOpen, registerGen2AccountKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer,
+  registerGen2AccountKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer,
 } from '../src/modules/open-settlement/gen2-escrow.service'
 
 const ROLE_IDS: Record<string, string> = { BUYER: 'buyer-1', SELLER: 'seller-1', ARBITER_1: 'arb-1', ARBITER_2: 'arb-2', ARBITER_3: 'arb-3' }
 const ROLES = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
 
 beforeEach(() => {
-  mockConfig = { features: { gen2TaprootEscrow: true }, multisig: { network: 'regtest' }, settlement: { trustedArbitrators: ['arb-1', 'arb-2', 'arb-3'] } }
+  mockConfig = { features: { gen2TaprootEscrow: true, fundingOpen: true }, multisig: { network: 'regtest' }, settlement: { trustedArbitrators: ['arb-1', 'arb-2', 'arb-3'] } }
   for (const k of Object.keys(tables)) tables[k] = []
   kv.clear()
-  escrowRow = { id: ESCROW_ID, type: 'MULTISIG_TAPROOT', status: 'CREATED', trade: { buyerId: 'buyer-1', sellerId: 'seller-1' } }
+  escrowRow = { id: ESCROW_ID, type: 'MULTISIG_TAPROOT', status: 'CREATED', commitmentPairId: 'pair-1', trade: { buyerId: 'buyer-1', sellerId: 'seller-1' } }
+  const ids = ['arb-1', 'arb-2', 'arb-3'], keys = ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64)]
+  const digest = gen2OperatorSetDigest(ids, keys)
+  operatorSets = [{ digest, operatorIds: ids, operatorPublicKeys: keys }]
+  pairRow = { rail: 'MULTISIG_TAPROOT', arbitration: { arbiterRef: digest } }
 })
 
 async function registerAll() {
@@ -118,6 +127,25 @@ describe("gen-2 key registration and policy", () => {
   })
 })
 
+describe("gen-2 arbitrators come from the signed pair, never the configuration", () => {
+  it("a reordered or replaced configuration does not change who registers ARBITER_n", async () => {
+    mockConfig.settlement.trustedArbitrators = ['arb-9', 'arb-3', 'arb-2']
+    await expect(registerGen2AccountKey(ESCROW_ID, 'ARBITER_1', 'arb-9', FIVE[2])).rejects.toThrow(/Not the ARBITER_1/)
+    await registerGen2AccountKey(ESCROW_ID, 'ARBITER_1', 'arb-1', FIVE[2])
+    expect(tables.keys).toEqual([expect.objectContaining({ role: 'ARBITER_1', participantId: 'arb-1' })])
+  })
+
+  it("refuses without a Gen-2 pair, with an unrecorded set, or with a recorded set that does not hash to its digest", async () => {
+    pairRow = { rail: 'MULTISIG', arbitration: { arbiterRef: operatorSets[0].digest } }
+    await expect(registerGen2AccountKey(ESCROW_ID, 'ARBITER_1', 'arb-1', FIVE[2])).rejects.toThrow(/no Gen-2 commitment pair/)
+    pairRow = { rail: 'MULTISIG_TAPROOT', arbitration: { arbiterRef: 'f'.repeat(64) } }
+    await expect(registerGen2AccountKey(ESCROW_ID, 'ARBITER_1', 'arb-1', FIVE[2])).rejects.toThrow(/not recorded/)
+    pairRow = { rail: 'MULTISIG_TAPROOT', arbitration: { arbiterRef: operatorSets[0].digest } }
+    operatorSets[0] = { ...operatorSets[0], operatorIds: ['arb-9', 'arb-2', 'arb-3'] }
+    await expect(registerGen2AccountKey(ESCROW_ID, 'ARBITER_1', 'arb-9', FIVE[2])).rejects.toThrow(/not recorded/)
+  })
+})
+
 describe("gen-2 possession, descriptor confirmation and deposit offer", () => {
   it("nothing before the policy exists", async () => {
     await expect(issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).rejects.toThrow(/no Gen-2 policy yet/)
@@ -154,6 +182,8 @@ describe("gen-2 possession, descriptor confirmation and deposit offer", () => {
     await expect(gen2DepositOffer(ESCROW_ID, 'arb-1', ADDRESS)).rejects.toThrow(/Not a party/)
     await expect(gen2DepositOffer(ESCROW_ID, 'seller-1', 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080')).rejects.toThrow(/Do not send funds/)
     expect(await gen2DepositOffer(ESCROW_ID, 'seller-1', ADDRESS)).toEqual({ escrowId: ESCROW_ID, address: ADDRESS, descriptorChecksum: 'ayfkaxte' })
+    mockConfig.features.fundingOpen = false
+    await expect(gen2DepositOffer(ESCROW_ID, 'seller-1', ADDRESS)).rejects.toThrow(/deposit address/)
   })
 
   it("refuses when the recorded output no longer matches the policy, or the node's network changed", async () => {

@@ -72,11 +72,14 @@ describe("gen-2 Taproot escrow type sentinel", () => {
     expect(importers).toEqual(['modules/open-settlement/gen2-btc.ts'])
   })
 
-  it("MULTISIG_TAPROOT is named only where it is refused", () => {
+  it("MULTISIG_TAPROOT is named only where it is gated, refused or handled on purpose", () => {
     expect(countPerFile(/MULTISIG_TAPROOT/g)).toEqual({
       'common/types/trade.ts': 1,
+      'modules/open-settlement/gen2-gate.ts': 1, // GEN2_RAIL: the rail commitment-terms.ts names by constant
       'modules/open-settlement/gen2-escrow.service.ts': 1, // its own escrows only
-      'modules/open-settlement/escrow-providers.ts': 2, // REAL_ESCROW_TYPES (no fee policy) and PRODUCTION_INELIGIBLE_TYPES
+      'modules/open-settlement/arbitration-policy.ts': 1, // fixed operator set (the quorum is in its policy)
+      'modules/open-settlement/escrow.service.ts': 2, // created only when asked for by name and open
+      'modules/open-settlement/escrow-providers.ts': 4, // REAL_ESCROW_TYPES, PRODUCTION_INELIGIBLE_TYPES, the provider that moves nothing
       'modules/open-settlement/settlement-orchestrator.ts': 1, // excluded from auto-settlement
     })
   })

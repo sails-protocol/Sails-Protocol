@@ -1,0 +1,71 @@
+// Gen-2 escrow route wiring: session required, strict bodies, the session participant passed on (never a body identity),
+// and challenge issuance behind its rate limit. The service rules are proved in tests/gen2EscrowService.test.ts.
+import Fastify from 'fastify'
+
+jest.mock('../src/common/middleware/auth', () => ({
+  requireAuth: async (req: any, reply: any) => {
+    if (!req.headers['x-participant']) return reply.code(401).send()
+    req.participantId = req.headers['x-participant']
+  },
+}))
+const limited: string[] = []
+jest.mock('../src/common/middleware/redis-rate-limit', () => ({
+  createSharedRateLimit: (o: { keyPrefix: string }) => async (req: any) => { limited.push(`${o.keyPrefix}:${req.url}`) },
+}))
+jest.mock('../src/config', () => ({ config: { rateLimit: { authMax: 5, authWindowMs: 1000 } } }))
+const fns = {
+  registerGen2AccountKey: jest.fn(async (id: string, role: string) => ({ escrowId: id, role, policy: null })),
+  issueGen2PossessionChallenge: jest.fn(async (..._a: unknown[]) => ({ challenge: 'c' })),
+  submitGen2Possession: jest.fn(async (..._a: unknown[]) => ({ verified: true })),
+  confirmGen2Descriptor: jest.fn(async (..._a: unknown[]) => ({ confirmed: true })),
+  gen2DepositOffer: jest.fn(async (..._a: unknown[]) => ({ address: 'a' })),
+}
+jest.mock('../src/modules/open-settlement/gen2-escrow.service', () => fns)
+
+import { gen2EscrowRoutes } from '../src/modules/open-settlement/gen2-escrow.routes'
+
+const ID = '123e4567-e89b-12d3-a456-426614174000'
+const XPUB = 'tpub' + 'x'.repeat(107)
+const base = `/v1/settlement/gen2/escrows/${ID}`
+const ADDR = 'bcrt1p25x7ljygs76jf4cktln885gpxmnn0mhxhr6duln7ukervgz92xzq9lm7ul'
+const bodies: Record<string, object> = {
+  keys: { role: 'ARBITER_2', accountXpub: XPUB },
+  'possession-challenge': { role: 'BUYER' },
+  possession: { role: 'SELLER', challenge: 'a'.repeat(64), signature: 'b'.repeat(128) },
+  'descriptor-confirmation': { role: 'BUYER', descriptorChecksum: 'ayfkaxte' },
+  'deposit-offer': { clientAddress: ADDR },
+}
+
+describe("gen-2 escrow routes", () => {
+  const app = Fastify()
+  beforeAll(async () => { await app.register(gen2EscrowRoutes); await app.ready() })
+  afterAll(async () => { await app.close() })
+  beforeEach(() => { Object.values(fns).forEach((f) => f.mockClear()); limited.length = 0 })
+  const post = (path: string, payload: object, participant?: string) =>
+    app.inject({ method: 'POST', url: `${base}/${path}`, payload, headers: participant ? { 'x-participant': participant } : {} })
+
+  it("every route requires a session", async () => {
+    for (const [path, body] of Object.entries(bodies)) expect((await post(path, body)).statusCode).toBe(401)
+    Object.values(fns).forEach((f) => expect(f).not.toHaveBeenCalled())
+  })
+
+  it("passes the session participant and the path id; only challenge issuance is rate limited", async () => {
+    for (const [path, body] of Object.entries(bodies)) expect((await post(path, body, 'u1')).statusCode).toBeLessThan(300)
+    expect(fns.registerGen2AccountKey).toHaveBeenCalledWith(ID, 'ARBITER_2', 'u1', XPUB)
+    expect(fns.issueGen2PossessionChallenge).toHaveBeenCalledWith(ID, 'BUYER', 'u1')
+    expect(fns.submitGen2Possession).toHaveBeenCalledWith(ID, 'SELLER', 'u1', 'a'.repeat(64), 'b'.repeat(128))
+    expect(fns.confirmGen2Descriptor).toHaveBeenCalledWith(ID, 'BUYER', 'u1', 'ayfkaxte')
+    expect(fns.gen2DepositOffer).toHaveBeenCalledWith(ID, 'u1', ADDR)
+    expect(limited).toEqual([`gen2-challenge:${base}/possession-challenge`])
+  })
+
+  it("refuses an identity or unknown field in the body, an arbiter possession or confirmation, and a bad id", async () => {
+    for (const [path, body] of [
+      ['keys', { ...bodies.keys, participantId: 'u2' }], ['possession-challenge', { role: 'ARBITER_1' }],
+      ['possession', { ...bodies.possession, role: 'ARBITER_1' }], ['descriptor-confirmation', { role: 'SELLER', descriptorChecksum: 'AYFKAXTE' }],
+      ['deposit-offer', { clientAddress: 'x', policy: {} }],
+    ] as const) expect((await post(path, body, 'u1')).statusCode).toBeGreaterThanOrEqual(400)
+    expect((await app.inject({ method: 'POST', url: '/v1/settlement/gen2/escrows/nope/keys', payload: bodies.keys, headers: { 'x-participant': 'u1' } })).statusCode).toBeGreaterThanOrEqual(400)
+    Object.values(fns).forEach((f) => expect(f).not.toHaveBeenCalled())
+  })
+})

@@ -2970,6 +2970,16 @@ model Gen2DescriptorConfirmation {
   @@map("gen2_descriptor_confirmations")
 }
 
+// The operator set a Gen-2 commitment pair fixes (arbiterRef = digest). Append-only, content-addressed.
+model Gen2OperatorSet {
+  digest             String   @id
+  operatorIds        String[]
+  operatorPublicKeys String[]
+  createdAt          DateTime @default(now())
+
+  @@map("gen2_operator_sets")
+}
+
 // ─── Sails Console access (#885, #889) ──────────────────────────────────────
 // Operator access to the Console, separate from the trading identity (`User`): a console account never signs trades,
 // moves funds or rules on disputes. Credentials are passkeys only.
