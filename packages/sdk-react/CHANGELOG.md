@@ -2,6 +2,11 @@
 
 All notable changes to `@satsails/sdk-react` will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- `useSailsCapabilities(participantId).registerFromWallet` now passes the `participantId` to `capabilities.registerFromWallet(wallet, participantId)`, which refuses (and registers nothing) when it is missing or when an existing canonical grant has an invalid expiry.
+
 ## [0.2.0] - 2026-09-17
 
 ### Changed
