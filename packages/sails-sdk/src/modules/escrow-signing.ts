@@ -67,7 +67,16 @@ const RESERVED = new Set(['bitcoin'])
 function addChain(chain: string, verifier: EscrowChainVerifier): void {
   if (!CHAIN_NAME.test(chain)) throw new Error('escrow signing: bad chain name')
   if (chains.has(chain)) throw new Error(`escrow signing: chain ${chain} is already registered`)
-  chains.set(chain, Object.freeze({ ...verifier, networks: [...verifier.networks], payloadVersions: [...verifier.payloadVersions] }))
+  // The methods are taken now and called on the original `verifier`: a class instance keeps them on its prototype (a spread would lose them) and they may read `this`.
+  const { checkPayload, payloadDigest, verifySigned } = verifier
+  const frozen: EscrowChainVerifier = {
+    networks: [...verifier.networks],
+    payloadVersions: [...verifier.payloadVersions],
+    checkPayload: (r) => checkPayload.call(verifier, r),
+    payloadDigest: (r) => payloadDigest.call(verifier, r),
+    verifySigned: (r, res) => verifySigned.call(verifier, r, res),
+  }
+  chains.set(chain, Object.freeze(frozen))
 }
 
 /** Adds a chain's verifier. Throws for a reserved chain name, or if the chain is already registered: a verifier is never replaced. */
