@@ -39,10 +39,11 @@ export const ARBITRATION_POLICIES: Readonly<Record<string, Readonly<ArbitrationP
 })
 
 /**
- * Gen-2 quorum policy: three operators fixed by the version the parties sign (its policyVersion names the digest of
- * their ids and identity keys); a dispute exit needs the favoured party plus two of the three. FIXED_ARBITER_COMMITMENT
- * here means only that the authority is fixed at commitment; no single-arbiter logic applies. arbiterRef keeps its
- * meaning: the Ed25519 key that signs rulings.
+ * Gen-2 policy: one designated person decides the dispute (arbiterRef, the Ed25519 key that signs rulings). To execute
+ * the decision, the favoured party and at least two of the three operators must sign; the operators check the decision
+ * and the destination but do not vote on who is right. The operators are fixed by the version the parties sign (its
+ * policyVersion names the digest of their ids and identity keys). FIXED_ARBITER_COMMITMENT means only that this
+ * authority is fixed at commitment.
  */
 export function gen2ArbitrationPolicy(operatorSetDigest: string): Readonly<ArbitrationPolicyV1> {
   return Object.freeze({

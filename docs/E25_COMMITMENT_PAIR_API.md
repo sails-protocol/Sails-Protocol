@@ -136,8 +136,10 @@ affected.
   (`E25_RAIL_NOT_ENABLED`), never replaced by the other.
 - The two rails sign different arbitration policies:
   - MULTISIG (`sails-arbitration-multisig-fixed-v1`): one arbiter key fixed in the escrow script.
-  - MULTISIG_TAPROOT (`sails-arbitration-gen2-quorum-v1/<digest>`): three operators fixed by the policy version; a
-    dispute exit needs the favoured party plus two of the three. `<digest>` is the SHA-256 of
+  - MULTISIG_TAPROOT (`sails-arbitration-gen2-quorum-v1/<digest>`): one designated person decides the dispute (the
+    ruling key, `arbiterRef`). To execute the decision, the favoured party and at least two of the three operators must
+    sign; the operators check the decision and the destination but do not vote on who is right. The three operators
+    are fixed by the policy version. `<digest>` is the SHA-256 of
     `sails-gen2-operator-set-v1`, then each operator's participant id and Ed25519 identity key in order, joined by 0x1F.
     The terms return the set in clear (`arbitration.operators`) so each party can check it. Each set is its own version:
     a change of operator applies to new pairs only, and an escrow's arbitrators are always those of the version its

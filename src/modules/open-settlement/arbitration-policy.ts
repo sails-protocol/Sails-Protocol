@@ -23,7 +23,7 @@ export type ArbitrationCapability =
 
 const CAPABILITY_BY_IMPLEMENTATION: Readonly<Partial<Record<EscrowType, ArbitrationCapability>>> = Object.freeze({
   MULTISIG: 'FIXED_ARBITER_COMMITMENT',
-  // Gen-2: the operator set is fixed by the pair and never reassigned (the quorum is in its policy, commitment-terms.ts).
+  // Gen-2: the operator set is fixed by the pair and never reassigned (the set is in its policy version, commitment-terms.ts).
   MULTISIG_TAPROOT: 'FIXED_ARBITER_COMMITMENT',
   MOCK: 'DYNAMIC_REASSIGNABLE',
 })

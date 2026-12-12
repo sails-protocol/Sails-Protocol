@@ -109,7 +109,7 @@ describe('commitment pair rail and policy rules', () => {
     for (const rail of [undefined, 'MULTISIG', 'MULTISIG_TAPROOT']) await expect(m.commitmentTerms('t1', 'u1', rail)).rejects.toMatchObject({ code: 'E25_OFFER_ENVELOPE_INVALID' })
   })
 
-  it("item 2b: each Gen-2 operator set is its own frozen quorum policy version; neither rail accepts the other's policy", () => {
+  it("item 2b: each Gen-2 operator set is its own frozen policy version; neither rail accepts the other's policy", () => {
     const { ARBITRATION_POLICIES, gen2ArbitrationPolicy } = load({ NODE_ENV: 'development' })
     const { validateArbitrationTerms, hashArbitrationPolicy } = jest.requireActual('../src/modules/open-p2p/arbitration-commitment')
     expect(ARBITRATION_POLICIES.MULTISIG_TAPROOT).toBeUndefined() // never served as a set-less template

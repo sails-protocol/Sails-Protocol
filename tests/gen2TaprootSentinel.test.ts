@@ -77,7 +77,7 @@ describe("gen-2 Taproot escrow type sentinel", () => {
       'common/types/trade.ts': 1,
       'modules/open-settlement/gen2-gate.ts': 1, // GEN2_RAIL: the rail commitment-terms.ts names by constant
       'modules/open-settlement/gen2-escrow.service.ts': 1, // its own escrows only
-      'modules/open-settlement/arbitration-policy.ts': 1, // fixed operator set (the quorum is in its policy)
+      'modules/open-settlement/arbitration-policy.ts': 1, // fixed operator set (in its policy version)
       'modules/open-settlement/escrow.service.ts': 2, // created only when asked for by name and open
       'modules/open-settlement/escrow-providers.ts': 5, // REAL_ESCROW_TYPES, PRODUCTION_INELIGIBLE_TYPES, the provider that moves nothing, its zero-fee policy
       'modules/open-settlement/settlement-orchestrator.ts': 1, // excluded from auto-settlement
