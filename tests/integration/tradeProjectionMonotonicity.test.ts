@@ -226,7 +226,7 @@ describe('Issue #294 - authoritative Escrow -> Trade projection (real PostgreSQL
     expect(await lock(b)).toMatchObject({ ok: true })
     const refused = await cancel(b)
     expect(refused.ok).toBe(false)
-    expect(refused.message).toMatch(/can no longer be (changed manually|cancelled this way)/)
+    expect(refused.message).toMatch(/can no longer be changed manually/) // ESCROW_GOVERNED: the escrow is FUNDS_LOCKED
     expect((await statuses(b)).trade).not.toBe('CANCELLED')
 
     // concurrent: exactly one of the two wins, never both and never neither
