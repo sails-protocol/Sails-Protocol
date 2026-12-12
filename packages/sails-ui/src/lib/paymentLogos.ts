@@ -1,0 +1,19 @@
+/**
+ * Official logos, only for methods whose company publishes a public brand kit. Files live in
+ * public/payment-logos (SVG, about 3 KB each, served from the app itself: never load a logo from the brand's
+ * site, that would tell a third party who is browsing). Every other method keeps the neutral category icon.
+ * Source and rule status of each file: EPM-registros/UI_moedas_e_meios_de_pagamento_levantamento_2026-12-11.md.
+ * Adding a logo = drop a small SVG in that folder and one line here, after checking the brand's own rules.
+ */
+import type { PaymentMethod } from '../types'
+
+const FILES: Partial<Record<PaymentMethod, string>> = {
+  CASH_APP: 'cash-app.svg', // press kit cash.app/press/assets (symbol, 2025-06)
+  WERO: 'wero.svg', // media kit wero-wallet.eu/brand-center (badge)
+}
+
+/** URL of the method's logo, or undefined when it has none. */
+export const paymentLogoUrl = (m: PaymentMethod): string | undefined => {
+  const f = FILES[m]
+  return f ? `${import.meta.env.BASE_URL}payment-logos/${f}` : undefined
+}
