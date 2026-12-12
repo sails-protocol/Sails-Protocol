@@ -1,4 +1,6 @@
 /**
+ * Official logos, taken from each brand's own kit and shown only to say the method is accepted. If a brand ever asks
+ * for one to be removed, delete its file and its line here: nothing else depends on it.
  * Official logos, only for methods whose company publishes a public brand kit. Files live in
  * public/payment-logos (SVG, 3 to 14 KB each, served from the app itself: never load a logo from the brand's
  * site, that would tell a third party who is browsing). Every other method keeps the neutral category icon.
@@ -11,6 +13,9 @@ const FILES: Partial<Record<PaymentMethod, string>> = {
   CASH_APP: 'cash-app.svg', // press kit cash.app/press/assets (symbol, 2025-06)
   WERO: 'wero.svg', // media kit wero-wallet.eu/brand-center (badge)
   MERCADO_PAGO: 'mercado-pago.svg', // mercadopago.cl/mp/logo-oficial, unedited (13 KB; dark blue, so shown on a light chip)
+  PAYPAL: 'paypal.png', // official PayPal monogram (brand kit PNG), scaled to 64 px high, not redrawn
+  VENMO: 'venmo.png', // official Venmo logo (brand kit PNG), scaled, not redrawn
+  BLIK: 'blik.png', // official BLIK logo (brand kit PNG), scaled, not redrawn
 }
 
 /** Logos drawn in dark colours: the picker puts them on a small light chip so they read in the dark theme. */
