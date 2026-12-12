@@ -481,6 +481,9 @@ export const config = {
     autoSettleOnMatch: process.env.AUTO_SETTLE_ON_MATCH === 'true',
     // Funding is closed unless the operator opens it: only the literal "true" opens it (see common/funding-gate.ts).
     fundingOpen: process.env.FUNDING_OPEN === 'true',
+    // Gen-2 Taproot escrow (MULTISIG_TAPROOT): only the literal "true" lets new ones be created, and only on regtest
+    // (gen2-escrow.service.ts assertGen2CreationOpen()). It never affects an escrow that already exists.
+    gen2TaprootEscrow: process.env.GEN2_TAPROOT_ESCROW === 'true',
     // RFC-014: capability-registry.ts (real since RFC-013) had zero real
     // callers anywhere in the money-moving path — a working permission
     // system nothing ever consults. This flag turns on the two real

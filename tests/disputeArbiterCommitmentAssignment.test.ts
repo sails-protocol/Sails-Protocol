@@ -25,6 +25,9 @@ const mockDisputeFindUnique = jest.fn()
 const mockDisputeUpdateMany = jest.fn()
 const mockEscrowParticipantKeyFindUnique = jest.fn()
 const mockEmit = jest.fn().mockResolvedValue(undefined)
+const mockEscrowFindUnique = jest.fn()
+const mockPairFindUnique = jest.fn()
+const mockUserFindUnique = jest.fn()
 
 jest.mock('../src/common/database', () => ({
   prisma: {
@@ -35,6 +38,9 @@ jest.mock('../src/common/database', () => ({
       updateMany: (...args: unknown[]) => mockDisputeUpdateMany(...args),
     },
     escrowParticipantKey: { findUnique: (...args: unknown[]) => mockEscrowParticipantKeyFindUnique(...args) },
+    escrow: { findUnique: (...args: unknown[]) => mockEscrowFindUnique(...args) },
+    commitmentPair: { findUnique: (...args: unknown[]) => mockPairFindUnique(...args) },
+    user: { findUnique: (...args: unknown[]) => mockUserFindUnique(...args) },
   },
 }))
 jest.mock('../src/common/events/event-bus', () => ({
@@ -58,7 +64,7 @@ import { DisputeService } from '../src/modules/open-settlement/dispute.service'
 import type { ArbitrationProvider } from '../src/modules/open-settlement/arbitration-provider'
 
 describe('DisputeService — script-committed arbiter always wins over ArbitrationProvider.assign() (Fase 7.3.1 §B)', () => {
-  beforeEach(() => jest.clearAllMocks())
+  beforeEach(() => { jest.clearAllMocks(); mockEscrowFindUnique.mockResolvedValue({ type: 'MULTISIG', commitmentPairId: null }) })
 
   function fakeArbitrationProvider(pick: string): ArbitrationProvider {
     return {
@@ -130,6 +136,37 @@ describe('DisputeService — script-committed arbiter always wins over Arbitrati
     // Round-robin would normally advance to arb-2 on the second call —
     // both calls must still resolve to the SAME committed identity.
     expect(persistedArbiters()).toEqual(['arb-1', 'arb-1'])
+  })
+
+  // Gen-2: no escrow-script arbiter key; the arbiter is the user whose ruling key is the pair's arbiterRef. Never drawn.
+  describe('Gen-2 (MULTISIG_TAPROOT): the ruling key of the signed pair decides who arbitrates', () => {
+    const RULING_KEY = 'ab'.repeat(32)
+    beforeEach(() => {
+      mockTradeFindUnique.mockResolvedValue({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', escrowId: 'escrow-1' })
+      mockDisputeCreate.mockImplementation(async ({ data }: any) => ({ id: 'dispute-1', ...data }))
+      mockEscrowParticipantKeyFindUnique.mockResolvedValue(null)
+      mockEscrowFindUnique.mockResolvedValue({ type: 'MULTISIG_TAPROOT', commitmentPairId: 'pair-1' })
+      mockPairFindUnique.mockResolvedValue({ arbitration: { arbiterRef: RULING_KEY } })
+    })
+
+    it('assigns the user holding the committed ruling key in the opening transaction; assign() is never called', async () => {
+      mockUserFindUnique.mockResolvedValue({ id: 'ruler-1' })
+      const provider = fakeArbitrationProvider('arb-would-be-picked-instead')
+      const dispute = await new DisputeService(provider).raiseDispute('trade-1', 'buyer-1', 'reason')
+      expect(mockUserFindUnique).toHaveBeenCalledWith({ where: { publicKey: RULING_KEY }, select: { id: true } })
+      expect(mockDisputeCreate.mock.calls[0][0].data.arbiterId).toBe('ruler-1')
+      expect(dispute.arbiterId).toBe('ruler-1')
+      expect(provider.assign).not.toHaveBeenCalled()
+    })
+
+    it('with no user holding that key the dispute stays unassigned: never drawn from the provider, now or in recovery', async () => {
+      mockUserFindUnique.mockResolvedValue(null)
+      const provider = fakeArbitrationProvider('arb-would-be-picked-instead')
+      const dispute = await new DisputeService(provider).raiseDispute('trade-1', 'buyer-1', 'reason')
+      expect(dispute.arbiterId).toBeNull()
+      expect(provider.assign).not.toHaveBeenCalled()
+      expect(mockDisputeUpdateMany).not.toHaveBeenCalled()
+    })
   })
 
   describe('appeal() — a script-committed identity can never be reassigned', () => {

@@ -101,7 +101,7 @@ export class EscrowFeeSnapshotService {
     // real invariant violation, not a normal runtime condition, so this
     // fails loudly rather than silently snapshotting a phantom obligation
     // (Fase 4.2's own Activation Blocker B).
-    assertRailCanActivateFeeCollection(railScope)
+    assertRailCanActivateFeeCollection(railScope, policy.protocolFeeRate)
 
     const rate = new Prisma.Decimal(policy.protocolFeeRate)
     let collectionAddress: string | null = null

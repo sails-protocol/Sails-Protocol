@@ -27,6 +27,7 @@ import { tradeRoutes } from './modules/open-p2p/trade.routes'
 import { commitmentPairRoutes } from './modules/open-p2p/commitment-pair.routes'
 import { chatRoutes } from './modules/open-p2p/chat.routes'
 import { settlementRoutes } from './modules/open-settlement/settlement.routes'
+import { gen2EscrowRoutes } from './modules/open-settlement/gen2-escrow.routes'
 import { peerRoutes } from './infrastructure/p2p/pear.routes'
 import { relayRoutes } from './infrastructure/p2p/relay.routes'
 import { relayRedis } from './infrastructure/p2p/relay-redis'
@@ -415,6 +416,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(commitmentPairRoutes)
   await app.register(chatRoutes)
   await app.register(settlementRoutes)
+  await app.register(gen2EscrowRoutes)
   await app.register(reputationRoutes)
   await app.register(capabilityRoutes)
   await app.register(agentRoutes)

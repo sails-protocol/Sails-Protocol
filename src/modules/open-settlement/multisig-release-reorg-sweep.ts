@@ -81,10 +81,12 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
   }
 
   const escrows = await prisma.escrow.findMany({
-    where: { type: 'MULTISIG', status: { in: [...TERMINAL_STATUSES] }, txReleaseId: { not: null } },
+    // Gen-2 (MULTISIG_TAPROOT) too: its one recorded spend per outpoint already forbids any other spend.
+    where: { type: { in: ['MULTISIG', 'MULTISIG_TAPROOT'] }, status: { in: [...TERMINAL_STATUSES] }, txReleaseId: { not: null } },
   })
 
   if (escrows.length === 0) return result
+  let gen2BackInMempool = 0
 
   for (const escrow of escrows) {
     const txReleaseId = escrow.txReleaseId! // query guarantees non-null
@@ -113,8 +115,21 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
       const existence = await fetchTransactionExistence(txReleaseId)
       if (existence.exists) {
         if (!existence.confirmed) {
-          // World B — mempool-only. Not yet a reorg concern (nothing was
-          // ever confirmed to reorg away); nothing to record yet.
+          // World B — mempool-only. With no confirmed baseline, nothing was
+          // ever confirmed to reorg away; nothing to record yet. For a Gen-2
+          // escrow with one, the confirmed payout lost its block and went back
+          // to the mempool: the escrow closed on a spend that is no longer in
+          // the active chain. Recorded once and flagged; RECONFIRMED below when
+          // it is mined again. Gen-1 (MULTISIG) keeps its existing behaviour.
+          if (escrow.type === 'MULTISIG_TAPROOT' && last && (last.kind === 'OBSERVED_CONFIRMED' || last.kind === 'RECONFIRMED')) {
+            await escrowReleaseEvidenceRepository.record({
+              escrowId: escrow.id, kind: 'REORGED_INVALIDATED', txid: txReleaseId,
+              note: 'Release transaction lost its confirmation and is back in the mempool after the escrow closed. Manual review required.',
+            })
+            result.requiresManualReview.push({ escrowId: escrow.id, reason: `Release transaction ${txReleaseId} was confirmed and is now unconfirmed (reorg): back in the mempool after the escrow closed.` })
+            gen2BackInMempool++
+            continue
+          }
           result.stillPending.push(escrow.id)
           continue
         }
@@ -209,7 +224,9 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
   }
 
   if (result.requiresManualReview.length || result.reconfirmed.length || result.failed.length) {
-    log.info({
+    // A Gen-2 payout that left the active chain after its escrow closed is an alert, not routine output.
+    const write = gen2BackInMempool ? log.warn.bind(log) : log.info.bind(log)
+    write({
       msg: 'MULTISIG release-leg reorg sweep completed',
       observedBaseline: result.observedBaseline.length,
       reconfirmed: result.reconfirmed.length,

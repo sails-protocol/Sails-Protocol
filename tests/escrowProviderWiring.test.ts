@@ -38,11 +38,14 @@ export {} // see chatUnification.test.ts's identical comment
 
 let mockEscrowFeatureFlag = false // MULTISIG/LIGHTNING_HODL only matter with mockEscrow off
 let isProductionFlag = false // Issue #229 — MOCK escrow production-eligibility gate
+let gen2Flag: boolean | undefined // Gen-2 creation gate (GEN2_TAPROOT_ESCROW)
+let gen2Network: string | undefined // config.multisig.network, only for the Gen-2 tests
 jest.mock('../src/config', () => ({
   get config() {
     return {
       isProduction: isProductionFlag,
-      features: { fundingOpen: true, mockEscrow: mockEscrowFeatureFlag, enforceCapabilities: false, requireDualApprovalForRelease: false },
+      features: { fundingOpen: true, mockEscrow: mockEscrowFeatureFlag, enforceCapabilities: false, requireDualApprovalForRelease: false, gen2TaprootEscrow: gen2Flag },
+      ...(gen2Network ? { multisig: { network: gen2Network } } : {}),
       trade: { defaultTimelockHours: 24 },
       settlement: { trustedArbitrators: ['arb-1'] },
       // Empty on purpose — lightning-hodl.provider.ts (real since the
@@ -276,7 +279,7 @@ jest.mock('../src/common/database', () => ({
 import { escrowService, recommendedEscrowType, resolveEscrowType } from '../src/modules/open-settlement/escrow.service'
 import { MULTISIG_CAPABILITY_PROFILE_V1, ESCROW_TYPE_VALUES } from '@satsails/p2p-schemas'
 import { EscrowError } from '../src/common/errors'
-import { getSettlementProvider, assertDeploymentEligible, getSignatureCollectionProvider } from '../src/modules/open-settlement/escrow-providers'
+import { getSettlementProvider, assertDeploymentEligible, getSignatureCollectionProvider, NON_CUSTODIAL_PROVIDERS, assertRailCanActivateFeeCollection } from '../src/modules/open-settlement/escrow-providers'
 import * as fs from 'fs'
 import * as path from 'path'
 
@@ -1922,5 +1925,75 @@ describe('getEscrow() / getEscrowByTrade() — includes custodyModel (Missão 11
     mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'WDK_USDT_EVM', disputes: [] })
     const result = await escrowService.getEscrowByTrade('trade-1')
     expect(result.custodyModel).toBe('server-custodial-reference-implementation')
+  })
+})
+
+// Gen-2 Taproot escrow: created only when asked for by name, with the flag on regtest and a committed pair on the same
+// rail; never swapped for MULTISIG (or the reverse). Its provider is registered and moves nothing; production refuses it.
+describe("MULTISIG_TAPROOT — explicit, gated, never swapped, moves nothing", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockEscrowFeatureFlag = false
+    isProductionFlag = false
+    gen2Flag = true
+    gen2Network = 'regtest'
+  })
+  afterAll(() => { gen2Flag = undefined; gen2Network = undefined })
+  const create = (tradeId: string, type?: string, asset = 'BTC', amount = '0.001') =>
+    escrowService.createEscrow({ tradeId, ...(type ? { type: type as any } : {}), lockedAmount: amount, asset: asset as any }, 'buyer-1')
+
+  it("refused while the flag is off or off regtest, before persistence, never resolved to MULTISIG", async () => {
+    mockCommittedTrade('trade-tr-1', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG_TAPROOT' })
+    gen2Flag = undefined
+    await expect(create('trade-tr-1', 'MULTISIG_TAPROOT')).rejects.toThrow(/turned off/)
+    gen2Flag = true
+    gen2Network = 'testnet'
+    await expect(create('trade-tr-1', 'MULTISIG_TAPROOT')).rejects.toThrow(/regtest-only/)
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
+  })
+
+  it("Q3: no swap in either direction between the pair's rail and the escrow type", async () => {
+    mockCommittedTrade('trade-tr-2', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
+    await expect(create('trade-tr-2', 'MULTISIG_TAPROOT')).rejects.toThrow(/committed rail/)
+    mockCommittedTrade('trade-tr-3', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG_TAPROOT' })
+    await expect(create('trade-tr-3')).rejects.toThrow(/committed rail/)
+    await expect(create('trade-tr-3', 'MULTISIG')).rejects.toThrow(/committed rail/)
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
+  })
+
+  it("created as MULTISIG_TAPROOT when asked for by name, open, and committed on that rail; a non-BTC asset is refused", async () => {
+    mockCommittedTrade('trade-tr-4', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG_TAPROOT' })
+    await create('trade-tr-4', 'MULTISIG_TAPROOT')
+    expect(mockEscrowCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ type: 'MULTISIG_TAPROOT', commitmentPairId: 'pair-1' }) })
+    mockCommittedTrade('trade-tr-5', { asset: 'USDT', amount: '1', rail: 'MULTISIG_TAPROOT' })
+    await expect(create('trade-tr-5', 'MULTISIG_TAPROOT', 'USDT', '1')).rejects.toThrow(/holds BTC/)
+  })
+
+  it("its provider resolves; it binds funding but refuses every spend (DISABLED); it is neither a signature-collection nor a client-key (P2WSH) rail", async () => {
+    const provider = getSettlementProvider('MULTISIG_TAPROOT')
+    for (const move of [() => provider.releaseFunds({} as any, 'x'), () => provider.refundFunds({} as any), () => provider.splitFunds!({} as any, 'a', 'b', 5000)]) {
+      await expect(move()).rejects.toMatchObject({ reason: 'DISABLED' })
+    }
+    expect(getSignatureCollectionProvider('MULTISIG_TAPROOT')).toBeUndefined()
+    expect(Object.keys(NON_CUSTODIAL_PROVIDERS)).not.toContain('MULTISIG_TAPROOT')
+  })
+
+  it("only an exactly-zero fee policy can be activated for it; any positive or malformed rate is refused; other rails unchanged", () => {
+    for (const zero of ['0', '0.00000000', '0e0']) expect(() => assertRailCanActivateFeeCollection('MULTISIG_TAPROOT', zero)).not.toThrow()
+    for (const positive of ['0.00000001', '0.004', '1']) {
+      expect(() => assertRailCanActivateFeeCollection('MULTISIG_TAPROOT', positive)).toThrow(/Fee policy activation is not supported for rail 'MULTISIG_TAPROOT'/)
+    }
+    expect(() => assertRailCanActivateFeeCollection('MULTISIG_TAPROOT', 'zero')).toThrow()
+    expect(() => assertRailCanActivateFeeCollection('MULTISIG', '0.004')).not.toThrow()
+    expect(() => assertRailCanActivateFeeCollection('LIGHTNING_HODL', '0')).toThrow(/not supported for rail 'LIGHTNING_HODL'/) // the zero exception is Gen-2's only
+  })
+
+  it("production refuses it as not cleared for real funds (DISABLED), before any registration check", () => {
+    isProductionFlag = true
+    let caught: unknown
+    try { assertDeploymentEligible('MULTISIG_TAPROOT') } catch (err) { caught = err }
+    expect(caught).toBeInstanceOf(EscrowError)
+    expect((caught as InstanceType<typeof EscrowError>).reason).toBe('DISABLED')
+    expect(() => getSettlementProvider('MULTISIG_TAPROOT')).toThrow(/not economically eligible in production/)
   })
 })

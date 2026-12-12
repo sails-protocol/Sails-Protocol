@@ -66,11 +66,12 @@ describe('commitment pair routes', () => {
 })
 
 describe('commitment pair rail and policy rules', () => {
+  const BTC_TRADE = { id: 't1', buyerId: 'u1', sellerId: 'u2', asset: 'BTC', amount: 1, tradeIntentId: 'i1', acceptedEnvelopeId: null, offer: { userId: 'u2' } }
   const load = (env: Record<string, string | undefined>) => {
     for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
     let mod: any
     jest.isolateModules(() => {
-      jest.doMock('../src/common/database', () => ({ prisma: {} }))
+      jest.doMock('../src/common/database', () => ({ prisma: { trade: { findUnique: async () => BTC_TRADE } } }))
       mod = jest.requireActual('../src/modules/open-p2p/commitment-terms')
     })
     return mod
@@ -84,6 +85,47 @@ describe('commitment pair rail and policy rules', () => {
     expect([...load({ NODE_ENV: 'development', MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: undefined }).commitmentEnabledRails()]).toEqual([])
   })
 
+  const RULING = 'ab'.repeat(32)
+  it("item 1b: Gen-2 is enabled only with its flag on regtest, beside MULTISIG and never instead of it", () => {
+    const rails = (env: Record<string, string | undefined>) => [...load({ NODE_ENV: 'development', ...env }).commitmentEnabledRails()]
+    expect(rails({ MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: undefined })).toEqual(['MULTISIG'])
+    expect(rails({ MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: '1' })).toEqual(['MULTISIG'])
+    expect(rails({ MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true' })).toEqual(['MULTISIG', 'MULTISIG_TAPROOT'])
+    expect(rails({ MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: undefined, GEN2_TAPROOT_ESCROW: 'true' })).toEqual([]) // rulings are signed by that key on both rails
+    expect(rails({ MULTISIG_NETWORK: 'testnet', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true' })).toEqual([])
+  })
+
+  it("item 1c (Q3): no step swaps rails, in either direction; an unopened rail asked for by name is refused", async () => {
+    const refused = { code: 'E25_RAIL_NOT_ENABLED' }
+    const proposeWith = (rail: unknown) => ({ idempotencyKey: 'k', trade: { commitment: { rail }, declaredDigest: 'd', takerSignature: 's' }, arbitration: { commitment: {}, declaredDigest: 'd', takerSignature: 's' } })
+    // Gen-2 closed, MULTISIG open: Gen-2 asked for is refused, not served as MULTISIG.
+    let m = load({ NODE_ENV: 'development', MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: undefined })
+    await expect(m.commitmentTerms('t1', 'u1', 'MULTISIG_TAPROOT')).rejects.toMatchObject(refused)
+    await expect(m.proposeCommitmentPair('t1', 'u1', proposeWith('MULTISIG_TAPROOT'))).rejects.toMatchObject(refused)
+    // A rail that is not the asset's is refused whatever is open.
+    m = load({ NODE_ENV: 'development', MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true' })
+    for (const rail of ['LIGHTNING_HODL', 'MOCK', 'toString', 7]) await expect(m.commitmentTerms('t1', 'u1', rail)).rejects.toMatchObject(refused)
+    // Both open: each asked-for rail gets past the rail check (it stops later, at the accepted revision).
+    for (const rail of [undefined, 'MULTISIG', 'MULTISIG_TAPROOT']) await expect(m.commitmentTerms('t1', 'u1', rail)).rejects.toMatchObject({ code: 'E25_OFFER_ENVELOPE_INVALID' })
+  })
+
+  it("item 2b: each Gen-2 operator set is its own frozen policy version; neither rail accepts the other's policy", () => {
+    const { ARBITRATION_POLICIES, gen2ArbitrationPolicy } = load({ NODE_ENV: 'development' })
+    const { validateArbitrationTerms, hashArbitrationPolicy } = jest.requireActual('../src/modules/open-p2p/arbitration-commitment')
+    expect(ARBITRATION_POLICIES.MULTISIG_TAPROOT).toBeUndefined() // never served as a set-less template
+    const gen2 = gen2ArbitrationPolicy('1'.repeat(64))
+    expect(hashArbitrationPolicy(gen2ArbitrationPolicy('2'.repeat(64)))).not.toBe(hashArbitrationPolicy(gen2)) // another set, another signed digest
+    expect(gen2).toEqual({
+      policyVersion: `sails-arbitration-gen2-quorum-v1/${'1'.repeat(64)}`, capability: 'FIXED_ARBITER_COMMITMENT', mode: 'trusted-list', rail: 'MULTISIG_TAPROOT',
+      arbiterSelection: 'fixed', appeal: 'NONE_SCRIPT_FIXED', hosting: 'PARTIES_KEEP_EVIDENCE_NODE_MAY_HOST_NOT_SOLE_SOURCE', liveness: 'NONE_UNDER_CURRENT_SCRIPT',
+    })
+    expect(Object.isFrozen(gen2)).toBe(true)
+    const on = (rail: string) => ({ arbitrationCapability: 'FIXED_ARBITER_COMMITMENT', rail, arbiterRef: 'cd'.repeat(32) })
+    expect(validateArbitrationTerms(on('MULTISIG_TAPROOT'), gen2, 'FIXED_ARBITER_COMMITMENT')).toEqual([])
+    expect(validateArbitrationTerms(on('MULTISIG_TAPROOT'), ARBITRATION_POLICIES.MULTISIG, 'FIXED_ARBITER_COMMITMENT')).toContain('E26_CONTRADICTORY_ARBITRATION_TERMS:policy.rail')
+    expect(validateArbitrationTerms(on('MULTISIG'), gen2, 'FIXED_ARBITER_COMMITMENT')).toContain('E26_CONTRADICTORY_ARBITRATION_TERMS:policy.rail')
+  })
+
   it("item 2: the first MULTISIG policy version, with the fixed-arbiter values R1-R7 require, frozen", () => {
     const { ARBITRATION_POLICIES } = load({ NODE_ENV: 'development' })
     const { validateArbitrationTerms } = jest.requireActual('../src/modules/open-p2p/arbitration-commitment')
@@ -94,5 +136,50 @@ describe('commitment pair rail and policy rules', () => {
     expect(Object.isFrozen(ARBITRATION_POLICIES.MULTISIG)).toBe(true)
     const commitment = { arbitrationCapability: 'FIXED_ARBITER_COMMITMENT', rail: 'MULTISIG', arbiterRef: 'ab'.repeat(32) }
     expect(validateArbitrationTerms(commitment, ARBITRATION_POLICIES.MULTISIG, 'FIXED_ARBITER_COMMITMENT')).toEqual([])
+  })
+})
+
+describe('gen-2 commitment terms: zero-fee policy and the operator set in the signed policy', () => {
+  const RULING = 'ab'.repeat(32)
+  const OPS = [{ id: 'op-1', publicKey: '1'.repeat(64) }, { id: 'op-2', publicKey: '2'.repeat(64) }, { id: 'op-3', publicKey: '3'.repeat(64) }]
+  const FEE_POLICY = { protocolFeeRate: '0', payerModel: 'SELLER', economicBasis: 'GROSS', requiredConfirmations: 1, smallTradeRule: null }
+  const saved = { ...process.env }
+  afterEach(() => { process.env = { ...saved } })
+  const load = (live: { id: string } | null) => {
+    Object.assign(process.env, { NODE_ENV: 'development', MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true', TRUSTED_ARBITRATORS: 'op-1,op-2,op-3' })
+    const envelope = { id: 'env-1', ownerPublicKey: 'o'.repeat(64), logicalOfferId: 'l1', contentDigest: 'c'.repeat(64), revision: 1, expiresAt: new Date(Date.now() + 3_600_000) }
+    let mod: any
+    jest.isolateModules(() => {
+      jest.doMock('../src/common/database', () => ({ prisma: {
+        trade: { findUnique: async () => ({ id: 't1', buyerId: 'u1', sellerId: 'u2', asset: 'BTC', amount: { toFixed: () => '0.00100000' }, tradeIntentId: 'i1', acceptedEnvelopeId: 'env-1', offer: { userId: 'u2' } }) },
+        offerEnvelope: { findUnique: async () => envelope },
+        user: { findUniqueOrThrow: async () => ({ publicKey: 't'.repeat(64) }), findMany: async () => OPS },
+        $queryRaw: async () => [{ t: new Date() }],
+        feePolicyVersion: { findUnique: async () => null },
+      } }))
+      jest.doMock('../src/modules/open-liquidity/offer-envelope-repository', () => ({ offerEnvelopeRepository: {
+        getLatest: async () => ({ status: 'RESOLVED', row: envelope }),
+        reconstructSignedEnvelope: () => ({ side: 'SELL', priceUsd: '60000', paymentMethod: 'OTHER' }),
+      } }))
+      jest.doMock('../src/modules/open-settlement/fee-policy.service', () => ({ feePolicyService: { findLivePolicyForRail: async () => live } }))
+      jest.doMock('../src/modules/open-p2p/commitment-pair.service', () => ({ ...jest.requireActual('../src/modules/open-p2p/commitment-pair.service'), loadFeePolicy: async () => FEE_POLICY }))
+      mod = jest.requireActual('../src/modules/open-p2p/commitment-terms')
+    })
+    return mod
+  }
+
+  it("without a published policy for the Gen-2 rail the terms are refused; an absent policy never becomes zero", async () => {
+    await expect(load(null).commitmentTerms('t1', 'u1', 'MULTISIG_TAPROOT')).rejects.toMatchObject({ code: 'E25_FEE_POLICY_NOT_PUBLISHED' })
+  })
+
+  it("the policy version names the operator set (ids and keys) given in clear; arbiterRef stays the ruling key", async () => {
+    const { gen2OperatorSetDigest } = jest.requireActual('../src/modules/open-settlement/gen2-gate')
+    const terms = await load({ id: '11111111-1111-4111-8111-111111111111' }).commitmentTerms('t1', 'u1', 'MULTISIG_TAPROOT')
+    const digest = gen2OperatorSetDigest(OPS.map((o) => o.id), OPS.map((o) => o.publicKey))
+    expect(terms.trade.rail).toBe('MULTISIG_TAPROOT')
+    expect(terms.arbitration.policy.policyVersion).toBe(`sails-arbitration-gen2-quorum-v1/${digest}`)
+    expect(terms.arbitration.operators).toEqual({ digest, operatorIds: ['op-1', 'op-2', 'op-3'], operatorPublicKeys: OPS.map((o) => o.publicKey) })
+    expect(terms.arbitration.commitment.arbiterRef).toBe(RULING)
+    expect(terms.feePolicy).toEqual(FEE_POLICY)
   })
 })
