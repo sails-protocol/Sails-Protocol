@@ -106,7 +106,7 @@ export async function legacyEscrowSeed(spec: LegacySeedSpec): Promise<string> {
     const id = spec.id ?? randomUUID()
     const cut = (await client.query(`SELECT clock_timestamp() AS t`)).rows[0].t as Date // ONE instant, like the migration
     const addr = spec.multisigAddr ?? null
-    const cols: Record<string, unknown> = { id, tradeId: spec.tradeId, type: spec.type, lockedAmount: spec.lockedAmount, asset: spec.asset, multisigAddr: addr, legacyPreCommitmentAt: cut, addressPresentAtCutAt: addr ? cut : null, ...(spec.columns ?? {}) }
+    const cols: Record<string, unknown> = { id, tradeId: spec.tradeId, type: spec.type, lockedAmount: spec.lockedAmount, asset: spec.asset, multisigAddr: addr, legacyPreCommitmentAt: cut, addressPresentAtCutAt: addr ? cut : null, payoutRecordsRequired: false, ...(spec.columns ?? {}) }
     if (!('updatedAt' in cols)) cols.updatedAt = new Date()
     const names = Object.keys(cols)
     const sql = `INSERT INTO escrows (${names.map((n) => `"${n}"`).join(', ')}) VALUES (${names.map((n, i) => (n === 'type' ? `$${i + 1}::"EscrowType"` : `$${i + 1}`)).join(', ')})`

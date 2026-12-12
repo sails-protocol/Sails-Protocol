@@ -41,7 +41,7 @@ export const WIRE_META: Readonly<Record<LooseWireId, WireMeta>> = {
   marketParticipationPrivacy: sim('Mercados', 'Configurações → Mercados'),
   marketPage: sim('Mercados', '/markets/:id; ofertas publicadas no mercado só aparecem nele · falta liquidity.discover({ marketId }) e publish({ marketId })'),
   marketEntryPolicy: sim('Mercados', 'Criar mercado (Regras de entrada); página do mercado → Entrar (etapa de KYC do operador e login social, simuladas; nenhum documento coletado)'),
-  marketJoinRules: sim('Mercados', 'Página do mercado → Entrar → Regras da comunidade'),
+  marketJoinRules: sim('Mercados', 'Página do mercado → Entrar → Regras do mercado'),
   marketJoinRequests: sim('Mercados', 'Página do mercado → Solicitar entrada; Sobre → Pedidos de entrada (administrador)'),
   marketActivity: sim('Mercados', 'Explorar → Comunidades (Mais ativas, entrada, ativos)'),
   marketSpaceTransfer: sim('Serviços Satsails', 'Meus mercados → Seu espaço → Transferir (identidade de destino, período de segurança de 7 dias)', 'Satsails (serviço comercial)'),
@@ -79,14 +79,15 @@ export const WIRE_META: Readonly<Record<LooseWireId, WireMeta>> = {
   groupMembershipStatus: sim('Mercados', 'Recuperar minha identidade → resultado (grupos) · contrato pendente (Principal, GK)'),
   marketOwnershipRecovery: sim('Mercados', 'Recuperar minha identidade → resultado (Seus mercados); Meus mercados (aviso ao dono, Contestar); página do mercado → Sobre · período de segurança mínimo de 7 dias, contrato pendente (Principal, GK)'),
   marketRecoveryAuthority: sim('Mercados', 'Criar mercado → Opções avançadas → Quem pode recuperar este mercado · contrato pendente (Principal, GK)'),
-  escrowBackupPrompt: sim('Wallet e chaves', 'Trade com escrow aberto → Crie o backup das chaves deste escrow · falta o R0 no SDK (decisão do CTO)'),
+  escrowBackupPrompt: sim('Wallet e chaves', 'Retirado da tela (08/12): a recuperação acontece no app ou assinador que guarda a chave'),
   savedContacts: sim('Wallet e chaves', 'Recuperar minha identidade → resultado; Configurações → Identidade e recuperação → Contatos · contrato pendente (Principal, GK)'),
   // Notificações.
   notifyTrades: sim('Notificações', 'Configurações → Notificações'),
   notifyChat: sim('Notificações', 'Configurações → Notificações'),
   notifyDisputes: sim('Notificações', 'Configurações → Notificações'),
   // Aparência e conta.
-  displayCurrency: sim('Aparência e conta', 'Configurações → Aparência'),
+  displayCurrency: notice('Aparência e conta', 'Configurações → Aparência · "Em breve" também na demonstração: precisa de cotação com fonte (MF-05), e os preços seguem em USD'),
+  otherCurrencies: notice('Market e ofertas', 'Seletor de moeda (filtro do Market, publicar oferta, Sails Agent) · só USD negocia; cada outra moeda é liberada quando o backend a demonstrar (CP093 D1, MF-01/V3)'),
   publicAvatar: sim('Aparência e conta', 'Perfil (baralho de avatares); Configurações → Aparência'),
   publicMemberSince: sim('Aparência e conta', 'Detalhe da oferta; Perfil'),
   // Market e ofertas.

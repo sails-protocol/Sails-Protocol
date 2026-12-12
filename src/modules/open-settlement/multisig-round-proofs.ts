@@ -8,9 +8,9 @@
  * 2. proveExternalCompletion(): a transaction found spending the funding outpoint is this exact round, signed
  *    by exactly its required signers - the condition Sails' own finalize requires, rebuilt from the chain.
  */
-import * as ecc from 'tiny-secp256k1'
 import * as bitcoin from 'bitcoinjs-lib'
 import { EscrowError } from '../../common/errors'
+import { verifyEcdsaNoThrow } from './participant-pubkey'
 import { config } from '../../config'
 import { networkFor } from './multisig.provider'
 
@@ -105,7 +105,7 @@ export function verifySignerPartialSignature(
       throw new RoundSignatureRejected(`Submitted signature on input ${i} is not low-S (non-standard, would never relay)`)
     }
     server.updateInput(i, { partialSig: [added[0]] })
-    if (!server.validateSignaturesOfInput(i, (pubkey, hash, signature) => ecc.verify(hash, pubkey, signature), added[0].pubkey)) {
+    if (!server.validateSignaturesOfInput(i, (pubkey, hash, signature) => verifyEcdsaNoThrow(hash, pubkey, signature), added[0].pubkey)) {
       throw new RoundSignatureRejected(`Submitted signature on input ${i} does not verify against this round`)
     }
   })
@@ -166,7 +166,7 @@ export function proveExternalCompletion(args: {
       return fail('witness signature is not a valid DER signature')
     }
     if (decoded.hashType !== SIGHASH_ALL) return fail('witness signature is not SIGHASH_ALL')
-    const signer = args.scriptPubkeysHex.find((pk) => ecc.verify(sighash, Buffer.from(pk, 'hex'), decoded.signature))
+    const signer = args.scriptPubkeysHex.find((pk) => verifyEcdsaNoThrow(sighash, Buffer.from(pk, 'hex'), decoded.signature))
     if (!signer) return fail('witness signature does not verify against any script key')
     signers.add(signer)
   }

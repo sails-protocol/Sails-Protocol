@@ -83,11 +83,11 @@ function basePending(overrides: Partial<EscrowPendingTransaction> = {}): EscrowP
   } as EscrowPendingTransaction
 }
 
-function buildRealPsbt(outputs: Array<{ address: string; value: bigint }>): string {
+function buildRealPsbt(outputs: Array<{ address: string; value: bigint }>, inputValue: bigint = INPUT_VALUE): string {
   const psbt = new bitcoin.Psbt({ network })
   psbt.addInput({
     hash: REAL_TXID, index: REAL_VOUT,
-    witnessUtxo: { script: p2wsh.output!, value: INPUT_VALUE },
+    witnessUtxo: { script: p2wsh.output!, value: inputValue },
     witnessScript: p2ms.output!,
   })
   for (const o of outputs) psbt.addOutput({ address: o.address, value: o.value })
@@ -114,16 +114,17 @@ describe('buildMultisigSigningIntent() — assembly from public SDK data only', 
 
   it('assembles a correct fee-aware RELEASE intent when the escrow is policy-aware and collectible', () => {
     const feeAddr = bitcoin.payments.p2wpkh({ pubkey: arbiter.publicKey, network }).address!
+    // T = 0.00099602 BTC = 99,602 sats; Fmax = floor(99,602 * 0.004) = 398; the deposit is T + Fmax = 100,000 = INPUT_VALUE.
     const escrow = baseEscrow({
+      lockedAmount: '0.00099602', fundedAmount: '0.001',
       feePolicyVersionId: 'policy-1', snapshotProtocolFeeRate: '0.004', snapshotFeeCollectionAddress: feeAddr,
       snapshotFeeCollectionWaivedPreFunding: false,
     })
     const intent = buildMultisigSigningIntent(escrow, basePending())
-    // fee = floor(100000 * 0.004) = 400 sats; buyer gets input - minerFee - fee's own accounting
-    // (buildExpectedFeeAwareReleaseOutputs computes buyerPool = input - minerFee, fee = 400)
+    expect(intent.input.value).toBe(INPUT_VALUE)
     expect(intent.outputs).toEqual([
-      { address: RELEASE_ADDR, value: INPUT_VALUE - MINER_FEE },
-      { address: feeAddr, value: 400n },
+      { address: RELEASE_ADDR, value: 99_602n - MINER_FEE },
+      { address: feeAddr, value: 398n },
     ])
   })
 
@@ -214,6 +215,50 @@ describe('sails-ui end-to-end: real PSBT verification through buildMultisigSigni
 
     expect(() => verifyAndSignEscrowPsbt(psbt.toBase64(), intent, pending.requiredSigners, buyer.privateKey))
       .toThrow(SigningIntentVerificationError)
+  })
+})
+
+describe("fee-aware release: the fee basis is the trade amount T, the input is the deposit T + Fmax", () => {
+  // The node's construction (multisig.provider.ts buildUnsignedRelease): T = 200,000, rate 0.004, Fmax = 800,
+  // deposit 200,800, miner fee M = 500 -> buyer T - M = 199,500, fee output Fmax = 800.
+  const feeAddr = bitcoin.payments.p2wpkh({ pubkey: arbiter.publicKey, network }).address!
+  const T = 200_000n
+  const FMAX = 800n
+  const DEPOSIT = T + FMAX
+  const M = 500n
+  const feeEscrow = (overrides: Partial<Escrow> = {}) => baseEscrow({
+    lockedAmount: '0.002', fundedAmount: '0.002008',
+    feePolicyVersionId: 'policy-1', snapshotProtocolFeeRate: '0.004', snapshotFeeCollectionAddress: feeAddr,
+    snapshotFeeCollectionWaivedPreFunding: false, ...overrides,
+  })
+  const pending = basePending({ minerFeeSats: Number(M) })
+  const nodePsbt = () => buildRealPsbt([{ address: RELEASE_ADDR, value: T - M }, { address: feeAddr, value: FMAX }], DEPOSIT)
+  const refused = (escrow: Escrow, psbtBase64: string) =>
+    expect(() => verifyAndSignEscrowPsbt(psbtBase64, buildMultisigSigningIntent(escrow, pending), pending.requiredSigners, buyer.privateKey))
+      .toThrow(SigningIntentVerificationError)
+
+  it("the PSBT the node builds verifies and signs", () => {
+    const intent = buildMultisigSigningIntent(feeEscrow(), pending)
+    expect(intent.input.value).toBe(DEPOSIT)
+    expect(intent.outputs).toEqual([{ address: RELEASE_ADDR, value: T - M }, { address: feeAddr, value: FMAX }])
+    expect(typeof verifyAndSignEscrowPsbt(nodePsbt(), intent, pending.requiredSigners, buyer.privateKey)).toBe("string")
+  })
+
+  it("refuses a fee output inflated by one sat at the buyer's expense", () => {
+    refused(feeEscrow(), buildRealPsbt([{ address: RELEASE_ADDR, value: T - M - 1n }, { address: feeAddr, value: FMAX + 1n }], DEPOSIT))
+  })
+
+  it("refuses a fee output redirected to another address", () => {
+    refused(feeEscrow(), buildRealPsbt([{ address: RELEASE_ADDR, value: T - M }, { address: OTHER_ADDR, value: FMAX }], DEPOSIT))
+  })
+
+  it("refuses when the deposit is not exactly T + Fmax", () => {
+    const deposit = DEPOSIT + 1_000n
+    refused(feeEscrow({ fundedAmount: '0.002018' }), buildRealPsbt([{ address: RELEASE_ADDR, value: T - M }, { address: feeAddr, value: FMAX }], deposit))
+  })
+
+  it("refuses the node's PSBT when the escrow claims another trade amount", () => {
+    refused(feeEscrow({ lockedAmount: '0.0019' }), nodePsbt())
   })
 })
 

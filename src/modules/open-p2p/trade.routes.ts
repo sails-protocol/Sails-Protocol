@@ -23,6 +23,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { tradeService } from './trade.service'
 import { reconciliationService } from './reconciliation.service'
+import { withSettlementConfirmations } from '../open-settlement/settlement-confirmations'
 import { requireAuth } from '../../common/middleware/auth'
 import type { AuthenticatedRequest } from '../../common/middleware/auth'
 import { ForbiddenError } from '../../common/errors'
@@ -36,6 +37,8 @@ const createTradeSchema = z.object({
   // that omits it gets exactly today's behavior. See
   // src/common/idempotency.ts's own header for the full contract.
   idempotencyKey: z.string().min(1).max(200).optional(),
+  // E21 R1 - optional: the signed Offer envelope revision this trade accepts. Omitted keeps the Offer-only admission.
+  acceptedEnvelopeId: z.string().min(1).optional(),
 })
 
 const updateStatusSchema = z.object({
@@ -72,7 +75,7 @@ export async function tradeRoutes(app: FastifyInstance): Promise<void> {
     const query = listTradesSchema.parse(request.query)
     const participantId = (request as AuthenticatedRequest).participantId
     const result = await tradeService.getTrades(participantId, query)
-    return reply.code(200).send({ success: true, data: result })
+    return reply.code(200).send({ success: true, data: { ...result, trades: await withSettlementConfirmations(result.trades) } })
   })
 
   app.post('/v1/openp2p/trades', {
@@ -86,6 +89,7 @@ export async function tradeRoutes(app: FastifyInstance): Promise<void> {
       counterpartyId: participantId,
       amount: body.amount,
       idempotencyKey: body.idempotencyKey,
+      acceptedEnvelopeId: body.acceptedEnvelopeId,
     })
     return reply.code(201).send({ success: true, data: trade })
   })

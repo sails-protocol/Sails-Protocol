@@ -1,0 +1,3316 @@
+{
+  "zodVersion": "4.4.3",
+  "cases": {
+    "OpenSettlement :: create escrow: valid": {
+      "status": 500,
+      "error": "INTERNAL_ERROR",
+      "envelopeKeys": [
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": false,
+      "detailsLength": null,
+      "messages": {
+        "top": "Internal server error",
+        "issues": []
+      },
+      "issues": []
+    },
+    "OpenSettlement :: create escrow: wrong type": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected string, received number"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "lockedAmount"
+            ],
+            "expected": "string"
+          }
+        }
+      ]
+    },
+    "OpenSettlement :: create escrow: missing fields": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 3,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected string, received undefined",
+          "Invalid input: expected string, received undefined",
+          "Invalid option: expected one of \"BTC\"|\"USDT_ERC20\"|\"USDT_TRC20\"|\"USDT_LIQUID\"|\"USDT_LIGHTNING\"|\"LN_BTC\"|\"LIQUID_BTC\"|\"SPARK\"|\"STACKS\"|\"RSK_BTC\""
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "tradeId"
+            ],
+            "expected": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "lockedAmount"
+            ],
+            "expected": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "message",
+            "path",
+            "values"
+          ],
+          "meaning": {
+            "code": "invalid_value",
+            "path": [
+              "asset"
+            ],
+            "values": [
+              "BTC",
+              "USDT_ERC20",
+              "USDT_TRC20",
+              "USDT_LIQUID",
+              "USDT_LIGHTNING",
+              "LN_BTC",
+              "LIQUID_BTC",
+              "SPARK",
+              "STACKS",
+              "RSK_BTC"
+            ]
+          }
+        }
+      ]
+    },
+    "OpenSettlement :: create escrow: extra key": {
+      "status": 500,
+      "error": "INTERNAL_ERROR",
+      "envelopeKeys": [
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": false,
+      "detailsLength": null,
+      "messages": {
+        "top": "Internal server error",
+        "issues": []
+      },
+      "issues": []
+    },
+    "OpenSettlement :: create escrow: invalid enum": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 2,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid option: expected one of \"MULTISIG\"|\"LIGHTNING_HODL\"|\"LIQUID_COVENANT\"|\"WDK_USDT_EVM\"|\"SAFE_GUARD_EVM\"|\"MOCK\"",
+          "Invalid option: expected one of \"BTC\"|\"USDT_ERC20\"|\"USDT_TRC20\"|\"USDT_LIQUID\"|\"USDT_LIGHTNING\"|\"LN_BTC\"|\"LIQUID_BTC\"|\"SPARK\"|\"STACKS\"|\"RSK_BTC\""
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path",
+            "values"
+          ],
+          "meaning": {
+            "code": "invalid_value",
+            "path": [
+              "type"
+            ],
+            "values": [
+              "MULTISIG",
+              "LIGHTNING_HODL",
+              "LIQUID_COVENANT",
+              "WDK_USDT_EVM",
+              "SAFE_GUARD_EVM",
+              "MOCK"
+            ]
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "message",
+            "path",
+            "values"
+          ],
+          "meaning": {
+            "code": "invalid_value",
+            "path": [
+              "asset"
+            ],
+            "values": [
+              "BTC",
+              "USDT_ERC20",
+              "USDT_TRC20",
+              "USDT_LIQUID",
+              "USDT_LIGHTNING",
+              "LN_BTC",
+              "LIQUID_BTC",
+              "SPARK",
+              "STACKS",
+              "RSK_BTC"
+            ]
+          }
+        }
+      ]
+    },
+    "OpenSettlement :: create escrow: timelockHours as string": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected number, received string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "timelockHours"
+            ],
+            "expected": "number"
+          }
+        }
+      ]
+    },
+    "OpenSettlement :: submit key: malformed pubkey": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "must be a 33-byte compressed secp256k1 public key, hex-encoded"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "format",
+            "message",
+            "origin",
+            "path",
+            "pattern"
+          ],
+          "meaning": {
+            "code": "invalid_format",
+            "path": [
+              "pubkey"
+            ],
+            "origin": "string",
+            "format": "regex"
+          }
+        }
+      ]
+    },
+    "OpenSettlement :: submit transaction signature: missing": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected string, received undefined"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "signedPsbtBase64"
+            ],
+            "expected": "string"
+          }
+        }
+      ]
+    },
+    "OpenSettlement :: cancel pending transaction: empty id": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected string to have >=1 characters"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "pendingTransactionId"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        }
+      ]
+    },
+    "OpenSettlement :: open dispute: valid without evidence": {
+      "status": 500,
+      "error": "INTERNAL_ERROR",
+      "envelopeKeys": [
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": false,
+      "detailsLength": null,
+      "messages": {
+        "top": "Internal server error",
+        "issues": []
+      },
+      "issues": []
+    },
+    "OpenSettlement :: open dispute: missing reason": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected string, received undefined"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "reason"
+            ],
+            "expected": "string"
+          }
+        }
+      ]
+    },
+    "OpenSettlement :: open dispute: evidence not an array": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected array, received string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "evidence"
+            ],
+            "expected": "array"
+          }
+        }
+      ]
+    },
+    "OpenSettlement :: open dispute: evidence item invalid": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 2,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected string to have >=1 characters",
+          "Invalid input: expected true"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "evidence",
+              0,
+              "type"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "message",
+            "path",
+            "values"
+          ],
+          "meaning": {
+            "code": "invalid_value",
+            "path": [
+              "evidence",
+              0,
+              "externalReference"
+            ],
+            "values": [
+              true
+            ]
+          }
+        }
+      ]
+    },
+    "Disputes and arbitration :: semantic record: appealRound=\"-1\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected number to be >=0"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "appealRound"
+            ],
+            "minimum": 0,
+            "inclusive": true,
+            "origin": "number"
+          }
+        }
+      ]
+    },
+    "Disputes and arbitration :: semantic record: appealRound=\"abc\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected number, received NaN"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path",
+            "received"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "appealRound"
+            ],
+            "expected": "number"
+          }
+        }
+      ]
+    },
+    "Disputes and arbitration :: semantic record: appealRound=\"1.5\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected int, received number"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "format",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "appealRound"
+            ],
+            "expected": "int",
+            "format": "safeint"
+          }
+        }
+      ]
+    },
+    "Disputes and arbitration :: semantic record: appealRound=\"\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 0,
+      "messages": {
+        "top": "No trusted arbitrators configured — set TRUSTED_ARBITRATORS (RFC-007 D4)",
+        "issues": []
+      },
+      "issues": []
+    },
+    "Disputes and arbitration :: semantic record: appealRound missing": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected number, received NaN"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path",
+            "received"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "appealRound"
+            ],
+            "expected": "number"
+          }
+        }
+      ]
+    },
+    "Disputes and arbitration :: semantic record: appealRound=0": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 0,
+      "messages": {
+        "top": "No trusted arbitrators configured — set TRUSTED_ARBITRATORS (RFC-007 D4)",
+        "issues": []
+      },
+      "issues": []
+    },
+    "Disputes and arbitration :: resolve: invalid ruling": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid option: expected one of \"RELEASE\"|\"REFUND\"|\"SPLIT\""
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path",
+            "values"
+          ],
+          "meaning": {
+            "code": "invalid_value",
+            "path": [
+              "ruling"
+            ],
+            "values": [
+              "RELEASE",
+              "REFUND",
+              "SPLIT"
+            ]
+          }
+        }
+      ]
+    },
+    "Disputes and arbitration :: resolve: splitBuyerBps=0": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected number to be >=1"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "splitBuyerBps"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "number"
+          }
+        }
+      ]
+    },
+    "Disputes and arbitration :: resolve: splitBuyerBps=10000": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too big: expected number to be <=9999"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "maximum",
+            "message",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_big",
+            "path": [
+              "splitBuyerBps"
+            ],
+            "maximum": 9999,
+            "inclusive": true,
+            "origin": "number"
+          }
+        }
+      ]
+    },
+    "Disputes and arbitration :: resolve: splitBuyerBps=1.5": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected int, received number"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "format",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "splitBuyerBps"
+            ],
+            "expected": "int",
+            "format": "safeint"
+          }
+        }
+      ]
+    },
+    "Disputes and arbitration :: resolve: missing authority fields": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 2,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected string, received undefined",
+          "Invalid input: expected string, received undefined"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "authoritySignature"
+            ],
+            "expected": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "authorityIssuedAt"
+            ],
+            "expected": "string"
+          }
+        }
+      ]
+    },
+    "Disputes and arbitration :: submit evidence: missing type": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected string, received undefined"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "type"
+            ],
+            "expected": "string"
+          }
+        }
+      ]
+    },
+    "Disputes and arbitration :: submit evidence: idempotencyKey over 200": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too big: expected string to have <=200 characters"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "maximum",
+            "message",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_big",
+            "path": [
+              "idempotencyKey"
+            ],
+            "maximum": 200,
+            "inclusive": true,
+            "origin": "string"
+          }
+        }
+      ]
+    },
+    "Disputes and arbitration :: submit evidence: valid": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 0,
+      "messages": {
+        "top": "No trusted arbitrators configured — set TRUSTED_ARBITRATORS (RFC-007 D4)",
+        "issues": []
+      },
+      "issues": []
+    },
+    "Disputes and arbitration :: register arbiter: missing collateral": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected string, received undefined"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "monetaryCollateral"
+            ],
+            "expected": "string"
+          }
+        }
+      ]
+    },
+    "Disputes and arbitration :: register payment account: invalid method": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid option: expected one of \"PIX\"|\"TED\"|\"BANK_TRANSFER\"|\"CRYPTO_DIRECT\"|\"LIGHTNING_DIRECT\"|\"CASH\"|\"OTHER\""
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path",
+            "values"
+          ],
+          "meaning": {
+            "code": "invalid_value",
+            "path": [
+              "paymentMethod"
+            ],
+            "values": [
+              "PIX",
+              "TED",
+              "BANK_TRANSFER",
+              "CRYPTO_DIRECT",
+              "LIGHTNING_DIRECT",
+              "CASH",
+              "OTHER"
+            ]
+          }
+        }
+      ]
+    },
+    "OpenIdentity :: register challenge: valid": {
+      "status": 200,
+      "envelopeKeys": [
+        "data",
+        "success"
+      ],
+      "detailsIsArray": false,
+      "detailsLength": null,
+      "messages": {
+        "issues": []
+      },
+      "issues": []
+    },
+    "OpenIdentity :: register challenge: malformed key": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Must be a 64-character hex-encoded Ed25519 public key"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "format",
+            "message",
+            "origin",
+            "path",
+            "pattern"
+          ],
+          "meaning": {
+            "code": "invalid_format",
+            "path": [
+              "publicKey"
+            ],
+            "origin": "string",
+            "format": "regex"
+          }
+        }
+      ]
+    },
+    "OpenIdentity :: register challenge: missing key": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected string, received undefined"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "publicKey"
+            ],
+            "expected": "string"
+          }
+        }
+      ]
+    },
+    "OpenIdentity :: register participant: missing fields": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 2,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected string, received undefined",
+          "Invalid input: expected string, received undefined"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "publicKey"
+            ],
+            "expected": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "signature"
+            ],
+            "expected": "string"
+          }
+        }
+      ]
+    },
+    "OpenIdentity :: challenge: key of the wrong type": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected string, received number"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "publicKey"
+            ],
+            "expected": "string"
+          }
+        }
+      ]
+    },
+    "OpenIdentity :: authenticate: missing signature": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected string, received undefined"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "signature"
+            ],
+            "expected": "string"
+          }
+        }
+      ]
+    },
+    "OpenProof :: assert claim: missing fields": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 2,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected string, received undefined",
+          "Invalid input: expected nonoptional, received undefined"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "claimType"
+            ],
+            "expected": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "assertion"
+            ],
+            "expected": "nonoptional"
+          }
+        }
+      ]
+    },
+    "OpenProof :: assert claim: assertion missing": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected nonoptional, received undefined"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "assertion"
+            ],
+            "expected": "nonoptional"
+          }
+        }
+      ]
+    },
+    "OpenProof :: assert claim: valid": {
+      "status": 500,
+      "error": "INTERNAL_ERROR",
+      "envelopeKeys": [
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": false,
+      "detailsLength": null,
+      "messages": {
+        "top": "Internal server error",
+        "issues": []
+      },
+      "issues": []
+    },
+    "OpenProof :: submit proof: evidence missing": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected nonoptional, received undefined"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "evidence"
+            ],
+            "expected": "nonoptional"
+          }
+        }
+      ]
+    },
+    "OpenProof :: verify proof: invalid verdict": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid option: expected one of \"ACCEPTED\"|\"REJECTED\""
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path",
+            "values"
+          ],
+          "meaning": {
+            "code": "invalid_value",
+            "path": [
+              "verdict"
+            ],
+            "values": [
+              "ACCEPTED",
+              "REJECTED"
+            ]
+          }
+        }
+      ]
+    },
+    "OpenProof :: attach evidence: invalid mimeType": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid option: expected one of \"image\"|\"video\"|\"document\"|\"ocr\"|\"external_reference\""
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path",
+            "values"
+          ],
+          "meaning": {
+            "code": "invalid_value",
+            "path": [
+              "mimeType"
+            ],
+            "values": [
+              "image",
+              "video",
+              "document",
+              "ocr",
+              "external_reference"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create offer: priceUsd=\"-1\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "priceUsd must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "priceUsd"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create offer: priceUsd=\"0\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "priceUsd must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "priceUsd"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create offer: priceUsd=\"NaN\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "priceUsd must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "priceUsd"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create offer: priceUsd=\"Infinity\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "priceUsd must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "priceUsd"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create offer: priceUsd=\"1e400\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "priceUsd must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "priceUsd"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create offer: priceUsd=\"\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 2,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected string to have >=1 characters",
+          "priceUsd must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "priceUsd"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "priceUsd"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create offer: priceUsd=\" \"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "priceUsd must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "priceUsd"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create offer: priceUsd=\"0x10\"": {
+      "status": 500,
+      "error": "INTERNAL_ERROR",
+      "envelopeKeys": [
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": false,
+      "detailsLength": null,
+      "messages": {
+        "top": "Internal server error",
+        "issues": []
+      },
+      "issues": []
+    },
+    "Economic values :: create offer: priceUsd=\"1.5\"": {
+      "status": 500,
+      "error": "INTERNAL_ERROR",
+      "envelopeKeys": [
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": false,
+      "detailsLength": null,
+      "messages": {
+        "top": "Internal server error",
+        "issues": []
+      },
+      "issues": []
+    },
+    "Economic values :: create escrow: lockedAmount=\"-1\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "lockedAmount must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "lockedAmount"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create escrow: lockedAmount=\"0\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "lockedAmount must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "lockedAmount"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create escrow: lockedAmount=\"NaN\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "lockedAmount must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "lockedAmount"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create escrow: lockedAmount=\"Infinity\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "lockedAmount must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "lockedAmount"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create escrow: lockedAmount=\"1e400\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "lockedAmount must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "lockedAmount"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create escrow: lockedAmount=\"\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 2,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected string to have >=1 characters",
+          "lockedAmount must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "lockedAmount"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "lockedAmount"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create escrow: lockedAmount=\" \"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "lockedAmount must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "lockedAmount"
+            ]
+          }
+        }
+      ]
+    },
+    "Economic values :: create escrow: lockedAmount=\"0x10\"": {
+      "status": 500,
+      "error": "INTERNAL_ERROR",
+      "envelopeKeys": [
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": false,
+      "detailsLength": null,
+      "messages": {
+        "top": "Internal server error",
+        "issues": []
+      },
+      "issues": []
+    },
+    "Economic values :: create escrow: lockedAmount=\"1.5\"": {
+      "status": 500,
+      "error": "INTERNAL_ERROR",
+      "envelopeKeys": [
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": false,
+      "detailsLength": null,
+      "messages": {
+        "top": "Internal server error",
+        "issues": []
+      },
+      "issues": []
+    },
+    "Economic values :: list offers: priceMin=-1": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "priceMin must be a positive decimal string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "priceMin"
+            ]
+          }
+        }
+      ]
+    },
+    "Invalid inputs and limits :: leaderboard: limit=\"abc\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected number, received NaN"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path",
+            "received"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "limit"
+            ],
+            "expected": "number"
+          }
+        }
+      ]
+    },
+    "Invalid inputs and limits :: leaderboard: limit=\"0\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected number to be >=1"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "limit"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "number"
+          }
+        }
+      ]
+    },
+    "Invalid inputs and limits :: leaderboard: limit=\"101\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too big: expected number to be <=100"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "maximum",
+            "message",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_big",
+            "path": [
+              "limit"
+            ],
+            "maximum": 100,
+            "inclusive": true,
+            "origin": "number"
+          }
+        }
+      ]
+    },
+    "Invalid inputs and limits :: leaderboard: limit=\"1.5\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected int, received number"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "format",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "limit"
+            ],
+            "expected": "int",
+            "format": "safeint"
+          }
+        }
+      ]
+    },
+    "Invalid inputs and limits :: leaderboard: limit=\"\"": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected number to be >=1"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "limit"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "number"
+          }
+        }
+      ]
+    },
+    "Invalid inputs and limits :: list offers: limit=51": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too big: expected number to be <=50"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "maximum",
+            "message",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_big",
+            "path": [
+              "limit"
+            ],
+            "maximum": 50,
+            "inclusive": true,
+            "origin": "number"
+          }
+        }
+      ]
+    },
+    "Invalid inputs and limits :: list offers: offset=-1": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected number to be >=0"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "offset"
+            ],
+            "minimum": 0,
+            "inclusive": true,
+            "origin": "number"
+          }
+        }
+      ]
+    },
+    "Invalid inputs and limits :: list disputes: limit=0": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected number to be >=1"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "limit"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "number"
+          }
+        }
+      ]
+    },
+    "Invalid inputs and limits :: chat messages: limit=abc": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected number, received NaN"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path",
+            "received"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "limit"
+            ],
+            "expected": "number"
+          }
+        }
+      ]
+    },
+    "Invalid inputs and limits :: rate: score out of range": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too big: expected number to be <=5"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "maximum",
+            "message",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_big",
+            "path": [
+              "score"
+            ],
+            "maximum": 5,
+            "inclusive": true,
+            "origin": "number"
+          }
+        }
+      ]
+    },
+    "Invalid inputs and limits :: open dispute: __proto__ key in body": {
+      "status": 400,
+      "error": "REQUEST_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 0,
+      "messages": {
+        "top": "Body is not valid JSON but content-type is set to 'application/json'",
+        "issues": []
+      },
+      "issues": []
+    },
+    "Invalid inputs and limits :: capability: constraints not a record": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected record, received string"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "constraints"
+            ],
+            "expected": "record"
+          }
+        }
+      ]
+    },
+    "Invalid inputs and limits :: capability: constraints as array": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Invalid input: expected record, received array"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "expected",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "invalid_type",
+            "path": [
+              "constraints"
+            ],
+            "expected": "record"
+          }
+        }
+      ]
+    },
+    "Collections :: capability scope: 0 items": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected array to have >=1 items"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "scope"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "array"
+          }
+        }
+      ]
+    },
+    "Collections :: capability scope: 1 invalid item": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected string to have >=1 characters"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "scope",
+              0
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        }
+      ]
+    },
+    "Collections :: capability scope: 1000 invalid items": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1001,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters"
+        ]
+      },
+      "issuesHead": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "scope",
+              0
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "scope",
+              1
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "scope",
+              2
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "scope",
+              3
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "scope",
+              4
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        }
+      ],
+      "issueSignatureCounts": {
+        "{\"structure\":[\"code\",\"inclusive\",\"message\",\"minimum\",\"origin\",\"path\"],\"meaning\":{\"code\":\"too_small\",\"path\":[\"scope\",\"*\"],\"minimum\":1,\"inclusive\":true,\"origin\":\"string\"}}": 1000,
+        "{\"structure\":[\"code\",\"inclusive\",\"maximum\",\"message\",\"origin\",\"path\"],\"meaning\":{\"code\":\"too_big\",\"path\":[\"scope\"],\"maximum\":3,\"inclusive\":true,\"origin\":\"array\"}}": 1
+      }
+    },
+    "Collections :: dispute evidence: 0 items": {
+      "status": 500,
+      "error": "INTERNAL_ERROR",
+      "envelopeKeys": [
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": false,
+      "detailsLength": null,
+      "messages": {
+        "top": "Internal server error",
+        "issues": []
+      },
+      "issues": []
+    },
+    "Collections :: dispute evidence: 1 valid item": {
+      "status": 500,
+      "error": "INTERNAL_ERROR",
+      "envelopeKeys": [
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": false,
+      "detailsLength": null,
+      "messages": {
+        "top": "Internal server error",
+        "issues": []
+      },
+      "issues": []
+    },
+    "Collections :: dispute evidence: 1 invalid item": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected string to have >=1 characters"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "evidence",
+              0,
+              "type"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        }
+      ]
+    },
+    "Collections :: dispute evidence: 21 valid items": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too big: expected array to have <=20 items"
+        ]
+      },
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "maximum",
+            "message",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_big",
+            "path": [
+              "evidence"
+            ],
+            "maximum": 20,
+            "inclusive": true,
+            "origin": "array"
+          }
+        }
+      ]
+    },
+    "Collections :: dispute evidence: 1000 invalid items": {
+      "status": 400,
+      "error": "VALIDATION_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 1001,
+      "messages": {
+        "top": "Invalid request data",
+        "issues": [
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=1 characters"
+        ]
+      },
+      "issuesHead": [
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "evidence",
+              0,
+              "type"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "evidence",
+              1,
+              "type"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "evidence",
+              2,
+              "type"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "evidence",
+              3,
+              "type"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        },
+        {
+          "structure": [
+            "code",
+            "inclusive",
+            "message",
+            "minimum",
+            "origin",
+            "path"
+          ],
+          "meaning": {
+            "code": "too_small",
+            "path": [
+              "evidence",
+              4,
+              "type"
+            ],
+            "minimum": 1,
+            "inclusive": true,
+            "origin": "string"
+          }
+        }
+      ],
+      "issueSignatureCounts": {
+        "{\"structure\":[\"code\",\"inclusive\",\"message\",\"minimum\",\"origin\",\"path\"],\"meaning\":{\"code\":\"too_small\",\"path\":[\"evidence\",\"*\",\"type\"],\"minimum\":1,\"inclusive\":true,\"origin\":\"string\"}}": 1000,
+        "{\"structure\":[\"code\",\"inclusive\",\"maximum\",\"message\",\"origin\",\"path\"],\"meaning\":{\"code\":\"too_big\",\"path\":[\"evidence\"],\"maximum\":20,\"inclusive\":true,\"origin\":\"array\"}}": 1
+      }
+    },
+    "SDK error envelope :: no Authorization header": {
+      "status": 401,
+      "error": "AUTH_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 0,
+      "messages": {
+        "top": "Missing Authorization header",
+        "issues": []
+      },
+      "issues": []
+    },
+    "SDK error envelope :: malformed JSON body": {
+      "status": 400,
+      "error": "REQUEST_ERROR",
+      "envelopeKeys": [
+        "details",
+        "docsUrl",
+        "error",
+        "message",
+        "requestId",
+        "success"
+      ],
+      "detailsIsArray": true,
+      "detailsLength": 0,
+      "messages": {
+        "top": "Body is not valid JSON but content-type is set to 'application/json'",
+        "issues": []
+      },
+      "issues": []
+    },
+    "SDK error envelope :: unknown route": {
+      "status": 404,
+      "error": "Not Found",
+      "envelopeKeys": [
+        "error",
+        "message",
+        "statusCode"
+      ],
+      "detailsIsArray": false,
+      "detailsLength": null,
+      "messages": {
+        "top": "Route GET:/v1/does-not-exist not found",
+        "issues": []
+      },
+      "issues": []
+    }
+  }
+}

@@ -1,0 +1,18 @@
+# Attestation of the EXACT Node version of each production base image digest (DEP-022 / CTO 31, amendment 03).
+#
+# Read by scripts/production-expected-node.sh (called by scripts/docker-runtime-test.sh and scripts/docker-migrate-test.sh). One line per digest:
+#     node@sha256:<64 hex>  <X.Y.Z>
+# The script requires, fail-closed: the digest of the stage under test has exactly ONE well-formed entry here; the base is pulled BY DIGEST and its
+# layers are an exact prefix of the tested image's layers; the NODE_VERSION the base declares in its own metadata equals the attested version (a base that
+# declares nothing is a STOP). The metadata is a cross-check, NOT proof of the version that runs: scripts/docker-*-test.sh and runtime-image-checks.js
+# still compare the version the container really runs with the attested one EXACTLY (no major-only).
+#
+# This file is NEVER updated by a workflow or a script, and never silently. A change is a reviewed commit that shows the declared metadata of the new digest
+# (docker pull <ref>@sha256:<digest> && docker image inspect, nothing executed). Each stage is validated against ITS OWN digest: the digests below are
+# different bases and may legitimately run different Node versions (reconciliation DEP-032 stays with the CTO; nothing here aligns them).
+#
+# Attested 2026-11-29 from the declared metadata of the images (diagnostic run 46212761428, both architectures), reviewed by the Gatekeeper:
+#   dc26ae92... = node:24-bookworm-slim, the digest the root Dockerfile of main pins for the builder and runtime stages
+#   55fb5f5a... = node:24.22.1-bookworm-slim, the digest the distroless chain pins for the builder, migrate and runtime stages
+node@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 24.22.3
+node@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 24.22.1

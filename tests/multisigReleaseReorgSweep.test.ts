@@ -32,7 +32,11 @@ const fetchMock = jest.fn()
 
 import { sweepMultisigReleaseReorgs } from '../src/modules/open-settlement/multisig-release-reorg-sweep'
 
-const TXID = 'a'.repeat(64)
+// A real transaction spending the fixture's funding outpoint: an unconfirmed one is read back from its bytes.
+const RELEASE_TX = new (require('bitcoinjs-lib').Transaction)()
+RELEASE_TX.addInput(Buffer.alloc(32, 0xff), 0)
+RELEASE_TX.addOutput(Buffer.from(`0014${'11'.repeat(20)}`, 'hex'), 1000n)
+const TXID: string = RELEASE_TX.getId()
 const CONFLICT_TXID = 'c'.repeat(64)
 
 function escrowFixture(overrides: Record<string, any> = {}) {
@@ -54,12 +58,9 @@ beforeEach(() => {
   mockRecord.mockResolvedValue({})
 })
 
-// Two DISTINCT chain-truth primitives (fetchTransactionExistence,
-// fetchTransactionConfirmationStatus) hit the IDENTICAL `/tx/:txid/status`
-// URL — the sweep calls the first, then (only for a genuinely NEW
-// baseline/RECONFIRMED observation) the second, in that fixed order. A
-// stateless URL-keyed mock cannot tell them apart; a small call-order
-// queue can.
+// fetchTransactionExistence (/hex, then /status) and fetchTransactionConfirmationStatus (/status, only for a NEW
+// baseline/RECONFIRMED observation) share `/tx/:txid/status`, in that order: a call-order queue tells them apart.
+// An absent transaction is a 404 on /hex; /status answers 200 {confirmed:false} for it, as Esplora does.
 function mockChain({
   tipHeight,
   existence,
@@ -73,7 +74,7 @@ function mockChain({
 }) {
   const statusResponses: any[] = []
   if (existence) {
-    statusResponses.push(existence.exists ? { ok: true, json: async () => ({ confirmed: existence.confirmed }) } : { status: 404, ok: false })
+    statusResponses.push({ ok: true, json: async () => ({ confirmed: existence.confirmed }) })
   }
   statusResponses.push({ ok: true, json: async () => (confirmedStatus ?? { confirmed: true, block_height: 800_000 }) })
   let statusCallCount = 0
@@ -82,6 +83,9 @@ function mockChain({
     if (url.includes('/blocks/tip/height')) return Promise.resolve({ ok: true, text: async () => String(tipHeight) })
     if (url.includes('/outspend/')) {
       return Promise.resolve({ ok: true, json: async () => (outspend ?? { spent: false }) })
+    }
+    if (url.includes('/hex')) {
+      return Promise.resolve(existence && !existence.exists ? { status: 404, ok: false } : { ok: true, text: async () => RELEASE_TX.toHex() })
     }
     if (url.includes('/status')) {
       const response = statusResponses[Math.min(statusCallCount, statusResponses.length - 1)]
@@ -136,7 +140,7 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
   it('World B: mempool-only (exists but not confirmed) — waits, records nothing yet', async () => {
     mockEscrowFindMany.mockResolvedValue([escrowFixture()])
     mockListForEscrow.mockResolvedValue([])
-    mockChain({ tipHeight: 800_010, existence: { exists: true, confirmed: false } })
+    mockChain({ tipHeight: 800_010, existence: { exists: true, confirmed: false }, outspend: { spent: true, txid: TXID } })
 
     const result = await sweepMultisigReleaseReorgs()
 
@@ -202,11 +206,35 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  // The false-broadcast case: Esplora's /status says 200 {confirmed:false} for a txid it does not have.
+  it("a release the explorer no longer has leaves the pending bucket and goes to reconciliation", async () => {
+    mockEscrowFindMany.mockResolvedValue([escrowFixture()])
+    mockListForEscrow.mockResolvedValue([])
+    mockChain({ tipHeight: 800_010, existence: { exists: false, confirmed: false }, confirmedStatus: { confirmed: false } })
+
+    const result = await sweepMultisigReleaseReorgs()
+
+    expect(result.stillPending).toEqual([])
+    expect(result.requiresManualReview).toEqual([expect.objectContaining({ escrowId: 'escrow-1' })])
+  })
+
+  // Esplora keeps serving a transaction a reorg removed: /hex answers, /status says unconfirmed.
+  it("a release the explorer still serves but no longer shows spending the funding is not pending", async () => {
+    mockEscrowFindMany.mockResolvedValue([escrowFixture()])
+    mockListForEscrow.mockResolvedValue([])
+    mockChain({ tipHeight: 800_010, existence: { exists: true, confirmed: false }, outspend: { spent: true, txid: CONFLICT_TXID } })
+
+    const result = await sweepMultisigReleaseReorgs()
+
+    expect(result.stillPending).toEqual([])
+    expect(result.requiresManualReview).toEqual([expect.objectContaining({ escrowId: 'escrow-1' })])
+  })
+
   it('World E: explorer UNKNOWN (non-404 failure) — lands in failed, never coerced into "absent"', async () => {
     mockEscrowFindMany.mockResolvedValue([escrowFixture()])
     mockListForEscrow.mockResolvedValue([])
     fetchMock.mockImplementation((url: string) => {
-      if (url.includes('/status')) return Promise.resolve({ status: 503, ok: false })
+      if (url.includes('/hex')) return Promise.resolve({ status: 503, ok: false })
       return Promise.resolve({ ok: true, json: async () => ({}) })
     })
 

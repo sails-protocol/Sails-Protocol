@@ -26,7 +26,7 @@ export type StepState = 'done' | 'current' | 'upcoming'
 export type StepActor = 'buyer' | 'seller' | 'arbiter' | 'parties' | 'unknown'
 
 /** A record field shown on a stage: label plus the value as the record carries it. */
-export interface StepEvidence { label: string; value: string; mono?: boolean }
+export interface StepEvidence { label: string; value: string; mono?: boolean; copy?: boolean }
 
 export interface TradeStep {
   id: 'opened' | 'escrow' | 'deposit' | 'locked' | 'paymentSent' | 'signatures' | 'completed' | 'outcome' | 'transaction'
@@ -67,6 +67,8 @@ export interface TradeStateInput {
   payoutAddressMissing?: boolean
   /** The check itself failed (not a 404): the address is unknown, so never prompt to register. */
   payoutAddressCheckFailed?: boolean
+  /** The escrow pays the destinations each party signed, so the registered payout address plays no part. */
+  signedRecords?: boolean
   createdAt: string
   escrowCreatedAt?: string | null
   lockedAt?: string | null
@@ -233,7 +235,7 @@ function steps(i: TradeStateInput, cancelled: boolean, locked: boolean): TradeSt
   const lockedStep: TradeStep = { id: 'locked', label: L.FUNDS_LOCKED, state: locked ? 'done' : 'upcoming', at: i.lockedAt }
   // Recorded by the server, never "confirmed": no confirmation depth is exposed.
   const transaction: TradeStep[] = i.txReleaseId
-    ? [{ id: 'transaction', label: payoutTxLabel(), state: 'done', evidence: [{ label: t('escrow.rail.txId'), value: i.txReleaseId, mono: true }] }]
+    ? [{ id: 'transaction', label: payoutTxLabel(), state: 'done', evidence: [{ label: t('escrow.rail.txId'), value: i.txReleaseId, mono: true, copy: true }] }]
     : []
   const withActors = (list: TradeStep[]) => {
     const cur = list.find((x) => x.state === 'current')
@@ -356,9 +358,9 @@ function action(i: TradeStateInput, cancelled: boolean): CurrentAction {
       ? { tone: 'action', actorLabel: t('escrow.actor.sellerNeeded'), title: t('escrow.action.createEscrow.title'), description: t('escrow.action.createEscrow.description'), primary: { action: 'createEscrow', label: t('escrow.action.createEscrow.label') }, canDispute: false }
       : { tone: 'waiting', actorLabel: t(i.isBuyer ? 'escrow.actor.waiting' : 'escrow.actor.following'), title: t('escrow.action.waitCreate.title'), description: `${t('escrow.action.waitCreate.why')} ${t('escrow.action.noPaymentBeforeLock')}`, canDispute: false }
   }
-  const derived = deriveCurrentAction({ status: i.escrowStatus, isBuyer: i.isBuyer, isSeller: i.isSeller, releaseUnavailable: i.releaseUnavailable, signingUnavailable: i.signingUnavailable, deadlinePassed: escrowDeadlinePassed(i) })
+  const derived = deriveCurrentAction({ status: i.escrowStatus, isBuyer: i.isBuyer, isSeller: i.isSeller, releaseUnavailable: i.releaseUnavailable, signingUnavailable: i.signingUnavailable, deadlinePassed: escrowDeadlinePassed(i), send: i.escrowType === 'MULTISIG' && i.txLockId ? (i.txReleaseId ? 'recorded' : 'unrecorded') : undefined })
   // One dispute per trade (Dispute.@@unique([tradeId])): once there is one, ruled or not, "Abrir disputa" is gone.
-  const view = i.dispute ? { ...derived, canDispute: false } : derived
+  const view = i.dispute ? { ...derived, canDispute: false, ...(derived.primary?.action === 'expiryRecovery' ? { primary: undefined, tone: 'attention' as const } : {}) } : derived
   // A resolved dispute can still be appealed (TradeDisputePanel): never say nothing is left to do next to that button.
   if (view.tone === 'terminal' && i.appealAvailable) {
     return { ...view, actorLabel: t('escrow.actor.disputeResolved'), description: t('escrow.action.appealOnly') }
@@ -400,8 +402,12 @@ export function deriveTradeState(i: TradeStateInput): TradeState {
     status: statusChip(i, cancelled),
     steps: steps(i, cancelled, locked),
     action: action(i, cancelled),
-    payoutStep: !i.isBuyer || !open ? null : i.payoutAddressCheckFailed ? 'checkFailed' : i.payoutAddressMissing ? 'missing' : null,
+    payoutStep: !i.isBuyer || !open || i.signedRecords ? null : i.payoutAddressCheckFailed ? 'checkFailed' : i.payoutAddressMissing ? 'missing' : null,
     instructions,
     open,
   }
 }
+
+/** The buyer of an open trade with no escrow yet: the seller creates it, and the page is not told. */
+export const awaitsEscrow = (trade: { buyerId: string; status: string; escrowId?: string | null }, userId: string | undefined): boolean =>
+  userId === trade.buyerId && !trade.escrowId && trade.status !== 'CANCELLED' && trade.status !== 'COMPLETED'

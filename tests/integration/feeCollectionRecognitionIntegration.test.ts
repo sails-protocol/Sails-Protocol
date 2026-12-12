@@ -99,13 +99,13 @@ describe('Fee collection recognition — real lifecycle + reconciliation (Missã
       })
       escrow = await prisma.escrow.create({
         data: {
-          tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001', status: 'PAYMENT_PENDING',
+          tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', payoutRecordsRequired: false, asset: 'BTC', lockedAmount: '0.001', status: 'PAYMENT_PENDING',
           feePolicyVersionId: policy.id, snapshotProtocolFeeRate: '0.004', snapshotPayerModel: 'SELLER_PAYS', snapshotEconomicBasis: 'SELLER_DELIVERED_VALUE',
           snapshotFeeCollectionAddress: COLLECTIBLE_ADDRESS, snapshotFeeCollectionWaivedPreFunding: false,
         },
       })
     } else {
-      escrow = await prisma.escrow.create({ data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001', status: 'PAYMENT_PENDING' } })
+      escrow = await prisma.escrow.create({ data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', payoutRecordsRequired: false, asset: 'BTC', lockedAmount: '0.001', status: 'PAYMENT_PENDING' } })
     }
 
     const obligation = policy

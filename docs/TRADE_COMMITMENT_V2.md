@@ -114,6 +114,11 @@ terms.
 
 ## 7. Storage
 
+> Corrigido 2026-12-07: the statement below was wrong. The database CHECK on `commitment_pairs` required the V1 domain
+> tag for every pair, so a valid V2 pair was refused. A new migration (`20261207120000_commitment_pairs_v2_tag`) replaces
+> only that CHECK: V1 with the v1 tag, V2 with the v2 tag, anything else refused; the other bindings are unchanged, no
+> earlier migration is edited and no row is rewritten. V1 stays readable and is never a fallback.
+
 No database migration is needed. The pair already stores the canonical commitment object (`commitment_pairs.trade`,
 JSON) and its digest (`commitmentDigest`); a V2 object fits there unchanged, its version is read from the object, and
 the database rules that read the stored commitment read only individual V1 keys. If the implementation finds a reason to

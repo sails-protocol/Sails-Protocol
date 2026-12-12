@@ -9,16 +9,24 @@
 import ReactDOM from 'react-dom/client'
 import { useState } from 'react'
 import './typeStudy.css'
+// Study candidates, self-hosted like the app fonts (no third-party font requests, even in dev).
+import '@fontsource/geist/400.css'
+import '@fontsource/geist/500.css'
+import '@fontsource/geist/600.css'
+import '@fontsource/geist/700.css'
+import '@fontsource/space-grotesk/500.css'
+import '@fontsource/space-grotesk/700.css'
+import '@fontsource/ibm-plex-sans/400.css'
+import '@fontsource/ibm-plex-sans/500.css'
+import '@fontsource/ibm-plex-sans/600.css'
+import '@fontsource/ibm-plex-sans/700.css'
+import '@fontsource/geist-mono/400.css'
+import '@fontsource/geist-mono/500.css'
 
 const KEY = 'sails.typeStudy'
 const FONTS = ['current', 'inter', 'geist', 'plex', 'legacy'] as const
 const MONOS = ['plex-mono', 'system', 'geist-mono'] as const
 type State = { type: string; mono: string }
-
-// Study only: production must self-host (no third-party font requests).
-const GOOGLE_FONTS =
-  'https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Space+Grotesk:wght@500;700' +
-  '&family=IBM+Plex+Sans:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap'
 
 function apply(s: State) {
   const el = document.documentElement
@@ -70,10 +78,6 @@ function Switcher({ start }: { start: State }) {
 export function installTypeStudyIfRequested() {
   const start = initialState()
   if (!start) return
-  const link = document.createElement('link')
-  link.rel = 'stylesheet'
-  link.href = GOOGLE_FONTS
-  document.head.appendChild(link)
   apply(start)
   const host = document.createElement('div')
   document.body.appendChild(host)

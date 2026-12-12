@@ -8,15 +8,9 @@
  * (allocate()), and reversing a generation's entitlements when a reorg
  * un-collects the revenue that backed it (reverse()).
  *
- * Deliberately NOT wired into FeeCollectionRecognitionService.recognizeConfirmation()/
- * recordReorgAndRevert() automatically — same precedent as
- * FeeDistributionRepository.addObligationToBatch() (Fase 2.2), which has
- * zero real call sites outside its own tests today: a standalone,
- * explicitly-invokable capability, not auto-wired into the live collection
- * pipeline. Deciding WHEN allocation/reversal actually runs relative to
- * collection recognition is a payout-adjacent orchestration decision,
- * explicitly out of this phase's own "accounting foundation" scope
- * (Missão 11 Fase 6.3A §B's own exclusion list).
+ * Corrected (issue #887): the production caller is
+ * entitlement-allocation-sweep.ts, which reconciles from stored state.
+ * recognizeConfirmation()/recordReorgAndRevert() still do not call it.
  *
  * allocate() runs its reads AND writes inside ONE prisma.$transaction —
  * mirroring FeeDistributionRepository.addObligationToBatch()'s own proven

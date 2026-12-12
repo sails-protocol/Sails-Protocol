@@ -11,6 +11,7 @@ import * as ecc from '@bitcoinerlab/secp256k1'
 import * as productionEcc from 'tiny-secp256k1' // the library the server verifies with
 import { ECPairFactory } from 'ecpair'
 import { createHash } from 'crypto'
+import { offCurvePubkeyHex } from './helpers/offCurvePubkey'
 import { verifySignerPartialSignature, proveExternalCompletion, roundUnsignedTxid, RoundSignatureRejected, findHighSPartialSignatures } from '../src/modules/open-settlement/multisig-round-proofs'
 
 bitcoin.initEccLib(ecc)
@@ -72,6 +73,25 @@ describe('verifySignerPartialSignature() - T11, real PSBTs', () => {
     // What is stored combines and finalizes for real with the other required signer.
     const sellerStored = verifySignerPartialSignature(unsigned, sign(unsigned, seller).toBase64(), hex(seller.publicKey), NETWORK)
     expect(finalize(unsigned, [stored, sellerStored]).getId()).toBe(roundUnsignedTxid(unsigned, NETWORK))
+  })
+
+  // DEP-065: the signer's registered key is not a curve point and it is part of the round's script (a historical escrow).
+  // No signature can belong to it, so any attempt is refused with the ordinary rejection (never an exception out of the
+  // curve library).
+  it('refuses cleanly a partial signature attributed to a registered key that is not a curve point', () => {
+    const invalid = Buffer.from(offCurvePubkeyHex(), 'hex')
+    const p2ms = bitcoin.payments.p2ms({ m: 2, pubkeys: [invalid, Buffer.from(buyer.publicKey), Buffer.from(arbiter.publicKey)].sort(Buffer.compare), network: NETWORK })
+    const p2wsh = bitcoin.payments.p2wsh({ redeem: p2ms, network: NETWORK })
+    const psbt = new bitcoin.Psbt({ network: NETWORK })
+    psbt.addInput({ hash: FUNDING_TXID, index: 0, witnessUtxo: { script: p2wsh.output!, value: VALUE }, witnessScript: p2ms.output! })
+    psbt.addOutput({ address: address('payout'), value: 90_000n })
+    const roundWithInvalidKey = psbt.toBase64()
+    const borrowedSignature = sign(roundWithInvalidKey, buyer).data.inputs[0].partialSig![0].signature
+    const forged = bitcoin.Psbt.fromBase64(roundWithInvalidKey, { network: NETWORK })
+    forged.updateInput(0, { partialSig: [{ pubkey: invalid, signature: borrowedSignature }] })
+    const attempt = () => verifySignerPartialSignature(roundWithInvalidKey, forged.toBase64(), hex(invalid), NETWORK)
+    expect(attempt).toThrow(RoundSignatureRejected)
+    expect(attempt).toThrow(/does not verify against this round/)
   })
 
   it('accepts a signature next to an already-embedded arbiter signature (disputed round shape)', () => {
@@ -188,6 +208,16 @@ describe('proveExternalCompletion() - C-1, real transactions', () => {
   it('proves a real external completion by the buyer and the seller', () => {
     const tx = finalize(unsigned, [sign(unsigned, seller).toBase64(), sign(unsigned, buyer).toBase64()])
     expect(prove(tx)).toEqual({ ok: true })
+  })
+
+  // DEP-065: a script key that is not a curve point can never match a signature; it must not stop the check for the others.
+  // Only the class "x below the field prime, no curve point" can be part of a script at all: the script builder itself
+  // refuses a key whose x is not below the prime, so that class never reaches this proof.
+  it('still proves a completion by the two valid keys when the third script key is not a curve point', () => {
+    const keysHex = [offCurvePubkeyHex(), hex(buyer.publicKey), hex(seller.publicKey)] // the invalid key is tried FIRST for every signature
+    const witnessScript = bitcoin.payments.p2ms({ m: 2, pubkeys: keysHex.map((h) => Buffer.from(h, 'hex')).sort(Buffer.compare), network: NETWORK }).output!
+    const tx = spend([{ k: buyer }, { k: seller }], witnessScript)
+    expect(prove(tx, { scriptPubkeysHex: keysHex })).toEqual({ ok: true })
   })
 
   const negatives: Array<[string, RegExp, () => ReturnType<typeof prove>]> = [

@@ -8,7 +8,7 @@ import nacl from 'tweetnacl'
 import * as bitcoin from 'bitcoinjs-lib'
 import { createPostgresIntegrationHarness } from './postgresTestHarness'
 import { closeTestRedis } from './identityTestHelpers'
-import { buyerKey, sellerKey, newChain, explorer, signRound, completeOutsideSails, buildCooperative, NETWORK, type Chain } from './pendingRoundLifecycleHarness'
+import { newChain, explorer, signRound, completeOutsideSails, buildCooperative, NETWORK, type Chain } from './pendingRoundLifecycleHarness'
 import type { AuthorityDecisionPayload } from '../../src/modules/open-settlement/arbitration-authority'
 
 describe('MULTISIG disputed settlement signing order (real PostgreSQL, real PSBTs)', () => {
@@ -89,7 +89,7 @@ describe('MULTISIG disputed settlement signing order (real PostgreSQL, real PSBT
     const r = await round(f.escrow.id)
     expect(r.disputeId).toBe(dispute.id)
     expect(partialSigs(r.unsignedPsbtBase64)).toBe(0)
-    const buyerSig = signRound(r.unsignedPsbtBase64, buyerKey)
+    const buyerSig = signRound(r.unsignedPsbtBase64, f.buyerKey)
     expect(() => completeOutsideSails(r.unsignedPsbtBase64, [buyerSig])).toThrow()
     const done = await escrowService.submitTransactionSignature(f.escrow.id, f.buyer.id, buyerSig, r.id)
     expect(done.complete).toBe(true)
@@ -116,7 +116,7 @@ describe('MULTISIG disputed settlement signing order (real PostgreSQL, real PSBT
     const r = await round(f.escrow.id)
     // A stored round whose PSBT already carries the arbiter's signature.
     const keys = await loadParticipantPubkeys(f.escrow.id)
-    const withSig = multisigProvider.signAsArbiterAtExecution(
+    const withSig = await multisigProvider.signAsArbiterAtExecution(
       { tradeId: f.trade.id, lockedAmount: '0.001', ...keys, status: 'DISPUTED', triggeredBy: ARBITER_ID }, r.unsignedPsbtBase64)
     await prisma.$executeRaw`UPDATE escrow_pending_transactions SET "unsignedPsbtBase64" = ${withSig} WHERE id = ${r.id}`
     const stored = await round(f.escrow.id)
@@ -124,7 +124,7 @@ describe('MULTISIG disputed settlement signing order (real PostgreSQL, real PSBT
     expect(partialSigs(toPendingTransactionResponse(stored).unsignedPsbtBase64)).toBe(0)
     expect(partialSigs(withoutPartialSignatures(stored).unsignedPsbtBase64)).toBe(0)
     // Execution accepts the valid stored signature (no duplicate is added) and settles once.
-    const done = await escrowService.submitTransactionSignature(f.escrow.id, f.buyer.id, signRound(stored.unsignedPsbtBase64, buyerKey), r.id)
+    const done = await escrowService.submitTransactionSignature(f.escrow.id, f.buyer.id, signRound(stored.unsignedPsbtBase64, f.buyerKey), r.id)
     expect(done.complete).toBe(true)
     expect(chain.broadcasts).toHaveLength(1)
   })
@@ -136,7 +136,7 @@ describe('MULTISIG disputed settlement signing order (real PostgreSQL, real PSBT
     await resolve(f, dispute.id, 'RELEASE')
     const r = await round(f.escrow.id)
     // Stored directly: the round is fully signed but was never executed (a crash before finalization).
-    await prisma.escrowTransactionSignature.create({ data: { pendingTxId: r.id, participantId: f.buyer.id, signedPsbtBase64: signRound(r.unsignedPsbtBase64, buyerKey) } })
+    await prisma.escrowTransactionSignature.create({ data: { pendingTxId: r.id, participantId: f.buyer.id, signedPsbtBase64: signRound(r.unsignedPsbtBase64, f.buyerKey) } })
     return { f, dispute, r }
   }
 
@@ -175,12 +175,12 @@ describe('MULTISIG disputed settlement signing order (real PostgreSQL, real PSBT
     const r = await round(f.escrow.id)
     const keys = await loadParticipantPubkeys(f.escrow.id)
     // A signature that is well-formed but made by another key, stored under the arbiter's public key.
-    const other = bitcoin.Psbt.fromBase64(signRound(r.unsignedPsbtBase64, sellerKey), { network: NETWORK }).data.inputs[0].partialSig![0].signature
+    const other = bitcoin.Psbt.fromBase64(signRound(r.unsignedPsbtBase64, f.sellerKey), { network: NETWORK }).data.inputs[0].partialSig![0].signature
     const forged = bitcoin.Psbt.fromBase64(r.unsignedPsbtBase64, { network: NETWORK })
     forged.updateInput(0, { partialSig: [{ pubkey: Buffer.from(keys.arbiterPubkey, 'hex'), signature: other }] })
     await prisma.$executeRaw`UPDATE escrow_pending_transactions SET "unsignedPsbtBase64" = ${forged.toBase64()} WHERE id = ${r.id}`
     const stored = await round(f.escrow.id)
-    await expect(escrowService.submitTransactionSignature(f.escrow.id, f.buyer.id, signRound(stored.unsignedPsbtBase64, buyerKey), r.id)).rejects.toThrow(/does not verify/)
+    await expect(escrowService.submitTransactionSignature(f.escrow.id, f.buyer.id, signRound(stored.unsignedPsbtBase64, f.buyerKey), r.id)).rejects.toThrow(/does not verify/)
     expect(chain.broadcasts).toHaveLength(0)
     expect((await prisma.escrow.findUniqueOrThrow({ where: { id: f.escrow.id } })).status).toBe('DISPUTED')
   })
@@ -191,7 +191,7 @@ describe('MULTISIG disputed settlement signing order (real PostgreSQL, real PSBT
     const dispute = await getDisputeService().raiseDispute(f.trade.id, f.buyer.id, 'sso')
     await resolve(f, dispute.id, 'RELEASE')
     const r = await round(f.escrow.id)
-    await expect(escrowService.submitTransactionSignature(f.escrow.id, f.seller.id, signRound(r.unsignedPsbtBase64, sellerKey), r.id)).rejects.toThrow()
+    await expect(escrowService.submitTransactionSignature(f.escrow.id, f.seller.id, signRound(r.unsignedPsbtBase64, f.sellerKey), r.id)).rejects.toThrow()
     expect(chain.broadcasts).toHaveLength(0)
   })
 })

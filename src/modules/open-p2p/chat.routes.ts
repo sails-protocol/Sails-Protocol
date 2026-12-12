@@ -78,7 +78,8 @@ const joinTradeSchema = z.object({ tradeId: z.string().min(1) })
 const sendMessageSchema = z.object({
   tradeId: z.string().min(1),
   content: z.string().min(1).max(10000),
-  msgType: z.enum(['TEXT', 'IMAGE', 'FILE']).default('TEXT'),
+  // ENCRYPTED_TEXT: content is the client's ciphertext JSON (sails-ui tradeMessages.ts); stored and relayed opaque, never parsed here.
+  msgType: z.enum(['TEXT', 'IMAGE', 'FILE', 'ENCRYPTED_TEXT']).default('TEXT'),
 })
 
 const tradeIdParamsSchema = z.object({ tradeId: z.string().min(1) })

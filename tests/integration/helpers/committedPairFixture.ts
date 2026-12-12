@@ -170,7 +170,7 @@ export async function createCommitmentFixture(prisma: any, opts: CommitmentFixtu
      */
     async createTestEscrow(data: Record<string, unknown> & { type?: string }, bound?: { tradeId: string; pairId: string }) {
       const { tradeId, pairId } = bound ?? (await this.committedPair())
-      return prisma.escrow.create({ data: { lockedAmount: amount, asset, ...data, tradeId, commitmentPairId: pairId } })
+      return prisma.escrow.create({ data: { lockedAmount: amount, asset, payoutRecordsRequired: false, ...data, tradeId, commitmentPairId: pairId } })
     },
   }
 }
@@ -187,7 +187,7 @@ export async function acceptedEnvelopeFor(prisma: any, seller: { id: string; sec
   const dp8 = (v: unknown) => Number(String(v)).toFixed(8)
   const now = Date.now()
   const content = {
-    logicalOfferId: `acc-${offer.id}`, ownerPublicKey: hex(kpSeller.publicKey), asset: String(offer.asset), side: String(offer.side), priceUsd: dp8(offer.priceUsd),
+    logicalOfferId: String(offer.id), ownerPublicKey: hex(kpSeller.publicKey), asset: String(offer.asset), side: String(offer.side), priceUsd: dp8(offer.priceUsd),
     minAmount: dp8(offer.minAmount), maxAmount: dp8(offer.maxAmount), paymentMethod: String(offer.paymentMethod), revision: 1,
     createdAt: iso(now - 120_000), revisedAt: iso(now - 60_000), expiresAt: iso(now + 86_400_000), status: 'ACTIVE',
   }

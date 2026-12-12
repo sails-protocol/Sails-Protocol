@@ -36,7 +36,7 @@ import {
 import { feePolicyVersionRepository, type FeePolicyVersionRepository } from './fee-policy-repository'
 import { computeProtocolFee } from './fee-reserve-math'
 import { EscrowError } from '../../common/errors'
-import { parseBreakEven } from './fee-break-even'
+import { parseBreakEven, breakEvenRateOf, collectionOutputCostAt } from './fee-break-even'
 import { Prisma } from '@prisma/client'
 import type { AssetType } from '../../common/types'
 
@@ -219,7 +219,7 @@ export class FeeObligationService {
     // no Bitcoin-style dust/collection-address concept — those fall back
     // to the generic, fixture-only small-trade rule below, unchanged from
     // Fase 3.
-    actualCollection?: { feeSats: number; waived: boolean } | null
+    actualCollection?: { feeSats: number; waived: boolean; minerFeeSats?: number | null } | null
   ): Promise<void> {
     if (!escrow.feePolicyVersionId) return // legacy — no policy regime, no obligation, ever (Fase 3 §2/§8)
 
@@ -288,13 +288,15 @@ export class FeeObligationService {
         // snapshot) — a mismatch here would mean the two computations
         // used different inputs somewhere, a real bug worth surfacing.
         const builtFeeBtc = new Prisma.Decimal(actualCollection.feeSats).dividedBy(1e8)
-        // Break-even (CTO 38 §14): the collected amount is the nominal fee net of its own output's cost, never above it.
+        // Break-even (CTO 38 §14): the collected amount is the nominal fee net of its own output's cost at the whole rate
+        // the spend's miner fee shows (fee-break-even.ts), the same exact figure the node built and the signer checks.
         const policy = await this.policyRepo.findById(escrow.feePolicyVersionId)
-        // ...and never by more than that output can cost at the committed cap (vBytes * fMaxSatPerVb).
         const breakEven = parseBreakEven(policy?.smallTradeRule)
-        const netOfOutputCost = !!breakEven && builtFeeBtc.lessThanOrEqualTo(computedFee)
-          && computedFee.minus(builtFeeBtc).times(1e8).lessThanOrEqualTo(breakEven.vBytes * breakEven.fMaxSatPerVb)
-        if (!waived && !builtFeeBtc.equals(computedFee) && !netOfOutputCost) {
+        const r = breakEven && actualCollection.minerFeeSats != null
+          ? breakEvenRateOf(BigInt(actualCollection.minerFeeSats), outcome === 'SPLIT' ? 3 : 2, breakEven.fMaxSatPerVb)
+          : null
+        const expectedFee = r !== null ? computedFee.minus(new Prisma.Decimal(collectionOutputCostAt(r).toString()).dividedBy(1e8)) : computedFee
+        if (!waived && (!builtFeeBtc.equals(expectedFee) || (breakEven && r === null))) {
           log.error({
             msg: 'FeeObligation computedFee disagrees with the amount actually built into the settlement transaction — recording the ACTUAL on-chain amount, not the independently recomputed one',
             escrowId: escrow.id, computedFee: computedFee.toString(), actualCollectionFeeSats: actualCollection.feeSats,

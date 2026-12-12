@@ -33,6 +33,17 @@
 > for any genuinely fresh deployment going forward (a new environment,
 > disaster recovery, or anyone cloning this repo and running `docker
 > compose up` for the first time).
+>
+> **Corrected 2026-10-22** — the 2026-08-09 bug no longer reproduces and its wrapper is inert:
+> on Prisma 7.10 a plain `prisma migrate deploy` applies all migrations
+> from an empty database in one invocation (re-verified by
+> `scripts/docker-migrate-test.sh`), and the wrapper had in fact been
+> inert since the initial migration was renamed `20260807090000_init`
+> (it matched the old name `20260807_init`). `scripts/migrate-deploy-safe.sh`
+> is therefore inert and no longer used by `docker-compose.yml`; the file is
+> kept only because open PR #451 still references it — removing it is a
+> follow-up for the CTO once #451 is decided. Migrations now run through the
+> dedicated `migrate` image — see section 6.0.
 
 ---
 
@@ -67,6 +78,7 @@ MOCK_ESCROW=true
 MOCK_SETTLEMENT=true
 DEFAULT_TIMELOCK_HOURS=24
 AUTO_SETTLE_ON_MATCH=false
+FUNDING_OPEN=false   # closed by default: only the literal "true" opens funding (409 FUNDING_CLOSED otherwise)
 TRUSTED_ARBITRATORS=
 WDK_SEED_PHRASE=
 WDK_RPC_URL=https://sepolia.drpc.org
@@ -114,9 +126,9 @@ docker compose up -d --build      # Postgres + Redis + the server itself — htt
 
 That's the whole setup. `docker-compose.yml` (repo root) now has three
 services: `postgres`/`redis` (real local infra, unchanged from before),
-plus `migrate` (a one-shot `npx prisma db push` against `postgres`,
-built from the Dockerfile's own `builder` stage so the real `prisma` CLI
-is present) and `app` (the server itself, also built from `builder` —
+plus `migrate` (a one-shot `prisma migrate deploy` + `migrate status`
+against `postgres`, built from the Dockerfile's `migrate` target — see
+section 6.0) and `app` (the server itself, also built from `builder` —
 deliberately not the slim `runtime` stage the production Dockerfile path
 uses, since local dev wants `pino-pretty`'s readable logs, a
 devDependency the production stage prunes). `app` waits for `migrate` to
@@ -200,6 +212,191 @@ an `app` service is reasonable follow-up work once there's a reason to
 containerize the server too (e.g. a real staging deployment), not
 required for local development.
 
+## 6.0 Applying database migrations before a rollout (production procedure)
+
+The server image (`--target runtime`) deliberately has no Prisma CLI and no
+`prisma.config.ts`, and never migrates on start. Migrations are a separate,
+one-shot job from the Dockerfile's `migrate` target: only the Prisma CLI and
+its dependencies (copied from the lockfile-exact tree), `prisma/`, and
+`scripts/migrate-deploy.sh`; non-root, no server code.
+
+**Order of a release (never skip step 2, never run 3 before 2 succeeded):**
+
+1. Build both images from the SAME commit: `docker build --target migrate -t sails-migrate:<sha> .`
+   and `docker build --target runtime -t sails-server:<sha> .`.
+2. Run the migration job against the target database, with `DATABASE_URL` supplied by the
+   platform's secret store (never on a command line you keep in shell history):
+   `docker run --rm -e DATABASE_URL sails-migrate:<sha>`.
+   Exit code 0 means *the database is fully migrated* (`migrate deploy` then
+   `migrate status`); anything else means **stop the release**. The job exits
+   non-zero if `DATABASE_URL` is missing (64), the database is unreachable, the
+   credentials are wrong, a migration's SQL fails, or a previous failed migration
+   is unresolved (then follow section 6.1).
+3. Only then start/roll out `sails-server:<sha>`. In Compose this ordering is
+   declared (`app.depends_on.migrate.condition: service_completed_successfully`)
+   and guarded in CI; on a platform, make the migration job a required pre-deploy
+   step whose failure aborts the deployment (for AWS App Runner this is **not yet
+   in place or proven** — section 6.0.2).
+
+Migrations must be backward compatible with the *previous* server version
+(add before use, remove only in a later release): step 2 runs while the old
+version still serves traffic, and a rollback of the server does not roll back
+the schema. Take a backup first (section 6.2) for any release that includes a
+destructive migration.
+
+**Rollback:** the server rolls back by redeploying the previous server image
+(its schema is still compatible by the rule above). Prisma has no automatic
+down-migration; a migration that must be undone is a *new* forward migration,
+or, for a failed one, section 6.1 followed by restore from the section 6.2
+backup if the data is affected. Do not run the job from a developer machine
+against production: it needs the same secret-store path as the server.
+
+**Guard:** `scripts/docker-migrate-test.sh` (CI step "Migration job against a
+throwaway PostgreSQL", run on an `--internal` network, i.e. with no internet)
+applies every migration to an empty database, re-runs for idempotency with data
+preserved, and checks missing configuration, an unreachable database, a wrong
+password, malformed `DATABASE_URL` values, a broken migration (P3009 until
+resolved, then convergence), two jobs at once, a partially migrated database, a
+schema with no migration history (P3005, then the baseline of section 6.0.1),
+that no secret reaches the logs, and that a failing migration prevents the
+server container from starting. It tests a throwaway PostgreSQL only: it says
+nothing about RDS, TLS connection strings or poolers.
+
+### 6.0.1 A database that was provisioned with `db push` (no migration history)
+
+Section 8 of the 2026-08 deployment provisioned the AWS RDS instance with
+`prisma db push`, so it may have the tables but no `_prisma_migrations` table.
+The migration job refuses such a database — `P3005 The database schema is not
+empty`, exit 1, nothing changed — which is the safe outcome. It must be
+**baselined once** before the job can run there:
+
+0. **Inspect first, read-only** (this step changes nothing and needs no
+   authorization beyond access to the secret store; steps 1-4 write and do).
+   Connect with a database role that can only `SELECT`, or append
+   `?options=-c%20default_transaction_read_only%3Don` to `DATABASE_URL`: PostgreSQL
+   then refuses every write of that session whatever the client attempts. Both were
+   verified against a throwaway database, including the control that a write
+   (`migrate resolve --applied`) is refused. With the migration image
+   (`docker run --rm -e DATABASE_URL --entrypoint node sails-migrate:<sha>
+   node_modules/prisma/build/index.js <command>`):
+   - `psql "$DATABASE_URL" -Atc "select to_regclass('public._prisma_migrations')"`
+     — empty means there is **no history**. Plain SQL: no Prisma involved.
+   - `migrate status` — with no history it lists *every* migration as unapplied and
+     exits 1 (it cannot tell "no history" from "all pending", hence the query above);
+     with a history it exits 0 only when everything is applied.
+   - whether the schema is what the migrations produce is decided only by
+     `scripts/db/schema-equivalence.sh` (below), never by `migrate diff`.
+
+   > **Corrigido 2026-12-04 (CTO DEP-022-D1-03):** this section used to accept
+   > `migrate diff ... --exit-code` = 0 as proof of equivalence. It never was:
+   > Prisma does not see functions, triggers, CHECK constraints or partial
+   > indexes. And on today's migrations that command is not empty, because some
+   > objects exist on purpose only as SQL.
+
+   | what you see | meaning | next |
+   |---|---|---|
+   | history table present, `status` exit 0 | fully migrated | nothing to baseline; the job is a no-op |
+   | history table present, some pending | partially migrated | run the job (it applies the rest) |
+   | history table present, a failed migration (P3009) | interrupted | section 6.1 |
+   | **no history** | provisioned with `db push` | steps 1-4; any STOP of the equivalence script ends them |
+
+   **Steps 1-4 below modify a real database (`migrate resolve`, then the job). They
+   require explicit written authorization from the owner/CTO, a verified backup, and
+   a named operator. No agent or CI job in this repository runs them against a real
+   database.**
+
+1. Take a backup (section 6.2); confirm the inspection above still holds.
+   Nothing below applies if the database already has a history.
+2. Prove equivalence. **This step writes to the target** (roles and grants),
+   before anything is compared. On the target, run `scripts/db/bootstrap-roles.js` and
+   then `scripts/db/runtime-grants.sql` (`prisma db execute --file`, as
+   `sails_migrator`). Build the **reference**: a throwaway PostgreSQL of the same
+   major, with `bootstrap-roles.js` and then the migration job (section 6.0).
+   Then:
+
+   ```
+   prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma \
+     --script > prisma-drift.sql            # DATABASE_URL = the REFERENCE
+   bash scripts/db/schema-equivalence.sh <reference container> \
+     <reference conninfo> <target conninfo> prisma-drift.sql   # password in PGPASSWORD
+   ```
+
+   Only `SCHEMA-EQUIVALENCE: EQUIVALENT` with exit 0 lets the procedure continue.
+   It compares (A) the full `public` schema dump, privileges included, of target
+   and reference; (B) the Prisma drift of the reference with the reviewed list
+   `scripts/db/expected-prisma-drift.sql` (**Tier 3: any change needs GK-1**);
+   (C) that no `SECURITY DEFINER` function is executable by `PUBLIC`.
+   **Anything else: STOP and escalate.** `sails_meta` is not compared: the
+   migration job rewrites it every run.
+
+   **What this does not prove: data.** Some migrations write or backfill rows,
+   and `migrate resolve --applied` does not run them:
+   `20260919170000_wdk_active_generation_ownership`,
+   `20261031110000_projection_claims_source_transition`,
+   `20261102120000_dispute_ruling_finalization_baseline`,
+   `20261103120000_dispute_ruling_finalization_held_appealed`,
+   `20261116120000_fee_collection_evidence_seq` (numbers existing rows) and
+   `20261122122000_f4_escrow_commitment_binding`. (The list was derived by
+   stripping function bodies from every migration and searching the rest line by
+   line for statements that write rows; redo it when migrations are added.)
+   **Baselining a database that
+   holds data is a STOP until the owner decides, per migration, in writing.**
+3. Mark every committed migration as applied, one `migrate resolve --applied
+   <name>` per directory of `prisma/migrations/` (the script does exactly this
+   loop, see `push-baseline` in `docker-migrate-test.sh`).
+4. Run the migration job normally; it must report "No pending migrations".
+
+`docker-migrate-test.sh` runs the refusal, the equivalence check with its
+mutants, the baseline and the no-op against throwaway databases; the read-only
+inspection was verified separately
+(PG16, with write controls). Neither has been run against the real RDS instance,
+whose current state is unknown to this repository.
+
+### 6.0.2 Platform gate: what is proven and what is not
+
+The requirement: *a migration that has not exited 0 must prevent the new server
+version from starting.* Where it is proven:
+
+- **Docker Compose** — `app.depends_on.migrate.condition:
+  service_completed_successfully`, exercised by `docker-migrate-test.sh` with a
+  failing and a good migration (the server never starts after the former).
+- **The job's contract** — exit 0 only when `migrate deploy` and `migrate status`
+  both succeeded; 64 without `DATABASE_URL`; non-zero in every failure tested.
+
+Where it is **not** proven — AWS App Runner (the production target of section 8):
+
+- This repository contains no workflow that builds or deploys the server. The
+  App Runner service is created in the AWS console from the GitHub source
+  (section 8.2, step 4); whether it deploys automatically on every push, and
+  which health check it uses, are console settings this repository cannot show.
+- If automatic deployment is on, a push builds and starts the new version with no
+  migration step at all. **Corrected 2026-10-23:** the server no longer simply runs
+  on an unmigrated database — in production it now refuses to boot unless every
+  migration shipped in its own image is applied
+  (`src/common/database/migration-gate.ts`; a database *ahead* of the image is
+  accepted so a rollback works, an unreadable migration table counts as not
+  migrated). What App Runner then does with a deployment that crashes at start
+  (whether it keeps serving the previous version) is platform behaviour that was
+  not verified. The server still, deliberately, never migrates on start.
+- Since the owner's 2026-10-23 decision AWS is no longer the required production
+  target: the portable, tested path is `docs/SELF_HOSTING.md`. The App Runner
+  notes in this section stay as a record for an operator who chooses it.
+- I have not verified, against AWS, any App Runner feature that blocks a
+  deployment on the exit status of a separate job.
+
+What production needs before the first real rollout, owned by whoever holds the
+AWS account: **(A)** automatic deployment off, and a pipeline that builds both
+images from one commit, runs the migration image where it can reach the private
+RDS (for example a one-off ECS task or CodeBuild project inside the VPC, with
+`DATABASE_URL` from Secrets Manager), and calls the App Runner deployment only
+when that task exited 0; and, as defence in depth, **(B)** a server-side
+check against pending migrations (made on 2026-10-23 as a boot refusal, see
+above; it is not a readiness-endpoint check, so `/health/ready` does not
+report migration state). Acceptance evidence for (A): a deployment attempt with a
+deliberately failing migration job leaves the running App Runner version
+untouched. Until that is shown on the real platform, production stays gated
+on it.
+
 ## 6.1 Migration Failure Recovery (Prisma P3009)
 
 Real incident, found and reproduced 2026-08-23 auditing this exact
@@ -261,10 +458,9 @@ something in production trips over their absence.
      `migrate deploy` normally.
    - **Partially applied** (some but not all of its DDL took effect) →
      do **not** use either resolve command yet. Manually apply or revert
-     the missing/extra pieces via `prisma db execute` first (see
-     `scripts/migrate-deploy-safe.sh`'s own header comment for a real,
-     narrower precedent of this exact "apply outside the normal
-     `migrate deploy` invocation, then resolve the bookkeeping" pattern),
+     the missing/extra pieces via `prisma db execute` first (apply outside
+     the normal `migrate deploy` invocation, then resolve the
+     bookkeeping),
      so the database and the migration's SQL agree completely, and only
      then mark it `--applied`.
 5. Re-run `npx prisma migrate status` again after resolving — it must
@@ -274,6 +470,117 @@ something in production trips over their absence.
 This same procedure applies identically whether the affected database is
 a throwaway local Docker volume or a real production instance — the
 stakes differ, the verification discipline should not.
+
+### 6.1.1 `20261205120000_escrow_client_key_addr_unique` refused: duplicate client-key escrow addresses
+
+This migration creates the partial unique index `escrows_client_key_addr_key`
+on `escrows("multisigAddr")`. It applies to the client-key escrow types
+(`MULTISIG`, `LIGHTNING_HODL`, `SAFE_GUARD_EVM`) and excludes `NULL`. With
+the index, a deposit address can be committed to only one escrow.
+
+Before it creates the index, the migration checks for existing
+duplicates. If two or more client-key escrows already share an address, it
+aborts with:
+
+```
+escrows_client_key_addr_key: client-key escrows already share an address: <address> x<count>, ...
+```
+
+The migration alters and deletes nothing. The abort happens before
+`CREATE UNIQUE INDEX`, so the schema is left exactly as it was. Prisma
+still records the attempt as failed, and every later `migrate deploy`
+stops with **P3009** (section 6.1) until an operator resolves it.
+
+**Procedure:**
+
+1. List the duplicates and the escrows behind them:
+   ```sql
+   SELECT "multisigAddr", array_agg("id" ORDER BY "createdAt") AS escrows, count(*)
+   FROM "escrows"
+   WHERE "type" IN ('MULTISIG', 'LIGHTNING_HODL', 'SAFE_GUARD_EVM') AND "multisigAddr" IS NOT NULL
+   GROUP BY "multisigAddr" HAVING count(*) > 1;
+   ```
+2. Correct the data. For each duplicated address, decide which single
+   escrow keeps it, based on its status and its funding evidence
+   (`txLockId`/`txLockVout`, `escrow_funding_evidence`). This is an
+   operator decision: the migration never makes it, and no script in this
+   repository makes it.
+   - Two escrows on one address cannot have any UTXO at that address
+     attributed to either of them. Treat every escrow involved as
+     needing review before it settles.
+   - Never delete or rewrite funding evidence, signatures or pending
+     rounds to make the check pass. Record the decision and the rows it
+     touched.
+3. Run the query from step 1 again. It must return no rows.
+4. Confirm the index does not exist, which shows the failed attempt had
+   no effect on the schema:
+   ```sql
+   SELECT indexname FROM pg_indexes WHERE indexname = 'escrows_client_key_addr_key';
+   ```
+   This must return no rows. If the index exists, the migration did not
+   fail at the duplicate check: follow section 6.1 instead.
+5. Mark the failed attempt as rolled back, then deploy again:
+   ```bash
+   npx prisma migrate resolve --rolled-back 20261205120000_escrow_client_key_addr_unique
+   npx prisma migrate deploy
+   ```
+   `migrate resolve` only edits Prisma's bookkeeping. The new
+   `migrate deploy` runs the duplicate check again and creates the index.
+6. `npx prisma migrate status` must report a clean state, and the query
+   from step 4 must now return `escrows_client_key_addr_key`.
+
+To reverse the index (not applied automatically):
+`DROP INDEX "escrows_client_key_addr_key";`. This is documented in the
+migration's header.
+
+#### 6.1.1.1 Cutover for exact MULTISIG funding (required for this release)
+
+Before this release, `fundedAmount` was left `NULL` (no fee policy) or
+written in sats into the BTC column (fee policy), and a deposit of at least
+`lockedAmount` was accepted. Every round now requires the exact recorded
+value in BTC, and a lock takes only an exact deposit. This release is
+promoted only when no MULTISIG money exists under the old rules: no funded
+escrow, no pending round, and no UTXO at the address of any MULTISIG
+escrow (unfunded, funded or settled: after settlement the recorded
+outpoint is spent, so anything left there is a deposit not yet recorded).
+
+**Cutover, in this order:**
+
+1. Settle every funded MULTISIG escrow and every pending MULTISIG round on
+   the previous release (release, refund or ruling). Ask the parties of
+   every unfunded MULTISIG escrow not to deposit until the new release is
+   live.
+2. Stop the application (every API and worker instance). With no instance
+   running, no lock, round or escrow can start under the old rules. On-chain
+   deposits can still arrive; after step 5 they are handled by the new
+   rules, like any later deposit.
+3. Run the pre-deploy check with the administrator connection and the
+   explorer of the deployment's network:
+   ```bash
+   ADMIN_DATABASE_URL=postgresql://... MULTISIG_EXPLORER_API_URL=https://.../api \
+     node scripts/db/predeploy-multisig-funds-check.js
+   ```
+   It must print `PREDEPLOY MULTISIG FUNDS CHECK: PASS` and exit 0. It
+   fails when another client is connected to the database (the application
+   is not stopped), when a MULTISIG escrow is funded or has a pending
+   round, when the explorer lists any UTXO at the address of any MULTISIG
+   escrow, and when any explorer request fails. A
+   failure has no override: resolve what it lists and run it again.
+4. `npx prisma migrate deploy`. The migration repeats the database part of
+   the check before any change and aborts with:
+   ```
+   escrow_client_key_addr_unique: MULTISIG escrows hold funds recorded before exact fundedAmount: <id> <status> fundedAmount=<value>, ... / pending rounds: <escrowId> <kind>, ...
+   ```
+   If it aborts, follow steps 4 to 6 of 6.1.1 after resolving what it lists.
+5. Start the new release.
+
+A deposit the check finds at an unfunded escrow's address cannot be locked
+under the new rules unless it is exact. Its return is the refused-deposit
+return path, not this check: the check only stops the promotion.
+
+Never write `fundedAmount` by hand to pass the check. A value that is not
+the verified on-chain value of the recorded outpoint makes every round of
+that escrow refuse, or bind to the wrong value.
 
 ## 6.2 Backup / Restore Procedure (Missão 11 Fase 8.1 LB-06)
 
@@ -404,9 +711,27 @@ Runtime privileges are per table, from the explicit classification in
 runtime sets once, only that column gets UPDATE: `custody_attestations."supersededAt"`
 (NULL -> timestamp, also trigger-guarded) and `intent_events."publishedAt"` (the
 publication marker of the hash-chained history). TRUNCATE, REFERENCES, TRIGGER,
-`CREATE` on the schema, any table privilege for PUBLIC and any access to `_prisma_migrations` are never granted,
+`CREATE` on the schema, any table privilege for PUBLIC and any direct access to `_prisma_migrations` are never granted,
 and there are no default privileges: a table added by a migration is unreachable
 until it is classified, and the grant step fails while any table is unclassified.
+
+**The one door to the migration bookkeeping (R7, migration `20261129120000_migration_state_reader`).** The runtime
+reads which migrations are applied only through `public.sails_migration_state()`: a `STABLE`, static-SQL
+`SECURITY DEFINER` function with `search_path = pg_catalog, pg_temp`, owned by the migration role, returning exactly
+`migration_name, checksum, finished_at, rolled_back_at` (never `logs`). `EXECUTE` is revoked from PUBLIC and granted to
+the runtime role alone (`scripts/db/runtime-grants.sql`). The production boot check (`runtime-privileges.ts`) refuses
+to start if the function is missing, differently defined, owned by an elevated role or by the runtime, executable by
+PUBLIC, or not executable by the runtime. A function created by the administrator (for example by a restore run as a
+superuser) would execute as a superuser: after such a restore, run `scripts/db/bootstrap-roles.js`, which hands the
+ownership of the functions in schema `public` back to the migration role, and then the migration job.
+
+**Behaviour change and deploy order.** A server of this version in production refuses to start when the function is missing
+(the code is new, the database is not migrated yet): run the migration job of the same version first. The kit's `update`
+does this; anyone who does not use the kit must do it in this order. `scripts/migrate-deploy-safe.sh` applies the migrations
+and then `scripts/db/runtime-grants.sql` in one run, so the runtime never holds the function without its `EXECUTE`, and between the
+two steps the boot is refused (fail-closed). If the migrations were run outside the documented path (by the master or a
+superuser), the function is owned by that role: the boot check refuses to start and names the fix, which the administrator
+applies: `ALTER FUNCTION public.sails_migration_state() OWNER TO sails_migrator;`.
 
 ### Order (new or existing database)
 
@@ -686,7 +1011,8 @@ Operator handling:
       pattern for a release - read RFC-015's Decision §5 before enabling it,
       it is not a drop-in flag flip.
 - [x] **`MULTISIG`'s release/refund/split fee is a real rate lookup**
-      (`mempool.space /v1/fees/recommended`, 2026-08-02) — the flat
+      (Esplora's `/fee-estimates`, 3-block target, from `MULTISIG_EXPLORER_API_URL`;
+      the 2026-08-02 mempool.space-only route was replaced 2026-12-07) — the flat
       1000-sat placeholder this file previously left as future work is
       gone; a real Bitcoin spend now pays a real, current fee instead of
       risking an unconfirmed stuck transaction.
@@ -711,7 +1037,10 @@ Operator handling:
       — no migration history exists in this repo, see this file's own
       2026-08-02 header note) is the real, tested command, run once
       against the new RDS instance before the service's first real
-      traffic.
+      traffic. *Historical record, superseded 2026-10-23:* migration
+      history exists now and production schema changes are applied only by
+      the migration job (section 6.0), never by `db push`; a database that
+      was provisioned this way is baselined as described in section 6.0.1.
 
 ## 8. AWS Production Deployment (2026-08-02)
 
@@ -786,11 +1115,14 @@ fails, the error will point at exactly which assumption above was wrong.
 4. **App Runner** — create a service from the GitHub source, Dockerfile
    build mode, port 3000, environment variables per section 8.3 below
    (non-secret ones set directly, secret ones referenced from step 3).
-5. **`npx prisma db push`** against the RDS instance — run once, from a
-   machine that can reach the database (locally via an SSH
-   tunnel/bastion, or as a one-off App Runner/ECS task), *before* the
-   service serves its first real request. This is the "real Postgres
-   migration run" section 7 flags as newly closed.
+5. **Apply the migrations** to the RDS instance with the migration job of
+   section 6.0 (`prisma migrate deploy`; never `db push` against production),
+   from a place that can reach the database, *before* the service serves its
+   first real request. *Corrected 2026-10-23:* this step used to say
+   `npx prisma db push`, which contradicts section 6.0 and leaves no
+   `_prisma_migrations` history. A database that was already provisioned with
+   `db push` must be baselined first — section 6.0.1. Whether App Runner may
+   deploy before this step has succeeded is the platform gate of section 6.0.2.
 
 ### 8.3 Production environment variables (real values, not the
     `.env.example` local-dev defaults)

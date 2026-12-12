@@ -28,3 +28,12 @@ describe('safetyCenterUrl', () => {
     expect(['pt-BR', 'es', 'en'].some(safetyCenterInEnglish)).toBe(false)
   })
 })
+
+describe("legal pages", () => {
+  it("terms, privacy and risk disclosure open the published Safety Center routes in the user's language", () => {
+    expect(safetyCenterUrl('pt-BR', 'terms')).toBe(`${B}pt-BR/terms-of-use`)
+    expect(safetyCenterUrl('es', 'privacy')).toBe(`${B}es/privacy-policy`)
+    expect(safetyCenterUrl('en', 'riskDisclosure')).toBe(`${B}risk-disclosure`)
+    expect(safetyCenterUrl('de', 'terms')).toBe(`${B}terms-of-use`)
+  })
+})

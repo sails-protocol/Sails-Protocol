@@ -17,7 +17,7 @@
  */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { capabilityRegistry } from '../../core/capability-registry'
+import { CANONICAL_CAPABILITY_SCOPES, capabilityRegistry } from '../../core/capability-registry'
 import { requireAuth } from '../../common/middleware/auth'
 import type { AuthenticatedRequest } from '../../common/middleware/auth'
 import { createSharedRateLimit } from '../../common/middleware/redis-rate-limit'
@@ -32,9 +32,13 @@ const criticalRateLimit = createSharedRateLimit({
   keyPrefix: 'critical',
 })
 
+// The largest canonical scope set (settlement, 3 today), derived so a new canonical scope never breaks onboarding.
+// Bounded in the schema, before the registry walks the collection and echoes invalid entries in its error.
+export const MAX_CANONICAL_SCOPE_COUNT = Math.max(...Object.values(CANONICAL_CAPABILITY_SCOPES).map((s) => s.length))
+
 const registerSchema = z.object({
-  capabilityName: z.string().min(1),
-  scope: z.array(z.string().min(1)).min(1),
+  capabilityName: z.string().min(1).max(100),
+  scope: z.array(z.string().min(1).max(100)).min(1).max(MAX_CANONICAL_SCOPE_COUNT),
   constraints: z.record(z.string(), z.unknown()).optional(), // Zod v4 requires an explicit key schema
 })
 

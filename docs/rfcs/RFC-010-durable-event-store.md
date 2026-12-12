@@ -137,7 +137,7 @@ above.
 
 ### `InMemoryEventStore` — the default, explicitly non-durable
 
-> **Corrected/Implemented 2026-11-27:** this describes the state when the RFC was written. `PostgresEventStore` (`durable: true`, `src/common/events/event-store.ts`) is the default `EventStore` of `SailsEventBus`; `InMemoryEventStore` is kept for tests. Durable storage is not exactly-once delivery: handlers are at-least-once and idempotent by claim (`src/common/events/handlers.ts`).
+> **Corrected/Implemented 2026-11-27:** this describes the state when the RFC was written. `PostgresEventStore` (`durable: true`, `src/common/events/event-store.ts`) is the default `EventStore` of `SailsEventBus`; `InMemoryEventStore` is kept for tests. Durable storage is not exactly-once delivery. Selected handlers use transactional effect claims and incomplete-projection recovery (`src/common/events/handlers.ts`); this does not establish universal at-least-once delivery, ordering or idempotency for every consumer. The PostgreSQL store dispatches to in-process subscribers after persistence; optional cross-instance signaling is not itself a durable consumer checkpoint.
 
 Implemented and verified in this pass (`common/events/event-store.ts`):
 wraps a private `EventEmitter`, generates `eventId`/`publishedAt`,
@@ -274,3 +274,14 @@ succeeding), and one booting the full `buildApp()` with
    `correlationId`'s population rule changes from `tradeId` to `intentId`
    for every Intent-scoped event family — no interface change required,
    only the value each call site passes.
+
+## Processing guarantees — reconciliation of the 2026-10-26 amendment
+
+The following requirements remain distinct from proof of implementation or production homologation:
+
+1. **Effect-level idempotency:** identify the canonical economic fact, projection and subject, rather than relying solely on an event ID; persist the claim and database effect transactionally where applicable.
+2. **Order independence:** delayed events must not overwrite newer economic state; use state-aware conditional writes.
+3. **Crash convergence:** durable event persistence alone does not prove completion of required projections; missing effects must be recoverable across restart.
+4. **Replay safety:** repeating an economic fact must not create an additional economic effect.
+
+Issues #236 and #253 are the historical coordination references; current closure and applicable evidence must be verified separately. Required evidence includes duplication, reordering, replay and crash/restart against real PostgreSQL. Redis Streams production eligibility remains subject to its own independent gates. No new delivery or economic activation is authorized by this note.

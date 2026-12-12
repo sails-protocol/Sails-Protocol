@@ -58,7 +58,24 @@ function getOrCreateSalt(): Uint8Array {
 
 /** Non-extractable — the raw key material never becomes readable JS bytes, only usable via SubtleCrypto calls. */
 export async function deriveKeyFromPassphrase(passphrase: string): Promise<CryptoKey> {
-  const salt = getOrCreateSalt()
+  // NFC: the same accented passphrase typed on another keyboard must give the same key.
+  return deriveKeyWithSalt(passphrase.normalize('NFC'), getOrCreateSalt())
+}
+
+/** Opens what this device stored; a key sealed before normalization still opens with the passphrase as typed. */
+export async function openWithPassphrase<T>(passphrase: string, open: (key: CryptoKey) => Promise<T>): Promise<{ key: CryptoKey; value: T }> {
+  const key = await deriveKeyFromPassphrase(passphrase)
+  try {
+    return { key, value: await open(key) }
+  } catch (err) {
+    if (passphrase === passphrase.normalize('NFC')) throw err
+    const typed = await deriveKeyWithSalt(passphrase, getOrCreateSalt())
+    return { key: typed, value: await open(typed) }
+  }
+}
+
+/** The derivation itself, with the salt given by the caller. */
+export async function deriveKeyWithSalt(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
   const baseKey = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey'])
   return crypto.subtle.deriveKey(
     { name: 'PBKDF2', salt: salt as BufferSource, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },

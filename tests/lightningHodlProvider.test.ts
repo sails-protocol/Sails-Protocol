@@ -181,6 +181,19 @@ describe('LightningHodlProvider config gating — inert without ARKADE_SEED/TRUS
     const { lightningHodlProvider } = loadProvider({ ARKADE_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
     await expect(lightningHodlProvider.getDepositAddress('trade-1', '02aabb', SELLER_PUBKEY)).rejects.toThrow('33-byte compressed')
   })
+
+  // DEP-065 (E4). The rail is closed at Day 0 and its signature verification belongs to the external Arkade SDK, which this
+  // test does not cover; what is covered here is only that a new deposit address is never derived from a non-point key.
+  it.each([['x below the field prime, no curve point', 'offCurve'], ['x not below the field prime', 'notBelowPrime']])(
+    'refuses to derive a deposit address from a key that is not a curve point (%s)',
+    async (_label, which) => {
+      const { offCurvePubkeyHex, NOT_BELOW_PRIME_PUBKEY_HEX } = require('./helpers/offCurvePubkey')
+      const invalidKeyHex = which === 'offCurve' ? offCurvePubkeyHex() : NOT_BELOW_PRIME_PUBKEY_HEX
+      const { lightningHodlProvider } = loadProvider({ ARKADE_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+      await expect(lightningHodlProvider.getDepositAddress('trade-1', invalidKeyHex, SELLER_PUBKEY)).rejects.toThrow('buyer pubkey must be a valid compressed secp256k1 public key')
+      await expect(lightningHodlProvider.getDepositAddress('trade-1', BUYER_PUBKEY, invalidKeyHex)).rejects.toThrow('seller pubkey must be a valid compressed secp256k1 public key')
+    }
+  )
 })
 
 describe('LightningHodlProvider — releaseFunds()/refundFunds() are not directly callable (superseded by Phase 2 signature collection)', () => {

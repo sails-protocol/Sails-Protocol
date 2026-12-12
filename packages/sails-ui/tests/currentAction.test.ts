@@ -13,10 +13,12 @@ function legacy(status: EscrowStatus, isBuyer: boolean, isSeller: boolean) {
   const primary = isSeller && status === 'CREATED' ? 'lock'
     : isBuyer && status === 'FUNDS_LOCKED' ? 'markPaymentSent'
     : isSeller && status === 'PAYMENT_PENDING' ? 'release'
+    // Added 2026-12-07: the seller's expiry recovery opens the dispute itself, so no second dispute link.
+    : isSeller && status === 'EXPIRED' ? 'expiryRecovery'
     : undefined
   // SPLIT added 2026-11-23: it is only reached through a dispute ruling, so a second dispute is never offered.
   const isTerminal = status === 'COMPLETED' || status === 'DISPUTED' || status === 'REFUNDED' || status === 'SPLIT'
-  return { primary, canDispute: !isTerminal && (isBuyer || isSeller) }
+  return { primary, canDispute: !isTerminal && (isBuyer || isSeller) && primary !== 'expiryRecovery' }
 }
 
 const all = STATUSES.flatMap((status) => ROLES.map((r) => ({ status, ...r, view: deriveCurrentAction({ status, ...r }) })))
@@ -36,7 +38,7 @@ describe('current action derivation (CTO 437)', () => {
   })
 
   it('does not treat EXPIRED as open', () => {
-    for (const r of ROLES) {
+    for (const r of ROLES.filter((x) => !x.isSeller)) {
       const view = deriveCurrentAction({ status: 'EXPIRED', ...r })
       expect(view.primary).toBeUndefined()
       expect(view.tone).not.toBe('action')
@@ -84,5 +86,22 @@ describe('current action derivation (CTO 437)', () => {
     expect(buyer.title).toBe('Prazo do escrow encerrado')
     expect(deriveCurrentAction({ status: 'FUNDS_LOCKED', isBuyer: false, isSeller: true, deadlinePassed: true }).tone).toBe('attention')
     expect(deriveCurrentAction({ status: 'FUNDS_LOCKED', isBuyer: true, isSeller: false }).primary?.action).toBe('markPaymentSent')
+  })
+})
+
+describe("the payout send and the expired deadline", () => {
+  it("a closed status without a recorded transaction never reads as sent", () => {
+    for (const status of ['COMPLETED', 'REFUNDED', 'SPLIT'] as const) {
+      const view = deriveCurrentAction({ status, isBuyer: true, isSeller: false, send: 'unrecorded' })
+      expect(view.tone).toBe('attention')
+      expect(view.primary).toBeUndefined()
+      expect(view.title).toMatch(/ainda não registrado/)
+    }
+    expect(deriveCurrentAction({ status: 'COMPLETED', isBuyer: true, isSeller: false, send: 'recorded' }).description).toMatch(/registrou a transação.*não informa/)
+  })
+  it("only the seller is offered the recovery of an expired escrow", () => {
+    expect(deriveCurrentAction({ status: 'EXPIRED', isBuyer: false, isSeller: true }).primary?.action).toBe('expiryRecovery')
+    expect(deriveCurrentAction({ status: 'EXPIRED', isBuyer: true, isSeller: false }).primary).toBeUndefined()
+    expect(deriveCurrentAction({ status: 'EXPIRED', isBuyer: false, isSeller: false }).primary).toBeUndefined()
   })
 })

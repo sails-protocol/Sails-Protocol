@@ -256,6 +256,8 @@ export interface Message {
   // wrong counterparty key, or corrupted data). `content` holds a
   // user-facing explanation instead of the real plaintext in this case.
   decryptionFailed?: boolean
+  /** The wire content of a payment-destination-v1 message, still encrypted (lib/commitment.ts reads it). */
+  sealed?: string
   createdAt: string
 }
 

@@ -47,7 +47,7 @@ describe('E21 R1 - a trade binds the exact offer-envelope revision it accepted (
 
   it('the admission writes the accepted revision in its transaction; omitting it keeps the legacy NULL', async () => {
     pg.requirePostgres('R1 admission')
-    const e = await envelope()
+    const e = await envelope({ logicalOfferId: offer.id })
     const t = await tradeService.createTrade({ offerId: offer.id, counterpartyId: buyer.id, amount: '0.005', acceptedEnvelopeId: e.id })
     expect((await prisma.trade.findUnique({ where: { id: t.id } })).acceptedEnvelopeId).toBe(e.id)
     const key = randomUUID()

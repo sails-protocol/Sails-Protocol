@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
+import { afterRefusal, blockedKey, checkAcceptable, ownerEnvelope, ownerReadFailure, readFailure, toDecimal8, signFirstEnvelope, signNextEnvelope, type AcceptCheck, type OwnerEnvelope, type PublishedOffer } from '../lib/signedOffer'
 import { toast } from '../components/ui/toast'
 import { PaymentMethods } from '../components/ui/PaymentMethods'
 import { PlannedItem } from '../components/ui/PlannedItem'
@@ -25,7 +26,7 @@ import { formatAmount } from '../lib/format'
 import { formatByCurrency, formatPrice } from '../lib/currency'
 import { sailsClient } from '../lib/sailsClient'
 import { errorMessage } from '../lib/errors'
-import { SailsNotFoundError, SailsTransportError, type PublicOfferDetail, type PublicOfferSeller } from '@satsails/p2p-trading-sdk'
+import { SailsNotFoundError, SailsTransportError, type PublicOfferDetail, type PublicOfferSeller, type SignedOfferEnvelope } from '@satsails/p2p-trading-sdk'
 import { ASSET_LABELS, ASSET_SHORT_LABELS, PAYMENT_METHOD_LABELS } from '../lib/labels'
 import { AssetNetworkLabel } from '../components/ui/AssetIcon'
 import { disputeRatePct, RATINGS_DEMO_EXPLANATION, RATINGS_EXPLANATION, REPUTATION_EXPLANATION, trustItems } from '../lib/reputation'
@@ -62,6 +63,8 @@ interface OfferDetailView {
   demoPaymentMethods?: PublicOfferDetail['paymentMethod'][]
   network?: string
   description?: string
+  /** The node's own decimal strings: what the owner signs, never the rounded numbers above. */
+  rawTerms: { priceUsd: string; minAmount: string; maxAmount: string }
 }
 
 function toOfferDetailView(raw: PublicOfferDetail): OfferDetailView {
@@ -83,6 +86,7 @@ function toOfferDetailView(raw: PublicOfferDetail): OfferDetailView {
     demoPaymentMethods: demoPaymentMethodsOf<PublicOfferDetail['paymentMethod']>(raw), // dev demo only
     network: raw.network ?? undefined,
     description: raw.description ?? undefined,
+    rawTerms: { priceUsd: String(raw.priceUsd), minAmount: String(raw.minAmount), maxAmount: String(raw.maxAmount) },
   }
 }
 
@@ -90,8 +94,24 @@ export function OfferDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
-  const { user } = useAuth()
-  const [offer, setOffer] = useState<OfferDetailView | null>(null)
+  const { user, keypair } = useAuth()
+  const [baseOffer, setOffer] = useState<OfferDetailView | null>(null)
+  // The owner's own view of the signed version (CTO 2026-12-06): pending -> resend, expired or changed -> republish.
+  const [ownerState, setOwnerState] = useState<OwnerEnvelope | null>(null)
+  const [ownerBusy, setOwnerBusy] = useState(false)
+  const [ownerTick, setOwnerTick] = useState(0)
+  const ownerSigned = useRef<{ step: string; envelope: SignedOfferEnvelope } | null>(null)
+  // The signed version of this offer (#860): reading it needs a session, so it is checked once the person is signed in.
+  // Demo has no node to hold one. With a valid signed version the screen shows ITS terms, never the ordinary view's.
+  const [signed, setSigned] = useState<AcceptCheck | null>(null)
+  const [signedTick, setSignedTick] = useState(0)
+  const needsSigned = !isDemoMode()
+  const offer = useMemo(() => {
+    // The owner never sees the old signed terms laid over their offer: what Republicar signs is what the screen shows.
+    if (!baseOffer || !signed?.ok || user?.id === baseOffer.seller.id) return baseOffer
+    const s = signed.terms
+    return { ...baseOffer, priceUsd: Number(s.priceUsd), priceFiat: Number(s.priceUsd), minAmount: Number(s.minAmount), maxAmount: Number(s.maxAmount), paymentMethod: s.paymentMethod, demoPaymentMethods: undefined }
+  }, [baseOffer, signed, user?.id])
   const [loading, setLoading] = useState(true)
   const [startingTrade, setStartingTrade] = useState(false)
   const [method, setMethod] = useState<ReturnType<typeof offerPaymentMethods>[number] | null>(null)
@@ -143,6 +163,60 @@ export function OfferDetail() {
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [id, reloadKey])
+
+  const readAcceptable = (): Promise<AcceptCheck> => sailsClient.liquidity
+    .getOfferEnvelope(baseOffer!.id)
+    .then((latest) => checkAcceptable(latest, { id: baseOffer!.id, ownerPublicKey: baseOffer!.seller.publicKey, asset: baseOffer!.asset, side: baseOffer!.side }))
+    .catch(readFailure)
+
+  useEffect(() => {
+    setSigned(null)
+    if (!baseOffer || !user || !needsSigned) return
+    let cancelled = false
+    readAcceptable().then((result) => { if (!cancelled) setSigned(result) })
+    return () => { cancelled = true }
+  }, [baseOffer?.id, baseOffer?.seller.publicKey, user, needsSigned, signedTick])
+
+  // What the owner signs is the node's own decimal strings for this offer, never the rounded numbers on screen.
+  const ownerTerms = (o: OfferDetailView): PublishedOffer => ({ id: o.id, asset: o.asset, side: o.side, paymentMethod: o.paymentMethod, ...o.rawTerms })
+  // The same strings the envelope carries (toDecimal8), so the line shown is the content signed.
+  const termsLine = (asset: OfferDetailView['asset'], x: { priceUsd: string; minAmount: string; maxAmount: string; paymentMethod: OfferDetailView['paymentMethod'] }) =>
+    `${toDecimal8(x.priceUsd)} USD · ${toDecimal8(x.minAmount)}–${toDecimal8(x.maxAmount)} ${ASSET_SHORT_LABELS[asset] ?? asset} · ${PAYMENT_METHOD_LABELS[x.paymentMethod] ?? x.paymentMethod}`
+  const isOwner = !!user && !!baseOffer && user.id === baseOffer.seller.id
+  useEffect(() => {
+    setOwnerState(null)
+    if (!baseOffer || !isOwner || !needsSigned) return
+    let cancelled = false
+    sailsClient.liquidity
+      .getOfferEnvelope(baseOffer.id)
+      .then((latest) => ownerEnvelope(latest, ownerTerms(baseOffer), baseOffer.seller.publicKey))
+      .catch(ownerReadFailure)
+      .then((result) => { if (!cancelled) setOwnerState(result) })
+    return () => { cancelled = true }
+  }, [baseOffer?.id, baseOffer?.seller.publicKey, isOwner, needsSigned, ownerTick])
+
+  // Resend (nothing on the node yet: the first signature) or republish (the next revision). The key stays in the call.
+  const signOwnerEnvelope = async () => {
+    if (!baseOffer || !keypair || !ownerState || (ownerState.kind !== 'pending' && ownerState.kind !== 'renew')) return
+    setOwnerBusy(true)
+    // One signature per step: after a failed send the SAME bytes go again. Signing twice stamps new times on the same
+    // revision, and two different signed versions of one revision make the offer unacceptable for good.
+    const step = `${ownerState.kind === 'pending' ? 'first' : `next:${ownerState.revision}`}:${JSON.stringify(baseOffer.rawTerms)}:${baseOffer.paymentMethod}`
+    try {
+      if (ownerSigned.current?.step !== step) {
+        const terms = ownerTerms(baseOffer)
+        ownerSigned.current = { step, envelope: ownerState.kind === 'pending' ? signFirstEnvelope(terms, keypair) : signNextEnvelope(terms, keypair, ownerState) }
+      }
+      await sailsClient.liquidity.publishOfferEnvelope(baseOffer.id, ownerSigned.current.envelope)
+      ownerSigned.current = null
+      toast.success(t('offer.owner.done'))
+    } catch {
+      toast.error(t('offer.owner.failed'))
+    } finally {
+      setOwnerTick((n) => n + 1) // read the node again: a send that failed on the way back may have landed
+      setOwnerBusy(false)
+    }
+  }
 
   const back = (
     <Link to="/" className="touch:min-h-11 text-body-sm text-brand-text-secondary hover:text-brand-text inline-flex items-center gap-1 w-fit">
@@ -201,6 +275,8 @@ export function OfferDetail() {
       return
     }
     if (!hasAvailablePaymentMethod(offer)) return
+    // Only a signed version that verified for this offer and owner can be accepted; its id goes with the trade.
+    if (needsSigned && !signed?.ok) return
     if (!amountNum || !withinLimits) {
       toast.error(t('offer.toast.outOfLimits'))
       return
@@ -214,7 +290,7 @@ export function OfferDetail() {
       // DISCOVERING -> MATCHED -> NEGOTIATING (RFC-018) — not a client-
       // side mock Trade built from whatever was picked here.
       if (pickMethod) demoHooks().stageTradePaymentMethod?.(chosenMethod)
-      const trade = await sailsClient.openp2p.trade(offer.id, String(amountNum), tradeIdempotencyKeyRef.current)
+      const trade = await sailsClient.openp2p.trade(offer.id, String(amountNum), tradeIdempotencyKeyRef.current, signed?.ok ? signed.envelopeId : undefined)
       // A NEW key for whatever this user does next — this one is now
       // either COMPLETED or (if the whole request somehow still fails
       // downstream of trade creation) irrelevant, since navigation below
@@ -223,7 +299,11 @@ export function OfferDetail() {
       toast.success(t('offer.toast.started'))
       navigate(`/trade/${trade.id}`, { state: { offer, amount: amountNum } })
     } catch (err) {
-      toast.error(errorMessage(err, t('offer.toast.startFailed')))
+      // The version on screen may have expired or been replaced since the page loaded: ask the node again.
+      const sentId = needsSigned && signed?.ok ? signed.envelopeId : null
+      const why = sentId ? afterRefusal(err, sentId, await readAcceptable()) : null
+      if (why) setSigned(why.signed)
+      toast.error(why ? t(why.key) : errorMessage(err, t('offer.toast.startFailed')))
     } finally {
       setStartingTrade(false)
     }
@@ -268,6 +348,21 @@ export function OfferDetail() {
               <p className="text-body-sm text-brand-text-secondary mt-2">
                 {t('offer.own.body')}
               </p>
+              {needsSigned && ownerState?.kind === 'pending' && <Alert tone="warning" size="sm" className="mt-3"><strong>{t('offer.owner.pending')}</strong> {t('offer.owner.pendingBody')}</Alert>}
+              {needsSigned && ownerState?.kind === 'renew' && <Alert tone="warning" size="sm" className="mt-3">{t(ownerState.why === 'expired' ? 'offer.owner.expired' : 'offer.owner.changed')}</Alert>}
+              {needsSigned && ownerState?.kind === 'blocked' && <Alert tone="warning" size="sm" className="mt-3">{t('offer.signed.blocked')}</Alert>}
+              {needsSigned && ownerState?.kind === 'error' && <Alert tone="info" size="sm" className="mt-3">{t('offer.signed.error')}</Alert>}
+              {needsSigned && baseOffer && (ownerState?.kind === 'pending' || ownerState?.kind === 'renew') && (
+                <dl className="mt-3 grid gap-1 text-body-sm">
+                  {ownerState.kind === 'renew' && <div><dt className="inline text-brand-text-secondary">{t('offer.owner.wasSigned')}: </dt><dd className="inline">{termsLine(baseOffer.asset, ownerState.signed)}</dd></div>}
+                  <div><dt className="inline text-brand-text-secondary">{t('offer.owner.willSign')}: </dt><dd className="inline font-medium" data-testid="owner-terms-to-sign">{termsLine(baseOffer.asset, ownerTerms(baseOffer))}</dd></div>
+                </dl>
+              )}
+              {needsSigned && (ownerState?.kind === 'pending' || ownerState?.kind === 'renew') && (
+                <Button onClick={signOwnerEnvelope} loading={ownerBusy} disabled={!keypair} className="mt-4 w-full min-h-10 touch:min-h-11">
+                  {t(ownerState.kind === 'pending' ? 'offer.owner.resend' : 'offer.owner.republish')}
+                </Button>
+              )}
               <Link to={TRADES_ROUTES.offers} className={cn(buttonVariants({ variant: 'outline', className: 'mt-4 w-full min-h-10 touch:min-h-11' }))}>
                 {t('offer.own.link')}
               </Link>
@@ -339,7 +434,10 @@ export function OfferDetail() {
               {!hasAvailablePaymentMethod(offer) && (
                 <Alert tone="info" size="sm" className="mt-3">{t('offer.ticket.methodNotAvailable')}</Alert>
               )}
-              <Button onClick={handleStartTrade} loading={startingTrade} disabled={!hasAvailablePaymentMethod(offer)} variant={offer.side === 'SELL' ? 'buy' : 'sell'} className="mt-4 w-full min-h-10 touch:min-h-11">
+              {user && needsSigned && signed === null && <Alert tone="info" size="sm" className="mt-3">{t('offer.signed.checking')}</Alert>}
+              {user && needsSigned && signed?.ok === false && <Alert tone="warning" size="sm" className="mt-3">{t(blockedKey(signed))}</Alert>}
+              {user && needsSigned && signed?.ok === false && signed.kind === 'error' && <Button variant="outline" onClick={() => setSignedTick((n) => n + 1)} className="mt-2 min-h-11 text-sm">{t('trade.page.retry')}</Button>}
+              <Button onClick={handleStartTrade} loading={startingTrade} disabled={!hasAvailablePaymentMethod(offer) || (!!user && needsSigned && !signed?.ok)} variant={offer.side === 'SELL' ? 'buy' : 'sell'} className="mt-4 w-full min-h-10 touch:min-h-11">
                 {startingTrade ? t('offer.ticket.starting') : t(offer.side === 'SELL' ? 'offer.ticket.buy' : 'offer.ticket.sell', { asset: ASSET_SHORT_LABELS[offer.asset] })}
               </Button>
             </Card>

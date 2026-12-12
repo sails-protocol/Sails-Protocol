@@ -252,3 +252,30 @@ describe('SailsIdentityModule.authenticateWithWallet — real signature verified
     expect(Buffer.from(signMessage.mock.calls[0][0]).toString('utf8')).toBe(challenge)
   })
 })
+
+describe("login challenge format — the SDK signs only a 64-lowercase-hex challenge", () => {
+  const bad = [
+    'DEADBEEF'.repeat(8), // upper case
+    'deadbeef'.repeat(8) + '00', // 66 chars
+    'deadbeef'.repeat(7), // 56 chars
+    'sails-trade-commitment-v1|x', // arbitrary text chosen by the server
+    'zz'.repeat(32), // 64 chars, not hex
+  ]
+
+  it.each(bad)("authenticate() refuses to sign challenge %p and sends nothing", async (challenge) => {
+    const fetchImpl = fakeFetch([{ status: 200, body: { success: true, data: { challenge, expiresIn: 120 } } }])
+    const transport = new SailsTransport({ baseUrl: 'http://localhost:3000', fetchImpl: fetchImpl as unknown as typeof fetch })
+    await expect(new SailsIdentityModule(transport).authenticate(generateKeypair())).rejects.toThrow(/64 lowercase hex/)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(bad)("authenticateWithWallet() refuses challenge %p without calling the wallet", async (challenge) => {
+    const keypair = generateKeypair()
+    const signMessage = jest.fn(async (m: Uint8Array) => nacl.sign.detached(m, keypair.secretKey))
+    const fetchImpl = fakeFetch([{ status: 200, body: { success: true, data: { challenge, expiresIn: 120 } } }])
+    const transport = new SailsTransport({ baseUrl: 'http://localhost:3000', fetchImpl: fetchImpl as unknown as typeof fetch })
+    await expect(new SailsIdentityModule(transport).authenticateWithWallet(bytesToHex(keypair.publicKey), { signMessage })).rejects.toThrow(/64 lowercase hex/)
+    expect(signMessage).not.toHaveBeenCalled()
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+})

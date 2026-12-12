@@ -198,7 +198,7 @@ export function FilterPanel({ open, onClose, filters, onChange, currency }: Prop
               className="w-full mb-2"
             />
             <div className="flex gap-1.5 flex-wrap">
-              {AMOUNT_PRESETS[currency].map((preset) => (
+              {(AMOUNT_PRESETS[currency] ?? []).map((preset) => (
                 <FilterChip key={preset} label={formatByCurrency(preset, currency)} selected={draft.amount === String(preset)} onToggle={() => set('amount', String(preset))} />
               ))}
             </div>

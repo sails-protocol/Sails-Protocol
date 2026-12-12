@@ -109,8 +109,65 @@ export async function inspectRuntimePrivileges(query: Query = prisma.$queryRaw.b
       findings.push(`has ${e.privilege} on ${e.name}${e.col ? '.' + e.col : ''} beyond its privilege class (${e.class ?? 'unclassified'})`)
     }
   }
+
+  // R7 (CTO 31 CP079 D3): the ONLY door to Prisma's migration bookkeeping is public.sails_migration_state() (migration 20261129120000).
+  // Direct privileges on _prisma_migrations are already caught above (it has no class, so nothing is allowed). Here the function itself is
+  // verified from the catalog, because a SECURITY DEFINER function is exactly as safe as its owner, its search_path and its ACL:
+  // present, SQL, STABLE, SECURITY DEFINER with the fixed search_path, the exact four-field result, owned by a role with no elevated
+  // attribute and not by the runtime, executable by this role and NOT by PUBLIC, and with static SQL.
+  const readers = (await query`
+    SELECT p.prosecdef AS secdef, p.provolatile::text AS volatility, p.proconfig::text[] AS config, l.lanname::text AS lang,
+           pg_get_function_result(p.oid) AS result, p.prosrc AS body,
+           (SELECT r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls FROM pg_roles r WHERE r.oid = p.proowner) AS owner_elevated,
+           (p.proowner = (SELECT r.oid FROM pg_roles r WHERE r.rolname = current_user)) AS owned_by_this_role,
+           (p.proowner = (SELECT s.nspowner FROM pg_namespace s WHERE s.nspname = 'public')) AS owner_is_schema_owner,
+           has_function_privilege(current_user, p.oid, 'EXECUTE') AS can_execute,
+           EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                    WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_execute
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      JOIN pg_language l ON l.oid = p.prolang
+     WHERE n.nspname = 'public' AND p.proname = 'sails_migration_state' AND p.pronargs = 0`) as Array<{
+    secdef: boolean; volatility: string; config: string[] | null; lang: string; result: string; body: string
+    owner_elevated: boolean; owned_by_this_role: boolean; owner_is_schema_owner: boolean; can_execute: boolean; public_execute: boolean
+  }>
+  const reader = readers[0]
+  if (!reader) {
+    findings.push('has no migration-state reader public.sails_migration_state() (apply the migrations of this version, then scripts/db/runtime-grants.sql)')
+  } else {
+    if (!reader.secdef) findings.push('sees public.sails_migration_state() without SECURITY DEFINER')
+    if (reader.volatility !== 's') findings.push('sees public.sails_migration_state() that is not STABLE')
+    if (reader.lang !== 'sql') findings.push(`sees public.sails_migration_state() written in ${reader.lang}, not static SQL`)
+    if (JSON.stringify(reader.config ?? []) !== JSON.stringify(['search_path=pg_catalog, pg_temp'])) {
+      findings.push('sees public.sails_migration_state() without the fixed search_path (pg_catalog, pg_temp)')
+    }
+    if (reader.result !== MIGRATION_STATE_RESULT) findings.push(`sees public.sails_migration_state() returning ${reader.result}, not exactly the four gate fields`)
+    // The body runs with the owner's rights: it must be EXACTLY the migration's SELECT. A function with the same signature and another SELECT (another table or column)
+    // would pass every check above, so the body (whitespace collapsed) is compared with the constant that tests/integration/migrationStateReader.test.ts keeps equal to the migration.
+    if (reader.body.replace(/\s+/g, ' ').trim() !== MIGRATION_STATE_BODY) {
+      findings.push('sees public.sails_migration_state() whose body is not exactly the reviewed SELECT from public._prisma_migrations (re-apply migration 20261129120000_migration_state_reader as the migration role)')
+    }
+    // The usual cause is a deploy outside the documented path (migrations run by the master or a superuser): the SECURITY DEFINER function then runs as that role.
+    // An attribute check cannot see a privilege inherited by membership (a managed-database master is not a superuser but may belong to one), so the owner must also be
+    // the owner of schema public, which the documented flow makes the migration role (scripts/db/bootstrap-roles.js; docs/DEPLOYMENT.md).
+    if (reader.owner_elevated || reader.owned_by_this_role || !reader.owner_is_schema_owner) {
+      const who = reader.owned_by_this_role ? 'this application role' : reader.owner_elevated ? 'a role with an elevated attribute' : 'a role that does not own schema public'
+      findings.push(`sees public.sails_migration_state() owned by ${who}, so it would run with that role's privileges: ` +
+        'as the administrator run ALTER FUNCTION public.sails_migration_state() OWNER TO sails_migrator, or run scripts/db/bootstrap-roles.js to return ownership to the migration role and then the migration job ' +
+        '(docs/DEPLOYMENT.md, "The one door to the migration bookkeeping")')
+    }
+    if (reader.public_execute) findings.push('sees public.sails_migration_state() executable by PUBLIC')
+    if (!reader.can_execute) findings.push('cannot EXECUTE public.sails_migration_state() (scripts/db/runtime-grants.sql grants it)')
+  }
   return findings.map((f) => `database role ${String(role.name)} ${f}`)
 }
+
+/** The exact result of public.sails_migration_state() as pg_get_function_result prints it: the four fields the migration gate reads, nothing more. */
+const MIGRATION_STATE_RESULT =
+  'TABLE(migration_name character varying, checksum character varying, finished_at timestamp with time zone, rolled_back_at timestamp with time zone)'
+
+/** The body of public.sails_migration_state() in migration 20261129120000, whitespace collapsed. A test keeps this equal to the migration file. */
+export const MIGRATION_STATE_BODY = 'SELECT m.migration_name, m.checksum, m.finished_at, m.rolled_back_at FROM public._prisma_migrations m'
 
 /** Production always enforces; elsewhere DB_PRIVILEGE_CHECK=enforce|warn opts in (default off). */
 export function privilegeCheckMode(): PrivilegeCheckMode {

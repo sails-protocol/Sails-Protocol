@@ -14,6 +14,9 @@
 import type { SailsTransport } from "../transport";
 import type { PaginatedMessages, PaginatedTrades, ReconciliationResult, Trade } from "../types";
 import { SailsTransportError } from "../errors";
+import type { ArbitrationCommitmentV1, ArbitrationPolicyV1 } from "./arbitration-commitment";
+import type { CommitmentPairListing, CommitmentPairView, CommitmentTerms } from "./commitment-pair";
+import type { TradeCommitmentV2 } from "./trade-commitment";
 
 export interface ChatFrame {
   type: string;
@@ -303,13 +306,50 @@ export class SailsOpenP2PModule {
    * returning the original Trade on a safe replay instead of a second
    * row. See `src/common/idempotency.ts`'s own header for the full
    * server-side contract.
+   *
+   * `acceptedEnvelopeId` (E21) - optional: the signed Offer envelope revision being accepted. The server refuses one
+   * that is not an acceptable revision of that Offer (owner, latest revision, active, terms within its bounds).
    */
-  async trade(offerId: string, amount: string, idempotencyKey?: string): Promise<Trade> {
+  async trade(offerId: string, amount: string, idempotencyKey?: string, acceptedEnvelopeId?: string): Promise<Trade> {
     return this.transport.post<Trade>(
       "/v1/openp2p/trades",
-      { offerId, amount, idempotencyKey },
+      { offerId, amount, idempotencyKey, acceptedEnvelopeId },
       true,
     );
+  }
+
+  /** E25/E26: the node's arbitration policy for a rail and its digest. Public. */
+  async getArbitrationPolicy(rail: string): Promise<{ policy: ArbitrationPolicyV1; digest: string }> {
+    return this.transport.get(`/v1/openp2p/arbitration-policies/${encodeURIComponent(rail)}`);
+  }
+
+  /** E25/E26: canonical terms for a new commitment pair of this trade (its parties only). Complete them with `prepareCommitmentPair()`. */
+  async getCommitmentTerms(tradeId: string): Promise<CommitmentTerms> {
+    return this.transport.get<CommitmentTerms>(`/v1/openp2p/trades/${tradeId}/commitment-terms`, undefined, true);
+  }
+
+  /** E25/E26, taker: propose the pair with its own signatures over both digests. */
+  async proposeCommitmentPair(tradeId: string, input: {
+    idempotencyKey: string;
+    trade: { commitment: TradeCommitmentV2; declaredDigest: string; takerSignature: string };
+    arbitration: { commitment: ArbitrationCommitmentV1; declaredDigest: string; takerSignature: string };
+  }): Promise<CommitmentPairView> {
+    return this.transport.post<CommitmentPairView>(`/v1/openp2p/trades/${tradeId}/commitment-pairs`, input, true);
+  }
+
+  /** E25/E26: the pairs of this trade, newest first (its parties only). */
+  async getCommitmentPairs(tradeId: string): Promise<CommitmentPairListing[]> {
+    return this.transport.get<CommitmentPairListing[]>(`/v1/openp2p/trades/${tradeId}/commitment-pairs`, undefined, true);
+  }
+
+  /** E25/E26: sign a proposed pair (the role comes from the session). COMMITTED once both roles signed in time. */
+  async signCommitmentPair(pairId: string, input: { idempotencyKey: string; tradeSignature: string; arbitrationSignature: string }): Promise<CommitmentPairView> {
+    return this.transport.post<CommitmentPairView>(`/v1/openp2p/commitment-pairs/${pairId}/sign`, input, true);
+  }
+
+  /** E25/E26: withdraw a pair before it is COMMITTED; `proof` signs `withdrawProofDigest(commitmentDigest, arbitrationCommitmentDigest)`. */
+  async withdrawCommitmentPair(pairId: string, input: { idempotencyKey: string; proof: string }): Promise<CommitmentPairView> {
+    return this.transport.post<CommitmentPairView>(`/v1/openp2p/commitment-pairs/${pairId}/withdraw`, input, true);
   }
 
   /**

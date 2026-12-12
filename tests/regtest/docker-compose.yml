@@ -1,0 +1,27 @@
+# T-1 BTC regtest harness. Disposable CI runner only; every image pinned by digest, every port on loopback.
+services:
+  esplora:
+    # docker.io/blockstream/esplora v3.0.1: bitcoind regtest + the Esplora HTTP API. Test/staging only.
+    image: blockstream/esplora@sha256:c9fe515a855631b9d99d6fc72eca410fa26e6fbd23ed4a3edf7db35b1947db80
+    command: ['/srv/explorer/run.sh', 'bitcoin-regtest', 'explorer']
+    ports: ['127.0.0.1:8094:80']
+  postgres:
+    # postgres:16-alpine
+    image: postgres@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: sails_protocol
+    ports: ['127.0.0.1:5432:5432']
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'postgres', '-h', '127.0.0.1']
+      interval: 5s
+      retries: 20
+  redis:
+    # redis:7-alpine
+    image: redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    ports: ['127.0.0.1:6379:6379']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      retries: 20

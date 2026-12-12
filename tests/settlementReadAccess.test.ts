@@ -63,6 +63,7 @@ const PARTICIPANT_KEY_ROWS = [
 const ESCROW_ROW = {
   id: ESCROW_ID, tradeId: TRADE_ID, type: 'MOCK', status: 'DISPUTED', lockedAmount: '0.01', asset: 'BTC',
   events: [], disputes: [DISPUTE_ROW], participantKeys: PARTICIPANT_KEY_ROWS,
+  payoutDestinations: [{ role: 'BUYER', destination: 'bcrt1qbuyer', network: 'regtest', signerPubkey: 'c'.repeat(64), signature: 'd'.repeat(128), createdAt: new Date() }],
 }
 const PENDING_TX_ROW = {
   id: 'pending-tx-1', escrowId: ESCROW_ID, unsignedPsbtBase64: 'cHNidP8BA...', toAddress: 'bc1qoutsider-cannot-see-this',
@@ -222,6 +223,28 @@ describe('GET /v1/settlement/escrow/:id and /disputes/:id — access control (Mi
     await app.close()
   })
 
+  describe('GET /v1/settlement/escrow/:id/deposits (same readers as the escrow)', () => {
+    const get = async (callerId: string | null, id = ESCROW_ID) => app.inject({
+      method: 'GET', url: `/v1/settlement/escrow/${id}/deposits`,
+      headers: callerId ? { authorization: `Bearer ${await authedSession(callerId)}` } : {},
+    })
+
+    it("an authorized party passes authorization; a non-MULTISIG escrow answers 409 DEPOSITS_NOT_SUPPORTED", async () => {
+      for (const who of [BUYER_ID, SELLER_ID, ARBITER_ID]) {
+        const res = await get(who)
+        expect(res.statusCode).toBe(409)
+        expect(JSON.parse(res.body).error).toBe('DEPOSITS_NOT_SUPPORTED')
+      }
+    })
+
+    it("an outsider or an unassigned arbiter gets 403; an unknown escrow 404; no session 401", async () => {
+      expect((await get(OUTSIDER_ID)).statusCode).toBe(403)
+      expect((await get(OTHER_ARBITER_ID)).statusCode).toBe(403)
+      expect((await get(BUYER_ID, 'escrow-unknown')).statusCode).toBe(404)
+      expect((await get(null)).statusCode).toBe(401)
+    })
+  })
+
   describe('GET /v1/settlement/escrow/:id', () => {
     it('buyer can read their own escrow — ALLOW', async () => {
       const token = await authedSession(BUYER_ID)
@@ -262,6 +285,15 @@ describe('GET /v1/settlement/escrow/:id and /disputes/:id — access control (Mi
     // Missão 10, Fase 6.11 — participantKeys additive exposure, gated by
     // the SAME authorization this whole route already enforces. Backend
     // half of Level 2 (server registration integrity) verification.
+    it("the parties read the signed destination records with their signatures; the assigned arbiter reads them without", async () => {
+      const read = async (id: string) => JSON.parse((await app.inject({ method: 'GET', url: `/v1/settlement/escrow/${ESCROW_ID}`, headers: { authorization: `Bearer ${await authedSession(id)}` } })).body).data.payoutDestinations
+      expect((await read(BUYER_ID))[0].signature).toBe('d'.repeat(128))
+      expect((await read(SELLER_ID))[0].signature).toBe('d'.repeat(128))
+      const arbiterCopy = await read(ARBITER_ID)
+      expect(arbiterCopy[0]).toMatchObject({ role: 'BUYER', destination: 'bcrt1qbuyer' })
+      expect(arbiterCopy[0]).not.toHaveProperty('signature')
+    })
+
     describe('participantKeys (Missão 10, Fase 6.11 — additive, same authorization gate)', () => {
       const expectedShape = [
         { participantId: BUYER_ID, role: 'buyer', publicKeyHex: BUYER_PUBKEY_HEX },

@@ -22,6 +22,8 @@ import { StatStrip } from '../components/ui/StatStrip'
 import { SegmentedControl } from '../components/ui/SegmentedControl'
 import type { TradeStatus } from '../types'
 import { t } from '../i18n'
+import { TradeRowMeta } from '../components/trade/TradeRowMeta'
+import { ExportTrades } from '../components/trade/ExportTrades'
 
 // A function, not a constant: the labels follow the interface language.
 const filters = (): { value: TradeStatus | 'Todos'; label: string }[] => [
@@ -124,6 +126,8 @@ export function TradeHistory() {
             <SegmentedControl label={t('trades.history.filterLabel')} options={filters()} value={filter} onChange={setFilter} />
           </div>
 
+          {!busy && trades.length > 0 && <ExportTrades viewerId={user.id} />}
+
           {busy ? (
             <Card className="mt-4 overflow-hidden">
               <ListSkeleton label={t('trades.history.loading')} rows={4} rowClassName="h-[4.4375rem] lg:h-[3.125rem]" />
@@ -168,6 +172,7 @@ export function TradeHistory() {
                           {formatDateTime(tr.createdAt)}
                         </span>
                         <ChevronRight className="hidden lg:block h-4 w-4 text-brand-text-muted" aria-hidden="true" />
+                        <TradeRowMeta trade={tr} />
                       </Link>
                     </li>
                   ))}

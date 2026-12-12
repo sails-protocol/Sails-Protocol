@@ -222,8 +222,8 @@ describe('F4 S1 - escrow commitment binding triggers (real PostgreSQL, raw SQL)'
     const mkLegacy = async (marks: { legacy: boolean; address: boolean }) => {
       const t = await newTrade(), id = randomUUID()
       await replica(() => db.query(
-        `INSERT INTO escrows (id, "tradeId", "lockedAmount", asset, type, "multisigAddr", "legacyPreCommitmentAt", "addressPresentAtCutAt", "updatedAt") VALUES ($1,$2,0.005,'BTC','MULTISIG','bc1qlegacy',$3,$4,now())`,
-        [id, t.tradeId, marks.legacy ? new Date() : null, marks.address ? new Date() : null]))
+        `INSERT INTO escrows (id, "tradeId", "lockedAmount", asset, type, "multisigAddr", "legacyPreCommitmentAt", "addressPresentAtCutAt", "updatedAt") VALUES ($1,$2,0.005,'BTC','MULTISIG',$5,$3,$4,now())`,
+        [id, t.tradeId, marks.legacy ? new Date() : null, marks.address ? new Date() : null, `bc1qlegacy-${id}`]))
       return id
     }
     expect((await db.query(`UPDATE escrows SET status = 'FUNDS_LOCKED' WHERE id = $1`, [await mkLegacy({ legacy: true, address: true })])).rowCount).toBe(1)

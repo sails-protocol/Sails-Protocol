@@ -13,7 +13,7 @@
 import * as bitcoin from 'bitcoinjs-lib'
 import { ValidationError, AppError } from '../../common/errors'
 import { classifyOutputScript, dustThresholdSats, type OutputScriptKind } from './bitcoin-dust-policy'
-import { estimatedVBytesForOutputCount } from './execution-cost-policy'
+import { estimatedVBytesForOutputCount } from './spend-vbytes'
 
 export const PAYOUT_TYPES = { P2WPKH: { dust: 294, vBytes: 31 }, P2WSH: { dust: 330, vBytes: 43 }, P2TR: { dust: 330, vBytes: 43 } } as const
 export type PayoutType = keyof typeof PAYOUT_TYPES
@@ -78,9 +78,24 @@ export function reserveRequired(be: BreakEven, fmaxSats: number): boolean {
   return fmaxSats >= be.dMaxSats + be.vBytes * be.fMaxSatPerVb
 }
 
-/** Construction-time fee rate: never above the committed cap. */
+/**
+ * Construction-time fee rate: a whole sat/vB (the market rate rounded up), never above the committed cap. Whole so the
+ * node, the external signer and the reconciliation all derive the same rate from the miner fee alone (fee = r * vbytes)
+ * and so the same collected amount; a fractional rate would leave a 1-sat choice between buyer and collection.
+ */
 export function effectiveFeeRate(be: BreakEven | null | undefined, marketSatPerVb: number): number {
-  return be ? Math.min(marketSatPerVb, be.fMaxSatPerVb) : marketSatPerVb
+  return be ? Math.min(Math.ceil(marketSatPerVb), be.fMaxSatPerVb) : marketSatPerVb
+}
+
+/** The whole rate an n-output break-even spend was built at, read from its miner fee; null when no r in [1, cap] gives it. */
+export function breakEvenRateOf(minerFeeSats: bigint, outputCount: number, cap: number): bigint | null {
+  const v = BigInt(estimatedVBytesForOutputCount(outputCount))
+  return minerFeeSats > 0n && minerFeeSats % v === 0n && minerFeeSats / v <= BigInt(cap) ? minerFeeSats / v : null
+}
+
+/** What the collection output's own vbytes cost at rate r: the amount break-even nets out of the fee. */
+export function collectionOutputCostAt(r: bigint): bigint {
+  return r * BigInt(estimatedVBytesForOutputCount(2) - estimatedVBytesForOutputCount(1))
 }
 
 /** Escrow creation: a registered payout address of a type outside the committed allowed types is refused. */

@@ -101,12 +101,23 @@ export interface Trade {
   cancelledAt: string | null
   createdAt: string
   updatedAt: string
+  // E21 - the trade's own Intent and, when the trade accepted a signed Offer envelope revision, that envelope. Optional:
+  // older servers do not return them.
+  tradeIntentId?: string | null
+  acceptedEnvelopeId?: string | null
   // Only populated by openp2p.getTrade() (GET /v1/openp2p/trades/:id) —
   // the Offer this Trade was accepted from, so a caller mid-trade can
   // still see paymentMethod/paymentDetails (where to actually send fiat)
   // without having to have kept the OfferDetail page's own fetch around.
   // Optional because trade()'s create response doesn't include it.
   offer?: Offer
+  // Only populated by openp2p.getTrades(): the release/refund transaction, which also carries the Protocol Fee output.
+  // null when nothing was sent. `confirmations: null` means not read, never zero. Older servers omit the field.
+  settlement?: {
+    txid: string
+    confirmations: number | null
+    fee: { requiredConfirmations: number | null; collectionStatus: string | null } | null
+  } | null
 }
 
 // Fase 2 (SDK React) — GET /v1/openp2p/trades (trade.service.ts's
@@ -244,6 +255,13 @@ export interface Escrow {
   // as "no disclosed custody model," never assume either full-custody or
   // non-custody from its absence.
   custodyModel?: string | null
+  // Party-signed payout destinations (MULTISIG escrows created with them; see submitKey()). Only getEscrow()/
+  // getEscrowByTrade() populate these. An escrow that requires them has no `multisigAddr` until both roles have one.
+  payoutRecordsRequired?: boolean
+  // `signature` reaches only the trade's parties (to verify the record on the device); the assigned arbiter reads it without.
+  payoutDestinations?: { role: "BUYER" | "SELLER"; destination: string; network: "mainnet" | "testnet" | "regtest"; signerPubkey: string; signature?: string; createdAt: string }[]
+  /** The commitment digest each payout destination record signs over. */
+  commitmentPair?: { commitmentDigest: string } | null
 }
 
 // Sails OpenProof (RFC-006, PROTOCOL_SPECIFICATION.md §1.8) — real as of

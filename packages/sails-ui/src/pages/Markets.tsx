@@ -220,8 +220,9 @@ function ExploreView() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-brand-surface p-4">
         <p className="min-w-0 flex-1 basis-60 text-body-sm text-brand-text">{marketsValueLine()}</p>
-        <div className="flex flex-wrap gap-2">
-          <Link to={MARKETS_ROUTES.create} className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'touch:min-h-11')}>
+        <div className="flex min-w-0 max-w-full flex-wrap gap-2">
+          {/* The label wraps (fr/de at 200% text) instead of pushing the page wider; the height grows with it. */}
+          <Link to={MARKETS_ROUTES.create} className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left touch:min-h-11')}>
             <MARKET_ACTION_ICON.create aria-hidden="true" />{t('markets.action.create')}
           </Link>
         </div>

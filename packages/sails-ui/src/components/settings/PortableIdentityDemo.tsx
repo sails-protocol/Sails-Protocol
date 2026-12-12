@@ -8,7 +8,6 @@
  * configurada", "Em breve", "Seus contatos ficam neste aparelho").
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router'
 import {
   ArrowLeft, Ban, BellRing, ChevronDown, CircleAlert, CircleCheck, CircleOff, FileLock2, Fingerprint, Hourglass, KeyRound,
   MessageSquareOff, QrCode, Radio, RotateCcw, SearchCheck, Server, ServerCog, ShieldAlert, Star, TimerOff, Wallet, type LucideIcon,
@@ -140,15 +139,12 @@ function QrApproval() {
 }
 
 /** What the portable identity never brings back (end of the activation). */
-function Limits({ onLeave }: { onLeave?: () => void }) {
+function Limits() {
   return (
     <section aria-labelledby="identity-limits" className="space-y-2 rounded-lg bg-brand-elevated p-3">
       <h3 id="identity-limits" className="text-sm font-medium text-brand-text">{t('identity.limits.title')}</h3>
       <Fact icon={MessageSquareOff}>{t('identity.limits.messages')}</Fact>
       <Fact icon={Wallet}>{t('identity.limits.funds')}</Fact>
-      <Link to="/settings?section=seguranca" onClick={onLeave} className="inline-flex min-h-8 items-center text-body-sm font-medium text-brand-link underline-offset-2 hover:underline touch:min-h-11">
-        {t('identity.limits.backupLink')}
-      </Link>
     </section>
   )
 }
@@ -180,7 +176,7 @@ export function ActivationFlow({ onDone }: { onDone: () => void }) {
         <CircleCheck aria-hidden="true" className="mt-0.5 size-icon-md shrink-0 text-brand-success-fg" />{t('identity.activate.done')}
       </p>
       <Fact icon={Radio} tone="text-brand-success-fg">{t('identity.activate.comms')}</Fact>
-      <Limits onLeave={onDone} />
+      <Limits />
       <Note />
       {/* One primary way out of the last screen (the dialog's own close stays the only "Fechar"). */}
       <Button onClick={onDone} className="w-full touch:min-h-11">{t('identity.finish')}</Button>
@@ -468,18 +464,20 @@ export function PortableIdentityRows() {
           <SettingsRow icon={RotateCcw} label={t('identity.recover.row')} description={t('identity.recover.rowDescription')} plannedLabel={soon} />
         </>
       )}
-      <li className="flex items-start gap-3 px-4 py-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-elevated">
-          <FileLock2 aria-hidden="true" className="h-4 w-4 text-brand-text-secondary" />
-        </span>
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <h3 className="text-sm font-medium text-brand-text">{t('identity.social.title')}</h3>
-          <p className="text-body-sm text-brand-text-secondary">{t('identity.social.included')}</p>
-          <p className="max-w-[68ch] text-body-sm text-brand-text-secondary">{t('identity.social.excluded')}</p>
-          <p className="max-w-[68ch] text-body-sm text-brand-text-secondary">{t('identity.social.today')}</p>
-          <p className="max-w-[68ch] text-body-sm text-brand-text-secondary">{t('identity.limits.messages')}</p>
-        </div>
-      </li>
+      {demo && (
+        <li className="flex items-start gap-3 px-4 py-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-elevated">
+            <FileLock2 aria-hidden="true" className="h-4 w-4 text-brand-text-secondary" />
+          </span>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <h3 className="text-sm font-medium text-brand-text">{t('identity.social.title')}</h3>
+            <p className="text-body-sm text-brand-text-secondary">{t('identity.social.included')}</p>
+            <p className="max-w-[68ch] text-body-sm text-brand-text-secondary">{t('identity.social.excluded')}</p>
+            <p className="max-w-[68ch] text-body-sm text-brand-text-secondary">{t('identity.social.today')}</p>
+            <p className="max-w-[68ch] text-body-sm text-brand-text-secondary">{t('identity.limits.messages')}</p>
+          </div>
+        </li>
+      )}
       {demo ? (
         <li className="flex items-start gap-3 px-4 py-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-elevated">

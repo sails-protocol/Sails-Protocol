@@ -4,7 +4,8 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const badgeVariants = cva(
-  "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors",
+  // max-w-full + hyphens: a one-word tag longer than the row (de "Anschauungsbeispiel" at 200% text) breaks at a syllable.
+  "inline-flex max-w-full items-center rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors hyphens-auto",
   {
     variants: {
       variant: {

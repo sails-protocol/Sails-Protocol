@@ -18,6 +18,7 @@ import {
   SigningIntentVerificationError,
 } from '../src/modules/wallet-verification'
 import type { ExpectedSigningIntent } from '../src/modules/wallet-verification'
+import { verifyAndSignWithinNetworkConditions, type MinerFeeConditions } from '../src/modules/operational-fee'
 
 bitcoin.initEccLib(ecc)
 const network = bitcoin.networks.testnet
@@ -536,5 +537,130 @@ describe('Fase 5.2 — remote wallet consumes a real GET-escrow-shaped response 
     ] }
     const arbiterEntry = legacyEscrow.participantKeys.find((k) => (k.role as string) === 'arbiter')
     expect(arbiterEntry).toBeUndefined()
+  })
+})
+
+describe('verifySigningIntent — independent miner fee ceiling', () => {
+  const signers = ['buyer-id', 'seller-id']
+  /** A PSBT whose server-reported minerFee agrees with it exactly: only the ceiling can refuse it. */
+  function withFee(inputValue: bigint, fee: bigint, outputCount = 1) {
+    const each = (inputValue - fee) / BigInt(outputCount)
+    const outputs = Array.from({ length: outputCount }, (_, i) => ({
+      address: i % 2 ? SELLER_ADDR : RELEASE_ADDR,
+      value: i === 0 ? inputValue - fee - each * BigInt(outputCount - 1) : each,
+    }))
+    const base = baseExpected()
+    const expected = { ...base, input: { ...base.input, value: inputValue }, outputs, minerFee: fee }
+    return verifySigningIntent(buildPsbt({ inputValue, outputs }), expected, signers)
+  }
+  const refusedOnlyByCeiling = (r: ReturnType<typeof withFee>) => {
+    expect(r.ok).toBe(false)
+    expect(r.mismatches.map((m) => m.field)).toEqual(['minerFeeCeiling'])
+  }
+
+  it('refuses a fee above the ceiling even when the server reports exactly that fee', () => {
+    refusedOnlyByCeiling(withFee(1_000_000n, 150_000n))
+  })
+
+  it.each([
+    ['rate bound, 1 output', 1_000_000n, 1, 32_800n],
+    ['rate bound, 2 outputs', 1_000_000n, 2, 41_400n],
+    ['rate bound, 3 outputs', 1_000_000n, 3, 50_000n],
+    ['20% of the input', 100_000n, 1, 20_000n],
+    ['10 000 sat floor', 30_000n, 1, 10_000n],
+  ])('accepts the ceiling and refuses one satoshi more: %s', (_name, input, outputs, ceiling) => {
+    expect(withFee(input, ceiling, outputs).mismatches).toEqual([])
+    refusedOnlyByCeiling(withFee(input, ceiling + 1n, outputs))
+  })
+
+  it('never lets the floor take more than half of a tiny input', () => {
+    expect(withFee(12_000n, 6_000n).mismatches).toEqual([])
+    refusedOnlyByCeiling(withFee(12_000n, 6_001n))
+  })
+
+  it('refuses outputs worth more than the input', () => {
+    const r = withFee(100_000n, -1n)
+    expect(r.mismatches.map((m) => m.field)).toEqual(['minerFeeCeiling'])
+  })
+
+  it('verifyAndSignEscrowPsbt() never signs above the ceiling', () => {
+    const fee = 150_000n
+    const outputs = [{ address: RELEASE_ADDR, value: 1_000_000n - fee }]
+    const base = baseExpected()
+    const expected = { ...base, input: { ...base.input, value: 1_000_000n }, outputs, minerFee: fee }
+    expect(() => verifyAndSignEscrowPsbt(buildPsbt({ inputValue: 1_000_000n, outputs }), expected, signers, buyer.privateKey))
+      .toThrow(SigningIntentVerificationError)
+  })
+})
+
+describe('verifyAndSignWithinNetworkConditions — operational miner fee ceiling', () => {
+  const signers = ['buyer-id', 'seller-id']
+  // One output: 164 vbytes. `rate` is what the transaction really pays.
+  const run = (rate: number, conditions: MinerFeeConditions, opts: { input?: bigint; operation?: 'RELEASE' | 'REFUND'; fee?: bigint } = {}) => {
+    const input = opts.input ?? INPUT_VALUE
+    const fee = opts.fee ?? BigInt(Math.ceil(rate * 164))
+    const psbt = buildPsbt({ inputValue: input, outputs: [{ address: RELEASE_ADDR, value: input - fee }] })
+    const expected: ExpectedSigningIntent = {
+      ...baseExpected(), operation: opts.operation ?? 'RELEASE', minerFee: fee,
+      input: { ...baseExpected().input, value: input }, outputs: [{ address: RELEASE_ADDR, value: input - fee }],
+    }
+    return { psbt, result: verifyAndSignWithinNetworkConditions(psbt, expected, signers, buyer.privateKey, conditions) }
+  }
+
+  it('signs at the ceiling and waits one sat above it', () => {
+    expect(run(0, { referenceFeeRate: 10 }, { fee: 3280n }).result.status).toBe('signed')
+    expect(run(0, { referenceFeeRate: 10 }, { fee: 3281n }).result).toEqual({
+      status: 'waitingForNetworkConditions', message: 'Waiting for network conditions.', feeSats: 3281n, maxFeeSats: 3280n, referenceFeeRate: 10,
+    })
+  })
+
+  it('never lets the ceiling fall below 5 sat/vB', () => {
+    expect(run(5, { referenceFeeRate: 1 }).result.status).toBe('signed')
+    expect(run(6, { referenceFeeRate: 1 }).result.status).toBe('waitingForNetworkConditions')
+  })
+
+  it('signs again once the reference catches up', () => {
+    expect(run(100, { referenceFeeRate: 2 }).result.status).toBe('waitingForNetworkConditions')
+    // 100 sat/vB on 1 000 000 sats is under 10%.
+    expect(run(100, { referenceFeeRate: 60 }, { input: 1_000_000n }).result.status).toBe('signed')
+  })
+
+  it('applies the committed cap to a release and never to a refund', () => {
+    const conditions = { referenceFeeRate: 20, committedMaxFeeRate: 10 }
+    expect(run(15, conditions).result.status).toBe('waitingForNetworkConditions')
+    expect(run(15, conditions, { operation: 'REFUND' }).result.status).toBe('signed')
+  })
+
+  it('waits above the extreme ceiling whatever reference the caller reports', () => {
+    expect(run(201, { referenceFeeRate: 10_000 }, { input: 1_000_000n }).result.status).toBe('waitingForNetworkConditions')
+  })
+
+  it('asks above 10% of the input and signs only the confirmed transaction', () => {
+    const asked = run(80, { referenceFeeRate: 50 }).result // 13 120 sats of 100 000
+    expect(asked).toMatchObject({ status: 'confirmationRequired', feeSats: 13_120n, inputSats: 100_000n, referenceFeeRate: 50 })
+    const digest = (asked as { digest: string }).digest
+    expect(run(80, { referenceFeeRate: 50, confirmedDigest: digest }).result.status).toBe('signed')
+    expect(run(81, { referenceFeeRate: 50, confirmedDigest: digest }).result.status).toBe('confirmationRequired')
+    // A confirmation never passes the ceiling.
+    expect(run(101, { referenceFeeRate: 50, confirmedDigest: digest }).result.status).toBe('waitingForNetworkConditions')
+  })
+
+  it('does not ask at exactly 10%', () => {
+    expect(run(0, { referenceFeeRate: 50 }, { fee: 10_000n }).result.status).toBe('signed')
+    expect(run(0, { referenceFeeRate: 50 }, { fee: 10_001n }).result.status).toBe('confirmationRequired')
+  })
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])('refuses to sign without a usable reference rate (%s)', (referenceFeeRate) => {
+    expect(() => run(2, { referenceFeeRate })).toThrow('reference fee rate')
+  })
+
+  it('reports a wrong transaction as a mismatch, never as waiting', () => {
+    const psbt = buildPsbt({ outputs: [{ address: SELLER_ADDR, value: INPUT_VALUE - 50_000n }] })
+    const expected = { ...baseExpected(), minerFee: 50_000n, outputs: [{ address: RELEASE_ADDR, value: INPUT_VALUE - 50_000n }] }
+    expect(() => verifyAndSignWithinNetworkConditions(psbt, expected, signers, buyer.privateKey, { referenceFeeRate: 2 }))
+      .toThrow(SigningIntentVerificationError)
+  })
+  it('refuses outputs above the input instead of waiting for them', () => {
+    expect(() => run(0, { referenceFeeRate: 2 }, { fee: -1n })).toThrow(SigningIntentVerificationError)
   })
 })

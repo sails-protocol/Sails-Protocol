@@ -89,7 +89,7 @@ describe('Sails Core Implementation Program M3.5 — SemanticTransitionRecord at
     const fx = await createCommitmentFixture(prisma, { asset: 'BTC', rail: 'MULTISIG', seed: 0x10 + Math.floor(Math.random() * 0xc0) })
     const { tradeId, pairId } = await fx.committedPair()
     const escrow = await prisma.escrow.create({
-      data: { tradeId, type: 'MULTISIG', status: 'FUNDS_LOCKED', asset: 'BTC', lockedAmount: '0.001', timelockHours: 1, expiresAt: new Date(Date.now() - 60_000), commitmentPairId: pairId },
+      data: { tradeId, type: 'MULTISIG', payoutRecordsRequired: false, status: 'FUNDS_LOCKED', asset: 'BTC', lockedAmount: '0.001', timelockHours: 1, expiresAt: new Date(Date.now() - 60_000), commitmentPairId: pairId },
     })
     return { escrow }
   }

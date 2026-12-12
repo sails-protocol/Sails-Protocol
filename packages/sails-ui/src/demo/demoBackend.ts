@@ -213,6 +213,9 @@ function seed(): DemoState {
   ])
   // Funds locked in a MULTISIG escrow, the demo user selling: "Cancelar e devolver" starts the refund round.
   add(seedTrade('f2d84b17-demo-m1', o('demo-offer-me-1'), m, ME, '0.003', daysAgo(0.1), 'ACTIVE'), 'FUNDS_LOCKED', undefined, multisigEscrow)
+  // The demo user selling with the deadline passed ("Pedir recuperação"), and a closed MULTISIG with no payout recorded.
+  add(seedTrade('e1c0a5d2-demo-m2', o('demo-offer-me-1'), m, ME, '0.002', daysAgo(5), 'ACTIVE'), 'EXPIRED', undefined, multisigEscrow)
+  add(seedTrade('c93b7a40-demo-m3', o('demo-offer-me-1'), m, ME, '0.001', daysAgo(1), 'COMPLETED'), 'COMPLETED', undefined, multisigEscrow)
   // Disputes between other fictional parties, assigned to the demo user as arbiter.
   add(seedTrade('b62f0a49-demo-x1', o('demo-offer-1'), f, g, '0.03', daysAgo(1), 'DISPUTED'), 'DISPUTED', (eid) => [
     newDispute('b62f0a49-demo-x1', eid, f, ME, 'Paguei via PIX e o vendedor não liberou os fundos (exemplo fictício).', daysAgo(1), {
@@ -941,12 +944,17 @@ export function installDemoBackend() {
       const me = needMe()
       const e = findEscrow(id)
       if (!isParty(findTrade(e.tradeId), me)) throw notFound('Escrow')
-      if (!['CREATED', 'FUNDS_LOCKED', 'PAYMENT_PENDING'].includes(e.status)) throw new Error(`Não é possível abrir disputa com o escrow em ${e.status}`)
+      if (!['CREATED', 'FUNDS_LOCKED', 'PAYMENT_PENDING', 'EXPIRED'].includes(e.status)) throw new Error(`Não é possível abrir disputa com o escrow em ${e.status}`)
       const d = newDispute(e.tradeId, id, me, JUDGE, reason, now(), { evidence: initialEvidence ?? [] })
       const t = findTrade(e.tradeId)
       for (const pid of [t.buyerId, t.sellerId]) findParticipant(pid).disputeCount += 1
       setEscrowStatus(e, 'DISPUTED', { disputes: [d] })
       return clone(d)
+    },
+    async initiateExpiryRecovery(id) {
+      const e = findEscrow(id)
+      if (e.status !== 'EXPIRED' || findTrade(e.tradeId).sellerId !== needMe()) throw new SailsValidationError('A recuperação por prazo é do vendedor, com o escrow vencido (modo demonstração)')
+      return this.dispute!(id, 'Prazo do escrow vencido (exemplo fictício).')
     },
     async listDisputes(pagination) {
       const me = needMe()

@@ -42,7 +42,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { generateKeypair, LocalKeypairWalletAdapter, type Ed25519Keypair, type WalletAdapter, type SailsAuthError } from '@satsails/p2p-trading-sdk'
 import type { User } from '../types'
 import { sailsClient } from '../lib/sailsClient'
-import { deriveKeyFromPassphrase, encryptBytes, decryptBytes } from '../lib/keyEncryption'
+import { openWithPassphrase, encryptBytes, decryptBytes } from '../lib/keyEncryption'
 import { WrongPassphraseError } from '../lib/errors'
 import { createSessionEpochGate } from '../lib/sessionEpochGate'
 import { setAvatarChoiceOwner } from '../lib/avatarChoice'
@@ -246,8 +246,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (passphrase: string) => {
     setLoading(true)
     try {
-      const derivedKey = await deriveKeyFromPassphrase(passphrase)
-      let keypair = await loadStoredKeypair(derivedKey) // throws WrongPassphraseError on a real mismatch
+      // throws WrongPassphraseError on a real mismatch
+      const { key: derivedKey, value: stored } = await openWithPassphrase(passphrase, loadStoredKeypair)
+      let keypair = stored
       if (!keypair) {
         keypair = generateKeypair()
         // identity.create() registers a real Participant for this fresh

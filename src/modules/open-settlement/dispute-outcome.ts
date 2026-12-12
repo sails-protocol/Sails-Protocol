@@ -81,6 +81,7 @@ import {
   buildAttributedArbitrationTransitionRecord,
 } from './economic-outcome'
 import { economicDispositionLockKey } from './economic-disposition-authority'
+import { payoutRecordsApply, payoutRecordsFor } from './payout-destination-records'
 
 type SemanticTransitionRecordRow = NonNullable<Awaited<ReturnType<typeof prisma.semanticTransitionRecord.findUnique>>>
 
@@ -160,6 +161,16 @@ async function resolveBeneficiaryDestination(tx: Prisma.TransactionClient, parti
     )
   }
   return registered.address
+}
+
+/** The signed payout destination of each party, by participant id, from the records of the escrow's current keys. */
+async function signedDestinations(tx: Prisma.TransactionClient, escrowId: string, buyerId: string, sellerId: string): Promise<Map<string, string>> {
+  const keys = await tx.escrowParticipantKey.findMany({ where: { escrowId, role: { in: ['buyer', 'seller'] } } })
+  const buyer = keys.find((k) => k.role === 'buyer')
+  const seller = keys.find((k) => k.role === 'seller')
+  if (!buyer || !seller) throw new EscrowError(`Escrow ${escrowId} has no complete key set: its signed payout destinations cannot be resolved`)
+  const records = await payoutRecordsFor(tx, escrowId, { buyer: buyer.pubkey, seller: seller.pubkey })
+  return new Map([[buyerId, records.find((r) => r.role === 'BUYER')!.destination], [sellerId, records.find((r) => r.role === 'SELLER')!.destination]])
 }
 
 /** Which beneficiaries actually need a resolved destination for a given ruling — REFUND never touches the buyer's payout address, RELEASE never touches the seller's. */
@@ -287,21 +298,24 @@ export async function commitAuthoritativeDisputeRuling(
         authoritySignature: authoritySignatureHex,
         authorityIssuedAt: new Date(payload.issuedAt),
         authorityBuyerBps: payload.buyerBps,
+        authorityDecisionVersion: payload.version ?? null,
       },
     })
     if (claim.count === 0) {
       return { committed: false, reason: 'DISPUTE_STATE_LOST_RACE' } as const
     }
     // D11-R - same rule as applyRuling()'s resolve-write: only a DISPUTED escrow takes a ruling; throwing rolls the claim back.
-    const escrowNow = await tx.escrow.findUnique({ where: { id: dispute.escrowId }, select: { status: true } })
+    const escrowNow = await tx.escrow.findUnique({ where: { id: dispute.escrowId }, select: { id: true, status: true, type: true, payoutRecordsRequired: true } })
     if (escrowNow && escrowNow.status !== 'DISPUTED') {
       throw new EscrowError(`Ruling ${payload.outcome} for dispute ${dispute.id} refused: escrow ${dispute.escrowId} is ${escrowNow.status}, not DISPUTED, so this ruling cannot execute.`)
     }
 
     const beneficiaries = beneficiariesFor(payload.outcome, buyerId, sellerId)
     const destinations: BeneficiaryDestination[] = []
+    // A new escrow pays each beneficiary its own party-signed payout destination; the registered PayoutAddress is not read.
+    const signed = escrowNow && payoutRecordsApply(escrowNow) ? await signedDestinations(tx, dispute.escrowId, buyerId, sellerId) : null
     for (const beneficiary of beneficiaries) {
-      destinations.push({ beneficiary, destination: await resolveBeneficiaryDestination(tx, beneficiary, asset) })
+      destinations.push({ beneficiary, destination: signed ? signed.get(beneficiary)! : await resolveBeneficiaryDestination(tx, beneficiary, asset) })
     }
     const destinationBinding = buildOutcomeDestinationBinding(destinations)
     const outcome = buildArbitrationOutcome(outcomeContent, destinationBinding)

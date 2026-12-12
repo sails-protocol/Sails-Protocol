@@ -276,9 +276,24 @@ describe('config/index.ts — production boot gates (Missão 06.5)', () => {
     })
 
     it("accepts 'regtest' explicitly", () => {
-      const load = loadConfig({ ...REQUIRED_PROD_ENV, MULTISIG_NETWORK: 'regtest' })
+      const load = loadConfig({ ...REQUIRED_PROD_ENV, MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: 'ab'.repeat(32) })
       expect(load).not.toThrow()
       expect(load().multisig.network).toBe('regtest')
+    })
+
+    it("arbiter ruling key: production on regtest without it refuses to boot; an invalid one refuses everywhere; no key is generated", () => {
+      expect(loadConfig({ ...REQUIRED_PROD_ENV, MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: undefined })).toThrow(/ARBITER_RULING_PUBLIC_KEY is not set/)
+      expect(loadConfig({ ...REQUIRED_PROD_ENV, MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: 'AB'.repeat(32) })).toThrow(/ARBITER_RULING_PUBLIC_KEY must be/)
+      expect(loadConfig({ NODE_ENV: 'development', MULTISIG_NETWORK: 'testnet', ARBITER_RULING_PUBLIC_KEY: 'zz' })).toThrow(/ARBITER_RULING_PUBLIC_KEY must be/)
+    })
+
+    it("arbiter ruling key: outside production on regtest it may be absent (the flow stays off)", () => {
+      const dev = loadConfig({ NODE_ENV: 'development', DATABASE_URL: undefined, REDIS_URL: undefined, ENFORCE_CAPABILITIES: undefined, MOCK_ESCROW: undefined, MOCK_SETTLEMENT: undefined, MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: undefined })
+      expect(dev().settlement.arbiterRulingPublicKey).toBeUndefined()
+    })
+
+    it("arbiter ruling key: a valid one is carried as configured", () => {
+      expect(loadConfig({ ...REQUIRED_PROD_ENV, MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: 'ab'.repeat(32) })().settlement.arbiterRulingPublicKey).toBe('ab'.repeat(32))
     })
 
     it('boots in development with MULTISIG_NETWORK unset — defaults to testnet, preserving existing dev/CI ergonomics', () => {
@@ -648,6 +663,23 @@ describe('config/index.ts — production boot gates (Missão 06.5)', () => {
     it.each(['TRUE', 'False', '1', '0', 'yes', '', ' true', 'true '])('refuses to boot for the invalid value %p, in production and outside it', (v) => {
       expect(loadConfig({ ...REQUIRED_PROD_ENV, METRICS_ENABLED: v })).toThrow(/METRICS_ENABLED/)
       expect(loadConfig({ ...dev, METRICS_ENABLED: v })).toThrow(/METRICS_ENABLED/)
+    })
+  })
+
+  describe("Console relying party (#885): empty means the local defaults only outside production", () => {
+    it.each([["unset", undefined], ["empty, as in a fresh copy of .env.example", ""]])("development with %s uses the local UI", (_label, v) => {
+      const cfg = loadConfig({ NODE_ENV: 'development', CONSOLE_RP_ID: v, CONSOLE_ORIGIN: v })()
+      expect(cfg.console).toEqual({ rpId: 'localhost', origin: 'http://localhost:5173' })
+    })
+
+    it("development keeps a value that is set", () => {
+      const cfg = loadConfig({ NODE_ENV: 'development', CONSOLE_RP_ID: 'ui.test', CONSOLE_ORIGIN: 'https://ui.test' })()
+      expect(cfg.console).toEqual({ rpId: 'ui.test', origin: 'https://ui.test' })
+    })
+
+    it.each([["unset", undefined], ["empty", ""]])("production with %s has no fallback to localhost", (_label, v) => {
+      const cfg = loadConfig({ ...REQUIRED_PROD_ENV, CONSOLE_RP_ID: v, CONSOLE_ORIGIN: v })()
+      expect(cfg.console).toEqual({ rpId: '', origin: '' })
     })
   })
 

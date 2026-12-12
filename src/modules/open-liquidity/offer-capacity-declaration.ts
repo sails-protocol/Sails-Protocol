@@ -13,6 +13,8 @@ import { createHash } from 'crypto'
 import { isCanonicalEd25519Encoding } from './offer-envelope'
 
 export const OFFER_CAPACITY_DOMAIN_TAG = 'sails-offer-capacity-v1'
+/** V2 also binds the Offer revision it was made for: the E25 flow accepts only V2, and only for the revision the pair accepted. */
+export const OFFER_CAPACITY_V2_DOMAIN_TAG = 'sails-offer-capacity-v2'
 
 const FIELD_SEPARATOR = '\x1f'
 const HEX_64 = /^[0-9a-f]{64}$/
@@ -37,7 +39,13 @@ export interface OfferCapacityDeclarationContent {
   networkId: string
   /** ISO-8601 UTC with milliseconds. */
   issuedAt: string
+  /** V2 only, both or neither: the signed envelope digest and revision of the Offer this capacity is declared for. */
+  offerEnvelopeDigest?: string
+  offerRevision?: number
 }
+
+/** The version is the presence of the V2 fields, never a guess. */
+export const isOfferCapacityV2 = (c: OfferCapacityDeclarationContent): boolean => c.offerEnvelopeDigest !== undefined || c.offerRevision !== undefined
 
 export interface SignedOfferCapacityDeclaration extends OfferCapacityDeclarationContent {
   signature: string
@@ -55,12 +63,18 @@ export function validateOfferCapacityFields(d: Partial<SignedOfferCapacityDeclar
   if (!Number.isInteger(d.capacityRevision) || (d.capacityRevision as number) < 1 || (d.capacityRevision as number) > MAX_REVISION) return { valid: false, reason: 'capacityRevision must be an integer in [1, 2^31-1]' }
   if (typeof d.networkId !== 'string' || !NETWORK_ID.test(d.networkId)) return { valid: false, reason: 'networkId must match [a-z0-9][a-z0-9-]{0,31}' }
   if (typeof d.issuedAt !== 'string' || !CANONICAL_TIMESTAMP.test(d.issuedAt) || Number.isNaN(Date.parse(d.issuedAt))) return { valid: false, reason: 'issuedAt must be a canonical ISO-8601 UTC timestamp with milliseconds' }
+  if (isOfferCapacityV2(d as OfferCapacityDeclarationContent)) {
+    if (typeof d.offerEnvelopeDigest !== 'string' || !HEX_64.test(d.offerEnvelopeDigest)) return { valid: false, reason: 'offerEnvelopeDigest must be 64 lowercase hex characters' }
+    if (!Number.isInteger(d.offerRevision) || (d.offerRevision as number) < 0 || (d.offerRevision as number) > MAX_REVISION) return { valid: false, reason: 'offerRevision must be an integer in [0, 2^31-1]' }
+  }
   if (d.signature !== undefined && (typeof d.signature !== 'string' || !HEX_128.test(d.signature))) return { valid: false, reason: 'signature must be 128 lowercase hex characters' }
   return { valid: true }
 }
 
 export function canonicalizeOfferCapacity(c: OfferCapacityDeclarationContent): Buffer {
-  return Buffer.from([OFFER_CAPACITY_DOMAIN_TAG, c.ownerPublicKey, c.logicalOfferId, c.asset, c.capacityTotal, String(c.capacityRevision), c.networkId, c.issuedAt].join(FIELD_SEPARATOR), 'utf8')
+  const v1 = [c.ownerPublicKey, c.logicalOfferId, c.asset, c.capacityTotal, String(c.capacityRevision), c.networkId, c.issuedAt]
+  const fields = isOfferCapacityV2(c) ? [OFFER_CAPACITY_V2_DOMAIN_TAG, ...v1, c.offerEnvelopeDigest, String(c.offerRevision)] : [OFFER_CAPACITY_DOMAIN_TAG, ...v1]
+  return Buffer.from(fields.join(FIELD_SEPARATOR), 'utf8')
 }
 
 export function hashOfferCapacity(c: OfferCapacityDeclarationContent): Buffer {

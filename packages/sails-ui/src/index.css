@@ -1,12 +1,6 @@
-/* Typography (2026-11-19, provisional pending PM sign-off; study notes
-   outside the repo): Inter for UI and titles (one family, no display-face
-   mix), IBM Plex Mono only for IDs/keys/hashes/addresses. Must precede
-   every other rule (CSS requires all `@import`s first; `vite build` only
-   warns and drops it otherwise).
-   shortcut: loaded from Google Fonts like the Space Grotesk import it
-   replaces; self-host (Inter v4.1 from rsms/inter, Plex Mono, OFL texts
-   shipped alongside) before production, no third-party font requests. */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
+/* Typography (2026-11-19): Inter for UI and titles (one family, no display-face mix), IBM Plex Mono only for
+   IDs/keys/hashes/addresses. Self-hosted from @fontsource (OFL-1.1), imported in main.tsx: the app makes no
+   third-party font request (CTO privacy directive, 2026-12-05). */
 
 /* Tailwind v4 (Dependabot major-version bump, 2026-07-19) — the old
    `@tailwind base/components/utilities` directives are replaced by a
@@ -619,6 +613,13 @@ body {
   }
   /* No double-tap zoom delay on controls. */
   a, button, [role="button"], label, input, select, textarea { touch-action: manipulation; }
+  /* A word that does not fit the line (de, fr, es at 200% text) breaks instead of overflowing the screen (WCAG 1.4.4,
+     1.4.10). overflow-wrap only acts on a word wider than its line, so body text that fits is unchanged in every language. */
+  h1, h2, h3, h4, h5, h6, p, li, dt, dd, label, legend, summary, figcaption { overflow-wrap: break-word; }
+  /* Headings also hyphenate (browser, from <html lang> set in App.tsx): a long title word breaks at a syllable. The Badge
+     (components/ui/badge.tsx) hyphenates too, being a short one-word label, and so does the
+     StatTile label (components/charts/StatTile.tsx, #840). */
+  h1, h2, h3, h4, h5, h6 { hyphens: auto; }
   :focus-visible {
     outline: 2px solid rgb(var(--color-focus));
     outline-offset: 2px;
@@ -824,3 +825,11 @@ body {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgb(var(--color-border)); border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: rgb(var(--color-border-hover)); }
+
+/* Unlayered on purpose: Sonner injects its CSS unlayered, which beats any @layer rule. On phones it sets the toaster to
+   width:100% plus a 16px left offset, so it stuck out 16px past the screen (page scroll while a toast shows); spanning
+   between the two offsets keeps it inside. */
+@media (max-width: 600px) {
+  html [data-sonner-toaster] { width: auto; }
+  html [data-sonner-toaster] [data-sonner-toast] { width: 100%; }
+}

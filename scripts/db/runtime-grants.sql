@@ -54,6 +54,7 @@ BEGIN
     ('fee_distribution_batch_items', 'read'),
     -- append-only / write-once records
     ('offer_envelopes', 'append'),
+    ('escrow_payout_destinations', 'append'),
     ('escrow_pending_round_retirements', 'append'),
     ('entitlement_ledger_entries', 'append'),
     ('distribution_policy_recipients', 'append'),
@@ -79,9 +80,19 @@ BEGIN
     ('offer_capacity_reservations', 'read'), -- M-1b: the runtime only READS reservations; the reservation is written by the SECURITY DEFINER COMMITTED trigger function (GK B4), released by the slice-3 path
     ('offer_capacity_unblock_requests', 'read'), -- M-1b: append-only trail written ONLY by the SECURITY DEFINER request/execute functions
     ('offer_capacity_blocks', 'read'), -- M-1b: append-only reorg block table, written ONLY by the SECURITY DEFINER evidence trigger and the reviewer function
+    ('console_audit_events', 'append'),  -- Sails Console access trail
     ('commitment_pairs', 'append'),     -- E25/E26 F3: + UPDATE of the signing/withdraw columns only; the pair itself is immutable (trigger)
     -- mutable state (write-once columns are still guarded by triggers)
+    ('payout_batches', 'mutable'),
+    ('payout_batch_items', 'append'),
+    ('payout_batch_entries', 'mutable'),
+    ('payout_carries', 'mutable'),
     ('users', 'mutable'),
+    ('console_accounts', 'mutable'),
+    ('console_grants', 'mutable'),
+    ('console_invites', 'mutable'),
+    ('console_passkeys', 'mutable'),
+    ('console_wallet_bindings', 'mutable'),
     ('offers', 'mutable'),
     ('trades', 'mutable'),
     ('escrows', 'mutable'),
@@ -182,5 +193,8 @@ BEGIN
   EXECUTE format('GRANT SELECT ON sails_meta.runtime_table_class, sails_meta.runtime_column_update TO %I', runtime_role);
   -- M-1b (GK B8): EXECUTE of the SECURITY DEFINER functions is revoked from PUBLIC by migration 20261122134000; the runtime gets exactly these two.
   EXECUTE format('GRANT EXECUTE ON FUNCTION offer_capacity_try_release(text), offer_capacity_request_unblock(text, jsonb, text) TO %I', runtime_role);
+  -- R7 (CTO 31 CP079 D3): the runtime reads the migration bookkeeping ONLY through this function (migration 20261129120000); SELECT on _prisma_migrations stays ungranted.
+  EXECUTE format('REVOKE ALL ON FUNCTION public.sails_migration_state() FROM PUBLIC');
+  EXECUTE format('GRANT EXECUTE ON FUNCTION public.sails_migration_state() TO %I', runtime_role);
 END
 $grants$;

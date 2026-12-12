@@ -103,7 +103,7 @@ export const isRetainedPreview = (url: string) => retainedPreviews.has(url)
 // blob: previews do not survive a reload; the market falls back to its generated icon and banner.
 let created: readonly MarketView[] = (saved.created ?? []).map((m) => ({ ...m, brandImage: undefined, bannerImage: undefined }))
 const demoListeners = new Set<() => void>()
-// Demo joins (Regras da comunidade → Aceito e entrar; Solicitar entrada → Pedido enviado → aprovado) and leaves.
+// Demo joins (Regras do mercado → Aceito e entrar; Solicitar entrada → Pedido enviado → aprovado) and leaves.
 const joined = new Set<string>(saved.joined)
 const pending = new Set<string>(saved.pending)
 const left = new Set<string>(saved.left)

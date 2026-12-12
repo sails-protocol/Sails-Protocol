@@ -1,0 +1,5 @@
+{
+  "mode": "enforce",
+  "severities": ["CRITICAL", "HIGH"],
+  "note": "The final distroless server and migration images (distroless-candidate.yml sets TRIVY_GATE_CONFIG to this file). security/trivy-gate.json stays observe for the diagnostic jobs. Any change here is a gate change and needs GK-1 review."
+}

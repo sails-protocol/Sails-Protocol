@@ -26,7 +26,7 @@ const assertClaimSchema = z.object({
 const attachEvidenceSchema = z.object({
   mediaBase64: z.string().min(1),
   mimeType: z.enum(['image', 'video', 'document', 'ocr', 'external_reference']),
-  signatureHex: z.string().min(1),
+  signatureHex: z.string().regex(/^[0-9a-f]{128}$/), // Ed25519 over evidenceSignatureDigestV2 (proof.service.ts)
 })
 
 const submitProofSchema = z.object({

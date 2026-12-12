@@ -29,6 +29,7 @@ import { registerTestParticipant, registerTestParticipantWithKey, closeTestRedis
 import { commitTradePair, acceptedEnvelopeFor } from './helpers/committedPairFixture'
 import { MULTISIG_CAPABILITY_PROFILE_V1 } from '@satsails/p2p-schemas'
 import type { AuthorityDecisionPayload } from '../../src/modules/open-settlement/arbitration-authority'
+import { participantKeys } from './pendingRoundLifecycleHarness'
 
 bitcoin.initEccLib(ecc)
 const ECPair = ECPairFactory(ecc)
@@ -65,10 +66,8 @@ describe('Issue #303 - Capability Authority enforced end to end (real Postgres +
   const ARBITER_ID = 'cap303-test-arbiter'
   const arbiterKeypair = nacl.sign.keyPair()
   const arbiterPublicKeyHex = Buffer.from(arbiterKeypair.publicKey).toString('hex')
-  const buyerKey = ECPair.fromPrivateKey(createHash('sha256').update('cap303-buyer').digest(), { network: NETWORK })
-  const sellerKey = ECPair.fromPrivateKey(createHash('sha256').update('cap303-seller').digest(), { network: NETWORK })
-  const BUYER_PUBKEY = Buffer.from(buyerKey.publicKey).toString('hex')
-  const SELLER_PUBKEY = Buffer.from(sellerKey.publicKey).toString('hex')
+  // One MULTISIG address per escrow: fresh participant keys for each escrow, looked up by escrow id when signing.
+  const escrowKeys = new Map<string, ReturnType<typeof participantKeys>>()
   const SETTLEMENT = 'settlement'
 
   let realFetch: typeof fetch
@@ -77,8 +76,8 @@ describe('Issue #303 - Capability Authority enforced end to end (real Postgres +
     global.fetch = jest.fn(async (url: string, init?: any) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, text: async () => '100' } as any
       if (url.includes(`/tx/${txid}/status`)) return { ok: true, json: async () => ({ confirmed: true, block_height: 100 }) } as any
-      if (url.includes('/v1/fees/recommended')) return { ok: true, json: async () => ({ halfHourFee: 5, fastestFee: 8 }) } as any
-      if (init?.method === 'POST') return { ok: true, text: async () => createHash('sha256').update(String(init.body)).digest('hex') } as any
+      if (url.includes('/fee-estimates')) return { ok: true, json: async () => ({ '3': 5 }) } as any
+      if (init?.method === 'POST') return { ok: true, text: async () => require('bitcoinjs-lib').Transaction.fromHex(String(init.body)).getId() } as any
       return { ok: true, json: async () => [{ txid, vout, value: valueSats, status: { confirmed: true } }] } as any
     }) as any
   }
@@ -162,6 +161,13 @@ describe('Issue #303 - Capability Authority enforced end to end (real Postgres +
     })
   }
 
+  async function malformSettlementGrantExpiry(participantId: string): Promise<void> {
+    await prisma.capabilityGrant.updateMany({
+      where: { grantedTo: participantId, capabilityName: SETTLEMENT, revokedAt: null },
+      data: { constraints: { expiresAt: 'not-a-date' } },
+    })
+  }
+
   async function makeDisputedEscrow(suffix: string, opts: { onboardArbiter: boolean }) {
     const seller = await registerTestParticipantWithKey(identityService, 'Seller')
     const buyer = await registerTestParticipantWithKey(identityService, 'Buyer')
@@ -176,8 +182,9 @@ describe('Issue #303 - Capability Authority enforced end to end (real Postgres +
     await commitTradePair(prisma, trade.id, seller, buyer) // F4 deny-by-default: the COMMITTED pair of this trade
     const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' }, seller.id)
     await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: escrow.id } })
-    await escrowService.submitParticipantKey(escrow.id, buyer.id, BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
-    await escrowService.submitParticipantKey(escrow.id, seller.id, SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
+    const keys = participantKeys(); escrowKeys.set(escrow.id, keys)
+    await escrowService.submitParticipantKey(escrow.id, buyer.id, keys.BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
+    await escrowService.submitParticipantKey(escrow.id, seller.id, keys.SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
 
     const fundingTxid = createHash('sha256').update(`cap303-funding-${suffix}-${Date.now()}`).digest('hex')
     mockExplorerForUtxo(fundingTxid, 0, 100_000)
@@ -198,7 +205,7 @@ describe('Issue #303 - Capability Authority enforced end to end (real Postgres +
   async function buyerSignature(escrowId: string): Promise<string> {
     const pending = await prisma.escrowPendingTransaction.findUnique({ where: { escrowId } })
     const psbt = bitcoin.Psbt.fromBase64(pending!.unsignedPsbtBase64, { network: NETWORK })
-    psbt.signInput(0, buyerKey)
+    psbt.signInput(0, escrowKeys.get(escrowId)!.buyerKey)
     return psbt.toBase64()
   }
 
@@ -263,6 +270,15 @@ describe('Issue #303 - Capability Authority enforced end to end (real Postgres +
     expect(await prisma.escrowPendingTransaction.findUnique({ where: { escrowId } })).toBeNull()
   })
 
+  it('a malformed persisted expiry fails closed at admission (Gate A)', async () => {
+    requirePostgres('malformed expiry at admission')
+    const { escrowId, disputeId } = await makeDisputedEscrow('malformed-expiry-admission', { onboardArbiter: true })
+    await malformSettlementGrantExpiry(ARBITER_ID)
+
+    await expect(resolveRelease(disputeId, escrowId)).rejects.toThrow(/no active 'settlement' capability grant/)
+    expect(await prisma.escrowPendingTransaction.findUnique({ where: { escrowId } })).toBeNull()
+  })
+
   it('revocation BETWEEN admission and Gate B blocks the first execution commit - nothing durable is written, no funds move; a NEW valid grant then re-authorizes the unchanged operation (ADR-004 s6)', async () => {
     requirePostgres('revoked between admission and Gate B')
     const { buyer, escrowId, disputeId } = await makeDisputedEscrow('revoked-between', { onboardArbiter: true })
@@ -290,6 +306,19 @@ describe('Issue #303 - Capability Authority enforced end to end (real Postgres +
     await expect(
       escrowService.submitTransactionSignature(escrowId, buyer.id, await buyerSignature(escrowId))
     ).rejects.toThrow(/at execution commit/)
+  })
+
+  it('a malformed persisted expiry fails closed at Gate B before durable authorization', async () => {
+    requirePostgres('malformed expiry between admission and Gate B')
+    const { buyer, escrowId, disputeId } = await makeDisputedEscrow('malformed-expiry-between', { onboardArbiter: true })
+    await resolveRelease(disputeId, escrowId)
+    const pending = (await prisma.escrowPendingTransaction.findUnique({ where: { escrowId } }))!
+    await malformSettlementGrantExpiry(ARBITER_ID)
+
+    await expect(
+      escrowService.submitTransactionSignature(escrowId, buyer.id, await buyerSignature(escrowId))
+    ).rejects.toThrow(/at execution commit/)
+    expect(await prisma.capabilityExecutionAuthorization.findUnique({ where: { pendingOperationId: pending.id } })).toBeNull()
   })
 
   it('revocation AFTER the durable Gate B commit does NOT invalidate recovery of the same immutable attempt (ADR-004 s4); a repeated authorization returns the SAME durable row, before and after a revoke', async () => {

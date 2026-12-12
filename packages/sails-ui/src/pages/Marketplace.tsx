@@ -5,6 +5,7 @@ import { PAYMENT_METHODS_FILTERABLE } from '../data/mock'
 import { fetchOffers } from '../lib/realOffers'
 import { demoOfferMarket } from '../lib/demoMarkers'
 import { countActiveFilters } from '../lib/filters'
+import { isTradableCurrency } from '../lib/currency'
 import { OfferCard } from '../components/marketplace/OfferCard'
 import { OfferTable } from '../components/marketplace/OfferTable'
 import { compareOffers, isOwnOffer, offerAcceptsUsdAmount } from '../components/marketplace/offerList'
@@ -270,7 +271,8 @@ export function Marketplace() {
           onIntentGenerated={(a, s, c) => {
             setAsset(a)
             setSide(s)
-            setCurrency(c)
+            // A currency that is not tradable yet would leave the list empty; the intent panel says "Em breve" instead.
+            setCurrency(isTradableCurrency(c) ? c : 'Todas')
           }}
           onResetFilters={() => {
             setAsset('Todos')

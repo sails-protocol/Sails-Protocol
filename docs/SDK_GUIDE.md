@@ -266,6 +266,7 @@ interface SailsClient {
     // RFC-021 — two-person control for escrow release. approveRelease() records the caller's approval. The control is optional and is not a universal requirement or specific to one escrow type: it applies only when the node enables REQUIRE_DUAL_APPROVAL_RELEASE (off by default) and the escrow is in PAYMENT_PENDING; in that case release and initiateRelease are refused until both counterparties have approved. Disputed releases follow the dispute flow instead.
     approveRelease(escrowId: string): Promise<{ approval: ReleaseApproval; readyToRelease: boolean }>   // requires an active session
     getReleaseApprovals(escrowId: string): Promise<ReleaseApprovalsResult>   // requires an active session + trade party/assigned arbiter
+    getDeposits(escrowId: string): Promise<EscrowDeposits>   // MULTISIG only, read-only; requires an active session + trade party/assigned arbiter
     // Arbiter registration/profile are exposed by client.arbitration, not by client.settlement.
   }
 
@@ -304,7 +305,7 @@ interface SailsClient {
     // getCapabilities() declaration instead of the caller re-assembling
     // it into a register() call by hand.
     ensureCanonicalGrants(participantId: string): Promise<CapabilityGrant[]>   // Issue #303 - idempotent onboarding
-    registerFromWallet(wallet: WalletAdapter): Promise<CapabilityGrant>   // deprecated, Issue #303
+    registerFromWallet(wallet: WalletAdapter, participantId?: string): Promise<CapabilityGrant>   // deprecated, Issue #303; throws without participantId
   }
 
   // Sails OpenProof (RFC-006, RFC-007) — advanced/direct use; submitProof()

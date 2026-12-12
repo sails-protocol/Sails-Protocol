@@ -24,7 +24,7 @@ import { MULTISIG_CAPABILITY_PROFILE_V1 } from '@satsails/p2p-schemas'
 import { createPostgresIntegrationHarness } from './postgresTestHarness'
 import { registerTestParticipant, registerTestParticipantWithKey, closeTestRedis } from './identityTestHelpers'
 import { commitTradePair, acceptedEnvelopeFor } from './helpers/committedPairFixture'
-import { buyerKey, sellerKey, BUYER_PUBKEY, SELLER_PUBKEY, testnetAddress, newChain, explorer, signRound, chainToJson, type Chain } from './pendingRoundLifecycleHarness'
+import { participantKeys, testnetAddress, newChain, explorer, signRound, chainToJson, type Chain } from './pendingRoundLifecycleHarness'
 import type { AuthorityDecisionPayload } from '../../src/modules/open-settlement/arbitration-authority'
 
 const WORKER = path.join(__dirname, 'f32OperatorProcess.worker.ts')
@@ -112,6 +112,7 @@ describe('F32 characterization - a party stops acting during a MULTISIG dispute 
     await commitTradePair(prisma, trade.id, seller, buyer) // F4 deny-by-default: the COMMITTED pair of this trade
     const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' }, seller.id)
     await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: escrow.id } })
+    const { buyerKey, sellerKey, BUYER_PUBKEY, SELLER_PUBKEY } = participantKeys() // fresh keys: one deposit address per escrow
     await escrowService.submitParticipantKey(escrow.id, buyer.id, BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
     await escrowService.submitParticipantKey(escrow.id, seller.id, SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
     const funding = createHash('sha256').update(`f32-${label}-${Math.random()}-${Date.now()}`).digest('hex')
@@ -124,7 +125,7 @@ describe('F32 characterization - a party stops acting during a MULTISIG dispute 
     const dispute = await getDisputeService().raiseDispute(trade.id, buyer.id, `f32 ${label}`)
     expect(dispute.arbiterId).toBe(ARBITER_ID) // the script-committed arbiter, never assign()
     mine.push(escrow.id)
-    return { escrowId: escrow.id, tradeId: trade.id, buyerId: buyer.id, sellerId: seller.id, disputeId: dispute.id, funding }
+    return { escrowId: escrow.id, tradeId: trade.id, buyerId: buyer.id, sellerId: seller.id, disputeId: dispute.id, funding, buyerKey, sellerKey }
   }
   type Opened = Awaited<ReturnType<typeof openedDispute>>
 
@@ -141,7 +142,7 @@ describe('F32 characterization - a party stops acting during a MULTISIG dispute 
   const round = (escrowId: string) => prisma.escrowPendingTransaction.findUnique({ where: { escrowId }, include: { signatures: true } })
   const escrowOf = (escrowId: string) => prisma.escrow.findUniqueOrThrow({ where: { id: escrowId } })
   const disputeOf = (disputeId: string) => prisma.dispute.findUniqueOrThrow({ where: { id: disputeId } })
-  const keyOf = (f: Opened, id: string) => (id === f.buyerId ? buyerKey : sellerKey)
+  const keyOf = (f: Opened, id: string) => (id === f.buyerId ? f.buyerKey : f.sellerKey)
   const sign = async (f: Opened, participantId: string) => {
     const r = await round(f.escrowId)
     return escrowService.submitTransactionSignature(f.escrowId, participantId, signRound(r!.unsignedPsbtBase64, keyOf(f, participantId)))

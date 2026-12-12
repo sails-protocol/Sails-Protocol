@@ -1,4 +1,4 @@
-import { canCancelTrade, deriveTradeState, ESCROW_STATE_LABEL, type TradeStateInput } from '../src/lib/tradeState'
+import { awaitsEscrow, canCancelTrade, deriveTradeState, ESCROW_STATE_LABEL, type TradeStateInput } from '../src/lib/tradeState'
 import { deriveCurrentAction } from '../src/lib/currentAction'
 import type { EscrowStatus, TradeStatus } from '../src/types'
 
@@ -224,5 +224,24 @@ describe('"Abrir disputa" once a dispute exists', () => {
     for (const status of ['SPLIT', 'COMPLETED', 'REFUNDED'] as const) {
       for (const r of ROLES) expect(deriveTradeState(input(status, r, { dispute })).action.canDispute).toBe(false)
     }
+  })
+})
+
+describe("awaitsEscrow", () => {
+  const open = { buyerId: 'b', status: 'PENDING', escrowId: null }
+  it("is only the buyer of an open trade that has no escrow yet", () => {
+    expect(awaitsEscrow(open, 'b')).toBe(true)
+    expect(awaitsEscrow(open, 's')).toBe(false)
+    expect(awaitsEscrow(open, undefined)).toBe(false)
+    expect(awaitsEscrow({ ...open, escrowId: 'e1' }, 'b')).toBe(false)
+    expect(awaitsEscrow({ ...open, status: 'CANCELLED' }, 'b')).toBe(false)
+  })
+})
+
+describe("signed payout records", () => {
+  it("never ask the buyer to register the old payout address", () => {
+    const base = { tradeStatus: 'ACTIVE', escrowStatus: 'FUNDS_LOCKED', isBuyer: true, isSeller: false, payoutAddressMissing: true, createdAt: '2026-12-07T00:00:00.000Z' } as Parameters<typeof deriveTradeState>[0]
+    expect(deriveTradeState(base).payoutStep).toBe('missing')
+    expect(deriveTradeState({ ...base, signedRecords: true }).payoutStep).toBeNull()
   })
 })

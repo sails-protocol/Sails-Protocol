@@ -64,12 +64,28 @@ export interface AuthorityDecisionInput {
   outcome: AuthorityDecisionOutcome;
   buyerBps: number | null;
   issuedAt: string; // ISO 8601
+  /** Version 2: the decision names the escrow's funding outpoint ("txid:vout", lowercase); issuedAt must be canonical (toISOString()). Required by escrows created with party-signed payout destinations. */
+  version?: 2;
+  outpoint?: string;
 }
 
 const AUTHORITY_DECISION_DOMAIN = "SAILS_AUTHORITY_DECISION_V1";
 const AUTHORITY_DECISION_VERSION = 1;
+const AUTHORITY_DECISION_DOMAIN_V2 = "SAILS_AUTHORITY_DECISION_V2";
+const OUTPOINT = /^[0-9a-f]{64}:(0|[1-9][0-9]{0,9})$/;
 
 export function canonicalizeAuthorityDecision(payload: AuthorityDecisionInput): string {
+  const v2 = payload.version === 2;
+  if (v2) {
+    if (typeof payload.outpoint !== "string" || !OUTPOINT.test(payload.outpoint)) {
+      throw new SailsValidationError("Authority decision v2 requires the funding outpoint as lowercase txid:vout");
+    }
+    if (Number.isNaN(Date.parse(payload.issuedAt)) || new Date(payload.issuedAt).toISOString() !== payload.issuedAt) {
+      throw new SailsValidationError("Authority decision v2 requires issuedAt in canonical form (YYYY-MM-DDTHH:mm:ss.sssZ)");
+    }
+  } else if (payload.version !== undefined || payload.outpoint !== undefined) {
+    throw new SailsValidationError("Authority decision: an outpoint is only part of a version 2 decision");
+  }
   if (payload.outcome === "SPLIT") {
     if (
       payload.buyerBps === null ||
@@ -87,8 +103,8 @@ export function canonicalizeAuthorityDecision(payload: AuthorityDecisionInput): 
     );
   }
   return [
-    AUTHORITY_DECISION_DOMAIN,
-    String(AUTHORITY_DECISION_VERSION),
+    v2 ? AUTHORITY_DECISION_DOMAIN_V2 : AUTHORITY_DECISION_DOMAIN,
+    v2 ? "2" : String(AUTHORITY_DECISION_VERSION),
     payload.disputeId,
     payload.escrowId,
     String(payload.appealRound),
@@ -96,6 +112,7 @@ export function canonicalizeAuthorityDecision(payload: AuthorityDecisionInput): 
     payload.outcome,
     payload.buyerBps === null ? "" : String(payload.buyerBps),
     payload.issuedAt,
+    ...(v2 ? [payload.outpoint as string] : []),
   ].join("|");
 }
 
@@ -190,6 +207,49 @@ export interface PublicPayoutAddress {
   participantId: string;
   asset: AssetType;
   address: string;
+}
+
+/**
+ * GET /v1/settlement/escrow/:id/deposits — the deposits seen at a MULTISIG escrow's address, classified against the
+ * server's own expected value (`expectedSats`, never recalculated by the client). Read-only. `source.available: false`
+ * means the explorer could not be read, never "no deposits". Only the escrow status FUNDS_LOCKED means funded.
+ */
+/** One line of the caller's own fee entitlements. `txid` and `confirmations.current` are null until a payout is sent. */
+export interface FeeStatementEntry {
+  id: string;
+  date: string;
+  type: 'ALLOCATION' | 'REVERSAL';
+  /** Signed, in the asset's smallest unit (satoshis for BTC); may be fractional. */
+  amount: string;
+  nativeDecimals: number;
+  asset: string;
+  network: string | null;
+  status: 'RECEIVABLE' | 'REVERSED' | 'UNDER_REVIEW';
+  origin: { rail: string; feeObligationId: string };
+  txid: string | null;
+  confirmations: { current: number | null; required: number | null };
+  batch: { id: string; total: string } | null;
+}
+
+/** `NO_RECIPIENT`: no distribution recipient is registered for the caller. The statement is unavailable, not zero. */
+export type FeeStatement =
+  | { state: 'OK'; entries: FeeStatementEntry[]; limit: number; offset: number }
+  | { state: 'NO_RECIPIENT'; entries: null; limit: number; offset: number };
+
+export interface EscrowDeposits {
+  source: { available: boolean; checkedAt: string };
+  expectedSats: number;
+  requiredConfirmations: number;
+  deposits: Array<{
+    txid: string;
+    vout: number;
+    sats: number;
+    confirmations: number;
+    classification: "BOUND" | "EXACT_CANDIDATE" | "AMOUNT_MISMATCH" | "CLAIMED_BY_OTHER_ESCROW";
+    returnable: "NOT_APPLICABLE" | "KEY_CONTROL_PROOF_REQUIRED" | "RESOLUTION_ONLY";
+    returnRequest: null;
+    review: null;
+  }>;
 }
 
 export interface ReleaseApproval {
@@ -334,6 +394,26 @@ export class SailsSettlementModule {
     );
   }
 
+  /** The caller's own fee entitlements, newest first. A failed read rejects; it never resolves as empty. */
+  async getFeeStatement(
+    page: { limit?: number; offset?: number } = {},
+  ): Promise<FeeStatement> {
+    return this.transport.get<FeeStatement>(
+      '/v1/settlement/fee-statement',
+      page,
+      true,
+    );
+  }
+
+  /** The deposits seen at a MULTISIG escrow's address (read-only; same readers as get()). */
+  async getDeposits(escrowId: string): Promise<EscrowDeposits> {
+    return this.transport.get<EscrowDeposits>(
+      `/v1/settlement/escrow/${escrowId}/deposits`,
+      undefined,
+      true,
+    );
+  }
+
   /**
    * Requires an active session. UI-audit gap (2026-08-03) — the operator/
    * arbiter console's resolve/appeal/evidence/contest actions were all
@@ -431,11 +511,17 @@ export class SailsSettlementModule {
    * comment on the server side has the full CTO decision). Escrow types
    * with no wired requirement (LIGHTNING_HODL/SAFE_GUARD_EVM today)
    * still accept an omitted value with no effect.
+   *
+   * `payoutDestination`: where this party's share is paid, signed with the private key of `pubkeyHex`
+   * (`signPayoutDestination()`, payout-destination.ts) over the escrow's commitment digest, its id, the caller's role,
+   * the destination and the network. Required by MULTISIG escrows created with signed payout destinations: until both
+   * parties submitted theirs, the escrow has no deposit address. It cannot be changed afterwards.
    */
   async submitKey(
     escrowId: string,
     pubkeyHex: string,
     capabilityProfile?: string,
+    payoutDestination?: { destination: string; network: "mainnet" | "testnet" | "regtest"; signature: string },
   ): Promise<{
     escrow: Escrow;
     buyerKeySubmitted: boolean;
@@ -443,7 +529,7 @@ export class SailsSettlementModule {
   }> {
     return this.transport.post(
       `/v1/settlement/escrow/${escrowId}/submit-key`,
-      { pubkey: pubkeyHex, ...(capabilityProfile ? { capabilityProfile } : {}) },
+      { pubkey: pubkeyHex, ...(capabilityProfile ? { capabilityProfile } : {}), ...(payoutDestination ? { payoutDestination } : {}) },
       true,
     );
   }
@@ -702,6 +788,8 @@ export class SailsSettlementModule {
     splitBuyerBps?: number,
     authoritySignature?: string,
     authorityIssuedAt?: string,
+    /** 2 when the signature covers a version 2 decision (escrows with party-signed payout destinations). */
+    authorityDecisionVersion?: 2,
   ): Promise<Dispute> {
     if (ruling === "SPLIT" && splitBuyerBps === undefined) {
       throw new SailsValidationError(
@@ -717,7 +805,7 @@ export class SailsSettlementModule {
     }
     return this.transport.post<Dispute>(
       `/v1/settlement/disputes/${disputeId}/resolve`,
-      { ruling, releaseToAddress, refundToAddress, splitBuyerBps, authoritySignature, authorityIssuedAt },
+      { ruling, releaseToAddress, refundToAddress, splitBuyerBps, authoritySignature, authorityIssuedAt, authorityDecisionVersion },
       true,
     );
   }
@@ -744,6 +832,8 @@ export class SailsSettlementModule {
     releaseToAddress?: string,
     refundToAddress?: string,
     splitBuyerBps?: number,
+    /** The escrow's funding outpoint ("txid:vout"): signs a version 2 decision, required by escrows with party-signed payout destinations. */
+    fundingOutpoint?: string,
   ): Promise<Dispute> {
     const dispute = await this.getDispute(disputeId);
     if (!dispute.arbiterId) {
@@ -761,6 +851,7 @@ export class SailsSettlementModule {
       outcome: ruling,
       buyerBps,
       issuedAt: authorityIssuedAt,
+      ...(fundingOutpoint !== undefined ? { version: 2 as const, outpoint: fundingOutpoint } : {}),
     });
     const signatureBytes = await wallet.signMessage(digest);
     return this.resolveDispute(
@@ -771,6 +862,7 @@ export class SailsSettlementModule {
       splitBuyerBps,
       bytesToHex(signatureBytes),
       authorityIssuedAt,
+      fundingOutpoint !== undefined ? 2 : undefined,
     );
   }
 

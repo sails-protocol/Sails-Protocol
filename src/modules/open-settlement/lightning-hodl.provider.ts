@@ -86,6 +86,7 @@ import {
 import { Transaction } from '@scure/btc-signer'
 import { createHash } from 'crypto'
 import { EscrowError } from '../../common/errors'
+import { assertValidCompressedPubkey } from './participant-pubkey'
 import { config } from '../../config'
 import type { SettlementProvider } from './escrow.service'
 import { ensureFinalizationAttempt, priorFinalizationAttempt, recordFinalizationOutcome } from './signature-collection-finalization-truth'
@@ -280,6 +281,10 @@ export class LightningHodlProvider implements SettlementProvider {
   // MultisigProvider.getDepositAddress() — takes raw submitted hex
   // directly for the same reason that one does.
   async getDepositAddress(tradeId: string, buyerPubkeyHex: string, sellerPubkeyHex: string): Promise<{ address: string }> {
+    // DEP-065: a new deposit address is only ever derived from real curve points (parsePubkey stays shape-only so
+    // reconciliation of already-derived addresses is never blocked).
+    assertValidCompressedPubkey(this.parsePubkey(buyerPubkeyHex, 'buyer', tradeId), 'buyer')
+    assertValidCompressedPubkey(this.parsePubkey(sellerPubkeyHex, 'seller', tradeId), 'seller')
     const parties: ArkParties = {
       buyerPubkey: toXOnly(this.parsePubkey(buyerPubkeyHex, 'buyer', tradeId)),
       sellerPubkey: toXOnly(this.parsePubkey(sellerPubkeyHex, 'seller', tradeId)),

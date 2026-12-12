@@ -38,7 +38,8 @@ export function MarketCard({ market: m, copy, action, badges, className }: {
   const category = copy.category(m)
   const profile = copy.profile(m)
   return (
-    <article className={cn('relative flex flex-col overflow-hidden rounded-lg bg-brand-surface transition-colors duration-short has-[a:hover]:bg-brand-elevated', className)}>
+    // min-w-0: as a grid item the card may be narrower than its longest word, which then wraps inside it.
+    <article className={cn('relative flex min-w-0 flex-col overflow-hidden rounded-lg bg-brand-surface transition-colors duration-short has-[a:hover]:bg-brand-elevated', className)}>
       <MarketBanner market={m} image={m.bannerImage} className="rounded-none" />
       <div className="flex flex-1 flex-col gap-2 p-4 pt-0">
         <MarketIcon market={m} size="lg" className="relative -mt-5 bg-brand-surface shadow-elevation-1" />

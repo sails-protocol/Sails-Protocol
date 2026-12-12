@@ -359,7 +359,7 @@ describe('Postgres production readiness (Missao 06, real Postgres)', () => {
         SELECT column_name FROM information_schema.columns WHERE table_name = 'evidence_references'
       `
       expect(columns.map((c) => c.column_name).sort()).toEqual(
-        ['anchorProof', 'createdAt', 'id', 'mimeType', 'provider', 'proofId', 'sha256', 'signature', 'uri'].sort()
+        ['anchorProof', 'createdAt', 'id', 'mimeType', 'provider', 'proofId', 'sha256', 'signature', 'signatureVersion', 'uri'].sort()
       )
 
       const idx = await prisma.$queryRaw<Array<{ indexname: string }>>`

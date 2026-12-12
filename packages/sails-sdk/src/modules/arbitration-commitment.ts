@@ -12,7 +12,7 @@
  * `conformance/vectors/sails-trade-commitment-v1.vectors.json`.
  */
 import {
-  TRADE_COMMITMENT_DOMAIN_TAG, evaluateTradeCommitment, hasExactKeys, sha256Hex, verifyDigestSignature,
+  tradeCommitmentDomainTag, evaluateTradeCommitment, hasExactKeys, sha256Hex, verifyDigestSignature,
   type E25Refusal, type PartySignature, type TradeCommitmentEvaluation,
 } from './trade-commitment'
 
@@ -143,7 +143,7 @@ export function evaluateCommitmentPair(e: CommitmentPairEvaluation): CommitmentP
   if (shapeBad) return bad('E26_NONCANONICAL_FIELD', shapeBad[0])
 
   const binding: Array<[string, boolean]> = [
-    ['commitmentDigest', a.commitmentDigest === trade.digest], ['commitmentDomainTag', a.commitmentDomainTag === TRADE_COMMITMENT_DOMAIN_TAG],
+    ['commitmentDigest', a.commitmentDigest === trade.digest], ['commitmentDomainTag', a.commitmentDomainTag === tradeCommitmentDomainTag(c)],
     ['anchorRef', a.anchorRef === c.anchorRef], ['makerPublicKey', a.makerPublicKey === c.makerPublicKey],
     ['takerPublicKey', a.takerPublicKey === c.takerPublicKey], ['rail', a.rail === c.rail],
     ['proposedAt', a.proposedAt === c.proposedAt], ['expiresAt', a.expiresAt === c.expiresAt],

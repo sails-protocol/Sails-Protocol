@@ -122,6 +122,15 @@ describe('ADR-004 capability execution commit gate', () => {
     expect(mockAuthCreate).not.toHaveBeenCalled()
   })
 
+  it('fails closed if the original grant has a malformed expiry before Gate B', async () => {
+    mockGrantFindMany.mockResolvedValue([
+      grant({ constraints: { expiresAt: '2026-02-30T00:00:00.000Z' } }),
+    ])
+
+    await expect(authorizePendingExecution(pending)).rejects.toThrow(/no active 'settlement' capability grant/)
+    expect(mockAuthCreate).not.toHaveBeenCalled()
+  })
+
   it('allows a replacement live grant for the unchanged pending operation', async () => {
     mockGrantFindMany.mockResolvedValue([
       grant({ id: 'grant-old', constraints: { expiresAt: '2026-09-17T00:00:00.000Z' } }),

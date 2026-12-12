@@ -81,11 +81,12 @@ export function MarketsDiscoveryCard({ className }: { className?: string }) {
 /** Compact invitation for natural places (empty offer list, Perfil). */
 export function MarketsCallToAction({ className }: { className?: string }) {
   return (
-    <div className={cn('flex flex-wrap items-center justify-center gap-2', className)}>
-      <Link to={MARKETS_ROUTES.explore} className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'touch:min-h-11')}>
+    // Labels wrap (fr/de at 200% text) instead of pushing the page wider; the height grows with them.
+    <div className={cn('flex min-w-0 flex-wrap items-center justify-center gap-2', className)}>
+      <Link to={MARKETS_ROUTES.explore} className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'h-auto min-h-9 max-w-full whitespace-normal py-1.5 touch:min-h-11')}>
         <MARKET_ACTION_ICON.explore aria-hidden="true" />{t('markets.action.explore')}
       </Link>
-      <Link to={MARKETS_ROUTES.create} className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'touch:min-h-11')}>
+      <Link to={MARKETS_ROUTES.create} className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'h-auto min-h-9 max-w-full whitespace-normal py-1.5 touch:min-h-11')}>
         <MARKET_ACTION_ICON.create aria-hidden="true" />{t('markets.action.create')}
       </Link>
     </div>
