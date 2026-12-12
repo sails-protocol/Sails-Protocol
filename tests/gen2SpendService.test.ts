@@ -45,7 +45,15 @@ const mockDb: any = {
   gen2EscrowPolicy: {
     findUnique: async () => ({ escrowId: ESCROW_ID, network: 'regtest', template: policy.template, keys: policy.keys, outputScript: escrow.outputScript, descriptorChecksum: escrow.descriptor.slice(-8) }),
   },
-  dispute: { findFirst: async () => disputeRow },
+  dispute: {
+    findFirst: async ({ where }: any = {}) => {
+      if (!disputeRow) return null
+      if (where?.status === 'RESOLVED' && disputeRow.status !== 'RESOLVED') return null
+      if (where?.status?.not === 'RESOLVED' && disputeRow.status === 'RESOLVED') return null
+      return disputeRow
+    },
+    updateMany: async ({ data }: { data: Row }) => (disputeRow && disputeRow.status !== 'RESOLVED' ? (Object.assign(disputeRow, data), { count: 1 }) : { count: 0 }),
+  },
   gen2DestinationAuthorization: { findUnique: async ({ where }: any) => destinations.find((d) => d.role === where.escrowId_role.role) ?? null },
   gen2SpendSignature: {
     createMany: async ({ data }: { data: Row[] }) => {
@@ -77,13 +85,17 @@ jest.mock('../src/modules/open-settlement/gen2-gate', () => ({
 }))
 
 let tip: number
+let onTip: () => void
+let mined: boolean
 const broadcasts: string[] = []
 let spentBy: string | null
 let network: 'accept' | 'unknown' | 'rejected' | 'unseen'
 const transitions: string[] = []
+const published: Row[] = []
 jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
-  fetchTransactionConfirmationStatus: async () => ({ confirmed: true, blockHeight: 100 }),
-  fetchChainTipHeight: async () => tip,
+  // The funding is mined at 100; the spend is mined only when the test says so.
+  fetchTransactionConfirmationStatus: async (txid: string) => (txid === FUNDED || mined ? { confirmed: true, blockHeight: 100 } : { confirmed: false, blockHeight: null }),
+  fetchChainTipHeight: async () => { onTip(); return tip },
   broadcastRawTransaction: async (hex: string) => {
     if (network === 'unknown') throw new Error('explorer timeout')
     if (network === 'rejected') throw new BroadcastRejected('bad-txns')
@@ -99,6 +111,11 @@ jest.mock('../src/modules/open-settlement/escrow-lifecycle', () => ({
     transitions.push(`${from}->${to}`); escrowRow.status = to
   },
   revertEscrowStatus: async () => undefined,
+  withEscrowFundingLock: async (_id: string, fn: (tx: any) => Promise<unknown>) => fn(mockDb),
+  recordEscrowTransition: async (_tx: any, _id: string, from: string, to: string, by: string, event: string, extra: Row) => { published.push({ from, to, by, event, ...extra }); return `t-${published.length}` },
+  publishEscrowTransition: async () => undefined,
+  // The states this test reaches, as in escrow-lifecycle.ts (the real module loads the logger at import).
+  VALID_TRANSITIONS: { FUNDS_LOCKED: ['PAYMENT_PENDING', 'DISPUTED', 'REFUNDED', 'EXPIRED'], PAYMENT_PENDING: ['COMPLETED', 'DISPUTED'], DISPUTED: ['COMPLETED', 'REFUNDED', 'SPLIT'], EXPIRED: ['DISPUTED', 'REFUNDED'] },
 }))
 
 import { gen2SpendRequestFor, submitGen2SpendSignature } from '../src/modules/open-settlement/gen2-spend.service'
@@ -139,6 +156,9 @@ beforeEach(() => {
   broadcasts.length = 0
   transitions.length = 0
   tip = 101
+  onTip = () => undefined
+  mined = true
+  published.length = 0
 })
 
 describe("gen-2 cooperative spend (both parties)", () => {
@@ -189,6 +209,7 @@ describe("gen-2 spend after a ruling (favoured party + 2 of 3 operators)", () =>
     expect(done).toMatchObject({ complete: true, status: 'REFUNDED', signers: expect.arrayContaining(['SELLER', 'ARBITER_1', 'ARBITER_3']) })
     expect(transitions).toEqual(['DISPUTED->REFUNDED'])
     expect(broadcasts).toHaveLength(1)
+    expect(published).toEqual([expect.objectContaining({ from: 'DISPUTED', to: 'REFUNDED', event: 'settlement.escrow.refunded', disputeId: 'd-1', txId: done.txid })])
   })
 
   it("two operators alone never complete it", async () => {
@@ -252,6 +273,10 @@ describe("the recorded plan, one spend per outpoint, and the recorded broadcast"
     await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'REFUND', true)
     expect(await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'REFUND', true)).toMatchObject({ complete: true, status: 'REFUNDED' })
     expect(transitions).toEqual(['DISPUTED->REFUNDED'])
+    // The agreement ends the dispute without a ruling; its event carries no dispute (it is no ruling against anyone).
+    expect(disputeRow).toMatchObject({ status: 'RESOLVED', ruling: null, resolvedAt: expect.any(Date) })
+    expect(published).toEqual([expect.objectContaining({ from: 'DISPUTED', to: 'REFUNDED', by: 'seller-1', event: 'settlement.escrow.refunded' })])
+    expect(published[0].disputeId).toBeUndefined()
   })
 
   it("race: a cooperative RELEASE and the ruling's REFUND both complete at once; exactly one is recorded and sent, the other is refused", async () => {
@@ -309,5 +334,30 @@ describe("the recorded plan, one spend per outpoint, and the recorded broadcast"
     await expect(submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'RELEASE')).rejects.toThrow(/spent by (cd)+, not by its recorded spend [0-9a-f]{64}: nothing moved/)
     expect(transitions).toHaveLength(0)
     expect(escrowRow.txReleaseId).toBeUndefined()
+  })
+
+  it("a spend seen but not yet mined moves nothing (it could still be replaced); once mined the escrow moves and the trade's event is recorded once", async () => {
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')
+    await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'RELEASE')
+    mined = false
+    expect(await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'RELEASE')).toMatchObject({ complete: false, sent: true, seen: true, status: 'PAYMENT_PENDING' })
+    expect(transitions).toHaveLength(0)
+    expect(published).toHaveLength(0)
+    mined = true
+    await expect(submitGen2SpendSignature(ESCROW_ID, 'arb-1', 'any')).rejects.toThrow(/Not a signer/) // not a signer of this spend
+    expect(await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', 'any')).toMatchObject({ complete: true, status: 'COMPLETED' }) // no kind needed
+    expect(published).toEqual([expect.objectContaining({ from: 'PAYMENT_PENDING', to: 'COMPLETED', by: 'buyer-1', event: 'settlement.escrow.released', txId: r.txid })])
+    expect(escrowRow).toMatchObject({ txReleaseId: r.txid, releasedAt: expect.any(Date) })
+  })
+
+  it("a REFUND whose escrow moved to PAYMENT_PENDING before it completed is never recorded or broadcast", async () => {
+    escrowRow.status = 'FUNDS_LOCKED'
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'REFUND')
+    await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'REFUND')
+    onTip = () => { escrowRow.status = 'PAYMENT_PENDING' } // the buyer confirms payment while the last signature is in flight
+    await expect(submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'REFUND')).rejects.toThrow(/is PAYMENT_PENDING now and cannot become REFUNDED: the REFUND spend is not recorded or broadcast/)
+    expect(spends).toHaveLength(0)
+    expect(broadcasts).toHaveLength(0)
+    expect(transitions).toHaveLength(0)
   })
 })

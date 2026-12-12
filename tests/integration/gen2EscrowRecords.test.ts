@@ -215,5 +215,9 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     await expect(prisma.gen2SpendBroadcast.create({ data: { escrowId: e.escrow.id, planId: otherPlan.id, txid: '12'.repeat(32), rawHex: '0200' } })).rejects.toThrow() // one spend per outpoint
     await expect(prisma.gen2SpendBroadcast.update({ where: { id: spent.id }, data: { rawHex: '0300' } })).rejects.toThrow()
     await expect(prisma.gen2SpendBroadcast.delete({ where: { id: spent.id } })).rejects.toThrow()
+    // With its refund recorded, the escrow cannot move to PAYMENT_PENDING (from which that refund could not complete).
+    await prisma.escrow.update({ where: { id: e.escrow.id }, data: { status: 'FUNDS_LOCKED' } })
+    await expect(escrowService.markPaymentSent(e.escrow.id, e.ids.BUYER)).rejects.toThrow(/already has a complete spend recorded/)
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrow.id } })).status).toBe('FUNDS_LOCKED')
   })
 })

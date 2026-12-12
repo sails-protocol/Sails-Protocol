@@ -8,6 +8,9 @@
 //        v2 (REFUND) is bound to the funding outpoint; the seller authorizes its address; the losing party has no key in
 //        the leaf; the seller with one operator does not complete it (outpoint unspent); a swapped destination is
 //        refused; the seller plus two of the three operators complete it; mined and confirmed.
+//   G2-E agreement during a dispute: the buyer opens a dispute, then both parties sign a cooperative refund before any
+//        ruling; mined; the dispute closes without a ruling.
+//   In every case the escrow moves only once its spend is mined (1 confirmation), and the trade follows it.
 import { randomBytes } from 'crypto'
 import nacl from 'tweetnacl'
 import * as ecc from 'tiny-secp256k1'
@@ -57,6 +60,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     const { intentEngine } = require('../../src/core/intent-engine')
     const { OpenP2PTradeIntentHandler } = require('../../src/modules/open-p2p/intent-handler')
     intentEngine.registerHandler(OpenP2PTradeIntentHandler)
+    require('../../src/common/events/handlers').registerEventHandlers()
     for (const id of OPERATORS) {
       await prisma.user.upsert({ where: { id }, update: {}, create: { id, publicKey: Buffer.from(nacl.sign.keyPair().publicKey).toString('hex'), displayName: 'Gen-2 Regtest Operator' } })
     }
@@ -136,8 +140,19 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     await gen2.submitGen2Destination(e.escrowId, role, e.ids[role], address, signProof(toSign, e.escrow, e.accounts, role))
   }
 
-  async function confirmedPayout(txid: string, destination: { address: string; amountSats: string }) {
+  /** The last signature sends the spend; the escrow and its trade move only once it is mined, on the next call. */
+  async function minedPayout(e: { escrowId: string; tradeId: string }, last: Promise<{ txid: string; complete: boolean }>, by: string, terminal: 'COMPLETED' | 'REFUNDED', destination: { address: string; amountSats: string }) {
+    const sent = await last
+    expect(sent).toMatchObject({ complete: false, sent: true, seen: true })
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId } })).status).not.toBe(terminal)
     await mine(1)
+    expect(await spend.submitGen2SpendSignature(e.escrowId, by, 'mined')).toMatchObject({ complete: true, status: terminal, txid: sent.txid })
+    const tradeStatus = terminal === 'COMPLETED' ? 'COMPLETED' : 'CANCELLED'
+    await waitFor(`the trade ${tradeStatus}`, async () => ((await prisma.trade.findUniqueOrThrow({ where: { id: e.tradeId } })).status === tradeStatus ? true : undefined))
+    await confirmedPayout(sent.txid, destination)
+    return sent
+  }
+  async function confirmedPayout(txid: string, destination: { address: string; amountSats: string }) {
     const tx = JSON.parse(await esplora(`/tx/${txid}`)) as { status: { confirmed: boolean }; vout: { scriptpubkey_address: string; value: number }[] }
     expect(tx.status.confirmed).toBe(true)
     expect(tx.vout).toHaveLength(1)
@@ -156,9 +171,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     expect(r).toMatchObject({ path: 'BILATERAL', destination: { role: 'BUYER', address: payout } })
     expect(await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, signSpend(r.psbt, r.path, e.accounts, 'BUYER'), 'RELEASE')).toMatchObject({ complete: false })
     await unspent(e)
-    const done = await spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'RELEASE')
-    expect(done).toMatchObject({ complete: true, status: 'COMPLETED' })
-    await confirmedPayout(done.txid, r.destination)
+    const done = await minedPayout(e, spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'RELEASE'), e.ids.BUYER, 'COMPLETED', r.destination)
     console.log(`[gen2] cooperative ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
     console.log('REGTEST GEN2 COOPERATIVE: PASS')
   })
@@ -193,10 +206,26 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     await spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'))
     expect(await spend.submitGen2SpendSignature(e.escrowId, OPERATORS[0], signSpend(r.psbt, r.path, e.accounts, 'ARBITER_1'))).toMatchObject({ complete: false })
     await unspent(e)
-    const done = await spend.submitGen2SpendSignature(e.escrowId, OPERATORS[2], signSpend(r.psbt, r.path, e.accounts, 'ARBITER_3'))
-    expect(done).toMatchObject({ complete: true, status: 'REFUNDED', signers: expect.arrayContaining(['SELLER', 'ARBITER_1', 'ARBITER_3']) })
-    await confirmedPayout(done.txid, r.destination)
+    const last = spend.submitGen2SpendSignature(e.escrowId, OPERATORS[2], signSpend(r.psbt, r.path, e.accounts, 'ARBITER_3'))
+    const done = await minedPayout(e, last.then((x: any) => { expect(x.signers).toEqual(expect.arrayContaining(['SELLER', 'ARBITER_1', 'ARBITER_3'])); return x }), e.ids.SELLER, 'REFUNDED', r.destination)
+    expect(await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).toMatchObject({ status: 'RESOLVED', ruling: 'REFUND' })
     console.log(`[gen2] dispute ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
     console.log('REGTEST GEN2 DISPUTE: PASS')
+  })
+
+  it('G2-E: both parties agree on a refund during a dispute, before any ruling, mined; the dispute closes without a ruling', async () => {
+    const e = await fundedEscrow()
+    const { getDisputeService } = require('../../src/modules/open-settlement/dispute.service')
+    const dispute = await getDisputeService().raiseDispute(e.tradeId, e.ids.BUYER, 'gen-2 regtest agreement during a dispute')
+    const payout = freshAddress()
+    await authorize(e, 'SELLER', payout)
+    await expect(spend.gen2SpendRequestFor(e.escrowId, OPERATORS[0])).rejects.toThrow(/only a cooperative spend of both parties/)
+    const r = await spend.gen2SpendRequestFor(e.escrowId, e.ids.BUYER, 'REFUND', true)
+    expect(r).toMatchObject({ kind: 'REFUND', path: 'BILATERAL', destination: { role: 'SELLER', address: payout } })
+    await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, signSpend(r.psbt, r.path, e.accounts, 'BUYER'), 'REFUND', true)
+    const done = await minedPayout(e, spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'REFUND', true), e.ids.SELLER, 'REFUNDED', r.destination)
+    expect(await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).toMatchObject({ status: 'RESOLVED', ruling: null })
+    console.log(`[gen2] agreement ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
+    console.log('REGTEST GEN2 AGREEMENT DURING DISPUTE: PASS')
   })
 })

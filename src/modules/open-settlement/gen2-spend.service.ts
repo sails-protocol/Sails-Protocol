@@ -20,9 +20,9 @@ import { prisma } from '../../common/database'
 import { EscrowError, ForbiddenError, ValidationError } from '../../common/errors'
 import { config } from '../../config'
 import { verifyAuthorityDecisionSignature, type AuthorityDecisionPayload } from './arbitration-authority'
-import { claimEscrowTransition } from './escrow-lifecycle'
+import { claimEscrowTransition, publishEscrowTransition, recordEscrowTransition, VALID_TRANSITIONS, withEscrowFundingLock } from './escrow-lifecycle'
 import { BroadcastRejected } from './broadcast-outcome'
-import { broadcastRawTransaction, fetchOutpointSpendStatus } from './multisig.provider'
+import { broadcastRawTransaction, fetchOutpointSpendStatus, fetchTransactionConfirmationStatus } from './multisig.provider'
 import { assertActsFor, gen2FundingDepth, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
 import { checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFeeAtCap, gen2SpendPsbt, type Gen2Role, type Gen2SpendPath, type Gen2SpendRequest } from './gen2-btc'
 
@@ -181,13 +181,15 @@ export async function gen2SpendRequestFor(escrowId: string, participantId: strin
  * seen. Once a complete spend is recorded, a call for it re-sends or reconciles it; any other spend is refused.
  */
 export async function submitGen2SpendSignature(escrowId: string, participantId: string, signedPsbt: string, kind?: string, cooperative?: boolean) {
-  const f = await facts(escrowId, kind, cooperative)
-  const mine = await rolesOf(escrowId, participantId, f.path)
   const recorded = await recordedSpend(escrowId)
   if (recorded) {
-    refuseOtherPath(escrowId, recorded, f)
-    return reconcile(escrowId, recorded)
+    // Any signer of the recorded spend may re-drive it (no kind needed); a call naming another spend is refused.
+    if (kind !== undefined || cooperative !== undefined) refuseOtherPath(escrowId, recorded, await facts(escrowId, kind, cooperative))
+    await rolesOf(escrowId, participantId, recorded.plan.path as Gen2SpendPath)
+    return reconcile(escrowId, recorded, participantId)
   }
+  const f = await facts(escrowId, kind, cooperative)
+  const mine = await rolesOf(escrowId, participantId, f.path)
   const p = await planFor(escrowId, kind, cooperative)
   const net = network() as 'regtest'
   const check = checkGen2SignedPsbt(String(signedPsbt), p.policy.policy, net, p.request)
@@ -204,7 +206,7 @@ export async function submitGen2SpendSignature(escrowId: string, participantId: 
       skipDuplicates: true,
     })
   }
-  return completeIfReady(p)
+  return completeIfReady(p, participantId)
 }
 
 /** Which role's key (x-only, in this spend's leaf) a signature belongs to. */
@@ -219,7 +221,7 @@ function roleOfKey(p: Plan, pubkey: string): Gen2Role | null {
   return candidates.find(([, key]) => key === pubkey)?.[0] ?? null
 }
 
-async function completeIfReady(p: Plan) {
+async function completeIfReady(p: Plan, triggeredBy: string) {
   const net = network() as 'regtest'
   const rows = await prisma.gen2SpendSignature.findMany({ where: { escrowId: p.escrowId, txid: p.txid } })
   const psbt = bitcoin.Psbt.fromBase64(p.psbt)
@@ -237,19 +239,29 @@ async function completeIfReady(p: Plan) {
   const rawHex = finalizeGen2Psbt(psbt.toBase64(), p.policy.policy, net, p.request)
   const txid = bitcoin.Transaction.fromHex(rawHex).getId()
   // One spend per outpoint: the first complete spend is recorded before it is sent; a concurrent complete spend of
-  // another path finds it and is refused.
-  await prisma.gen2SpendBroadcast.createMany({ data: [{ escrowId: p.escrowId, planId: p.id, txid, rawHex }], skipDuplicates: true })
+  // another path finds it and is refused. Under the escrow's lock, the escrow must still be able to reach this spend's
+  // terminal status (markPaymentSent() takes the same lock and refuses once a spend is recorded): otherwise nothing is sent.
+  await withEscrowFundingLock(p.escrowId, async (tx) => {
+    const now = await tx.escrow.findUnique({ where: { id: p.escrowId }, select: { status: true } })
+    const to = terminalOf(p.kind)
+    if (!now || (now.status !== to && !(VALID_TRANSITIONS[now.status] ?? []).includes(to))) {
+      throw new EscrowError(`Escrow ${p.escrowId} is ${now?.status ?? 'missing'} now and cannot become ${to}: the ${p.kind} spend is not recorded or broadcast.`)
+    }
+    await tx.gen2SpendBroadcast.createMany({ data: [{ escrowId: p.escrowId, planId: p.id, txid, rawHex }], skipDuplicates: true })
+  })
   const recorded = await recordedSpend(p.escrowId)
   if (!recorded) throw new EscrowError(`The complete spend of escrow ${p.escrowId} could not be recorded: nothing broadcast.`)
   refuseOtherPath(p.escrowId, recorded, p)
-  return { ...(await reconcile(p.escrowId, recorded)), signers: check.signers }
+  return { ...(await reconcile(p.escrowId, recorded, triggeredBy)), signers: check.signers }
 }
 
 /**
  * Brings the escrow in line with its recorded spend: sends it while the funding outpoint is unspent, and moves the
- * escrow (once) only when the explorer shows the outpoint spent by exactly that transaction.
+ * escrow (once) only when the explorer shows the outpoint spent by exactly that transaction, mined: an unconfirmed
+ * spend could still be replaced. The move records the escrow event the trade and its notifications follow and, for a
+ * bilateral agreement during a dispute, closes that dispute without a ruling.
  */
-async function reconcile(escrowId: string, recorded: { txid: string; rawHex: string; plan: { path: string; kind: string } }) {
+async function reconcile(escrowId: string, recorded: { txid: string; rawHex: string; plan: { path: string; kind: string } }, triggeredBy: string) {
   const row = await loadEscrow(escrowId)
   const outpoint = { txid: row.txLockId!, vout: row.txLockVout! }
   const result = { escrowId, txid: recorded.txid, path: recorded.plan.path as Gen2SpendPath }
@@ -267,14 +279,24 @@ async function reconcile(escrowId: string, recorded: { txid: string; rawHex: str
   if (spend.spendingTxid !== recorded.txid) {
     throw new EscrowError(`Escrow ${escrowId}'s funding outpoint was spent by ${spend.spendingTxid}, not by its recorded spend ${recorded.txid}: nothing moved.`)
   }
+  if (!(await fetchTransactionConfirmationStatus(recorded.txid)).confirmed) return { ...result, complete: false as const, sent: true, seen: true, status: row.status }
+
   const to = terminalOf(recorded.plan.kind as Gen2SpendKind)
-  if (row.status !== to) {
-    try {
-      await claimEscrowTransition(escrowId, row.status, to)
-    } catch (err) {
-      if ((await loadEscrow(escrowId)).status !== to) throw err // a concurrent reconcile moved it: fine
-    }
-  }
-  if (row.txReleaseId !== recorded.txid) await prisma.escrow.update({ where: { id: escrowId }, data: { txReleaseId: recorded.txid } })
+  const event = to === 'COMPLETED' ? 'settlement.escrow.released' : 'settlement.escrow.refunded'
+  const moved = await withEscrowFundingLock(escrowId, async (tx) => {
+    const now = await tx.escrow.findUnique({ where: { id: escrowId }, select: { status: true, tradeId: true } })
+    if (!now || now.status === to) return null // already moved, in the same transaction as its event
+    const from = now.status
+    const dispute = await tx.dispute.findFirst({ where: { escrowId, status: { not: 'RESOLVED' } } })
+    if (dispute && recorded.plan.path === 'BILATERAL') await tx.dispute.updateMany({ where: { id: dispute.id, status: { not: 'RESOLVED' } }, data: { status: 'RESOLVED', resolvedAt: new Date() } })
+    await claimEscrowTransition(escrowId, from, to, tx)
+    await tx.escrow.update({ where: { id: escrowId }, data: { txReleaseId: recorded.txid, ...(to === 'COMPLETED' ? { releasedAt: new Date() } : {}) } })
+    // A ruling's spend carries its dispute; a bilateral agreement does not (it is no ruling against either party).
+    const ruled = recorded.plan.path !== 'BILATERAL' ? await tx.dispute.findFirst({ where: { escrowId, status: 'RESOLVED' }, select: { id: true } }) : null
+    const extra = { txId: recorded.txid, ...(ruled ? { disputeId: ruled.id } : {}) }
+    const transitionId = await recordEscrowTransition(tx, escrowId, from, to, triggeredBy, event, extra)
+    return transitionId ? { transitionId, from, tradeId: now.tradeId, extra } : null
+  })
+  if (moved) await publishEscrowTransition(escrowId, moved.tradeId, moved.from, to, triggeredBy, event, moved.extra, moved.transitionId)
   return { ...result, complete: true as const, status: to }
 }

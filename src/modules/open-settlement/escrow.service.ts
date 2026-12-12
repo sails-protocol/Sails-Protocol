@@ -819,6 +819,10 @@ export class EscrowService {
           `Escrow ${escrowId}'s funding evidence became uncertain (reorg or replacement detected) while this request was in flight — refusing to record payment confirmation. Refunding, raising a dispute, or waiting for reconfirmation remain available.`
         )
       }
+      // A Gen-2 escrow whose complete spend is already recorded cannot change course: PAYMENT_PENDING could not take its refund.
+      if (escrow.type === 'MULTISIG_TAPROOT' && (await tx.gen2SpendBroadcast.findUnique({ where: { escrowId }, select: { id: true } }))) {
+        throw new EscrowError(`Escrow ${escrowId} already has a complete spend recorded: payment can no longer be confirmed.`)
+      }
       return this.repo.claimTransition(escrowId, escrow.status, 'PAYMENT_PENDING', tx)
     })
     if (claimedCount === 0) {
