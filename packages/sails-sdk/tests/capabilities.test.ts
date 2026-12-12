@@ -117,15 +117,11 @@ describe('SailsCapabilitiesModule.ensureCanonicalGrants (Issue #303)', () => {
     '2099-12-03',
     '2099-12-03 12:00:00Z',
     '4070908800000',
-  ])('re-issues a canonical grant whose expiry is outside the Sails timestamp profile: %s', async (expiresAt) => {
+  ])('refuses to replace a canonical grant whose expiry is outside the Sails timestamp profile, and creates nothing: %s', async (expiresAt) => {
     const malformed = { ...settlement, constraints: { expiresAt } }
-    const fetchImpl = jest.fn()
-      .mockResolvedValueOnce(ok(200, [trade, malformed]))
-      .mockResolvedValueOnce(ok(201, { ...settlement, grantId: 's2' }))
-    const result = await new SailsCapabilitiesModule(authedTransport(fetchImpl)).ensureCanonicalGrants('u')
-    expect(fetchImpl).toHaveBeenCalledTimes(2)
-    expect(JSON.parse(fetchImpl.mock.calls[1][1].body).capabilityName).toBe('settlement')
-    expect(result.map((g) => g.grantId).sort()).toEqual(['s2', 't'])
+    const fetchImpl = jest.fn().mockResolvedValueOnce(ok(200, [trade, malformed]))
+    await expect(new SailsCapabilitiesModule(authedTransport(fetchImpl)).ensureCanonicalGrants('u')).rejects.toThrow(/explicit new authorization/)
+    expect(fetchImpl).toHaveBeenCalledTimes(1) // only the list call: no POST /register, so no permission is created or reactivated
   })
 
   it.each(['2099-12-03T12:00:00+14:00', '2099-12-03T12:00:00-14:00'])('keeps a canonical grant with the maximum valid UTC offset live: %s', async (expiresAt) => {
@@ -135,15 +131,19 @@ describe('SailsCapabilitiesModule.ensureCanonicalGrants (Issue #303)', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
-  it('re-issues a canonical grant whose expiry is malformed', async () => {
+  it('refuses to replace a malformed grant even when another canonical capability is also missing (nothing is registered)', async () => {
     const malformed = { ...settlement, constraints: { expiresAt: '2026-02-30T00:00:00.000Z' } }
-    const fetchImpl = jest.fn()
-      .mockResolvedValueOnce(ok(200, [trade, malformed]))
-      .mockResolvedValueOnce(ok(201, { ...settlement, grantId: 's2' }))
+    const fetchImpl = jest.fn().mockResolvedValueOnce(ok(200, [malformed]))
+    await expect(new SailsCapabilitiesModule(authedTransport(fetchImpl)).ensureCanonicalGrants('u')).rejects.toThrow(/explicit new authorization/)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores a malformed grant when live grants already cover that capability', async () => {
+    const malformed = { ...settlement, grantId: 'bad', constraints: { expiresAt: 'nope' } }
+    const fetchImpl = jest.fn().mockResolvedValueOnce(ok(200, [trade, settlement, malformed]))
     const result = await new SailsCapabilitiesModule(authedTransport(fetchImpl)).ensureCanonicalGrants('u')
-    expect(fetchImpl).toHaveBeenCalledTimes(2)
-    expect(JSON.parse(fetchImpl.mock.calls[1][1].body).capabilityName).toBe('settlement')
-    expect(result.map((g) => g.grantId).sort()).toEqual(['s2', 't'])
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(result.map((g) => g.grantId).sort()).toEqual(['bad', 's', 't'].filter((x) => x !== 'bad'))
   })
 
   it('ignores non-canonical grants a participant may hold', async () => {

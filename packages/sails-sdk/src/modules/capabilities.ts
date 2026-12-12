@@ -15,6 +15,7 @@
  * supported onboarding call: every participant that must trade, seller,
  * arbiter or integrator, needs these grants before the gated actions work.
  */
+import { SailsValidationError } from '../errors'
 import type { SailsTransport } from '../transport'
 import type { CapabilityGrant } from '../types'
 import type { WalletAdapter } from '../wallet-adapter'
@@ -31,15 +32,16 @@ export const CANONICAL_CAPABILITY_SCOPES: Readonly<Record<string, readonly strin
   settlement: ['settlement.escrow.released', 'settlement.escrow.refunded', 'settlement.escrow.split'],
 }
 
-function grantIsLive(grant: CapabilityGrant): boolean {
+/** 'malformed' = outside the Sails timestamp profile (never treated as live, never silently replaced); 'expired' = valid but past. */
+function grantExpiryState(grant: CapabilityGrant): 'live' | 'expired' | 'malformed' {
   const constraints = grant.constraints
-  if (constraints === undefined || constraints === null) return true
-  if (typeof constraints !== 'object' || Array.isArray(constraints)) return false
-  if (!Object.prototype.hasOwnProperty.call(constraints, 'expiresAt')) return true
+  if (constraints === undefined || constraints === null) return 'live'
+  if (typeof constraints !== 'object' || Array.isArray(constraints)) return 'malformed'
+  if (!Object.prototype.hasOwnProperty.call(constraints, 'expiresAt')) return 'live'
   const expiresAt = constraints.expiresAt
-  if (typeof expiresAt !== 'string') return false
+  if (typeof expiresAt !== 'string') return 'malformed'
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|([+-])(\d{2}):(\d{2}))$/i.exec(expiresAt)
-  if (!match) return false
+  if (!match) return 'malformed'
   const year = Number(match[1])
   const month = Number(match[2])
   const day = Number(match[3])
@@ -48,15 +50,17 @@ function grantIsLive(grant: CapabilityGrant): boolean {
   const second = Number(match[6])
   const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
   const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
-  if (!daysInMonth || day < 1 || day > daysInMonth || hour > 23 || minute > 59 || second > 59) return false
+  if (!daysInMonth || day < 1 || day > daysInMonth || hour > 23 || minute > 59 || second > 59) return 'malformed'
   if (match[9] !== undefined) {
     const offsetHour = Number(match[9])
     const offsetMinute = Number(match[10])
-    if (offsetHour > 14 || (offsetHour === 14 && offsetMinute !== 0) || offsetMinute > 59) return false
+    if (offsetHour > 14 || (offsetHour === 14 && offsetMinute !== 0) || offsetMinute > 59) return 'malformed'
   }
   const timestamp = Date.parse(expiresAt)
-  return Number.isFinite(timestamp) && timestamp > Date.now()
+  if (!Number.isFinite(timestamp)) return 'malformed'
+  return timestamp > Date.now() ? 'live' : 'expired'
 }
+
 
 export class SailsCapabilitiesModule {
   constructor(private readonly transport: SailsTransport) {}
@@ -86,10 +90,18 @@ export class SailsCapabilitiesModule {
    * live canonical grants after the call.
    */
   async ensureCanonicalGrants(participantId: string): Promise<CapabilityGrant[]> {
-    const live = (await this.list(participantId)).filter(grantIsLive)
-    for (const [capabilityName, scopes] of Object.entries(CANONICAL_CAPABILITY_SCOPES)) {
+    const all = await this.list(participantId)
+    const live = all.filter((g) => grantExpiryState(g) === 'live')
+    const missing = Object.entries(CANONICAL_CAPABILITY_SCOPES).filter(([capabilityName, scopes]) => {
       const covered = new Set(live.filter((g) => g.capabilityName === capabilityName).flatMap((g) => g.scope))
-      if (scopes.every((s) => covered.has(s))) continue
+      return !scopes.every((s) => covered.has(s))
+    })
+    // A malformed grant is never replaced here: any new authority, and any expiry it carries, must come from an explicit register() call. Checked before registering anything, so nothing is created partially.
+    const blocked = missing.find(([capabilityName]) => all.some((g) => g.capabilityName === capabilityName && grantExpiryState(g) === 'malformed'))
+    if (blocked) {
+      throw new SailsValidationError(`Capability grant for "${blocked[0]}" has an invalid expiresAt; ensureCanonicalGrants() will not replace it. Request an explicit new authorization with register().`)
+    }
+    for (const [capabilityName, scopes] of missing) {
       live.push(await this.register({ capabilityName, scope: [...scopes] }))
     }
     return live.filter((g) => Object.prototype.hasOwnProperty.call(CANONICAL_CAPABILITY_SCOPES, g.capabilityName))
