@@ -28,6 +28,8 @@ const spendFns = {
   submitGen2SpendSignature: jest.fn(async (..._a: unknown[]) => ({ complete: false })),
 }
 jest.mock('../src/modules/open-settlement/gen2-spend.service', () => spendFns)
+const stepsFns = { gen2StepsFor: jest.fn(async (id: string) => ({ escrowId: id, roles: [] })) }
+jest.mock('../src/modules/open-settlement/gen2-steps.service', () => stepsFns)
 
 import { gen2EscrowRoutes } from '../src/modules/open-settlement/gen2-escrow.routes'
 
@@ -56,6 +58,16 @@ describe("gen-2 escrow routes", () => {
   beforeEach(() => { [...Object.values(fns), ...Object.values(spendFns)].forEach((f) => f.mockClear()); limited.length = 0 })
   const post = (path: string, payload: object, participant?: string) =>
     app.inject({ method: 'POST', url: `${base}/${path}`, payload, headers: participant ? { 'x-participant': participant } : {} })
+
+  it("steps: a read that needs a session and passes only the session participant and the path id", async () => {
+    stepsFns.gen2StepsFor.mockClear()
+    expect((await app.inject({ method: 'GET', url: `${base}/steps` })).statusCode).toBe(401)
+    expect(stepsFns.gen2StepsFor).not.toHaveBeenCalled()
+    const r = await app.inject({ method: 'GET', url: `${base}/steps?participantId=u2`, headers: { 'x-participant': 'u1' } })
+    expect(r.statusCode).toBe(200)
+    expect(stepsFns.gen2StepsFor).toHaveBeenCalledWith(ID, 'u1')
+    expect((await app.inject({ method: 'GET', url: '/v1/settlement/gen2/escrows/not-a-uuid/steps', headers: { 'x-participant': 'u1' } })).statusCode).toBeGreaterThanOrEqual(400)
+  })
 
   it("every route requires a session", async () => {
     for (const [path, body] of Object.entries(bodies)) expect((await post(path, body)).statusCode).toBe(401)
