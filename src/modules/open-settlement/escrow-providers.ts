@@ -1,5 +1,6 @@
 import { AssetType } from '../../common/types'
 import { EscrowType } from '../../common/types/trade'
+import { Prisma } from '@prisma/client'
 import { EscrowError } from '../../common/errors'
 import { config } from '../../config'
 import { assertArbitrationPolicyCompatible, resolveArbitrationModeForImplementation, type ArbitrationMode } from './arbitration-policy'
@@ -178,6 +179,16 @@ class MockSettlementProvider implements SettlementProvider {
   }
 }
 
+const refuseGen2Movement = async (): Promise<never> => {
+  throw new EscrowError('A Gen-2 Taproot escrow has no spend path on this node yet: nothing is released, refunded or split.', 'DISABLED')
+}
+const gen2TaprootProvider: SettlementProvider = {
+  name: 'MULTISIG_TAPROOT',
+  // D1: binds the exact funding outpoint. Loaded on use, so the many modules importing this file never load the Bitcoin code.
+  lockFunds: async (escrow) => (await import('./gen2-escrow.service')).gen2LockFunds(escrow as never),
+  releaseFunds: refuseGen2Movement, refundFunds: refuseGen2Movement, splitFunds: refuseGen2Movement,
+}
+
 export const PROVIDERS: Record<string, SettlementProvider> = {
   MOCK: new MockSettlementProvider(),
   // Real Arkade (Ark protocol) VTXO/Taproot escrow — lightning-hodl.provider.ts's
@@ -209,6 +220,8 @@ export const PROVIDERS: Record<string, SettlementProvider> = {
   // verifyLock() has since been removed from the interface entirely,
   // see this file's own SettlementProvider header comment).
   SAFE_GUARD_EVM: safeGuardEvmProvider,
+  // Gen-2 Taproot escrow (gen2-escrow.service.ts): registered so an existing escrow resolves; nothing moves until its spend path exists.
+  MULTISIG_TAPROOT: gen2TaprootProvider,
 }
 
 // Providers that never push funds into escrow themselves (MULTISIG,
@@ -370,15 +383,16 @@ const RECOMMENDED_ESCROW_TYPE: Partial<Record<AssetType, EscrowType>> = {
 // construct a real, tested fee output — never in anticipation of one.
 export const FEE_COLLECTION_CAPABLE_RAILS: ReadonlySet<string> = new Set(['MULTISIG'])
 
-// The five real EscrowType values this gate applies to — deliberately
+// The real EscrowType values this gate applies to — deliberately
 // NOT every possible railScope string. FeePolicyVersion.railScope is
 // intentionally free-form (this file's own EscrowRecord/PROVIDERS
 // comments explain why), and this codebase's own isolated accounting
 // tests (Fase 2.2/3) legitimately publish policies against fixture rail
 // names that were never meant to represent a real settlement rail — this
 // gate must never reject those. It only ever fires for a railScope that
-// IS one of these five real, addressable rails.
-const REAL_ESCROW_TYPES: ReadonlySet<string> = new Set(['MULTISIG', 'LIGHTNING_HODL', 'SAFE_GUARD_EVM', 'WDK_USDT_EVM', 'MOCK'])
+// IS one of these real, addressable rails. MULTISIG_TAPROOT is listed so no fee policy can go live for it before it
+// collects one.
+const REAL_ESCROW_TYPES: ReadonlySet<string> = new Set(['MULTISIG', 'MULTISIG_TAPROOT', 'LIGHTNING_HODL', 'SAFE_GUARD_EVM', 'WDK_USDT_EVM', 'MOCK'])
 
 // Missão 11 Fase 4.2's own Activation Blocker B, closed here: a
 // FeePolicyVersion must not become active for a rail with no real
@@ -392,7 +406,11 @@ const REAL_ESCROW_TYPES: ReadonlySet<string> = new Set(['MULTISIG', 'LIGHTNING_H
 // PUBLISHED status without going through publish(), e.g. a raw-SQL
 // insert, which should never happen via any real application path but
 // must fail loudly, not silently snapshot, if it ever does).
-export function assertRailCanActivateFeeCollection(railScope: string): void {
+//
+// Gen-2 (MULTISIG_TAPROOT) may carry an explicit zero-rate policy, compared as an exact decimal: it commits to no fee
+// and collects nothing. Any positive rate stays refused; charging later needs a new version and its own authorization.
+export function assertRailCanActivateFeeCollection(railScope: string, protocolFeeRate: Prisma.Decimal | string): void {
+  if (railScope === 'MULTISIG_TAPROOT' && new Prisma.Decimal(protocolFeeRate).isZero()) return
   if (REAL_ESCROW_TYPES.has(railScope) && !FEE_COLLECTION_CAPABLE_RAILS.has(railScope)) {
     throw new EscrowError(
       `Fee policy activation is not supported for rail '${railScope}' — it has no real, atomic Protocol Fee collection implementation ` +
@@ -502,6 +520,7 @@ const PRODUCTION_INELIGIBLE_TYPES: ReadonlyMap<string, string> = new Map([
   ['MOCK', 'it fabricates settlement success without moving real funds (see MockSettlementProvider).'],
   ['LIGHTNING_HODL', 'its own provider declares it testnet (mutinynet) only, with a server-held arbiter key (lightning-hodl.provider.ts).'],
   ['SAFE_GUARD_EVM', 'its own provider declares it testnet-target only, Sepolia by default (safe-guard-evm.provider.ts).'],
+  ['MULTISIG_TAPROOT', 'it is the Gen-2 Taproot escrow, a regtest candidate that has not been cleared for real funds.'],
   ['WDK_USDT_EVM', 'it is a server-custodial reference implementation, production-ineligible by frozen CTO decision (RFC-019, Missão 11 Fase 9.1.1 §4).'],
 ])
 

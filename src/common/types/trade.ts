@@ -4,7 +4,7 @@
  * escrow.service.ts is the only current consumer — matches the file
  * layout TODO.md already documented as expected.
  */
-export type EscrowType = 'MULTISIG' | 'LIGHTNING_HODL' | 'LIQUID_COVENANT' | 'WDK_USDT_EVM' | 'SAFE_GUARD_EVM' | 'MOCK'
+export type EscrowType = 'MULTISIG' | 'MULTISIG_TAPROOT' | 'LIGHTNING_HODL' | 'LIQUID_COVENANT' | 'WDK_USDT_EVM' | 'SAFE_GUARD_EVM' | 'MOCK'
 
 // Missão 11 Fase 7.3 (cumulative audit) — EXPIRED added: real Prisma
 // EscrowStatus enum value (prisma/schema.prisma) this mirror had drifted

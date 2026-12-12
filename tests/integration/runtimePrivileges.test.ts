@@ -48,7 +48,7 @@ function hex(bytes: Uint8Array): string {
 
 function classification(): Map<string, string> {
   const sql = readFileSync(join(ROOT, 'scripts', 'db', 'runtime-grants.sql'), 'utf8')
-  return new Map([...sql.matchAll(/\('([a-z_]+)', '(read|append|mutable|append_delete|mutable_delete)'\)/g)].map((m) => [m[1], m[2]]))
+  return new Map([...sql.matchAll(/\('([a-z0-9_]+)', '(read|append|mutable|append_delete|mutable_delete)'\)/g)].map((m) => [m[1], m[2]]))
 }
 
 async function expectSqlError(client: Client, sql: string, code = '42501'): Promise<void> {

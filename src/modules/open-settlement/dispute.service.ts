@@ -42,6 +42,7 @@ import {
   type AuthorityDecisionPayload,
 } from './arbitration-authority'
 import { payoutRecordsApply } from './payout-destination-records'
+import { GEN2_RAIL } from './gen2-gate'
 import { isTradeCommitmentV2, type TradeCommitmentV1 } from '../open-p2p/trade-commitment'
 import type { ArbitrationCommitmentV1 } from '../open-p2p/arbitration-commitment'
 import { Prisma } from '@prisma/client'
@@ -166,7 +167,26 @@ export class DisputeService {
     const key = await client.escrowParticipantKey.findUnique({
       where: { escrowId_role: { escrowId, role: 'arbiter' } },
     })
-    return key?.participantId ?? null
+    if (key) return key.participantId
+    return this.gen2CommittedArbiterId(escrowId, client)
+  }
+
+  // Gen-2 (MULTISIG_TAPROOT): the arbiter is the user whose ruling key is the arbiterRef both parties signed in the
+  // escrow's commitment pair. It decides the dispute; it neither votes nor spends. Null when not Gen-2 or not found.
+  private async gen2CommittedArbiterId(escrowId: string, client: Prisma.TransactionClient = prisma): Promise<string | null> {
+    const escrow = await client.escrow.findUnique({ where: { id: escrowId }, select: { type: true, commitmentPairId: true } })
+    if (escrow?.type !== GEN2_RAIL || !escrow.commitmentPairId) return null
+    const pair = await client.commitmentPair.findUnique({ where: { id: escrow.commitmentPairId }, select: { arbitration: true } })
+    const arbiterRef = (pair?.arbitration as unknown as ArbitrationCommitmentV1 | undefined)?.arbiterRef
+    if (!arbiterRef) return null
+    const user = await client.user.findUnique({ where: { publicKey: arbiterRef.toLowerCase() }, select: { id: true } })
+    return user?.id ?? null
+  }
+
+  /** A Gen-2 escrow's arbiter is fixed by its pair: never drawn by the arbitration provider. */
+  private async arbiterIsFixedByPair(escrowId: string): Promise<boolean> {
+    const escrow = await prisma.escrow.findUnique({ where: { id: escrowId }, select: { type: true } })
+    return escrow?.type === GEN2_RAIL
   }
 
   // Issue #266 — validates/resolves an OpenProof cross-reference
@@ -328,6 +348,7 @@ export class DisputeService {
     let arbiterId = dispute.arbiterId
     let updated = dispute
     if (!arbiterId) {
+      if (await this.arbiterIsFixedByPair(escrowId)) return updated // Gen-2: no ruling key user found; never drawn
       arbiterId = await this.assignArbiterOnce(dispute, await provider.assign(dispute.id, tradeId))
       updated = (await prisma.dispute.findUnique({ where: { id: dispute.id } })) ?? dispute
       if (!arbiterId) return updated // recoverUnassignedDisputes() assigned and announced it concurrently
@@ -385,7 +406,9 @@ export class DisputeService {
     for (const dispute of candidates) {
       try {
         const { provider } = await this.providerForEscrow(dispute.escrowId)
-        const chosen = (await this.findCommittedArbiterId(dispute.escrowId)) ?? (await provider.assign(dispute.id, dispute.tradeId))
+        const committed = await this.findCommittedArbiterId(dispute.escrowId)
+        if (!committed && (await this.arbiterIsFixedByPair(dispute.escrowId))) continue // Gen-2: never drawn
+        const chosen = committed ?? (await provider.assign(dispute.id, dispute.tradeId))
         const arbiterId = await this.assignArbiterOnce(dispute, chosen)
         if (!arbiterId) continue // assigned concurrently; that writer announces it
         await eventBus.emit('dispute.opened', {
@@ -523,6 +546,22 @@ export class DisputeService {
   // `applyRulingCoreAuthoritative()` exclusively since M8-R). An
   // arbiter's ruling decides economic disposition only; it never again
   // carries any destination-authority channel for these rails either.
+  private async recordGen2Ruling(dispute: { id: string; escrowId: string }, ruling: DisputeRuling, arbiterId: string, authority: { authoritySignature: string; authorityIssuedAt: Date }) {
+    return prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${economicDispositionLockKey(dispute.id)})::bigint)`
+      const escrowNow = await tx.escrow.findUnique({ where: { id: dispute.escrowId }, select: { status: true } })
+      if (escrowNow?.status !== 'DISPUTED') {
+        throw new EscrowError(`Ruling ${ruling} for dispute ${dispute.id} refused: escrow ${dispute.escrowId} is ${escrowNow?.status ?? 'missing'}, not DISPUTED.`)
+      }
+      const claim = await tx.dispute.updateMany({
+        where: { id: dispute.id, status: { not: 'RESOLVED' }, arbiterId },
+        data: { status: 'RESOLVED', ruling, resolvedAt: new Date(), resolution: 'RULING', authoritySignature: authority.authoritySignature, authorityIssuedAt: authority.authorityIssuedAt, authorityBuyerBps: null, authorityDecisionVersion: 2 },
+      })
+      if (claim.count === 0) throw new ValidationError(`Dispute ${dispute.id} is no longer authorized for a ruling from ${arbiterId}.`)
+      return tx.dispute.findUniqueOrThrow({ where: { id: dispute.id } })
+    })
+  }
+
   private async applyRuling(
     dispute: { id: string; escrowId: string; tradeId: string; status: string },
     ruling: DisputeRuling,
@@ -571,6 +610,7 @@ export class DisputeService {
           status: 'RESOLVED',
           ruling,
           resolvedAt: new Date(),
+          resolution: 'RULING',
           ...(authority
             ? {
                 authoritySignature: authority.authoritySignature,
@@ -638,6 +678,7 @@ export class DisputeService {
         status: dispute.status as DisputeStatus,
         ruling: null,
         resolvedAt: null,
+        resolution: null,
         // Missão 13 Fase 2 — a reverted ruling never leaves a verified
         // authority decision attached to a dispute that in fact never
         // settled; the arbiter must re-submit (their real decision may
@@ -887,7 +928,7 @@ export class DisputeService {
             appealRound: dispute.appealRound,
             authoritySignature,
           },
-          data: { status: dispute.status as DisputeStatus, ruling: null, resolvedAt: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
+          data: { status: dispute.status as DisputeStatus, ruling: null, resolvedAt: null, resolution: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
         })
       })
       await revertDisputeRulingRecord(dispute.escrowId, dispute.appealRound)
@@ -999,7 +1040,9 @@ export class DisputeService {
     const escrowForBranch = await this.repo.findById(dispute.escrowId)
     if (!escrowForBranch) throw new NotFoundError('Escrow', dispute.escrowId)
     // No fallback between versions: a new escrow takes only a v2 decision naming its own funding outpoint.
-    const v2 = payoutRecordsApply(escrowForBranch)
+    const gen2 = escrowForBranch.type === GEN2_RAIL
+    const v2 = payoutRecordsApply(escrowForBranch) || gen2
+    if (gen2 && ruling === 'SPLIT') throw new ValidationError(`Escrow ${dispute.escrowId} is a Gen-2 escrow: its script has no split path, so only RELEASE or REFUND can be decided`)
     if (v2 !== (authorityDecisionVersion === 2)) {
       throw new ValidationError(v2
         ? `Escrow ${dispute.escrowId} requires an authority decision v2 bound to its funding outpoint`
@@ -1013,7 +1056,9 @@ export class DisputeService {
     const pair = escrowForBranch.commitmentPairId
       ? await prisma.commitmentPair.findUnique({ where: { id: escrowForBranch.commitmentPairId }, select: { trade: true, arbitration: true } })
       : null
-    if (pair && isTradeCommitmentV2(pair.trade as unknown as TradeCommitmentV1)) {
+    // A Gen-2 escrow always binds its ruling key this way, whatever the version of its trade commitment.
+    if (gen2 && !pair) throw new ForbiddenError(`Escrow ${dispute.escrowId} is a Gen-2 escrow without a commitment pair: no ruling key to check`)
+    if (pair && (gen2 || isTradeCommitmentV2(pair.trade as unknown as TradeCommitmentV1))) {
       const arbiterRef = (pair.arbitration as unknown as ArbitrationCommitmentV1).arbiterRef
       if (!authority.publicKey || authority.publicKey.toLowerCase() !== arbiterRef) {
         throw new ForbiddenError(`${arbiterId}'s ruling key is not the arbiter key committed in escrow ${dispute.escrowId}'s commitment pair`)
@@ -1054,7 +1099,11 @@ export class DisputeService {
     // caller-supplied releaseToAddress/refundToAddress for destination
     // purposes — see applyRuling()'s own updated header comment.
     let updated
-    if (escrowForBranch.type === 'MULTISIG') {
+    if (gen2) {
+      // The decision is recorded; nothing moves here. The favoured party and two of the three operators sign its one
+      // spend later (gen2-spend.service.ts); the escrow stays DISPUTED until that spend is broadcast.
+      updated = await this.recordGen2Ruling(dispute, ruling, arbiterId, { authoritySignature, authorityIssuedAt: new Date(authorityIssuedAt) })
+    } else if (escrowForBranch.type === 'MULTISIG') {
       const trade = await tradeRepository.findById(dispute.tradeId)
       if (!trade) throw new NotFoundError('Trade', dispute.tradeId)
       updated = await this.applyRulingCoreAuthoritative(
@@ -1399,6 +1448,7 @@ export class DisputeService {
           arbiterId: newArbiterId,
           ruling: null,
           resolvedAt: null,
+          resolution: null,
         },
       })
       if (claim.count === 0) {

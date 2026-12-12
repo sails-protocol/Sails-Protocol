@@ -38,6 +38,8 @@ export type EscrowStatus = 'CREATED' | 'FUNDS_LOCKED' | 'PAYMENT_PENDING' | 'COM
 export type PaymentMethod = 'PIX' | 'TED' | 'BANK_TRANSFER' | 'CRYPTO_DIRECT' | 'LIGHTNING_DIRECT' | 'CASH' | 'OTHER'
 export type DisputeStatus = 'OPENED' | 'EVIDENCE_SUBMITTED' | 'ARBITRATED' | 'RESOLVED' | 'APPEALED' | 'AUTO_PROPOSED'
 export type DisputeRuling = 'RELEASE' | 'REFUND' | 'SPLIT'
+/** How a RESOLVED dispute was closed: a ruling, or both parties' cooperative spend confirmed on chain. */
+export type DisputeResolution = 'RULING' | 'AGREEMENT'
 // prisma/schema.prisma's FeePayerModel/FeeEconomicBasis enums — currently
 // single-value (only SELLER_PAYS / SELLER_DELIVERED_VALUE are defined),
 // typed as unions rather than string literals so a future enum addition
@@ -358,6 +360,9 @@ export interface Dispute {
   // is a display/legacy field only.
   ruling: DisputeRuling | null
   resolvedAt: string | null
+  // How it was closed. null or absent = unknown (an older server or an earlier
+  // dispute): never read an agreement from a null ruling.
+  resolution?: DisputeResolution | null
   // RFC-021 D6 — appeal state.
   appealRound: number
   previousRuling: DisputeRuling | null
