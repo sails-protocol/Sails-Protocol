@@ -1969,9 +1969,9 @@ describe("MULTISIG_TAPROOT — explicit, gated, never swapped, moves nothing", (
     await expect(create('trade-tr-5', 'MULTISIG_TAPROOT', 'USDT', '1')).rejects.toThrow(/holds BTC/)
   })
 
-  it("its provider resolves and refuses every movement (DISABLED); it is neither a signature-collection nor a client-key (P2WSH) rail", async () => {
+  it("its provider resolves; it binds funding but refuses every spend (DISABLED); it is neither a signature-collection nor a client-key (P2WSH) rail", async () => {
     const provider = getSettlementProvider('MULTISIG_TAPROOT')
-    for (const move of [() => provider.lockFunds({} as any), () => provider.releaseFunds({} as any, 'x'), () => provider.refundFunds({} as any), () => provider.splitFunds!({} as any, 'a', 'b', 5000)]) {
+    for (const move of [() => provider.releaseFunds({} as any, 'x'), () => provider.refundFunds({} as any), () => provider.splitFunds!({} as any, 'a', 'b', 5000)]) {
       await expect(move()).rejects.toMatchObject({ reason: 'DISABLED' })
     }
     expect(getSignatureCollectionProvider('MULTISIG_TAPROOT')).toBeUndefined()

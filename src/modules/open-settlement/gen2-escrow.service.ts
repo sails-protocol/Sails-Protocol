@@ -16,7 +16,9 @@ import { atomicConsume } from '../../common/redis/atomic-consume'
 import { gen2OperatorsOfPair } from './gen2-gate'
 import { assertFundingOpen } from '../../common/funding-gate'
 import { config } from '../../config'
-import { EscrowError, ForbiddenError, NotFoundError, ValidationError } from '../../common/errors'
+import { AppError, EscrowError, ForbiddenError, NotFoundError, ValidationError } from '../../common/errors'
+import { btcDecimalToSats } from './btc-amount'
+import { fetchAddressUtxos, fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionOutput, outpointsClaimedByOtherEscrows } from './multisig.provider'
 import {
   buildGen2Policy, gen2AccountKeyId, gen2EscrowFromPolicy, gen2PossessionRequest, gen2PossessionMessage,
   verifyGen2KeyPossession, deviceAddressMatchesGen2Escrow, type Gen2Escrow, type Gen2Role,
@@ -156,6 +158,71 @@ export async function confirmGen2Descriptor(escrowId: string, roleInput: string,
   return { escrowId, role, confirmed: true }
 }
 
+/** The policy escrow, once every proof a deposit needs is recorded; otherwise refused. */
+async function assertDepositReady(escrowId: string) {
+  const policy = await loadPolicyEscrow(escrowId)
+  const [possessions, confirmations] = await Promise.all([
+    prisma.gen2KeyPossession.findMany({ where: { escrowId } }),
+    prisma.gen2DescriptorConfirmation.findMany({ where: { escrowId } }),
+  ])
+  for (const role of PARTY_ROLES) {
+    if (!possessions.some((p) => p.role === role)) throw new EscrowError(`No deposit yet: the ${role} has not proved key possession.`)
+    if (!confirmations.some((c) => c.role === role && c.descriptorChecksum === policy.checksum)) throw new EscrowError(`No deposit yet: the ${role} has not confirmed the descriptor.`)
+  }
+  return policy
+}
+
+/**
+ * D1: the escrow's funding is one exact outpoint. Exactly one confirmed, unclaimed UTXO at the policy's address pays the
+ * trade amount (the fee is zero on this rail), its transaction output is checked for the policy's script and that
+ * value, and it has the required depth. Anything else (none, another value, several) is refused, never picked.
+ */
+export async function gen2LockFunds(escrow: { id: string; tradeId: string; lockedAmount: unknown; snapshotProtocolFeeRate?: unknown }) {
+  if (escrow.snapshotProtocolFeeRate != null && !new Prisma.Decimal(String(escrow.snapshotProtocolFeeRate)).isZero()) {
+    throw new EscrowError(`Escrow ${escrow.id}: a Gen-2 escrow commits to a zero fee; a positive rate never funds it.`)
+  }
+  const { escrow: policy } = await assertDepositReady(escrow.id)
+  const address = policy.address
+  const expected = btcDecimalToSats(String(escrow.lockedAmount))
+  const confirmed = (await fetchAddressUtxos(address)).filter((u) => u.status.confirmed)
+  const claimed = await outpointsClaimedByOtherEscrows(confirmed, escrow.tradeId)
+  const unclaimed = confirmed.filter((u) => !claimed.has(`${u.txid}:${u.vout}`))
+  const exact = unclaimed.filter((u) => u.value === expected)
+  if (exact.length > 1) {
+    throw new AppError(`${exact.length} UTXOs at ${address} each pay ${expected} sats: refusing to choose one.`, 409, 'FUNDING_AMBIGUOUS',
+      { address, outpoints: exact.map((u) => ({ txid: u.txid, vout: u.vout, sats: u.value })) })
+  }
+  if (exact.length === 0) {
+    if (unclaimed.length > 0) {
+      throw new AppError(`The deposit at ${address} does not match the expected ${expected} sats. It does not fund this escrow; manual review decides its return.`,
+        409, 'FUNDING_AMOUNT_MISMATCH', { address, expectedSats: expected, outpoints: unclaimed.map((u) => ({ txid: u.txid, vout: u.vout, sats: u.value })) })
+    }
+    throw new EscrowError(`No funding UTXO of EXACTLY ${expected} sats found at ${address} yet.`)
+  }
+  const funding = exact[0]
+  const output = await fetchTransactionOutput(funding.txid, funding.vout)
+  if (!output || output.scriptpubkey.toLowerCase() !== policy.outputScript || output.value !== expected) {
+    throw new AppError(`Funding ${funding.txid}:${funding.vout} does not pay this escrow's script with ${expected} sats.`, 409, 'FUNDING_SCRIPT_MISMATCH')
+  }
+  const depth = await gen2FundingDepth(funding.txid)
+  if (depth.depth < config.multisig.requiredConfirmations) {
+    throw new EscrowError(`Funding ${funding.txid}:${funding.vout} has ${depth.depth} of the required ${config.multisig.requiredConfirmations} confirmation(s).`)
+  }
+  return {
+    txId: funding.txid, vout: funding.vout, address, fundedAmount: funding.value,
+    ...(depth.blockHeight !== null ? { confirmedAtHeight: depth.blockHeight } : {}),
+    ...(depth.tipHeight !== null ? { tipHeightAtObservation: depth.tipHeight } : {}),
+  }
+}
+
+/** Confirmation depth of a transaction now (0 when unconfirmed or gone). Read again before any spend is finalized. */
+export async function gen2FundingDepth(txid: string): Promise<{ depth: number; blockHeight: number | null; tipHeight: number | null }> {
+  const status = await fetchTransactionConfirmationStatus(txid)
+  if (!status.confirmed || status.blockHeight === null) return { depth: 0, blockHeight: null, tipHeight: null }
+  const tipHeight = await fetchChainTipHeight()
+  return { depth: tipHeight - status.blockHeight + 1, blockHeight: status.blockHeight, tipHeight }
+}
+
 /**
  * The deposit address, offered only when both parties proved possession and confirmed the descriptor, and the
  * requesting party's own derivation (clientAddress) pays the same script. A mismatch offers nothing.
@@ -164,15 +231,7 @@ export async function gen2DepositOffer(escrowId: string, participantId: string, 
   assertFundingOpen('deposit address') // the same gate as a MULTISIG deposit address
   const escrowRow = await loadEscrow(escrowId)
   if (participantId !== escrowRow.trade.buyerId && participantId !== escrowRow.trade.sellerId) throw new ForbiddenError('Not a party of this escrow.')
-  const { escrow, checksum } = await loadPolicyEscrow(escrowId)
-  const [possessions, confirmations] = await Promise.all([
-    prisma.gen2KeyPossession.findMany({ where: { escrowId } }),
-    prisma.gen2DescriptorConfirmation.findMany({ where: { escrowId } }),
-  ])
-  for (const role of PARTY_ROLES) {
-    if (!possessions.some((p) => p.role === role)) throw new EscrowError(`No deposit yet: the ${role} has not proved key possession.`)
-    if (!confirmations.some((c) => c.role === role && c.descriptorChecksum === checksum)) throw new EscrowError(`No deposit yet: the ${role} has not confirmed the descriptor.`)
-  }
+  const { escrow, checksum } = await assertDepositReady(escrowId)
   if (!deviceAddressMatchesGen2Escrow(String(clientAddress), escrow, network())) {
     throw new EscrowError('No deposit: your derivation of the escrow address differs from the node\'s. Do not send funds.')
   }

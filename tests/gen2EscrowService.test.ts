@@ -57,9 +57,18 @@ mockDb.$transaction = async (fn: (tx: any) => Promise<unknown>) => {
 }
 jest.mock('../src/common/database', () => ({ get prisma() { return mockDb } }))
 
+let mockChain: { claimed?: string[]; utxos: any[]; outputs: Record<string, { scriptpubkey: string; value: number } | null>; height: number | null; tip: number }
+jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
+  fetchAddressUtxos: async () => mockChain.utxos,
+  fetchTransactionOutput: async (txid: string, vout: number) => mockChain.outputs[`${txid}:${vout}`] ?? null,
+  fetchTransactionConfirmationStatus: async () => ({ confirmed: mockChain.height !== null, blockHeight: mockChain.height }),
+  fetchChainTipHeight: async () => mockChain.tip,
+  outpointsClaimedByOtherEscrows: async () => new Set(mockChain.claimed ?? []),
+}))
+
 import { assertGen2CreationOpen, gen2OperatorSetDigest } from '../src/modules/open-settlement/gen2-gate'
 import {
-  registerGen2AccountKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer,
+  registerGen2AccountKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer, gen2LockFunds,
 } from '../src/modules/open-settlement/gen2-escrow.service'
 
 const ROLE_IDS: Record<string, string> = { BUYER: 'buyer-1', SELLER: 'seller-1', ARBITER_1: 'arb-1', ARBITER_2: 'arb-2', ARBITER_3: 'arb-3' }
@@ -198,5 +207,47 @@ describe("gen-2 possession, descriptor confirmation and deposit offer", () => {
     tables.policies[0].outputScript = undefined
     mockConfig.multisig.network = 'testnet'
     await expect(issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).rejects.toThrow(/built for regtest/)
+  })
+})
+
+describe("gen-2 deposit binds one exact outpoint (D1)", () => {
+  const T = (c: string) => c.repeat(64)
+  const SCRIPT = Buffer.from(require('bitcoinjs-lib').address.toOutputScript(ADDRESS, require('bitcoinjs-lib').networks.regtest)).toString('hex')
+  const ESCROW = { id: ESCROW_ID, tradeId: 'trade-1', lockedAmount: '0.001', snapshotProtocolFeeRate: '0' }
+  const utxo = (txid: string, value = 100000, confirmed = true) => ({ txid, vout: 1, value, status: { confirmed, block_height: 100 } })
+  async function ready(registered = false) {
+    if (!registered) await registerAll()
+    for (const role of ['BUYER', 'SELLER']) tables.possessions.push({ escrowId: ESCROW_ID, role }), tables.confirmations.push({ escrowId: ESCROW_ID, role, descriptorChecksum: 'ayfkaxte' })
+  }
+  beforeEach(() => {
+    mockConfig.multisig.requiredConfirmations = 2
+    mockChain = { utxos: [utxo(T('a'))], outputs: { [`${T('a')}:1`]: { scriptpubkey: SCRIPT, value: 100000 } }, height: 100, tip: 101 }
+  })
+
+  it("binds the single exact, confirmed outpoint after checking its script and value", async () => {
+    await ready()
+    expect(await gen2LockFunds(ESCROW)).toEqual({ txId: T('a'), vout: 1, address: ADDRESS, fundedAmount: 100000, confirmedAtHeight: 100, tipHeightAtObservation: 101 })
+  })
+
+  it("refuses before the parties' proofs, a positive fee, ambiguity, another value, a foreign script and shallow depth", async () => {
+    await registerAll()
+    await expect(gen2LockFunds(ESCROW)).rejects.toThrow(/has not proved key possession/)
+    await ready(true)
+    await expect(gen2LockFunds({ ...ESCROW, snapshotProtocolFeeRate: '0.01' })).rejects.toThrow(/zero fee/)
+    mockChain.utxos = [utxo(T('a')), utxo(T('b'))]
+    await expect(gen2LockFunds(ESCROW)).rejects.toMatchObject({ code: 'FUNDING_AMBIGUOUS' })
+    mockChain.claimed = [`${T('b')}:1`] // another escrow's funding is not a candidate
+    await expect(gen2LockFunds(ESCROW)).resolves.toMatchObject({ txId: T('a') })
+    mockChain.claimed = []
+    mockChain.utxos = [utxo(T('a'), 100001)]
+    await expect(gen2LockFunds(ESCROW)).rejects.toMatchObject({ code: 'FUNDING_AMOUNT_MISMATCH' })
+    mockChain.utxos = [utxo(T('a'), 100000, false)]
+    await expect(gen2LockFunds(ESCROW)).rejects.toThrow(/No funding UTXO of EXACTLY 100000/)
+    mockChain.utxos = [utxo(T('a'))]
+    mockChain.outputs[`${T('a')}:1`] = { scriptpubkey: '0014' + '00'.repeat(20), value: 100000 }
+    await expect(gen2LockFunds(ESCROW)).rejects.toMatchObject({ code: 'FUNDING_SCRIPT_MISMATCH' })
+    mockChain.outputs[`${T('a')}:1`] = { scriptpubkey: SCRIPT, value: 100000 }
+    mockChain.tip = 100
+    await expect(gen2LockFunds(ESCROW)).rejects.toThrow(/1 of the required 2 confirmation/)
   })
 })

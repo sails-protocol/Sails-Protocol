@@ -180,10 +180,13 @@ class MockSettlementProvider implements SettlementProvider {
 }
 
 const refuseGen2Movement = async (): Promise<never> => {
-  throw new EscrowError('A Gen-2 Taproot escrow has no spend path on this node yet: nothing is locked, released, refunded or split.', 'DISABLED')
+  throw new EscrowError('A Gen-2 Taproot escrow has no spend path on this node yet: nothing is released, refunded or split.', 'DISABLED')
 }
 const gen2TaprootProvider: SettlementProvider = {
-  name: 'MULTISIG_TAPROOT', lockFunds: refuseGen2Movement, releaseFunds: refuseGen2Movement, refundFunds: refuseGen2Movement, splitFunds: refuseGen2Movement,
+  name: 'MULTISIG_TAPROOT',
+  // D1: binds the exact funding outpoint. Loaded on use, so the many modules importing this file never load the Bitcoin code.
+  lockFunds: async (escrow) => (await import('./gen2-escrow.service')).gen2LockFunds(escrow as never),
+  releaseFunds: refuseGen2Movement, refundFunds: refuseGen2Movement, splitFunds: refuseGen2Movement,
 }
 
 export const PROVIDERS: Record<string, SettlementProvider> = {

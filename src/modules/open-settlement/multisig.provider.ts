@@ -109,7 +109,7 @@ bitcoin.initEccLib(ecc)
 const bip32 = BIP32Factory(ecc)
 const log = childLogger('multisig-provider')
 
-type ExplorerUtxo = { txid: string; vout: number; value: number; status: { confirmed: boolean; block_height?: number } }
+export type ExplorerUtxo = { txid: string; vout: number; value: number; status: { confirmed: boolean; block_height?: number } }
 
 export type DepositClassification = 'BOUND' | 'EXACT_CANDIDATE' | 'AMOUNT_MISMATCH' | 'CLAIMED_BY_OTHER_ESCROW'
 export type DepositReturnable = 'NOT_APPLICABLE' | 'KEY_CONTROL_PROOF_REQUIRED' | 'RESOLUTION_ONLY'
@@ -383,6 +383,30 @@ export async function fetchOutpointSpendStatus(txid: string, vout: number): Prom
 // tipHeight - blockHeight + 1. Same esplora/mempool.space REST shape
 // (`GET /blocks/tip/height`, a bare integer response) every other
 // explorer call in this file already relies on.
+/** Every UTXO the explorer reports at an address (confirmed or not). */
+export async function fetchAddressUtxos(address: string): Promise<ExplorerUtxo[]> {
+  const res = await boundedFetch(`${config.multisig.explorerApiUrl}/address/${address}/utxo`, {}, {
+    timeoutMs: config.multisig.explorerRequestTimeoutMs,
+    retry: EXPLORER_READ_RETRY,
+  })
+  if (!res.ok) {
+    throw new EscrowError(`MULTISIG provider: explorer API returned ${res.status} for ${address}`)
+  }
+  return res.json() as Promise<ExplorerUtxo[]>
+}
+
+/** One output of a transaction as the explorer reports it (script hex and value in sats), or null if it has no such output. */
+export async function fetchTransactionOutput(txid: string, vout: number): Promise<{ scriptpubkey: string; value: number } | null> {
+  const res = await boundedFetch(`${config.multisig.explorerApiUrl}/tx/${txid}`, {}, {
+    timeoutMs: config.multisig.explorerRequestTimeoutMs,
+    retry: EXPLORER_READ_RETRY,
+  })
+  if (!res.ok) throw new EscrowError(`explorer API returned ${res.status} for transaction ${txid}`)
+  const tx = await res.json() as { vout?: Array<{ scriptpubkey?: unknown; value?: unknown }> }
+  const out = tx.vout?.[vout]
+  return out && typeof out.scriptpubkey === 'string' && typeof out.value === 'number' ? { scriptpubkey: out.scriptpubkey, value: out.value } : null
+}
+
 export async function fetchChainTipHeight(): Promise<number> {
   const res = await boundedFetch(`${config.multisig.explorerApiUrl}/blocks/tip/height`, {}, {
     timeoutMs: config.multisig.explorerRequestTimeoutMs,
@@ -404,7 +428,7 @@ export async function fetchChainTipHeight(): Promise<number> {
 // index. Exported for direct unit testing, same reason those are.
 /** "txid:vout" of each given UTXO already recorded as the funding of an escrow other than this trade's. Required
  *  lazily: this module is otherwise free of the database, and many tests load it without one. */
-async function outpointsClaimedByOtherEscrows(utxos: readonly ExplorerUtxo[], tradeId: string): Promise<Set<string>> {
+export async function outpointsClaimedByOtherEscrows(utxos: readonly ExplorerUtxo[], tradeId: string): Promise<Set<string>> {
   if (utxos.length === 0) return new Set()
   const { prisma } = require('../../common/database') // eslint-disable-line @typescript-eslint/no-var-requires
   const rows: { txLockId: string | null; txLockVout: number | null }[] = await prisma.escrow.findMany({
@@ -777,14 +801,7 @@ export class MultisigProvider implements SettlementProvider {
   }
 
   private async fetchUtxos(address: string): Promise<ExplorerUtxo[]> {
-    const res = await boundedFetch(`${config.multisig.explorerApiUrl}/address/${address}/utxo`, {}, {
-      timeoutMs: config.multisig.explorerRequestTimeoutMs,
-      retry: EXPLORER_READ_RETRY,
-    })
-    if (!res.ok) {
-      throw new EscrowError(`MULTISIG provider: explorer API returned ${res.status} for ${address}`)
-    }
-    return res.json() as Promise<ExplorerUtxo[]>
+    return fetchAddressUtxos(address)
   }
 
   private expectedSats(lockedAmount: string): number {
