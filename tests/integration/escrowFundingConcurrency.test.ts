@@ -429,4 +429,54 @@ describe('Escrow funding-evidence concurrency — real Postgres (Missão 11 Fase
       expect(evidence.map((e: any) => e.kind)).toEqual(['OBSERVED_CONFIRMED']) // no new row from either sweep run
     })
   })
+
+  // Issue #403, stage 1: cancel x deposit-address exposure on a real MULTISIG escrow, against the real database and the real
+  // per-escrow advisory lock (submitParticipantKey and tradeService.updateStatus both take it). Every refusal is checked by
+  // its own error, and the control proves the fixture really reaches the address commit.
+  describe('10. #403 - a simple cancellation and the recording of the deposit address are ordered by the escrow lock', () => {
+    const attempt = (p: Promise<unknown>) => p.then(() => ({ ok: true as const, code: '', message: '' }), (e: any) => ({ ok: false as const, code: String(e?.code), message: String(e?.message) }))
+
+    async function makeMultisigEscrowAwaitingKeys() {
+      const seller = await registerTestParticipantWithKey(identityService, 'Seller')
+      const buyer = await registerTestParticipantWithKey(identityService, 'Buyer')
+      const offer = await liquidityRouter.createOffer({
+        userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: '0.001', maxAmount: '0.001', paymentMethod: 'OTHER',
+      })
+      const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: buyer.id, amount: '0.001', acceptedEnvelopeId: await acceptedEnvelopeFor(prisma, seller, offer) })
+      await commitTradePair(prisma, trade.id, seller, buyer)
+      const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' }, seller.id)
+      const keys = participantKeys()
+      const submit = (who: 'buyer' | 'seller') => attempt(escrowService.submitParticipantKey(
+        escrow.id, who === 'buyer' ? buyer.id : seller.id, who === 'buyer' ? keys.BUYER_PUBKEY : keys.SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1))
+      const cancel = () => attempt(tradeService.updateStatus(trade.id, 'CANCELLED', seller.id))
+      const state = async () => ({
+        trade: (await prisma.trade.findUnique({ where: { id: trade.id } }))!.status,
+        multisigAddr: (await prisma.escrow.findUnique({ where: { id: escrow.id } }))!.multisigAddr,
+        keyRoles: (await prisma.escrowParticipantKey.findMany({ where: { escrowId: escrow.id } })).map((k: any) => k.role).sort(),
+      })
+      return { submit, cancel, state }
+    }
+
+    it('control, address first: both keys record the address, then the cancellation is refused and the trade is not CANCELLED', async () => {
+      requirePostgres('#403 control: address first')
+      const x = await makeMultisigEscrowAwaitingKeys()
+      expect(await x.submit('buyer')).toMatchObject({ ok: true })
+      expect(await x.submit('seller')).toMatchObject({ ok: true })
+      const recorded = await x.state()
+      expect(recorded.multisigAddr).toBeTruthy() // the fixture really reaches the address commit
+      const refused = await x.cancel()
+      expect(refused.ok).toBe(false)
+      expect(refused.message).toMatch(/can no longer be cancelled this way/)
+      expect((await x.state()).trade).not.toBe('CANCELLED')
+    })
+
+    it('cancel first: the trade is CANCELLED and neither key nor address is recorded afterwards (TRADE_CANCELLED)', async () => {
+      requirePostgres('#403 cancel first')
+      const x = await makeMultisigEscrowAwaitingKeys()
+      expect(await x.cancel()).toMatchObject({ ok: true })
+      expect(await x.submit('buyer')).toMatchObject({ ok: false, code: 'TRADE_CANCELLED' })
+      expect(await x.submit('seller')).toMatchObject({ ok: false, code: 'TRADE_CANCELLED' })
+      expect(await x.state()).toEqual({ trade: 'CANCELLED', multisigAddr: null, keyRoles: [] })
+    })
+  })
 })
