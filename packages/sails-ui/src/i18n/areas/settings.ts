@@ -35,7 +35,7 @@ export default defineArea(
     'settings.backup.close': 'Fechar',
     'settings.section.network': 'Rede e nós',
     'settings.section.markets': 'Mercados',
-    'settings.section.help': 'Ajuda e Sobre',
+    'settings.section.help': 'Ajuda',
     'settings.systemDefault': 'Padrão do sistema',
 
     'settings.network.description': 'Funciona por trás do Market. Você não precisa escolher um nó para usar o Mercado Sails.',
@@ -104,6 +104,8 @@ export default defineArea(
 
     'settings.help.tour': 'Rever apresentação',
     'settings.help.tourDescription': 'Apresentação inicial do Sails Market',
+    'settings.help.supportDescription': 'Por e-mail. Se o problema é com a outra parte, abra a disputa no trade.',
+    'settings.notifications.soon': 'Avisos de trades, chat e disputas',
     'settings.help.reputationDescription': 'Soma de pontos sem valor máximo: +2 por trade concluído, −5 por disputa perdida',
     'settings.help.details': 'Ver detalhes',
     'settings.disconnect.title': 'Desconectar esta wallet?',
@@ -150,7 +152,7 @@ export default defineArea(
       'settings.backup.close': 'Close',
       'settings.section.network': 'Network and nodes',
       'settings.section.markets': 'Markets',
-      'settings.section.help': 'Help and about',
+      'settings.section.help': 'Help',
       'settings.systemDefault': 'System default',
 
       'settings.network.description': 'Works behind the Market. You do not need to choose a node to use the Sails Public Market.',
@@ -219,6 +221,8 @@ export default defineArea(
 
       'settings.help.tour': 'Replay introduction',
       'settings.help.tourDescription': 'Sails Market introduction',
+      'settings.help.supportDescription': 'By e-mail. If the problem is with the other party, open a dispute in the trade.',
+      'settings.notifications.soon': 'Alerts for trades, chat and disputes',
       'settings.help.reputationDescription': 'A sum of points with no maximum: +2 per completed trade, −5 per lost dispute',
       'settings.help.details': 'See details',
       'settings.disconnect.title': 'Disconnect this wallet?',
@@ -264,7 +268,7 @@ export default defineArea(
       'settings.backup.close': 'Cerrar',
       'settings.section.network': 'Red y nodos',
       'settings.section.markets': 'Mercados',
-      'settings.section.help': 'Ayuda e información',
+      'settings.section.help': 'Ayuda',
       'settings.systemDefault': 'Predeterminado del sistema',
 
       'settings.network.description': 'Funciona detrás del Market. No necesitas elegir un nodo para usar el Mercado Sails.',
@@ -333,6 +337,8 @@ export default defineArea(
 
       'settings.help.tour': 'Ver de nuevo la presentación',
       'settings.help.tourDescription': 'Presentación inicial de Sails Market',
+      'settings.help.supportDescription': 'Por correo electrónico. Si el problema es con la otra parte, abre la disputa en el trade.',
+      'settings.notifications.soon': 'Avisos de trades, chat y disputas',
       'settings.help.reputationDescription': 'Suma de puntos sin valor máximo: +2 por trade completado, −5 por disputa perdida',
       'settings.help.details': 'Ver detalles',
       'settings.disconnect.title': '¿Desconectar esta wallet?',
@@ -378,7 +384,7 @@ export default defineArea(
       'settings.backup.close': 'Fermer',
       'settings.section.network': 'Réseau et nœuds',
       'settings.section.markets': 'Marchés',
-      'settings.section.help': 'Aide et à propos',
+      'settings.section.help': 'Aide',
       'settings.systemDefault': 'Par défaut du système',
 
       'settings.network.description': 'Fonctionne en coulisses du Market. Vous n’avez pas besoin de choisir un nœud pour utiliser le Marché Sails.',
@@ -447,6 +453,8 @@ export default defineArea(
 
       'settings.help.tour': 'Revoir la présentation',
       'settings.help.tourDescription': 'Présentation d’accueil de Sails Market',
+      'settings.help.supportDescription': 'Par e-mail. Si le problème concerne l’autre partie, ouvrez un litige dans le trade.',
+      'settings.notifications.soon': 'Alertes pour trades, chat et litiges',
       'settings.help.reputationDescription': 'Somme de points sans maximum : +2 par trade terminé, −5 par litige perdu',
       'settings.help.details': 'Voir les détails',
       'settings.disconnect.title': 'Déconnecter ce portefeuille ?',
@@ -492,7 +500,7 @@ export default defineArea(
       'settings.backup.close': 'Schließen',
       'settings.section.network': 'Netzwerk und Knoten',
       'settings.section.markets': 'Märkte',
-      'settings.section.help': 'Hilfe und Info',
+      'settings.section.help': 'Hilfe',
       'settings.systemDefault': 'Systemstandard',
 
       'settings.network.description': 'Arbeitet im Hintergrund des Market. Du musst keinen Knoten wählen, um den Sails-Markt zu nutzen.',
@@ -561,6 +569,8 @@ export default defineArea(
 
       'settings.help.tour': 'Einführung wiederholen',
       'settings.help.tourDescription': 'Einführung in Sails Market',
+      'settings.help.supportDescription': 'Per E-Mail. Liegt das Problem bei der Gegenseite, eröffnen Sie im Trade einen Streitfall.',
+      'settings.notifications.soon': 'Hinweise zu Trades, Chat und Streitfällen',
       'settings.help.reputationDescription': 'Punktesumme ohne Höchstwert: +2 pro abgeschlossenem Trade, −5 pro verlorenem Streitfall',
       'settings.help.details': 'Details ansehen',
       'settings.disconnect.title': 'Diese Wallet trennen?',
