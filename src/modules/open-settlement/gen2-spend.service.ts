@@ -22,7 +22,7 @@ import { config } from '../../config'
 import { verifyAuthorityDecisionSignature, type AuthorityDecisionPayload } from './arbitration-authority'
 import { claimEscrowTransition, publishEscrowTransition, recordEscrowTransition, VALID_TRANSITIONS, withEscrowFundingLock } from './escrow-lifecycle'
 import { BroadcastRejected } from './broadcast-outcome'
-import { broadcastRawTransaction, fetchFeeRateSatsPerVByte, fetchOutpointSpendStatus, fetchTransactionConfirmationStatus } from './multisig.provider'
+import { broadcastRawTransaction, fetchChainTipHeight, fetchFeeRateSatsPerVByte, fetchOutpointSpendStatus, fetchTransactionConfirmationStatus } from './multisig.provider'
 import { assertActsFor, gen2FundingDepth, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
 import { checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFee, gen2SpendPsbt, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2Role, type Gen2SpendPath, type Gen2SpendRequest } from './gen2-btc'
 
@@ -257,9 +257,12 @@ async function completeIfReady(p: Plan, triggeredBy: string) {
   return { ...(await reconcile(p.escrowId, recorded, triggeredBy)), signers: check.signers }
 }
 
+/** Confirmations of the recorded spend before the escrow closes (pilot). */
+export const GEN2_SPEND_CONFIRMATIONS = 3
+
 /**
  * Brings the escrow in line with its recorded spend: sends it while the funding outpoint is unspent, and moves the
- * escrow (once) only when the explorer shows the outpoint spent by exactly that transaction, mined: an unconfirmed
+ * escrow (once) only when the explorer shows the outpoint spent by exactly that transaction, with GEN2_SPEND_CONFIRMATIONS confirmations: a less buried
  * spend could still be replaced. The move records the escrow event the trade and its notifications follow and, for a
  * bilateral agreement during a dispute, closes that dispute without a ruling.
  */
@@ -281,7 +284,10 @@ async function reconcile(escrowId: string, recorded: { txid: string; rawHex: str
   if (spend.spendingTxid !== recorded.txid) {
     throw new EscrowError(`Escrow ${escrowId}'s funding outpoint was spent by ${spend.spendingTxid}, not by its recorded spend ${recorded.txid}: nothing moved.`)
   }
-  if (!(await fetchTransactionConfirmationStatus(recorded.txid)).confirmed) return { ...result, complete: false as const, sent: true, seen: true, status: row.status }
+  // Pilot rule: the escrow closes only once its spend has GEN2_SPEND_CONFIRMATIONS confirmations; until then it waits.
+  const mined = await fetchTransactionConfirmationStatus(recorded.txid)
+  const confirmations = mined.confirmed && mined.blockHeight !== null ? Math.max(0, (await fetchChainTipHeight()) - mined.blockHeight + 1) : 0
+  if (confirmations < GEN2_SPEND_CONFIRMATIONS) return { ...result, complete: false as const, sent: true, seen: true, confirmations, status: row.status }
 
   const to = terminalOf(recorded.plan.kind as Gen2SpendKind)
   const event = to === 'COMPLETED' ? 'settlement.escrow.released' : 'settlement.escrow.refunded'

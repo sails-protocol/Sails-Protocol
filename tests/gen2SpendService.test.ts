@@ -87,6 +87,7 @@ jest.mock('../src/modules/open-settlement/gen2-gate', () => ({
 let tip: number
 let onTip: () => void
 let mined: boolean
+let spendHeight: number // the block the spend is mined in
 let feeEstimate: number | null // the network's 3-block estimate, sat/vB; null = unavailable
 const broadcasts: string[] = []
 let spentBy: string | null
@@ -95,7 +96,7 @@ const transitions: string[] = []
 const published: Row[] = []
 jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
   // The funding is mined at 100; the spend is mined only when the test says so.
-  fetchTransactionConfirmationStatus: async (txid: string) => (txid === FUNDED || mined ? { confirmed: true, blockHeight: 100 } : { confirmed: false, blockHeight: null }),
+  fetchTransactionConfirmationStatus: async (txid: string) => (txid === FUNDED ? { confirmed: true, blockHeight: 100 } : mined ? { confirmed: true, blockHeight: spendHeight } : { confirmed: false, blockHeight: null }),
   fetchChainTipHeight: async () => { onTip(); return tip },
   fetchFeeRateSatsPerVByte: async () => { if (feeEstimate === null) throw new Error('fee-estimate endpoint returned no usable rate'); return feeEstimate },
   broadcastRawTransaction: async (hex: string) => {
@@ -160,6 +161,7 @@ beforeEach(() => {
   tip = 101
   onTip = () => undefined
   mined = true
+  spendHeight = 99 // three confirmations at tip 101
   feeEstimate = 10
   published.length = 0
 })
@@ -363,7 +365,7 @@ describe("the recorded plan, one spend per outpoint, and the recorded broadcast"
     expect(escrowRow.txReleaseId).toBeUndefined()
   })
 
-  it("a spend seen but not yet mined moves nothing (it could still be replaced); once mined the escrow moves and the trade's event is recorded once", async () => {
+  it("a spend seen but not yet mined, or mined with fewer than 3 confirmations, moves nothing; at 3 the escrow moves and the trade's event is recorded once", async () => {
     const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')
     await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'RELEASE')
     mined = false
@@ -371,6 +373,13 @@ describe("the recorded plan, one spend per outpoint, and the recorded broadcast"
     expect(transitions).toHaveLength(0)
     expect(published).toHaveLength(0)
     mined = true
+    spendHeight = 101
+    for (const [t, n] of [[101, 1], [102, 2]]) {
+      tip = t
+      expect(await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', 'any')).toMatchObject({ complete: false, seen: true, confirmations: n, status: 'PAYMENT_PENDING' })
+    }
+    expect(transitions).toHaveLength(0)
+    tip = 103
     await expect(submitGen2SpendSignature(ESCROW_ID, 'arb-1', 'any')).rejects.toThrow(/Not a signer/) // not a signer of this spend
     expect(await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', 'any')).toMatchObject({ complete: true, status: 'COMPLETED' }) // no kind needed
     expect(published).toEqual([expect.objectContaining({ from: 'PAYMENT_PENDING', to: 'COMPLETED', by: 'buyer-1', event: 'settlement.escrow.released', txId: r.txid })])

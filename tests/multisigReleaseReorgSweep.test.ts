@@ -148,6 +148,33 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
     expect(mockRecord).not.toHaveBeenCalled()
   })
 
+  it("World B after a confirmed baseline: the closed escrow's payout lost its block and is back in the mempool — recorded once and flagged", async () => {
+    mockEscrowFindMany.mockResolvedValue([escrowFixture()])
+    mockListForEscrow.mockResolvedValue([confirmedEvidence()])
+    mockChain({ tipHeight: 800_010, existence: { exists: true, confirmed: false }, outspend: { spent: true, txid: TXID } })
+
+    const result = await sweepMultisigReleaseReorgs()
+
+    expect(result.requiresManualReview).toEqual([expect.objectContaining({ escrowId: 'escrow-1', reason: expect.stringMatching(/back in the mempool/) })])
+    expect(mockRecord).toHaveBeenCalledTimes(1)
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ escrowId: 'escrow-1', kind: 'REORGED_INVALIDATED', txid: TXID }))
+
+    // The next run (or after a restart) does not record it twice while it stays unconfirmed.
+    mockRecord.mockClear()
+    mockListForEscrow.mockResolvedValue([confirmedEvidence(), { kind: 'REORGED_INVALIDATED', txid: TXID, observedAtHeight: null, recordedAt: new Date() }])
+    mockChain({ tipHeight: 800_011, existence: { exists: true, confirmed: false }, outspend: { spent: true, txid: TXID } })
+    expect((await sweepMultisigReleaseReorgs()).stillPending).toEqual(['escrow-1'])
+    expect(mockRecord).not.toHaveBeenCalled()
+  })
+
+  it("Gen-2 (MULTISIG_TAPROOT) closed escrows are watched like Gen-1 ones", async () => {
+    mockEscrowFindMany.mockResolvedValue([escrowFixture({ type: 'MULTISIG_TAPROOT', status: 'REFUNDED' })])
+    mockChain({ tipHeight: 800_010, existence: { exists: true, confirmed: true }, confirmedStatus: { confirmed: true, block_height: 800_000 } })
+
+    expect((await sweepMultisigReleaseReorgs()).observedBaseline).toEqual(['escrow-1'])
+    expect(mockEscrowFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ type: { in: ['MULTISIG', 'MULTISIG_TAPROOT'] } }) }))
+  })
+
   it('World C: T absent, funding outpoint unspent — records REORGED_INVALIDATED and flags manual review, never auto-rebroadcasts', async () => {
     mockEscrowFindMany.mockResolvedValue([escrowFixture()])
     mockListForEscrow.mockResolvedValue([confirmedEvidence()])

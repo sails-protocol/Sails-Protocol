@@ -18,8 +18,9 @@ spend is a signed transaction: every case below either completes that same trans
 Any signer of the recorded spend calls the signature endpoint again (no kind needed). The node then:
 
 1. sends the recorded transaction if the funding outpoint is unspent;
-2. waits while the spend is unseen, or seen but not mined (`complete: false, sent: true`, plus `seen: true` once in the mempool);
-3. once the spend is mined (1 confirmation), moves the escrow to `COMPLETED` or `REFUNDED` in one transaction with its
+2. waits while the spend is unseen, or seen with fewer than 3 confirmations (`complete: false, sent: true`, plus
+   `seen: true` and `confirmations` once in the mempool): the escrow is waiting for confirmation;
+3. once the spend has 3 confirmations, moves the escrow to `COMPLETED` or `REFUNDED` in one transaction with its
    escrow event. The trade, notifications and reputation follow that event.
 
 The call is idempotent: after the move it changes nothing and sends nothing.
@@ -59,6 +60,9 @@ npx ts-node --transpile-only scripts/resolve-held-settlement-provenance.ts --eff
 
 ## Known limits
 
-- The escrow moves after 1 confirmation of the spend. A reorganization that removes a mined spend after that is not
-  swept for Gen-2 yet. The recorded transaction stays the only valid spend, and re-broadcasting it is the recovery.
+- The escrow moves after 3 confirmations of the spend. A reorganization deeper than that is detected by the release
+  reorg sweeper (`MULTISIG_RELEASE_REORG_SWEEPER`, off by default: enable it for Gen-2), which also covers Gen-2
+  escrows: it records the payout as no longer confirmed (`REORGED_INVALIDATED`) and logs a warning for manual
+  review, and `RECONFIRMED` once it is mined again. It never moves the escrow or authorizes another spend; the
+  recorded transaction stays the outpoint's only valid spend, and re-broadcasting it (a re-drive) is the recovery.
 - A recorded spend that the network refuses for good (a defect) keeps the outpoint locked until reviewed code resolves it.

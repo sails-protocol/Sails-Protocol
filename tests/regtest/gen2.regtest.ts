@@ -11,7 +11,9 @@
 //        refused; the seller plus two of the three operators complete it; mined and confirmed.
 //   G2-E agreement during a dispute: the buyer opens a dispute, then both parties sign a cooperative refund before any
 //        ruling; mined; the dispute closes without a ruling.
-//   In every case the escrow moves only once its spend is mined (1 confirmation), and the trade follows it.
+//   In every case the escrow moves only once its spend has 3 confirmations, and the trade follows it. G2-C also takes
+//   the closed payout out of the active chain (invalidateblock): the reorg check flags it for manual review, nothing is
+//   spent again or moved twice, and it records RECONFIRMED once the block is back.
 import { randomBytes } from 'crypto'
 import nacl from 'tweetnacl'
 import * as ecc from 'tiny-secp256k1'
@@ -19,7 +21,7 @@ import * as bitcoin from 'bitcoinjs-lib'
 import { ECPairFactory } from 'ecpair'
 import { HDKey } from '@scure/bip32'
 import { createExternalWallet } from './externalWallet'
-import { esplora, market, mine, SHIM_FEE_SATS_PER_VBYTE, startChain, startExplorer, waitFor } from './stack'
+import { cli, esplora, market, mine, SHIM_FEE_SATS_PER_VBYTE, startChain, startExplorer, waitFor } from './stack'
 
 const ECPair = ECPairFactory(ecc)
 const network = bitcoin.networks.regtest
@@ -141,11 +143,16 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     await gen2.submitGen2Destination(e.escrowId, role, e.ids[role], address, signProof(toSign, e.escrow, e.accounts, role))
   }
 
-  /** The last signature sends the spend; the escrow and its trade move only once it is mined, on the next call. */
+  /** The last signature sends the spend; the escrow and its trade move only at 3 confirmations, never before. */
   async function minedPayout(e: { escrowId: string; tradeId: string }, last: Promise<{ txid: string; complete: boolean }>, by: string, terminal: 'COMPLETED' | 'REFUNDED', request: { feeSats: string; funded: { amountSats: string }; destination: { address: string; amountSats: string } }) {
     const sent = await last
     expect(sent).toMatchObject({ complete: false, sent: true, seen: true })
     expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId } })).status).not.toBe(terminal)
+    for (const n of [1, 2]) {
+      await mine(1)
+      expect(await spend.submitGen2SpendSignature(e.escrowId, by, 'mined')).toMatchObject({ complete: false, seen: true, confirmations: n })
+      expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId } })).status).not.toBe(terminal) // waiting for confirmation
+    }
     await mine(1)
     expect(await spend.submitGen2SpendSignature(e.escrowId, by, 'mined')).toMatchObject({ complete: true, status: terminal, txid: sent.txid })
     const tradeStatus = terminal === 'COMPLETED' ? 'COMPLETED' : 'CANCELLED'
@@ -186,6 +193,30 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     await unspent(e)
     const done = await minedPayout(e, spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'RELEASE'), e.ids.BUYER, 'COMPLETED', r)
     console.log(`[gen2] cooperative ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
+
+    // After closing: the payout leaves the active chain. The reorg check flags it; no new spend, no second move.
+    const { sweepMultisigReleaseReorgs } = require('../../src/modules/open-settlement/multisig-release-reorg-sweep')
+    const sweepFor = async () => {
+      const r = await sweepMultisigReleaseReorgs()
+      return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, (v as any[]).filter((x) => (typeof x === 'string' ? x : x.escrowId) === e.escrowId)]))
+    }
+    expect((await sweepFor()).observedBaseline).toEqual([e.escrowId])
+    const block = JSON.parse(await esplora(`/tx/${done.txid}/status`)).block_hash as string
+    cli('invalidateblock', block)
+    await waitFor('the payout back in the mempool', async () => (JSON.parse(await esplora(`/tx/${done.txid}/status`)).confirmed === false ? true : undefined))
+    expect((await sweepFor()).requiresManualReview).toEqual([expect.objectContaining({ reason: expect.stringMatching(/back in the mempool/) })])
+    expect((await sweepFor()).stillPending).toEqual([e.escrowId]) // recorded once
+    const events = await prisma.escrowEvent.count({ where: { escrowId: e.escrowId } })
+    expect(await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, 'again')).toMatchObject({ txid: done.txid })
+    await expect(spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'REFUND')).rejects.toThrow()
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId } })).status).toBe('COMPLETED')
+    expect(await prisma.escrowEvent.count({ where: { escrowId: e.escrowId } })).toBe(events)
+    cli('reconsiderblock', block)
+    await waitFor('the payout confirmed again', async () => (JSON.parse(await esplora(`/tx/${done.txid}/status`)).confirmed === true ? true : undefined))
+    expect((await sweepFor()).reconfirmed).toEqual([e.escrowId])
+    const kinds = (await prisma.escrowReleaseEvidence.findMany({ where: { escrowId: e.escrowId }, orderBy: { recordedAt: 'asc' } })).map((x: { kind: string }) => x.kind)
+    expect(kinds).toEqual(['OBSERVED_CONFIRMED', 'REORGED_INVALIDATED', 'RECONFIRMED'])
+    console.log(`[gen2] reorg of ${done.txid}: ${kinds.join(' -> ')}`)
     console.log('REGTEST GEN2 COOPERATIVE: PASS')
   })
 
