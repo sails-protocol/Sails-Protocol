@@ -128,6 +128,7 @@ silently as a side effect of tagging a release candidate.
   unaffected.
 
 ### Fixed
+- `registerEscrowChain()`: a chain registered as a class instance now keeps its `checkPayload`, `payloadDigest` and `verifySigned` (they live on the prototype and were lost when the verifier was copied, so valid requests read as malformed and the digest threw). The methods are called on the original verifier, so `this` works; they are still fixed at registration, and the contract, the reserved names and "never replaced" are unchanged.
 - `openp2p.reconcileTrade()` was typed as returning `Message[]`, but the route has always returned an object,
   `{ tradeId, currentTradeStatus, currentEscrowStatus, missedMessages }`, and the SDK hands it back unchanged. It is now
   typed as the exported `ReconciliationResult` (its items as `ReconciledMessage`, which has no `tradeId`/`readAt`). No

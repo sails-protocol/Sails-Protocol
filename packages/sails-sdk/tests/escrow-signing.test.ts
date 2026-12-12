@@ -144,3 +144,39 @@ describe("escrow signing envelope: a new chain plugs in without the Bitcoin modu
     expect(() => registerEscrowChain('Bad Name', { networks: [], payloadVersions: [], checkPayload: () => ({ ok: true }), payloadDigest: () => '', verifySigned: () => ({ ok: true }) })).toThrow('bad chain name')
   })
 })
+
+describe("escrow signing envelope: a chain registered as a class instance keeps its methods and its receiver", () => {
+  // The methods live on the prototype and read `this`: a copy of the instance's own fields alone would lose them.
+  class ClassChain {
+    networks = ['class-net']
+    payloadVersions = [1]
+    constructor(private readonly prefix: string) {}
+    checkPayload(r: EscrowSigningRequest) { return typeof (r.payload as { text?: unknown })?.text === 'string' ? { ok: true } : { ok: false, reason: `${this.prefix}: bad payload` } }
+    payloadDigest(r: EscrowSigningRequest) { return `${this.prefix}:${(r.payload as { text: string }).text}` }
+    verifySigned(r: EscrowSigningRequest, res: { payload?: unknown }) { return (res.payload as { text?: string })?.text === `${this.prefix}-signed` ? { ok: true } : { ok: false, reason: `${this.prefix}: bad signature` } }
+  }
+  const chain = new ClassChain('cls')
+  registerEscrowChain('class-chain', chain)
+  const request: EscrowSigningRequest = {
+    envelope: 1, chain: 'class-chain', network: 'class-net', escrowId: 'esc-1', roundId: 'round-1', operation: 'RELEASE', payloadVersion: 1,
+    payload: { text: 'hello' }, expiresAt: '2999-01-01T00:00:00Z',
+  }
+
+  it("uses checkPayload, payloadDigest and verifySigned of the instance, each with the instance as `this`", () => {
+    expect(checkEscrowSigningRequest(request)).toEqual({ ok: true })
+    expect(checkEscrowSigningRequest({ ...request, payload: {} })).toEqual({ ok: false, reason: 'cls: bad payload' })
+    const digest = escrowSigningRequestDigest(request)
+    expect(digest).toMatch(/^[0-9a-f]{64}$/)
+    const signed = { envelope: 1 as const, escrowId: 'esc-1', requestDigest: digest, status: 'signed' as const, payload: { text: 'cls-signed' } }
+    expect(verifyEscrowSigningResponse(request, signed)).toEqual({ ok: true })
+    expect(verifyEscrowSigningResponse(request, { ...signed, payload: { text: 'other' } })).toEqual({ ok: false, reason: 'cls: bad signature' })
+  })
+
+  it("a method replaced on the instance after registration changes nothing (the registered verifier is fixed)", () => {
+    const before = escrowSigningRequestDigest(request)
+    chain.payloadDigest = () => 'tampered'
+    chain.networks.push('later-net')
+    expect(escrowSigningRequestDigest(request)).toBe(before)
+    expect(checkEscrowSigningRequest({ ...request, network: 'later-net' })).toEqual({ ok: false, reason: 'unknown network for this chain' })
+  })
+})
