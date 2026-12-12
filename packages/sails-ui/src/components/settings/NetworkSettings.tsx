@@ -107,37 +107,6 @@ export function NetworkSettingsRows({ advanced }: { advanced?: ReactNode }) {
   const demo = isDemoMode()
   return (
     <>
-      <SettingsRow icon={BadgeCheck} label={t('settings.network.operator')} description={t('settings.network.operatorDescription')} plannedLabel={t('common.soon')} />
-      <SettingsRow icon={Plus} label={t('settings.network.addNode')} description={t('settings.network.addNodeDescription')} onClick={() => setAdding(true)} />
-      {/* Operar infraestrutura (CTO 36): where a market can run, and how node operators are paid. The managed node is
-          simulated in the demo and "Em breve" in real mode; nothing is provisioned. */}
-      <li className="px-4 py-3">
-        <p className="text-sm font-medium text-brand-text">{t('settings.network.infraTitle')}</p>
-        <ul className="mt-2 space-y-2">
-          {(['network', 'own', 'managed'] as const).map((k) => (
-            <li key={k} className="text-body-sm">
-              <span className="flex flex-wrap items-center gap-1.5 font-medium text-brand-text">
-                {t(`markets.create.infrastructure.${k}Label`)}
-                {k === 'managed' && (demo ? <SimulatedBadge label={t('spaces.simulated')} /> : <Badge variant="outline" className={TONAL_BADGE}>{t('common.soon')}</Badge>)}
-              </span>
-              <span className="block text-caption text-brand-text-secondary">{t(`markets.create.infrastructure.${k}Description`)}</span>
-              {/* Demo: the managed node is chosen where a market is created ("Onde o mercado roda"). */}
-              {k === 'managed' && demo && (
-                <Link to={MARKETS_ROUTES.create} className="inline-flex min-h-8 touch:min-h-11 items-center text-caption font-medium text-brand-link underline-offset-2 hover:underline">
-                  {t('settings.network.managedOptions')}
-                </Link>
-              )}
-            </li>
-          ))}
-        </ul>
-        <p className="mt-2 max-w-[68ch] text-caption text-brand-text-secondary">{t('settings.network.economy')}</p>
-        <RoleLinks here="node" className="mt-2" />
-      </li>
-      <li className="px-4 py-3">
-        <Alert tone="info" size="sm" title={t('settings.network.notMarketTitle')}>
-          {t('settings.network.notMarketBody')}
-        </Alert>
-      </li>
       <li>
         <button
           type="button"
@@ -153,6 +122,39 @@ export function NetworkSettingsRows({ advanced }: { advanced?: ReactNode }) {
           <ChevronDown aria-hidden="true" className={cn('h-4 w-4 shrink-0 text-brand-text-muted transition-transform duration-short', open && 'rotate-180')} />
         </button>
         <div id={`${id}-advanced`} hidden={!open}>
+          <ul className="divide-y divide-brand-border-subtle border-t border-brand-border-subtle">
+          <SettingsRow icon={BadgeCheck} label={t('settings.network.operator')} description={t('settings.network.operatorDescription')} plannedLabel={t('common.soon')} />
+          <SettingsRow icon={Plus} label={t('settings.network.addNode')} description={t('settings.network.addNodeDescription')} onClick={() => setAdding(true)} />
+          {/* Operar infraestrutura (CTO 36): where a market can run, and how node operators are paid. The managed node is
+              simulated in the demo and "Em breve" in real mode; nothing is provisioned. */}
+          <li className="px-4 py-3">
+            <p className="text-sm font-medium text-brand-text">{t('settings.network.infraTitle')}</p>
+            <ul className="mt-2 space-y-2">
+              {(['network', 'own', 'managed'] as const).map((k) => (
+                <li key={k} className="text-body-sm">
+                  <span className="flex flex-wrap items-center gap-1.5 font-medium text-brand-text">
+                    {t(`markets.create.infrastructure.${k}Label`)}
+                    {k === 'managed' && (demo ? <SimulatedBadge label={t('spaces.simulated')} /> : <Badge variant="outline" className={TONAL_BADGE}>{t('common.soon')}</Badge>)}
+                  </span>
+                  <span className="block text-caption text-brand-text-secondary">{t(`markets.create.infrastructure.${k}Description`)}</span>
+                  {/* Demo: the managed node is chosen where a market is created ("Onde o mercado roda"). */}
+                  {k === 'managed' && demo && (
+                    <Link to={MARKETS_ROUTES.create} className="inline-flex min-h-8 touch:min-h-11 items-center text-caption font-medium text-brand-link underline-offset-2 hover:underline">
+                      {t('settings.network.managedOptions')}
+                    </Link>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 max-w-[68ch] text-caption text-brand-text-secondary">{t('settings.network.economy')}</p>
+            <RoleLinks here="node" className="mt-2" />
+          </li>
+          <li className="px-4 py-3">
+            <Alert tone="info" size="sm" title={t('settings.network.notMarketTitle')}>
+              {t('settings.network.notMarketBody')}
+            </Alert>
+          </li>
+          </ul>
           <div className="px-4 pb-4 pt-1">
             <NetworkSummary nodes={nodes} copy={networkCopy()}>
               {nodes.length === 1 && <WirePlanned id="nodeCatalog" description={t('settings.network.catalogPlanned')} />}

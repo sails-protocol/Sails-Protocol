@@ -464,18 +464,20 @@ export function PortableIdentityRows() {
           <SettingsRow icon={RotateCcw} label={t('identity.recover.row')} description={t('identity.recover.rowDescription')} plannedLabel={soon} />
         </>
       )}
-      <li className="flex items-start gap-3 px-4 py-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-elevated">
-          <FileLock2 aria-hidden="true" className="h-4 w-4 text-brand-text-secondary" />
-        </span>
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <h3 className="text-sm font-medium text-brand-text">{t('identity.social.title')}</h3>
-          <p className="text-body-sm text-brand-text-secondary">{t('identity.social.included')}</p>
-          <p className="max-w-[68ch] text-body-sm text-brand-text-secondary">{t('identity.social.excluded')}</p>
-          <p className="max-w-[68ch] text-body-sm text-brand-text-secondary">{t('identity.social.today')}</p>
-          <p className="max-w-[68ch] text-body-sm text-brand-text-secondary">{t('identity.limits.messages')}</p>
-        </div>
-      </li>
+      {demo && (
+        <li className="flex items-start gap-3 px-4 py-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-elevated">
+            <FileLock2 aria-hidden="true" className="h-4 w-4 text-brand-text-secondary" />
+          </span>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <h3 className="text-sm font-medium text-brand-text">{t('identity.social.title')}</h3>
+            <p className="text-body-sm text-brand-text-secondary">{t('identity.social.included')}</p>
+            <p className="max-w-[68ch] text-body-sm text-brand-text-secondary">{t('identity.social.excluded')}</p>
+            <p className="max-w-[68ch] text-body-sm text-brand-text-secondary">{t('identity.social.today')}</p>
+            <p className="max-w-[68ch] text-body-sm text-brand-text-secondary">{t('identity.limits.messages')}</p>
+          </div>
+        </li>
+      )}
       {demo ? (
         <li className="flex items-start gap-3 px-4 py-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-elevated">

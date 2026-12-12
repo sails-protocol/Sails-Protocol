@@ -273,3 +273,18 @@ export type {
   CapabilityGrant,
   Vouch,
 } from './types'
+
+// Escrow signing envelope: chain-neutral. Each chain registers its own payload verifier; the envelope never reads a
+// chain's format.
+export {
+  ESCROW_OPERATIONS,
+  registerEscrowChain,
+  checkEscrowSigningRequest,
+  escrowSigningRequestDigest,
+  verifyEscrowSigningResponse,
+  cancelEscrowSigningRequest,
+  type EscrowChainVerifier,
+  type EscrowSigningRequest,
+  type EscrowSigningResponse,
+  type ExternalSigningCheck,
+} from './modules/escrow-signing'
