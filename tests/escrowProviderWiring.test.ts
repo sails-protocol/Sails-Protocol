@@ -173,6 +173,7 @@ const mockLiveDisputeFindUnique = jest.fn()
 const mockTransaction = jest.fn(async (callback: (tx: any) => Promise<unknown>) =>
   callback({
     dispute: { findUnique: (...args: unknown[]) => mockLiveDisputeFindUnique(...args) },
+    trade: { findUnique: (...args: unknown[]) => mockTradeFindUnique(...args) }, // #403: assertTradeNotCancelled() reads the trade under the escrow lock
     economicDispositionAuthorization: { findUnique: async () => null, create: async ({ data }: any) => ({ id: 'eda-1', ...data }) },
     durableEventRecord: {
       create: (...args: unknown[]) => mockDurableEventCreate(...args),
@@ -1028,6 +1029,31 @@ describe('submitParticipantKey() — the client-held-keys write path', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     mockEscrowFeatureFlag = false
+  })
+
+  it('#403: a CANCELLED trade takes no participant key and no address', async () => {
+    mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'MULTISIG', multisigAddr: null })
+    mockTradeFindUnique.mockResolvedValue({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'CANCELLED' })
+    mockParticipantKeyFindMany.mockResolvedValue([])
+    await expect(escrowService.submitParticipantKey('escrow-1', 'buyer-1', BUYER_PUBKEY)).rejects.toMatchObject({ code: 'TRADE_CANCELLED' })
+    expect(mockParticipantKeyUpsert).not.toHaveBeenCalled()
+    expect(mockGetDepositAddress).not.toHaveBeenCalled()
+    expect(mockEscrowUpdate).not.toHaveBeenCalled()
+  })
+
+  it('#403: a cancel that lands while the address is being derived stops the address commit (the other order of the race)', async () => {
+    mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'MULTISIG', multisigAddr: null })
+    const live = { id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'PENDING' }
+    // reads in order: findById, key-lock check, address-commit check (the cancel committed in between)
+    mockTradeFindUnique.mockResolvedValueOnce(live).mockResolvedValueOnce(live).mockResolvedValue({ ...live, status: 'CANCELLED' })
+    mockParticipantKeyFindMany.mockResolvedValue([
+      { escrowId: 'escrow-1', role: 'buyer', participantId: 'buyer-1', pubkey: BUYER_PUBKEY, capabilityProfile: MULTISIG_CAPABILITY_PROFILE_V1 },
+      { escrowId: 'escrow-1', role: 'seller', participantId: 'seller-1', pubkey: SELLER_PUBKEY, capabilityProfile: MULTISIG_CAPABILITY_PROFILE_V1 },
+    ])
+    mockGetDepositAddress.mockResolvedValue({ address: 'tb1qexampleaddressxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', arbiterPubkeyHex: 'A', arbiterId: 'arb-1' })
+    await expect(escrowService.submitParticipantKey('escrow-1', 'seller-1', SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)).rejects.toMatchObject({ code: 'TRADE_CANCELLED' })
+    expect(mockEscrowUpdate).not.toHaveBeenCalled()
+    expect(mockParticipantKeyCreate).not.toHaveBeenCalled()
   })
 
   it('persists the first submitted key but does NOT derive an address until both arrive', async () => {

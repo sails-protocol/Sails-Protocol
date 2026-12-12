@@ -1,4 +1,5 @@
 import { prisma } from '../../common/database'
+import { assertTradeNotCancelled } from './unilateral-revocation'
 import { NotFoundError, EscrowError, ForbiddenError, ValidationError, SettlementExecutedError, AppError } from '../../common/errors'
 import { assertRailOpen } from '../../common/day0-closed-rails'
 import { assertFundingOpen } from '../../common/funding-gate'
@@ -559,6 +560,7 @@ export class EscrowService {
     // writes them runs under the escrow lock; the derivation runs outside it, because a provider may need the network.
     const submitted = { participantId, pubkey, capabilityProfile: capabilityProfile ?? null }
     const first = await withEscrowFundingLock(escrowId, async (tx) => {
+      await assertTradeNotCancelled(tx, escrow.tradeId)
       const { multisigAddr } = await tx.escrow.findUniqueOrThrow({ where: { id: escrowId }, select: { multisigAddr: true } })
       const keys = await tx.escrowParticipantKey.findMany({ where: { escrowId } })
       const own = keys.find((k) => k.role === role)
@@ -615,6 +617,8 @@ export class EscrowService {
       const committed = await withEscrowFundingLock(escrowId, async (tx) => {
         const { multisigAddr } = await tx.escrow.findUniqueOrThrow({ where: { id: escrowId }, select: { multisigAddr: true } })
         if (multisigAddr) return null
+        // #403: the cancellation guard reads the escrow under this same lock, so a cancel and the exposure of the address are ordered, never both.
+        await assertTradeNotCancelled(tx, escrow.tradeId)
         const current = await tx.escrowParticipantKey.findMany({ where: { escrowId } })
         // A key replaced while the address was being derived: this address is stale. The call that replaced it derives its own.
         const unchanged = [buyerKey, sellerKey].every((used) => current.some((k) =>
@@ -690,7 +694,11 @@ export class EscrowService {
     // WHERE still matches the row's *current* status affects a row —
     // the loser gets `count: 0` and is rejected before ever touching the
     // provider, not after. ────────────────────────────────────────────
-    await claimEscrowTransition(escrowId, escrow.status, 'FUNDS_LOCKED')
+    // #403: the cancelled-trade check and the claim share one lock, so a cancel and the lock are ordered, never both.
+    await withEscrowFundingLock(escrowId, async (tx) => {
+      await assertTradeNotCancelled(tx, escrow.tradeId)
+      await claimEscrowTransition(escrowId, escrow.status, 'FUNDS_LOCKED', tx)
+    })
 
     try {
       const provider = getSettlementProvider(escrow.type)

@@ -13,6 +13,7 @@
  * escrow locks, so the evidence cannot change while it is evaluated.
  */
 import type { Prisma } from '@prisma/client'
+import { AppError } from '../../common/errors'
 
 /**
  * WdkTransferAttempt states that prove the attempt's transfer() was never
@@ -47,5 +48,17 @@ export async function unilateralRevocationBlocker(
     default:
       // No proven funding-surface predicate for this rail: fail closed.
       return `its escrow type ${escrow.type} has no proof that it is unfunded`
+  }
+}
+
+/**
+ * The other half of the cancellation guard (#403): a CANCELLED trade takes no participant key, no deposit address and no lock.
+ * Call it inside withEscrowFundingLock(), the same lock transitionManually() holds, so a cancel and the exposure of the
+ * address or the lock are ordered one way or the other and never both happen.
+ */
+export async function assertTradeNotCancelled(tx: Prisma.TransactionClient, tradeId: string): Promise<void> {
+  const trade = await tx.trade.findUnique({ where: { id: tradeId }, select: { status: true } })
+  if (trade?.status === 'CANCELLED') {
+    throw new AppError(`Trade ${tradeId} is cancelled: its escrow takes no participant key, deposit address or lock`, 409, 'TRADE_CANCELLED')
   }
 }
