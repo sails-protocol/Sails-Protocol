@@ -1,0 +1,21 @@
+:root { color-scheme: light dark; --fg: #1b1f24; --bg: #fbfaf7; --muted: #5b636e; --line: #d9d5cc; --accent: #0b5d4b; --warn: #8a4b00; --err: #a0221b; }
+@media (prefers-color-scheme: dark) { :root { --fg: #ece9e2; --bg: #15181c; --muted: #a2a9b3; --line: #343a42; --accent: #5fc7ad; --warn: #f0b35e; --err: #ff8a80; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+#escrow-signer { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+header { border-bottom: 1px solid var(--line); padding-bottom: .75rem; margin-bottom: 1.25rem; }
+header p { margin: .25rem 0 0; color: var(--muted); font-size: .9rem; }
+h1 { font-size: 1.4rem; margin: 0 0 .75rem; } h1:focus { outline: none; }
+h2 { font-size: 1.05rem; margin: 0 0 .5rem; overflow-wrap: anywhere; }
+label { display: block; margin: .75rem 0; } label > span { display: block; font-weight: 600; margin-bottom: .25rem; }
+input, select, textarea { width: 100%; font: inherit; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+textarea { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: .85rem; }
+button { font: inherit; padding: .6rem 1rem; border-radius: 6px; border: 1px solid var(--accent); margin: .5rem .5rem 0 0; cursor: pointer; min-height: 44px; }
+button.primary { background: var(--accent); color: var(--bg); } button.secondary { background: transparent; color: var(--accent); }
+button:disabled { opacity: .5; cursor: not-allowed; } button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; margin: .75rem 0; } dt { color: var(--muted); } dd { margin: 0; }
+dd.long { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: .85rem; overflow-wrap: anywhere; }
+.warning { color: var(--warn); font-weight: 600; } .error { color: var(--err); min-height: 1.5em; } .note { color: var(--muted); font-size: .9rem; }
+ol.phrase { columns: 3; font-family: ui-monospace, "SF Mono", Consolas, monospace; padding-left: 2.2rem; } @media (max-width: 30rem) { ol.phrase { columns: 2; } }
+ul.escrows { list-style: none; padding: 0; } ul.escrows > li { border: 1px solid var(--line); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
+section { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line); }

@@ -1,0 +1,147 @@
+import { readFileSync } from 'fs'
+import { join } from 'path'
+import { buildGen2Policy, gen2EscrowFromPolicy } from '../../sails-sdk/src/modules/gen2-escrow'
+import { Gen2Signer } from '../../sails-sdk/src/modules/gen2-signer'
+import {
+  encryptedRegistry, entropyFromPhrase, fingerprintOf, loadSealed, open, phraseCheckPasses, phraseCheckPositions, phraseOf, seal, seedOf, storeSealed,
+  type KeyValue,
+} from '../src/escrow-signer/vault'
+import { armAfterDelay, CONFIRM_DELAY_MS } from '../src/escrow-signer/app'
+import { refusal } from '../src/escrow-signer/reasons'
+
+const kv = (): KeyValue & { raw: Map<string, string> } => {
+  const raw = new Map<string, string>()
+  return { raw, get: async (k) => raw.get(k), put: async (k, v) => { raw.set(k, v) }, keys: async (p) => [...raw.keys()].filter((k) => k.startsWith(p)) }
+}
+// Test entropy only.
+const ENTROPY = new Uint8Array(32).fill(7)
+
+describe("escrow signer: 24-word phrase", () => {
+  it("phrase round trip; wrong checksum, wrong count and the check of three words", () => {
+    const words = phraseOf(ENTROPY)
+    expect(words).toHaveLength(24)
+    expect(entropyFromPhrase(`  ${words.join('  ').toUpperCase()} `)).toEqual(ENTROPY)
+    expect(entropyFromPhrase(words.slice(0, 23).join(' '))).toBeNull()
+    expect(entropyFromPhrase([...words.slice(0, 23), words[0] === 'abandon' ? 'ability' : 'abandon'].join(' '))).toBeNull()
+    const seq = [20, 3, 3, 10]
+    expect(phraseCheckPositions(() => seq.shift()!)).toEqual([3, 10, 20])
+    const right = Object.fromEntries([2, 11, 19].map((p) => [p, words[p]!]))
+    expect(phraseCheckPasses(ENTROPY, right)).toBe(true)
+    expect(phraseCheckPasses(ENTROPY, { ...right, 11: 'zoo' })).toBe(false)
+    expect(phraseCheckPasses(ENTROPY, { 2: words[2]! })).toBe(false)
+  })
+
+  it("the phrase is standard BIP-39 (fixed vector: all-zero entropy) and gives a 64-byte seed", () => {
+    const zero = new Uint8Array(32)
+    expect(phraseOf(zero).join(' ')).toBe('abandon '.repeat(23) + 'art')
+    expect(seedOf(zero)).toHaveLength(64)
+  })
+})
+
+describe("escrow signer: encrypted backup file and storage", () => {
+  it("seals and opens; wrong password, tampering, weak or huge iterations refused; never replaces another signer", async () => {
+    const s = await seal(ENTROPY, 'correct horse battery')
+    expect(s.fingerprint).toBe(fingerprintOf(ENTROPY))
+    await expect(open(s, 'correct horse battery')).resolves.toEqual(ENTROPY)
+    await expect(open(s, 'wrong password!')).rejects.toThrow('wrong password')
+    await expect(open({ ...s, ciphertext: (s.ciphertext[0] === '0' ? '1' : '0') + s.ciphertext.slice(1) }, 'correct horse battery')).rejects.toThrow('wrong password')
+    await expect(open({ ...s, kdf: { ...s.kdf, iterations: 1000 } }, 'correct horse battery')).rejects.toThrow('too weak')
+    await expect(open({ ...s, kdf: { ...s.kdf, iterations: 2 ** 31 } }, 'correct horse battery')).rejects.toThrow('out of range')
+    await expect(seal(ENTROPY, 'short')).rejects.toThrow('too short')
+    const store = kv()
+    await storeSealed(store, s)
+    await expect(loadSealed(store)).resolves.toEqual(s)
+    await expect(storeSealed(store, await seal(new Uint8Array(32).fill(8), 'correct horse battery'))).rejects.toThrow('another signer')
+  }, 60_000)
+
+  it("registered escrows are stored encrypted, read back, and keep the recovery-file mark across updates", async () => {
+    const store = kv()
+    const reg = await encryptedRegistry(store, ENTROPY)
+    const signers = [0, 1, 2, 3, 4].map((i) => new Gen2Signer(new Uint8Array(32).fill(i + 1), { get: async () => undefined, put: async () => {}, list: async () => [] }, { maxFeeRateSatPerVb: 10 }))
+    const roles = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3'] as const
+    const x = await Promise.all(signers.map((s, i) => s.accountXpub('esc_v', 'regtest', roles[i])))
+    const policy = buildGen2Policy({ buyer: x[0], seller: x[1], arbiters: [x[2], x[3], x[4]] }, 'regtest')
+    const own = new Gen2Signer(new Uint8Array(32).fill(1), reg, { maxFeeRateSatPerVb: 10 })
+    await own.register('esc_v', 'regtest', 'BUYER', policy)
+    expect([...store.raw.values()].join()).not.toContain(x[0])
+    await reg.markSaved('esc_v', 'agora')
+    await reg.put({ ...(await reg.get('esc_v'))!, funded: { txid: 'ab'.repeat(32), vout: 0, amountSats: '1000' } })
+    expect(await reg.records()).toEqual([expect.objectContaining({ recoverySavedAt: 'agora', registration: expect.objectContaining({ address: gen2EscrowFromPolicy(policy, 'regtest').address }) })])
+    await reg.markSaved('esc_v', 'depois', true) // restored from a file the person holds: not shown as downloaded
+    expect(await reg.records()).toEqual([expect.objectContaining({ recoverySavedAt: 'depois', recoveryRestored: true })])
+    await reg.put((await reg.get('esc_v'))!) // an update (deposit, operator decision) keeps both marks
+    expect(await reg.records()).toEqual([expect.objectContaining({ recoverySavedAt: 'depois', recoveryRestored: true })])
+    const otherKey = await encryptedRegistry(store, new Uint8Array(32).fill(9))
+    await expect(otherKey.get('esc_v')).rejects.toThrow()
+  })
+})
+
+describe("escrow signer page", () => {
+  it("confirm button stays disabled for the delay after it appears", () => {
+    const b = { disabled: false }
+    let run: (() => void) | undefined
+    armAfterDelay(b, (f, ms) => { expect(ms).toBe(CONFIRM_DELAY_MS); run = f })
+    expect(b.disabled).toBe(true)
+    run!()
+    expect(b.disabled).toBe(false)
+  })
+
+  it("renders with textContent only, imports nothing from the Market, and talks to no network", () => {
+    const dir = join(__dirname, '../src/escrow-signer')
+    const files = ['app.ts', 'vault.ts', 'texts.ts', 'main.ts', 'fragment.ts', 'return.ts', 'reasons.ts']
+    const read = (f: string) => readFileSync(join(dir, f), 'utf8')
+    const src = files.map(read).join('\n')
+    expect(src).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/)
+    expect(src).not.toMatch(/fetch\(|XMLHttpRequest|WebSocket|postMessage|sendBeacon|location\.search|location\.assign|location\.href\s*=|window\.open|navigator\.serviceWorker/)
+    // Only the fragment module reads location.hash (and clears it); only the return module navigates, after the list check.
+    for (const f of files) if (f !== 'fragment.ts') expect(read(f)).not.toMatch(/location\.hash/)
+    expect(read('fragment.ts').match(/location\.\w+/g)).toEqual(['location.hash', 'location.pathname'])
+    expect(src.match(/location\.replace\(/g)).toHaveLength(1)
+    expect(read('return.ts')).toMatch(/const to = allowedReturn\(url\)\n  if \(!to\) return false\n  location\.replace\(to \+ /)
+    expect(read('main.ts').split('\n').find((l) => l.startsWith('import'))).toBe("import { initialHash } from './fragment'")
+    expect(src).not.toMatch(/from '\.\.\/(components|pages|lib|context|hooks|i18n|signer)\//)
+    const html = readFileSync(join(__dirname, '../escrow-signer.html'), 'utf8')
+    expect(html).toContain("connect-src 'none'")
+    expect(html).toContain("script-src 'self'")
+  })
+})
+
+describe("escrow signer refusals", () => {
+  it("every fixed refusal the SDK or the vault can raise on this page is shown in Portuguese with what to do", () => {
+    const files = ['gen2-escrow.ts', 'gen2-spend.ts', 'gen2-signer.ts', 'escrow-signing.ts', 'gen2-escrow-verifier.ts'].map((f) => join(__dirname, '../../sails-sdk/src/modules', f)).concat(join(__dirname, '../src/escrow-signer/vault.ts'))
+    const msgs = new Set<string>()
+    for (const f of files) for (const m of readFileSync(f, 'utf8').matchAll(/(?:Error\(|reason: )'([^']+)'/g)) msgs.add(m[1]!)
+    // Not reachable from this page: key possession proofs, descriptor checksums, leaf length guards, chain registration,
+    // and the Market's own checks of a signed response (this page answers requests, it never verifies answers).
+    const reachable = [...msgs].filter((m) => !/^gen2 (possession|leaf|proof|destination):|^the payee has not signed its payout address$|^the bitcoin escrow spends by RELEASE or REFUND only$|^only a party authorizes a payout destination$|^not a proof operation$|^the proof |^the round is not this proof|^gen2 spend: the fee share cap|^descriptor|^escrow signing:|^leaf script too large$|^unsigned transaction changed$|^no new signature$|^malformed response$|^response answers a different request$|^response is for another escrow$|^this answer is from an earlier round; nothing changed$/.test(m))
+    expect(reachable.length).toBeGreaterThan(50)
+    // The capture stops at an escaped quote (escrow\\'s): look those up by their full text.
+    const full = (m: string) => (m.endsWith('\\') ? m.slice(0, -1) + "'s funded output" : m)
+    const untranslated = reachable.filter((m) => refusal(new Error(full(m))).includes('detalhe técnico'))
+    expect(untranslated).toEqual([])
+  })
+
+  it("variable refusals and unknown ones still say what to do", () => {
+    expect(refusal(new Error('gen2 spend: miner fee 3000 is above the cap of 1 sat/vB'))).toBe('Recusado. A taxa de mineração (3000 sats) passa do teto deste assinador (1 sat/vB). Diminua a taxa, ou suba o teto na tela principal se você concordar.')
+    expect(refusal('the file is for regtest, not testnet')).toContain('rede regtest')
+    expect(refusal(new Error('bcrt1qxyz has no matching Script'))).toContain('endereço de destino')
+    expect(refusal(new Error('something new'))).toMatch(/^Recusado por uma verificação de segurança\. .*não assine/)
+  })
+})
+
+describe("escrow signer automatic return", () => {
+  it("returns only to a listed exact origin and path; https only, http://localhost only in a regtest build", () => {
+    const { allowedReturn } = require('../src/escrow-signer/return') as typeof import('../src/escrow-signer/return')
+    const list = ['https://market.example/trade', 'http://localhost:5240/trade']
+    expect(allowedReturn('https://market.example/trade?escrow=e1&x=<script>', list, false)).toBe('https://market.example/trade')
+    expect(allowedReturn('http://localhost:5240/trade?escrow=e1', list, true)).toBe('http://localhost:5240/trade')
+    for (const bad of [
+      'http://localhost:5240/trade', // not a regtest build below
+    ]) expect(allowedReturn(bad, list, false)).toBeNull()
+    for (const bad of [
+      'https://market.example/trade/', 'https://market.example/trade2', 'https://market.example.evil/trade', 'https://evil.example/https://market.example/trade',
+      'https://user@market.example/trade', 'https://market.example/trade#res=x', 'http://market.example/trade', 'https://market.example:444/trade',
+      'javascript:alert(1)', 'not a url', 42, undefined, 'https://market.example/' + 'a'.repeat(3000),
+    ]) expect(allowedReturn(bad, list, true)).toBeNull()
+  })
+})
