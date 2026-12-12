@@ -47,6 +47,7 @@ const MarketContextPreview = import.meta.env.DEV ? lazy(() => import('./pages/de
 const DesignSystemPreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/DesignSystemPreview').then((m) => ({ default: m.DesignSystemPreview }))) : null
 const ConsolePreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/ConsolePreview').then((m) => ({ default: m.ConsolePreview }))) : null
 const WiringMap = import.meta.env.DEV ? lazy(() => import('./pages/dev/WiringMap').then((m) => ({ default: m.WiringMap }))) : null
+const WalletLab = import.meta.env.DEV ? lazy(() => import('./pages/dev/WalletLab').then((m) => ({ default: m.WalletLab }))) : null
 
 // Mobile: top, so a toast never covers the page's primary action or the bottom nav.
 const MOBILE_QUERY = '(max-width: 767px)'
@@ -136,6 +137,7 @@ export default function App() {
                 {DesignSystemPreview && <Route path="/dev/design-system" element={<Suspense fallback={<RouteFallback />}><DesignSystemPreview /></Suspense>} />}
                 {ConsolePreview && <Route path="/dev/console" element={<Suspense fallback={<RouteFallback />}><ConsolePreview /></Suspense>} />}
                 {WiringMap && <Route path="/dev/wiring" element={<Suspense fallback={<RouteFallback />}><WiringMap /></Suspense>} />}
+                {WalletLab && <Route path="/dev/wallet" element={<Suspense fallback={<RouteFallback />}><WalletLab /></Suspense>} />}
                 <Route path="*" element={<NotFound />} />
               </Route>
             </Routes>
