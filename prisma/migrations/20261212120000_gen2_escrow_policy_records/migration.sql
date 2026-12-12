@@ -88,7 +88,7 @@ CREATE TABLE "gen2_key_possessions" (
   "signature" TEXT NOT NULL,
   "verifiedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "gen2_key_possessions_pkey" PRIMARY KEY ("id"),
-  CONSTRAINT "gen2_key_possessions_role_check" CHECK ("role" IN ('BUYER', 'SELLER'))
+  CONSTRAINT "gen2_key_possessions_role_check" CHECK ("role" IN ('BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3'))
 );
 
 CREATE UNIQUE INDEX "gen2_key_possessions_escrowId_role_key" ON "gen2_key_possessions"("escrowId", "role");

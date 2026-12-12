@@ -60,6 +60,7 @@ BEGIN
     ('gen2_key_possessions', 'append'),
     ('gen2_descriptor_confirmations', 'append'),
     ('gen2_operator_sets', 'append'),
+    ('gen2_destination_authorizations', 'append'),
     ('escrow_pending_round_retirements', 'append'),
     ('entitlement_ledger_entries', 'append'),
     ('distribution_policy_recipients', 'append'),

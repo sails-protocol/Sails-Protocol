@@ -140,7 +140,7 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     expect(outcome).not.toMatch(committed) // past the authority point; what follows (signature, execution) is G2's
   })
 
-  it("the records are append-only and their CHECKs hold", async () => {
+  it("the records are append-only and their CHECKs hold (operator possession, write-once destination)", async () => {
     pg.requirePostgres('append-only')
     const e = await newEscrow()
     await e.register('BUYER')
@@ -149,6 +149,18 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     await expect(prisma.gen2EscrowKey.delete({ where: { id: key.id } })).rejects.toThrow()
     const set = await prisma.gen2OperatorSet.findFirstOrThrow()
     await expect(prisma.gen2OperatorSet.update({ where: { digest: set.digest }, data: { operatorIds: ['x', 'y', 'z'] } })).rejects.toThrow()
-    await expect(prisma.gen2KeyPossession.create({ data: { escrowId: e.escrow.id, role: 'ARBITER_1', challenge: 'c'.repeat(64), signature: 's' } })).rejects.toThrow()
+    // Operators prove possession too; any other role is refused by the CHECK. A possession is never rewritten.
+    const op = await prisma.gen2KeyPossession.create({ data: { escrowId: e.escrow.id, role: 'ARBITER_1', challenge: 'c'.repeat(64), signature: 's' } })
+    await expect(prisma.gen2KeyPossession.create({ data: { escrowId: e.escrow.id, role: 'ARBITER_4', challenge: 'd'.repeat(64), signature: 's' } })).rejects.toThrow()
+    await expect(prisma.gen2KeyPossession.update({ where: { id: op.id }, data: { signature: 't' } })).rejects.toThrow()
+    // A payout destination is write-once per party, for a party role only, with a well-formed outpoint and signature.
+    const dest = { escrowId: e.escrow.id, role: 'SELLER', fundingTxid: 'ab'.repeat(32), fundingVout: 1, address: 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk', signature: 'cd'.repeat(64) }
+    const row = await prisma.gen2DestinationAuthorization.create({ data: dest })
+    await expect(prisma.gen2DestinationAuthorization.create({ data: { ...dest, address: 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080' } })).rejects.toThrow()
+    await expect(prisma.gen2DestinationAuthorization.update({ where: { id: row.id }, data: { address: 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080' } })).rejects.toThrow()
+    await expect(prisma.gen2DestinationAuthorization.delete({ where: { id: row.id } })).rejects.toThrow()
+    for (const bad of [{ role: 'ARBITER_1' }, { role: 'BUYER', fundingTxid: 'AB'.repeat(32) }, { role: 'BUYER', fundingVout: -1 }, { role: 'BUYER', signature: 'x' }]) {
+      await expect(prisma.gen2DestinationAuthorization.create({ data: { ...dest, ...bad } })).rejects.toThrow()
+    }
   })
 })

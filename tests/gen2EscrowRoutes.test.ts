@@ -19,6 +19,8 @@ const fns = {
   submitGen2Possession: jest.fn(async (..._a: unknown[]) => ({ verified: true })),
   confirmGen2Descriptor: jest.fn(async (..._a: unknown[]) => ({ confirmed: true })),
   gen2DepositOffer: jest.fn(async (..._a: unknown[]) => ({ address: 'a' })),
+  gen2DestinationRequestFor: jest.fn(async (..._a: unknown[]) => ({ message: 'm' })),
+  submitGen2Destination: jest.fn(async (..._a: unknown[]) => ({ authorized: true })),
 }
 jest.mock('../src/modules/open-settlement/gen2-escrow.service', () => fns)
 
@@ -27,13 +29,16 @@ import { gen2EscrowRoutes } from '../src/modules/open-settlement/gen2-escrow.rou
 const ID = '123e4567-e89b-12d3-a456-426614174000'
 const XPUB = 'tpub' + 'x'.repeat(107)
 const base = `/v1/settlement/gen2/escrows/${ID}`
+const PAYOUT = 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk'
 const ADDR = 'bcrt1p25x7ljygs76jf4cktln885gpxmnn0mhxhr6duln7ukervgz92xzq9lm7ul'
 const bodies: Record<string, object> = {
   keys: { role: 'ARBITER_2', accountXpub: XPUB },
-  'possession-challenge': { role: 'BUYER' },
-  possession: { role: 'SELLER', challenge: 'a'.repeat(64), signature: 'b'.repeat(128) },
+  'possession-challenge': { role: 'ARBITER_1' },
+  possession: { role: 'ARBITER_3', challenge: 'a'.repeat(64), signature: 'b'.repeat(128) },
   'descriptor-confirmation': { role: 'BUYER', descriptorChecksum: 'ayfkaxte' },
   'deposit-offer': { clientAddress: ADDR },
+  'destination-request': { role: 'SELLER', address: PAYOUT },
+  destination: { role: 'BUYER', address: PAYOUT, signature: 'c'.repeat(128) },
 }
 
 describe("gen-2 escrow routes", () => {
@@ -52,18 +57,23 @@ describe("gen-2 escrow routes", () => {
   it("passes the session participant and the path id; only challenge issuance is rate limited", async () => {
     for (const [path, body] of Object.entries(bodies)) expect((await post(path, body, 'u1')).statusCode).toBeLessThan(300)
     expect(fns.registerGen2AccountKey).toHaveBeenCalledWith(ID, 'ARBITER_2', 'u1', XPUB)
-    expect(fns.issueGen2PossessionChallenge).toHaveBeenCalledWith(ID, 'BUYER', 'u1')
-    expect(fns.submitGen2Possession).toHaveBeenCalledWith(ID, 'SELLER', 'u1', 'a'.repeat(64), 'b'.repeat(128))
+    expect(fns.issueGen2PossessionChallenge).toHaveBeenCalledWith(ID, 'ARBITER_1', 'u1')
+    expect(fns.submitGen2Possession).toHaveBeenCalledWith(ID, 'ARBITER_3', 'u1', 'a'.repeat(64), 'b'.repeat(128))
+    expect(fns.gen2DestinationRequestFor).toHaveBeenCalledWith(ID, 'SELLER', 'u1', PAYOUT)
+    expect(fns.submitGen2Destination).toHaveBeenCalledWith(ID, 'BUYER', 'u1', PAYOUT, 'c'.repeat(128))
     expect(fns.confirmGen2Descriptor).toHaveBeenCalledWith(ID, 'BUYER', 'u1', 'ayfkaxte')
     expect(fns.gen2DepositOffer).toHaveBeenCalledWith(ID, 'u1', ADDR)
     expect(limited).toEqual([`gen2-challenge:${base}/possession-challenge`])
   })
 
-  it("refuses an identity or unknown field in the body, an arbiter possession or confirmation, and a bad id", async () => {
+  it("refuses an identity or unknown field in the body, an unknown role, an operator confirmation or destination, and a bad id", async () => {
     for (const [path, body] of [
-      ['keys', { ...bodies.keys, participantId: 'u2' }], ['possession-challenge', { role: 'ARBITER_1' }],
-      ['possession', { ...bodies.possession, role: 'ARBITER_1' }], ['descriptor-confirmation', { role: 'SELLER', descriptorChecksum: 'AYFKAXTE' }],
+      ['keys', { ...bodies.keys, participantId: 'u2' }], ['possession-challenge', { role: 'ARBITER_4' }],
+      ['possession', { ...bodies.possession, role: 'OPERATOR' }], ['descriptor-confirmation', { role: 'ARBITER_1', descriptorChecksum: 'ayfkaxte' }],
+      ['descriptor-confirmation', { role: 'SELLER', descriptorChecksum: 'AYFKAXTE' }],
       ['deposit-offer', { clientAddress: 'x', policy: {} }],
+      ['destination-request', { role: 'ARBITER_1', address: PAYOUT }], ['destination', { ...bodies.destination, fundingTxid: 'ab'.repeat(32) }],
+      ['destination', { ...bodies.destination, signature: 'C'.repeat(128) }],
     ] as const) expect((await post(path, body, 'u1')).statusCode).toBeGreaterThanOrEqual(400)
     expect((await app.inject({ method: 'POST', url: '/v1/settlement/gen2/escrows/nope/keys', payload: bodies.keys, headers: { 'x-participant': 'u1' } })).statusCode).toBeGreaterThanOrEqual(400)
     Object.values(fns).forEach((f) => expect(f).not.toHaveBeenCalled())

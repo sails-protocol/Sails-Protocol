@@ -11,6 +11,7 @@ import { docsOnlySchema } from '../../common/openapi'
 import { config } from '../../config'
 import {
   registerGen2AccountKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer,
+  gen2DestinationRequestFor, submitGen2Destination,
 } from './gen2-escrow.service'
 
 // A challenge costs a Redis entry: issuance is limited like the identity challenges.
@@ -20,10 +21,12 @@ const params = z.object({ id: z.string().uuid() })
 const role = z.enum(['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3'])
 const partyRole = z.enum(['BUYER', 'SELLER'])
 const keySchema = z.object({ role, accountXpub: z.string().min(100).max(120) }).strict()
-const challengeSchema = z.object({ role: partyRole }).strict()
-const possessionSchema = z.object({ role: partyRole, challenge: z.string().regex(/^[0-9a-f]{64}$/), signature: z.string().regex(/^[0-9a-f]{128}$/) }).strict()
+const challengeSchema = z.object({ role }).strict()
+const possessionSchema = z.object({ role, challenge: z.string().regex(/^[0-9a-f]{64}$/), signature: z.string().regex(/^[0-9a-f]{128}$/) }).strict()
 const confirmSchema = z.object({ role: partyRole, descriptorChecksum: z.string().regex(/^[0-9a-z]{8}$/) }).strict()
 const depositSchema = z.object({ clientAddress: z.string().min(14).max(100) }).strict()
+const destinationRequestSchema = z.object({ role: partyRole, address: z.string().min(14).max(100) }).strict()
+const destinationSchema = z.object({ role: partyRole, address: z.string().min(14).max(100), signature: z.string().regex(/^[0-9a-f]{128}$/) }).strict()
 
 const participant = (request: unknown) => (request as AuthenticatedRequest).participantId
 const tags = ['open-settlement']
@@ -58,5 +61,15 @@ export async function gen2EscrowRoutes(app: FastifyInstance): Promise<void> {
     const { id } = params.parse(request.params)
     const b = depositSchema.parse(request.body)
     return reply.code(200).send({ success: true, data: await gen2DepositOffer(id, participant(request), b.clientAddress) })
+  })
+  app.post('/v1/settlement/gen2/escrows/:id/destination-request', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: destinationRequestSchema }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    const b = destinationRequestSchema.parse(request.body)
+    return reply.code(200).send({ success: true, data: await gen2DestinationRequestFor(id, b.role, participant(request), b.address) })
+  })
+  app.post('/v1/settlement/gen2/escrows/:id/destination', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: destinationSchema }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    const b = destinationSchema.parse(request.body)
+    return reply.code(201).send({ success: true, data: await submitGen2Destination(id, b.role, participant(request), b.address, b.signature) })
   })
 }

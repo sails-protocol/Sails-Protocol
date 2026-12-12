@@ -1,10 +1,11 @@
 /**
  * Gen-2 Taproot escrow (MULTISIG_TAPROOT), regtest candidate: key registration, the policy the node builds, each
- * party's key possession and descriptor confirmation, and the deposit offer.
+ * role's key possession, each party's descriptor confirmation, the deposit offer and binding, and each party's payout
+ * destination authorization.
  *
  * The node derives everything from the five per-escrow account xpubs it recorded: it never takes a policy, address or
- * internal key from a client. A deposit address is offered only after both parties proved possession of their key,
- * both returned the checksum of the descriptor they saved, and the client's own derivation matches the node's.
+ * internal key from a client. A deposit address is offered only after all five roles proved possession of their key
+ * (each proof bound to the network, escrow, policy version, role, key and a single-use nonce), both parties returned the checksum of the descriptor they saved, and the client's own derivation matches the node's.
  * Creation is gated in gen2-gate.ts; an escrow that already exists keeps its whole lifecycle regardless of the flag.
  * The arbitrators are the operators fixed by the escrow's signed commitment pair, never the current configuration.
  */
@@ -21,7 +22,8 @@ import { btcDecimalToSats } from './btc-amount'
 import { fetchAddressUtxos, fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionOutput, outpointsClaimedByOtherEscrows } from './multisig.provider'
 import {
   buildGen2Policy, gen2AccountKeyId, gen2EscrowFromPolicy, gen2PossessionRequest, gen2PossessionMessage,
-  verifyGen2KeyPossession, deviceAddressMatchesGen2Escrow, type Gen2Escrow, type Gen2Role,
+  verifyGen2KeyPossession, deviceAddressMatchesGen2Escrow, gen2DestinationMessage, gen2DestinationRequest, verifyGen2Destination,
+  type Gen2Escrow, type Gen2Role,
 } from './gen2-btc'
 
 export const GEN2_ROLES: readonly Gen2Role[] = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
@@ -105,29 +107,29 @@ async function loadPolicyEscrow(escrowId: string): Promise<{ escrow: Gen2Escrow;
   return { escrow, checksum: row.descriptorChecksum }
 }
 
-/** Issues a single-use possession challenge for a party, and what its device must sign. */
+/** Issues a single-use possession nonce for a role (party or operator), and what its device must sign. */
 export async function issueGen2PossessionChallenge(escrowId: string, roleInput: string, participantId: string) {
-  const role = asRole(roleInput, PARTY_ROLES) as PartyRole
+  const role = asRole(roleInput, GEN2_ROLES)
   await assertActsFor(await loadEscrow(escrowId), role, participantId)
-  const { escrow } = await loadPolicyEscrow(escrowId)
+  const { escrow, checksum } = await loadPolicyEscrow(escrowId)
   const challenge = randomBytes(32).toString('hex')
   const fields = { network: network(), escrowId, role, challenge }
-  await redis.set(challengeKey(challenge), JSON.stringify({ escrowId, role, network: network() }), 'EX', CHALLENGE_TTL_SECONDS)
+  await redis.set(challengeKey(challenge), JSON.stringify({ escrowId, role, network: network(), policy: checksum }), 'EX', CHALLENGE_TTL_SECONDS)
   const { input, opReturnNote } = gen2PossessionRequest(fields, escrow)
   return { ...fields, message: gen2PossessionMessage(fields, escrow), input, opReturnNote, expiresInSeconds: CHALLENGE_TTL_SECONDS }
 }
 
-/** Verifies and records a party's possession proof; the challenge is consumed only by a valid signature. */
+/** Verifies and records a role's possession proof; the nonce is consumed only by a valid signature. */
 export async function submitGen2Possession(escrowId: string, roleInput: string, participantId: string, challenge: string, signatureHex: string) {
-  const role = asRole(roleInput, PARTY_ROLES) as PartyRole
+  const role = asRole(roleInput, GEN2_ROLES)
   await assertActsFor(await loadEscrow(escrowId), role, participantId)
-  const { escrow } = await loadPolicyEscrow(escrowId)
+  const { escrow, checksum } = await loadPolicyEscrow(escrowId)
   const fields = { network: network(), escrowId, role, challenge: String(challenge) }
   const consume = async () => {
     const raw = await atomicConsume(challengeKey(fields.challenge))
     if (!raw) return false
-    const c = JSON.parse(raw) as { escrowId: string; role: string; network: string }
-    return c.escrowId === escrowId && c.role === role && c.network === fields.network
+    const c = JSON.parse(raw) as { escrowId: string; role: string; network: string; policy?: string }
+    return c.escrowId === escrowId && c.role === role && c.network === fields.network && c.policy === checksum
   }
   if (!(await verifyGen2KeyPossession(fields, String(signatureHex), escrow, consume))) {
     throw new ValidationError('Key possession proof refused: wrong signature, or an unknown, used or expired challenge.')
@@ -165,8 +167,10 @@ async function assertDepositReady(escrowId: string) {
     prisma.gen2KeyPossession.findMany({ where: { escrowId } }),
     prisma.gen2DescriptorConfirmation.findMany({ where: { escrowId } }),
   ])
-  for (const role of PARTY_ROLES) {
+  for (const role of GEN2_ROLES) {
     if (!possessions.some((p) => p.role === role)) throw new EscrowError(`No deposit yet: the ${role} has not proved key possession.`)
+  }
+  for (const role of PARTY_ROLES) {
     if (!confirmations.some((c) => c.role === role && c.descriptorChecksum === policy.checksum)) throw new EscrowError(`No deposit yet: the ${role} has not confirmed the descriptor.`)
   }
   return policy
@@ -236,4 +240,40 @@ export async function gen2DepositOffer(escrowId: string, participantId: string, 
     throw new EscrowError('No deposit: your derivation of the escrow address differs from the node\'s. Do not send funds.')
   }
   return { escrowId, address: escrow.address, descriptorChecksum: checksum }
+}
+
+/** What a party's device signs to authorize its payout address; offered only once the escrow's funding is bound. */
+async function destinationFields(escrowId: string, roleInput: string, participantId: string, address: string) {
+  const role = asRole(roleInput, PARTY_ROLES) as PartyRole
+  const row = await loadEscrow(escrowId)
+  await assertActsFor(row, role, participantId)
+  if (!row.txLockId || row.txLockVout === null || row.txLockVout === undefined) throw new EscrowError(`Escrow ${escrowId} has no bound funding yet: a destination is authorized for the funded outpoint only.`)
+  const { escrow } = await loadPolicyEscrow(escrowId)
+  return { escrow, fields: { network: network(), escrowId, role, funded: { txid: row.txLockId, vout: row.txLockVout }, address: String(address) } }
+}
+
+/** D3: what the party's device signs for this address. The address cannot be changed once authorized. */
+export async function gen2DestinationRequestFor(escrowId: string, roleInput: string, participantId: string, address: string) {
+  const { escrow, fields } = await destinationFields(escrowId, roleInput, participantId, address)
+  let message: string
+  try {
+    message = gen2DestinationMessage(fields, escrow)
+  } catch (e) {
+    throw new ValidationError(String((e as Error).message).replace(/^gen2 destination: /, ''))
+  }
+  const { input, opReturnNote } = gen2DestinationRequest(fields, escrow)
+  return { ...fields, message, input, opReturnNote, final: true }
+}
+
+/** D3: verifies and records a party's destination authorization. Write-once: a second one is refused, never replaced. */
+export async function submitGen2Destination(escrowId: string, roleInput: string, participantId: string, address: string, signatureHex: string) {
+  const { escrow, fields } = await destinationFields(escrowId, roleInput, participantId, address)
+  if (!verifyGen2Destination(fields, String(signatureHex), escrow)) throw new ValidationError('Destination authorization refused: the signature does not authorize this address for this escrow\'s funded outpoint.')
+  try {
+    await prisma.gen2DestinationAuthorization.create({ data: { escrowId, role: fields.role, fundingTxid: fields.funded.txid, fundingVout: fields.funded.vout, address: fields.address, signature: String(signatureHex) } })
+  } catch (e) {
+    if (isUniqueViolation(e)) throw new EscrowError(`The ${fields.role} payout destination of escrow ${escrowId} is already authorized; it cannot be changed.`)
+    throw e
+  }
+  return { escrowId, role: fields.role, address: fields.address, funded: fields.funded, authorized: true }
 }

@@ -542,6 +542,7 @@ model Escrow {
   gen2Keys           Gen2EscrowKey[]
   gen2Policy         Gen2EscrowPolicy?
   gen2Possessions    Gen2KeyPossession[]
+  gen2Destinations   Gen2DestinationAuthorization[]
   gen2Confirmations  Gen2DescriptorConfirmation[]
   pendingTransaction EscrowPendingTransaction?
   // Missão 11 Fase 9.1 §1 — the durable funding-evidence trail (see that
@@ -2955,6 +2956,22 @@ model Gen2KeyPossession {
 
   @@unique([escrowId, role])
   @@map("gen2_key_possessions")
+}
+
+/// A party's payout address for the escrow's funded outpoint, signed on its device with its escrow key. Write-once.
+model Gen2DestinationAuthorization {
+  id          String   @id @default(uuid())
+  escrowId    String
+  escrow      Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role        String
+  fundingTxid String
+  fundingVout Int
+  address     String
+  signature   String
+  createdAt   DateTime @default(now())
+
+  @@unique([escrowId, role])
+  @@map("gen2_destination_authorizations")
 }
 
 // A party read its saved descriptor back and returned its checksum; accepted only when it matches the policy.

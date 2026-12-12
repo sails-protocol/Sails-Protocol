@@ -1,6 +1,11 @@
 // Gen-2 Taproot escrow service with an in-memory store that mimics the tables' unique keys. Vector: a hardware simulator
 // registered this policy and signed the buyer's possession proof (Bitcoin Core 32.1 gave the same address/checksum).
 import { Prisma } from '@prisma/client'
+import { createHash } from 'crypto'
+import * as bitcoin from 'bitcoinjs-lib'
+import * as ecc from '@bitcoinerlab/secp256k1'
+import { HDKey } from '@scure/bip32'
+import { gen2EscrowFromPolicy, gen2TapleafHash } from '../src/modules/open-settlement/gen2-btc'
 
 const ESCROW_ID = 'bd8b6483-5a94-494f-8d48-fc5e951c12ea'
 const FIVE = [
@@ -11,8 +16,6 @@ const FIVE = [
   'tpubDFUyVnrY5CGR7aRtQMrEmqwyZRSS2AtQHetEtZatT7M884KaF6yjDzcrb98iQHqPD7oKxu9KkNsJ7aPSnjkQAnZjKHDSBUDDC8JAmPw4uc7',
 ]
 const ADDRESS = 'bcrt1p25x7ljygs76jf4cktln885gpxmnn0mhxhr6duln7ukervgz92xzq9lm7ul'
-const CHALLENGE = '76cea5ee269c6bbdfb6e88b58a1b5d58a45b678649ff31ba81f3c6b76bed730b'
-const SIG = 'f62aafa7736cde7ef43e075bb80970a7d77ec0baa0b79645833f2f8a65975ea3ac9cdc0d2f4fe91113a9826d9b9d5874c58e557f7e496ba886ab1ce555bbfff2'
 
 let mockConfig: any
 jest.mock('../src/config', () => ({ get config() { return mockConfig } }))
@@ -22,7 +25,7 @@ jest.mock('../src/common/redis', () => ({ redis: { set: async (k: string, v: str
 jest.mock('../src/common/redis/atomic-consume', () => ({ atomicConsume: async (k: string) => { const v = kv.get(k) ?? null; kv.delete(k); return v } }))
 
 type Row = Record<string, any>
-const tables: Record<string, Row[]> = { keys: [], policies: [], possessions: [], confirmations: [] }
+const tables: Record<string, Row[]> = { keys: [], policies: [], possessions: [], confirmations: [], destinations: [] }
 let escrowRow: Row
 const unique = () => new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: 'test' })
 function table(name: string, uniques: string[][]) {
@@ -48,6 +51,7 @@ const mockDb: any = {
   gen2EscrowPolicy: table('policies', [['escrowId'], ['address']]),
   gen2KeyPossession: table('possessions', [['escrowId', 'role'], ['challenge']]),
   gen2DescriptorConfirmation: table('confirmations', [['escrowId', 'role']]),
+  gen2DestinationAuthorization: table('destinations', [['escrowId', 'role']]),
 }
 const lockCalls: string[] = []
 mockDb.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => { lockCalls.push(strings.join('?') + ' ' + values.join(',')); return [] }
@@ -68,7 +72,7 @@ jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
 
 import { assertGen2CreationOpen, gen2OperatorSetDigest } from '../src/modules/open-settlement/gen2-gate'
 import {
-  registerGen2AccountKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer, gen2LockFunds,
+  registerGen2AccountKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer, gen2LockFunds, gen2DestinationRequestFor, submitGen2Destination,
 } from '../src/modules/open-settlement/gen2-escrow.service'
 
 const ROLE_IDS: Record<string, string> = { BUYER: 'buyer-1', SELLER: 'seller-1', ARBITER_1: 'arb-1', ARBITER_2: 'arb-2', ARBITER_3: 'arb-3' }
@@ -87,6 +91,36 @@ beforeEach(() => {
 
 async function registerAll() {
   for (const [i, role] of ROLES.entries()) await registerGen2AccountKey(ESCROW_ID, role, ROLE_IDS[role], FIVE[i])
+}
+
+// Test keys only: per-escrow accounts m/86'/1'/0' of five fixed test seeds, signed in software (the proof message is
+// what a device signs; the hardware rehearsal re-proves it on the simulator).
+const TPUB = { private: 0x04358394, public: 0x043587cf }
+const SOFT = ROLES.map((_, i) => HDKey.fromMasterSeed(new Uint8Array(32).fill(i + 1), TPUB).derive("m/86'/1'/0'"))
+async function registerSoft() {
+  for (const [i, role] of ROLES.entries()) await registerGen2AccountKey(ESCROW_ID, role, ROLE_IDS[role], SOFT[i].publicExtendedKey)
+}
+async function softEscrow() {
+  const row = tables.policies[0]
+  return { escrow: gen2EscrowFromPolicy({ template: row.template, keys: row.keys }, 'regtest'), checksum: row.descriptorChecksum as string }
+}
+/** Signs the virtual proof of `message` (the node's own text) with the role's …/0/0 key through its leaf. */
+function softSign(message: string, role: string): string {
+  const row = tables.policies[0]
+  const escrow = gen2EscrowFromPolicy({ template: row.template, keys: row.keys }, 'regtest')
+  const toSpend = new bitcoin.Transaction()
+  toSpend.version = 0
+  const tag = createHash('sha256').update('BIP0322-signed-message').digest()
+  toSpend.addInput(Buffer.alloc(32), 0xffffffff, 0, bitcoin.script.compile([bitcoin.opcodes.OP_0, createHash('sha256').update(Buffer.concat([tag, tag, Buffer.from(message)])).digest()]))
+  toSpend.addOutput(Buffer.from(escrow.outputScript, 'hex'), 1n)
+  const toSign = new bitcoin.Transaction()
+  toSign.version = 2
+  toSign.addInput(toSpend.getHash(), 0, 0xfffffffd)
+  const note = message.startsWith('Sails escrow payout destination') ? `Sails payout to ${/address: (\S+)/.exec(message)![1]}` : 'Sails key possession proof - moves no funds'
+  toSign.addOutput(bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, Buffer.from(note)]), 0n)
+  const leaf = Buffer.from(role.startsWith('ARBITER') ? escrow.leaves.buyerQuorum : escrow.leaves.buyerSeller, 'hex')
+  const sighash = toSign.hashForWitnessV1(0, [Buffer.from(escrow.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(leaf))
+  return Buffer.from(ecc.signSchnorr(sighash, SOFT[ROLES.indexOf(role)].deriveChild(0).deriveChild(0).privateKey!)).toString('hex')
 }
 
 describe("gen-2 creation gate", () => {
@@ -171,26 +205,46 @@ describe("gen-2 possession, descriptor confirmation and deposit offer", () => {
     expect(c.challenge).toMatch(/^[0-9a-f]{64}$/)
     expect(c.message).toContain(`escrow: ${ESCROW_ID}`)
     expect(c.input.keypathSuffix).toBe('/0/0')
-    await expect(issueGen2PossessionChallenge(ESCROW_ID, 'ARBITER_1', 'arb-1')).rejects.toThrow(/role must be one of BUYER, SELLER/)
+    expect(c.message).toContain('policy: ayfkaxte')
+    const op = await issueGen2PossessionChallenge(ESCROW_ID, 'ARBITER_1', 'arb-1') // operators prove possession too
+    expect(op.message).toContain('role: ARBITER_1')
+    expect(JSON.parse(kv.get(`gen2:possession:${op.challenge}`)!)).toEqual({ escrowId: ESCROW_ID, role: 'ARBITER_1', network: 'regtest', policy: 'ayfkaxte' })
+    await expect(issueGen2PossessionChallenge(ESCROW_ID, 'ARBITER_1', 'arb-2')).rejects.toThrow(/Not the ARBITER_1/)
+    await expect(issueGen2PossessionChallenge(ESCROW_ID, 'ARBITER_4', 'arb-1')).rejects.toThrow(/role must be one of/)
   })
 
-  it("accepts the device's proof once, consuming the challenge; refuses a forged, reused or foreign-role challenge", async () => {
-    await registerAll()
-    kv.set(`gen2:possession:${CHALLENGE}`, JSON.stringify({ escrowId: ESCROW_ID, role: 'SELLER', network: 'regtest' }))
-    await expect(submitGen2Possession(ESCROW_ID, 'BUYER', 'buyer-1', CHALLENGE, SIG)).rejects.toThrow(/refused/)
-    kv.set(`gen2:possession:${CHALLENGE}`, JSON.stringify({ escrowId: ESCROW_ID, role: 'BUYER', network: 'regtest' }))
-    await expect(submitGen2Possession(ESCROW_ID, 'BUYER', 'buyer-1', CHALLENGE, SIG.replace(/^f6/, '00'))).rejects.toThrow(/refused/)
-    expect(kv.has(`gen2:possession:${CHALLENGE}`)).toBe(true) // a bad signature never burns the challenge
-    expect(await submitGen2Possession(ESCROW_ID, 'BUYER', 'buyer-1', CHALLENGE, SIG)).toEqual({ escrowId: ESCROW_ID, role: 'BUYER', verified: true })
-    await expect(submitGen2Possession(ESCROW_ID, 'BUYER', 'buyer-1', CHALLENGE, SIG)).rejects.toThrow(/refused/)
+  it("accepts each role's proof once (operators included), consuming the nonce; refuses a forged, reused, foreign-role or other-policy nonce", async () => {
+    await registerSoft()
+    const { checksum } = await softEscrow()
+    for (const role of ROLES) {
+      const c = await issueGen2PossessionChallenge(ESCROW_ID, role, ROLE_IDS[role])
+      const sig = softSign(c.message, role)
+      if (role === 'BUYER') {
+        await expect(submitGen2Possession(ESCROW_ID, role, ROLE_IDS[role], c.challenge, sig.slice(0, -2) + (sig.endsWith('00') ? '01' : '00'))).rejects.toThrow(/refused/)
+        expect(kv.has(`gen2:possession:${c.challenge}`)).toBe(true) // a bad signature never burns the nonce
+      }
+      expect(await submitGen2Possession(ESCROW_ID, role, ROLE_IDS[role], c.challenge, sig)).toEqual({ escrowId: ESCROW_ID, role, verified: true })
+      await expect(submitGen2Possession(ESCROW_ID, role, ROLE_IDS[role], c.challenge, sig)).rejects.toThrow(/refused/)
+    }
+    expect(tables.possessions.map((p) => p.role)).toEqual(ROLES)
+    // A valid signature over a nonce issued for another role, or for another policy version, is refused.
+    tables.possessions = []
+    const n = 'ee'.repeat(32)
+    for (const record of [{ escrowId: ESCROW_ID, role: 'SELLER', network: 'regtest', policy: checksum }, { escrowId: ESCROW_ID, role: 'BUYER', network: 'regtest', policy: 'qqqqqqqq' }]) {
+      kv.set(`gen2:possession:${n}`, JSON.stringify(record))
+      const msg = (await issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).message.replace(/challenge: [0-9a-f]{64}/, `challenge: ${n}`)
+      await expect(submitGen2Possession(ESCROW_ID, 'BUYER', 'buyer-1', n, softSign(msg, 'BUYER'))).rejects.toThrow(/refused/)
+    }
   })
 
   it("confirms the descriptor only after possession and with the policy's checksum; offers the deposit only when both parties did and the client's address matches", async () => {
     await registerAll()
     await expect(confirmGen2Descriptor(ESCROW_ID, 'BUYER', 'buyer-1', 'ayfkaxte')).rejects.toThrow(/prove key possession/)
-    tables.possessions.push({ escrowId: ESCROW_ID, role: 'BUYER' }, { escrowId: ESCROW_ID, role: 'SELLER' })
+    tables.possessions.push({ escrowId: ESCROW_ID, role: 'BUYER' }, { escrowId: ESCROW_ID, role: 'SELLER' }, { escrowId: ESCROW_ID, role: 'ARBITER_1' }, { escrowId: ESCROW_ID, role: 'ARBITER_2' })
     await expect(confirmGen2Descriptor(ESCROW_ID, 'BUYER', 'buyer-1', 'qqqqqqqq')).rejects.toThrow(/does not match/)
     await confirmGen2Descriptor(ESCROW_ID, 'BUYER', 'buyer-1', 'ayfkaxte')
+    await expect(gen2DepositOffer(ESCROW_ID, 'buyer-1', ADDRESS)).rejects.toThrow(/ARBITER_3 has not proved key possession/) // all five proofs first
+    tables.possessions.push({ escrowId: ESCROW_ID, role: 'ARBITER_3' })
     await expect(gen2DepositOffer(ESCROW_ID, 'buyer-1', ADDRESS)).rejects.toThrow(/SELLER has not confirmed/)
     await confirmGen2Descriptor(ESCROW_ID, 'SELLER', 'seller-1', 'ayfkaxte')
     await expect(gen2DepositOffer(ESCROW_ID, 'arb-1', ADDRESS)).rejects.toThrow(/Not a party/)
@@ -217,7 +271,8 @@ describe("gen-2 deposit binds one exact outpoint (D1)", () => {
   const utxo = (txid: string, value = 100000, confirmed = true) => ({ txid, vout: 1, value, status: { confirmed, block_height: 100 } })
   async function ready(registered = false) {
     if (!registered) await registerAll()
-    for (const role of ['BUYER', 'SELLER']) tables.possessions.push({ escrowId: ESCROW_ID, role }), tables.confirmations.push({ escrowId: ESCROW_ID, role, descriptorChecksum: 'ayfkaxte' })
+    for (const role of ROLES) tables.possessions.push({ escrowId: ESCROW_ID, role })
+    for (const role of ['BUYER', 'SELLER']) tables.confirmations.push({ escrowId: ESCROW_ID, role, descriptorChecksum: 'ayfkaxte' })
   }
   beforeEach(() => {
     mockConfig.multisig.requiredConfirmations = 2
@@ -249,5 +304,32 @@ describe("gen-2 deposit binds one exact outpoint (D1)", () => {
     mockChain.outputs[`${T('a')}:1`] = { scriptpubkey: SCRIPT, value: 100000 }
     mockChain.tip = 100
     await expect(gen2LockFunds(ESCROW)).rejects.toThrow(/1 of the required 2 confirmation/)
+  })
+})
+
+describe("gen-2 payout destination authorization (D3)", () => {
+  const PAYOUT = 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk'
+  const FUNDED = 'ab'.repeat(32)
+
+  it("is offered only after funding is bound, signed by the party's own key, bound to the outpoint, and write-once", async () => {
+    await registerSoft()
+    await expect(gen2DestinationRequestFor(ESCROW_ID, 'SELLER', 'seller-1', PAYOUT)).rejects.toThrow(/no bound funding yet/)
+    Object.assign(escrowRow, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 1 })
+    const r = await gen2DestinationRequestFor(ESCROW_ID, 'SELLER', 'seller-1', PAYOUT)
+    expect(r).toMatchObject({ role: 'SELLER', funded: { txid: FUNDED, vout: 1 }, address: PAYOUT, opReturnNote: `Sails payout to ${PAYOUT}`, final: true })
+    expect(r.message).toContain('it cannot be changed')
+    await expect(gen2DestinationRequestFor(ESCROW_ID, 'SELLER', 'buyer-1', PAYOUT)).rejects.toThrow(/Not the SELLER/)
+    await expect(gen2DestinationRequestFor(ESCROW_ID, 'ARBITER_1', 'arb-1', PAYOUT)).rejects.toThrow(/role must be one of BUYER, SELLER/)
+    await expect(gen2DestinationRequestFor(ESCROW_ID, 'SELLER', 'seller-1', 'tb1q6rz28mcfaxtmd6v789l9rrlrusdprr9pv89r0m')).rejects.toThrow(/not valid for the escrow's network/)
+
+    const sig = softSign(r.message, 'SELLER')
+    await expect(submitGen2Destination(ESCROW_ID, 'SELLER', 'seller-1', 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080', sig)).rejects.toThrow(/refused/) // another address
+    await expect(submitGen2Destination(ESCROW_ID, 'BUYER', 'buyer-1', PAYOUT, sig)).rejects.toThrow(/refused/) // the seller's signature for the buyer
+    expect(await submitGen2Destination(ESCROW_ID, 'SELLER', 'seller-1', PAYOUT, sig)).toEqual({ escrowId: ESCROW_ID, role: 'SELLER', address: PAYOUT, funded: { txid: FUNDED, vout: 1 }, authorized: true })
+    expect(tables.destinations).toEqual([expect.objectContaining({ escrowId: ESCROW_ID, role: 'SELLER', fundingTxid: FUNDED, fundingVout: 1, address: PAYOUT, signature: sig })])
+    await expect(submitGen2Destination(ESCROW_ID, 'SELLER', 'seller-1', PAYOUT, sig)).rejects.toThrow(/cannot be changed/)
+    // A signature for another funded outpoint does not authorize this one.
+    escrowRow.txLockVout = 0
+    await expect(submitGen2Destination(ESCROW_ID, 'BUYER', 'buyer-1', PAYOUT, softSign(r.message.replace('role: SELLER', 'role: BUYER'), 'BUYER'))).rejects.toThrow(/refused/)
   })
 })

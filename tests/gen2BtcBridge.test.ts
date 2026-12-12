@@ -1,6 +1,7 @@
 // The node reaches the Gen-2 escrow policy only through src/modules/open-settlement/gen2-btc.ts (the SDK's
 // workspace-internal entry). Same vector the SDK tests use (a hardware simulator registered it; Bitcoin Core 32.1 gave
 // the same checksum and address).
+import * as bridge from '../src/modules/open-settlement/gen2-btc'
 import { buildGen2Policy, gen2EscrowFromPolicy, verifyGen2KeyPossession } from '../src/modules/open-settlement/gen2-btc'
 
 const FIVE = [
@@ -20,13 +21,13 @@ describe("node bridge to the Gen-2 escrow policy", () => {
     expect(escrow.descriptor.endsWith('#ayfkaxte')).toBe(true)
   })
 
-  it("verifies the device's possession proof for the buyer and consumes the challenge only then", async () => {
+  it("a v1 possession proof (no policy version, no operator roles) no longer verifies; the v2 proof, destination and spend are reachable", async () => {
     const escrow = gen2EscrowFromPolicy(buildGen2Policy({ buyer: FIVE[0], seller: FIVE[1], arbiters: [FIVE[2], FIVE[3], FIVE[4]] }, 'regtest'), 'regtest')
     const fields = { network: 'regtest' as const, escrowId: 'bd8b6483-5a94-494f-8d48-fc5e951c12ea', role: 'BUYER' as const, challenge: '76cea5ee269c6bbdfb6e88b58a1b5d58a45b678649ff31ba81f3c6b76bed730b' }
-    const sig = 'f62aafa7736cde7ef43e075bb80970a7d77ec0baa0b79645833f2f8a65975ea3ac9cdc0d2f4fe91113a9826d9b9d5874c58e557f7e496ba886ab1ce555bbfff2'
-    const consumed: string[] = []
-    expect(await verifyGen2KeyPossession(fields, sig, escrow, (f) => { consumed.push(f.challenge); return true })).toBe(true)
-    expect(await verifyGen2KeyPossession({ ...fields, role: 'SELLER' }, sig, escrow, () => true)).toBe(false)
-    expect(consumed).toEqual([fields.challenge])
+    const v1Sig = 'f62aafa7736cde7ef43e075bb80970a7d77ec0baa0b79645833f2f8a65975ea3ac9cdc0d2f4fe91113a9826d9b9d5874c58e557f7e496ba886ab1ce555bbfff2'
+    const consume = jest.fn(() => true)
+    expect(await verifyGen2KeyPossession(fields, v1Sig, escrow, consume)).toBe(false)
+    expect(consume).not.toHaveBeenCalled()
+    for (const f of [bridge.gen2DestinationRequest, bridge.verifyGen2Destination, bridge.gen2SpendPsbt, bridge.checkGen2SignedPsbt, bridge.finalizeGen2Psbt]) expect(typeof f).toBe('function')
   })
 })
