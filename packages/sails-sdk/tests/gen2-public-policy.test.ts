@@ -3,7 +3,7 @@ import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import {
   buildGen2Policy, gen2EscrowFromPolicy, gen2PossessionMessage, gen2PossessionRequest, gen2TapleafHash, gen2DestinationRequest, gen2DestinationMessage,
-  verifyGen2KeyPossession, verifyGen2Destination, gen2PublicPolicy, verifyGen2PublicPolicy, gen2ProofPsbt,
+  verifyGen2KeyPossession, verifyGen2Destination, gen2PublicPolicy, gen2PublicPolicyFromKeys, verifyGen2PublicPolicy, gen2ProofPsbt,
   GEN2_POSSESSION_NOTE, type Gen2PublicPolicy, type Gen2PossessionFields,
 } from '../src/modules/gen2-escrow'
 
@@ -56,6 +56,20 @@ describe("Generation-2 public policy: what a party receives, with no account key
     expect(verifyGen2PublicPolicy(notH, 'regtest')).toEqual({ ok: false, reason: 'the internal key is not the unspendable H' })
     const deeper = { ...pub, internalXpub: HDKey.fromExtendedKey(pub.internalXpub, TPUB).deriveChild(0).publicExtendedKey }
     expect(verifyGen2PublicPolicy(deeper, 'regtest').ok).toBe(false)
+  })
+
+  it("a changed @5 chain code gives a self-consistent policy with another address: refused for the committed escrow", () => {
+    const at5 = HDKey.fromExtendedKey(pub.internalXpub, TPUB)
+    const otherCC = new HDKey({ publicKey: at5.publicKey!, chainCode: new Uint8Array(32).fill(7), versions: TPUB }).publicExtendedKey
+    const moved = gen2PublicPolicyFromKeys('regtest', pub.policyVersion, otherCC, pub.derivedKeys)
+    expect(moved.address).not.toBe(pub.address)
+    expect(verifyGen2PublicPolicy(moved, 'regtest')).toEqual({ ok: true }) // unspendable key path, but not this escrow
+    expect(verifyGen2PublicPolicy(moved, 'regtest', undefined, { outputScript: escrow.outputScript })).toEqual({ ok: false, reason: 'the escrow output is not the one already committed' })
+    expect(verifyGen2PublicPolicy(pub, 'regtest', { role: 'SELLER', xpub: xpub(1) }, { outputScript: escrow.outputScript })).toEqual({ ok: true })
+  })
+
+  it("rebuilds from a recovery file's @5 and leaf keys alone", () => {
+    expect(gen2PublicPolicyFromKeys('regtest', pub.policyVersion, pub.internalXpub, pub.derivedKeys)).toEqual(pub)
   })
 
   it.each([

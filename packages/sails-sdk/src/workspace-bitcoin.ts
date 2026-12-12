@@ -19,6 +19,7 @@ export {
   verifyGen2Destination,
   type Gen2DestinationFields,
   gen2PublicPolicy,
+  gen2PublicPolicyFromKeys,
   verifyGen2PublicPolicy,
   gen2ProofPsbt,
   type Gen2PublicPolicy,

@@ -6,8 +6,9 @@
  */
 import { prisma } from '../../common/database'
 import { ForbiddenError } from '../../common/errors'
-import { assertActsFor, GEN2_ROLES, loadEscrow } from './gen2-escrow.service'
-import type { Gen2Role } from './gen2-btc'
+import { config } from '../../config'
+import { assertActsFor, GEN2_ROLES, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
+import { gen2PublicPolicy, type Gen2Role } from './gen2-btc'
 
 export type Gen2NextStep =
   | 'register-key' | 'prove-possession' | 'wait-for-other-keys' | 'confirm-descriptor' | 'wait-for-funding'
@@ -16,8 +17,8 @@ export type Gen2NextStep =
 const isParty = (role: Gen2Role) => role === 'BUYER' || role === 'SELLER'
 const TERMINAL = ['COMPLETED', 'REFUNDED', 'SPLIT']
 
-export async function gen2StepsFor(escrowId: string, participantId: string) {
-  const escrow = await loadEscrow(escrowId)
+/** The roles the participant holds in the escrow; none is a refusal. */
+async function rolesOf(escrow: Awaited<ReturnType<typeof loadEscrow>>, participantId: string): Promise<Gen2Role[]> {
   const mine: Gen2Role[] = []
   for (const role of GEN2_ROLES) {
     try {
@@ -28,6 +29,12 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     }
   }
   if (mine.length === 0) throw new ForbiddenError('Not a participant of this escrow.')
+  return mine
+}
+
+export async function gen2StepsFor(escrowId: string, participantId: string) {
+  const escrow = await loadEscrow(escrowId)
+  const mine = await rolesOf(escrow, participantId)
 
   const own = { escrowId, role: { in: mine } }
   const [policy, keys, possessions, confirmations, destinations, plans, broadcast] = await Promise.all([
@@ -75,4 +82,15 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     }
   })
   return { escrowId, status: escrow.status, policyReady: policy !== null, funded, spend: broadcast ? { txid: broadcast.txid } : null, roles }
+}
+
+/**
+ * The escrow's public policy for a participant: what its signer imports and its recovery file keeps, with no account
+ * key of anyone (@5 is nobody's key). The participant checks it on its own (verifyGen2PublicPolicy) before importing,
+ * signing or confirming. Refused to a non-participant; a conflict until all five keys are registered.
+ */
+export async function gen2PublicPolicyFor(escrowId: string, participantId: string) {
+  await rolesOf(await loadEscrow(escrowId), participantId)
+  const { policy } = await loadPolicyEscrow(escrowId)
+  return { escrowId, ...gen2PublicPolicy(policy, config.multisig.network) }
 }

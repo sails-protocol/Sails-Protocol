@@ -232,7 +232,8 @@ export interface Gen2PublicPolicy {
   publicDescriptorChecksum: string
 }
 
-function publicPolicyOf(network: Gen2PublicPolicy['network'], policyVersion: string, internalXpub: string, d: Gen2PublicPolicy['derivedKeys']): Gen2PublicPolicy {
+/** Rebuilds the public policy from @5 and the leaf keys (for example from a recovery file). Throws on a malformed @5 or key set. */
+export function gen2PublicPolicyFromKeys(network: Gen2PublicPolicy['network'], policyVersion: string, internalXpub: string, d: Gen2PublicPolicy['derivedKeys']): Gen2PublicPolicy {
   const n = netOf(network)
   const h = HDKey.fromExtendedKey(String(internalXpub), versions(n))
   if (h.privateKey || bytesToHex(h.publicKey!) !== bytesToHex(NUMS_H) || h.depth !== 0 || h.parentFingerprint !== 0 || h.index !== 0) {
@@ -275,7 +276,7 @@ function publicPolicyOf(network: Gen2PublicPolicy['network'], policyVersion: str
 export function gen2PublicPolicy(policy: Gen2Policy, network: EscrowKeyNetwork): Gen2PublicPolicy {
   const escrow = gen2EscrowFromPolicy(policy, network)
   const { internal: _internal, ...derivedKeys } = escrow.derivedKeys
-  return publicPolicyOf(netOf(network), policyVersionOf(escrow), policy.keys[5], derivedKeys)
+  return gen2PublicPolicyFromKeys(netOf(network), policyVersionOf(escrow), policy.keys[5], derivedKeys)
 }
 
 const OWN_KEYS: Record<Gen2Role, (d: Gen2PublicPolicy['derivedKeys']) => [string, string]> = {
@@ -285,20 +286,23 @@ const OWN_KEYS: Record<Gen2Role, (d: Gen2PublicPolicy['derivedKeys']) => [string
 /**
  * What a party (or arbiter signer) checks on its own before importing, signing or confirming: the exact template
  * rebuilt from the x-only keys, @5 = H at depth 0 with internalKey = @5/0/0 (so no key path), every derived field,
- * and, when `own` is given, its own account key at its role (/0/0 and /2/0). The other roles' keys are taken as
- * relayed, as with the account keys today. Never throws.
+ * and, when `own` is given, its own account key at its role (/0/0 and /2/0). For an escrow the party already holds,
+ * `committed` is its output script from its own records (recovery file, earlier confirmation): any other output is
+ * refused, so a changed @5 chain code can never move an existing escrow. The other roles' keys are taken as relayed,
+ * as with the account keys today. Never throws.
  */
-export function verifyGen2PublicPolicy(p: Gen2PublicPolicy, network: EscrowKeyNetwork, own?: { role: Gen2Role; xpub: string }): Gen2PolicyCheck {
+export function verifyGen2PublicPolicy(p: Gen2PublicPolicy, network: EscrowKeyNetwork, own?: { role: Gen2Role; xpub: string }, committed?: { outputScript: string }): Gen2PolicyCheck {
   try {
     const n = netOf(network)
     if (p?.network !== n) return { ok: false, reason: 'the policy is for another network' }
-    const rebuilt = publicPolicyOf(n, p.policyVersion, p.internalXpub, p.derivedKeys)
+    const rebuilt = gen2PublicPolicyFromKeys(n, p.policyVersion, p.internalXpub, p.derivedKeys)
     for (const f of ['internalKey', 'outputScript', 'address', 'descriptor', 'publicDescriptorChecksum'] as const) {
       if (rebuilt[f] !== p[f]) return { ok: false, reason: `${f} does not follow from the keys` }
     }
     for (const f of ['buyerSeller', 'buyerQuorum', 'sellerQuorum'] as const) {
       if (rebuilt.leaves[f] !== p.leaves?.[f]) return { ok: false, reason: 'a leaf does not follow from the keys' }
     }
+    if (committed && committed.outputScript !== p.outputScript) return { ok: false, reason: 'the escrow output is not the one already committed' }
     if (own) {
       const pick = OWN_KEYS[own.role]
       if (!pick) return { ok: false, reason: 'unknown role' }

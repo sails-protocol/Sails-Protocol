@@ -28,7 +28,7 @@ const spendFns = {
   submitGen2SpendSignature: jest.fn(async (..._a: unknown[]) => ({ complete: false })),
 }
 jest.mock('../src/modules/open-settlement/gen2-spend.service', () => spendFns)
-const stepsFns = { gen2StepsFor: jest.fn(async (id: string) => ({ escrowId: id, roles: [] })) }
+const stepsFns = { gen2StepsFor: jest.fn(async (id: string) => ({ escrowId: id, roles: [] })), gen2PublicPolicyFor: jest.fn(async (id: string) => ({ escrowId: id })) }
 jest.mock('../src/modules/open-settlement/gen2-steps.service', () => stepsFns)
 
 import { gen2EscrowRoutes } from '../src/modules/open-settlement/gen2-escrow.routes'
@@ -69,6 +69,19 @@ describe("gen-2 escrow routes", () => {
     expect((await app.inject({ method: 'GET', url: '/v1/settlement/gen2/escrows/not-a-uuid/steps', headers: { 'x-participant': 'u1' } })).statusCode).toBeGreaterThanOrEqual(400)
   })
 
+  it("policy: a read that needs a session and passes only the session participant and the path id; a public checksum confirms", async () => {
+    stepsFns.gen2PublicPolicyFor.mockClear()
+    expect((await app.inject({ method: 'GET', url: `${base}/policy` })).statusCode).toBe(401)
+    expect(stepsFns.gen2PublicPolicyFor).not.toHaveBeenCalled()
+    const r = await app.inject({ method: 'GET', url: `${base}/policy?participantId=u2`, headers: { 'x-participant': 'u1' } })
+    expect(r.statusCode).toBe(200)
+    expect(stepsFns.gen2PublicPolicyFor).toHaveBeenCalledWith(ID, 'u1')
+    fns.confirmGen2Descriptor.mockClear()
+    const c = await app.inject({ method: 'POST', url: `${base}/descriptor-confirmation`, headers: { 'x-participant': 'u1' }, payload: { role: 'SELLER', publicDescriptorChecksum: 'q9z8x7w6' } })
+    expect(c.statusCode).toBe(201)
+    expect(fns.confirmGen2Descriptor).toHaveBeenCalledWith(ID, 'SELLER', 'u1', undefined, 'q9z8x7w6')
+  })
+
   it("every route requires a session", async () => {
     for (const [path, body] of Object.entries(bodies)) expect((await post(path, body)).statusCode).toBe(401)
     for (const f of [...Object.values(fns), ...Object.values(spendFns)]) expect(f).not.toHaveBeenCalled()
@@ -83,7 +96,7 @@ describe("gen-2 escrow routes", () => {
     expect(fns.submitGen2Destination).toHaveBeenCalledWith(ID, 'BUYER', 'u1', PAYOUT, 'c'.repeat(128))
     expect(spendFns.gen2SpendRequestFor).toHaveBeenCalledWith(ID, 'u1', 'RELEASE', undefined)
     expect(spendFns.submitGen2SpendSignature).toHaveBeenCalledWith(ID, 'u1', PSBT, undefined, true)
-    expect(fns.confirmGen2Descriptor).toHaveBeenCalledWith(ID, 'BUYER', 'u1', 'ayfkaxte')
+    expect(fns.confirmGen2Descriptor).toHaveBeenCalledWith(ID, 'BUYER', 'u1', 'ayfkaxte', undefined)
     expect(fns.gen2DepositOffer).toHaveBeenCalledWith(ID, 'u1', ADDR)
     expect(limited).toEqual([`gen2-challenge:${base}/possession-challenge`])
   })
@@ -93,6 +106,7 @@ describe("gen-2 escrow routes", () => {
       ['keys', { ...bodies.keys, participantId: 'u2' }], ['possession-challenge', { role: 'ARBITER_4' }],
       ['possession', { ...bodies.possession, role: 'OPERATOR' }], ['descriptor-confirmation', { role: 'ARBITER_1', descriptorChecksum: 'ayfkaxte' }],
       ['descriptor-confirmation', { role: 'SELLER', descriptorChecksum: 'AYFKAXTE' }],
+      ['descriptor-confirmation', { role: 'SELLER' }], ['descriptor-confirmation', { role: 'SELLER', descriptorChecksum: 'ayfkaxte', publicDescriptorChecksum: 'ayfkaxte' }],
       ['deposit-offer', { clientAddress: 'x', policy: {} }],
       ['destination-request', { role: 'ARBITER_1', address: PAYOUT }], ['destination', { ...bodies.destination, fundingTxid: 'ab'.repeat(32) }],
       ['destination', { ...bodies.destination, signature: 'C'.repeat(128) }],
