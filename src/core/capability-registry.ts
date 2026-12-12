@@ -103,7 +103,7 @@ export function createCapabilityRegistry(repo: CapabilityGrantRepository = capab
     async grant(input) {
       assertCanonicalCapabilityGrant(input.capabilityName, input.scope)
       if (hasMalformedCapabilityGrantExpiry(input.constraints)) {
-        throw new ValidationError('constraints.expiresAt must be a valid ISO-8601 timestamp')
+        throw new ValidationError('constraints.expiresAt must be a Sails-profile timestamp: Z or an explicit UTC offset up to +/-14:00')
       }
       return repo.create(input)
     },

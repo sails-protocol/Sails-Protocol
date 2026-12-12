@@ -62,6 +62,7 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
+- **CapabilityGrant `constraints.expiresAt` follows one timestamp profile, on the server and in the SDK (2026-12-12).** `YYYY-MM-DDTHH:MM:SS` with an optional fraction, then `Z` or an explicit UTC offset up to +/-14:00 inclusive; the 14:00 limit is the Sails profile, not an ISO 8601 rule. A value outside the profile (no time zone, date only, impossible date, a non-string) is refused at registration and read as expired when it is already stored; stored rows are not changed. A grant without `expiresAt` still has no expiry.
 - **D030: `escrows.type` has no default (CTO 28 Despacho 030).** Draft, pending Gatekeeper VERIFY; no route or API change.
   - `Escrow.type` loses `@default(MOCK)`. An INSERT that omits the rail is refused by the database (NOT NULL, SQLSTATE `23502`) instead of silently becoming a MOCK escrow. Every writer in `src/` already passes `type` (`CreateEscrowData.type` is required).
   - **Migration** `20261122120000_escrow_type_drop_default`: `ALTER COLUMN type DROP DEFAULT` (catalog only, existing rows untouched), `lock_timeout` 5 s; reversal (`SET DEFAULT 'MOCK'`) in its header.

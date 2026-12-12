@@ -230,7 +230,7 @@ describe('CapabilityGrant expiry validation (ADR-004)', () => {
       capabilityName: 'settlement',
       scope: ['settlement.escrow.released'],
       constraints: { expiresAt },
-    })).rejects.toThrow(/constraints.expiresAt must be a valid ISO-8601 timestamp/)
+    })).rejects.toThrow(/constraints.expiresAt must be a Sails-profile timestamp/)
     expect(repo.create).not.toHaveBeenCalled()
   })
 

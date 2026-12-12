@@ -1,10 +1,15 @@
 /**
  * Shared server-side CapabilityGrant expiry semantics.
  *
- * ADR-004 defines expiresAt as an optional ISO-8601 timestamp. Absence means
- * no expiry; a present but malformed value must never grant indefinite
- * authority. Invalid persisted data is treated as expired, while registration
- * rejects it before persistence.
+ * ADR-004 defines expiresAt as an optional timestamp. Absence means no expiry;
+ * a present but invalid value must never grant indefinite authority. Invalid
+ * persisted data is treated as expired, while registration rejects it before
+ * persistence.
+ *
+ * The accepted form is the Sails timestamp profile: YYYY-MM-DDTHH:MM:SS with an
+ * optional fraction, then `Z` or an explicit UTC offset up to +/-14:00 inclusive.
+ * The 14:00 limit belongs to this profile; it is not an ISO 8601 requirement.
+ * A value without a time zone is refused.
  */
 const ISO_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|([+-])(\d{2}):(\d{2}))$/i
 

@@ -9,7 +9,7 @@ describe('CapabilityGrant expiry semantics (ADR-004)', () => {
     expect(isCapabilityGrantExpired({}, now)).toBe(false)
   })
 
-  it('accepts the ISO-8601 maximum numeric UTC offsets', () => {
+  it('accepts the Sails-profile maximum numeric UTC offsets (+/-14:00 inclusive)', () => {
     expect(hasMalformedCapabilityGrantExpiry({ expiresAt: '2099-12-03T12:00:00+14:00' })).toBe(false)
     expect(hasMalformedCapabilityGrantExpiry({ expiresAt: '2099-12-03T12:00:00-14:00' })).toBe(false)
   })
