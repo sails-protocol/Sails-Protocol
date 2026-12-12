@@ -78,6 +78,9 @@ export async function registerGen2AccountKey(escrowId: string, roleInput: string
   }
   try {
     return await prisma.$transaction(async (tx) => {
+      // One registration per escrow at a time: two concurrent last keys would each see four and the policy would never
+      // be built (keys are write-once). The row lock serializes them; the second sees five and builds it.
+      await tx.$queryRaw`SELECT "id" FROM "escrows" WHERE "id" = ${escrowId} FOR UPDATE`
       await tx.gen2EscrowKey.create({ data: { escrowId, role, participantId, accountXpub, keyId } })
       const keys = await tx.gen2EscrowKey.findMany({ where: { escrowId } })
       if (keys.length < GEN2_ROLES.length) return { escrowId, role, policy: null }

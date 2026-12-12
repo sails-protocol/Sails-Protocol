@@ -45,6 +45,8 @@ const mockDb: any = {
   gen2KeyPossession: table('possessions', [['escrowId', 'role'], ['challenge']]),
   gen2DescriptorConfirmation: table('confirmations', [['escrowId', 'role']]),
 }
+const lockCalls: string[] = []
+mockDb.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => { lockCalls.push(strings.join('?') + ' ' + values.join(',')); return [] }
 mockDb.$transaction = async (fn: (tx: any) => Promise<unknown>) => {
   const snapshot = JSON.stringify(tables)
   try { return await fn(mockDb) } catch (e) { Object.assign(tables, JSON.parse(snapshot)); throw e }
@@ -88,6 +90,12 @@ describe("gen-2 key registration and policy", () => {
     expect(tables.policies).toHaveLength(1)
     expect(tables.policies[0]).toMatchObject({ escrowId: ESCROW_ID, network: 'regtest', descriptorChecksum: 'ayfkaxte', address: ADDRESS })
     expect(tables.policies[0].keys).toHaveLength(6)
+  })
+
+  it("locks the escrow row before each registration, so concurrent last keys cannot both miss the policy", async () => {
+    lockCalls.length = 0
+    await registerGen2AccountKey(ESCROW_ID, 'BUYER', 'buyer-1', FIVE[0])
+    expect(lockCalls).toEqual([`SELECT "id" FROM "escrows" WHERE "id" = ? FOR UPDATE ${ESCROW_ID}`])
   })
 
   it("refuses the wrong party, a second key for a role, and the same key material for another role or escrow", async () => {
