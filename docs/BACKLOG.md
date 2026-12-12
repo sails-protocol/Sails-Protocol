@@ -6146,3 +6146,7 @@ Open items:
 ## Pending: general Redis command timeout (2026-12-05)
 
 General Redis command timeout, in a separate PR.
+
+## Pending: one cooperative release per deposit in the outside escrow signer (2026-12-12)
+
+Today a party's signer can answer two different cooperative releases of the same deposit (for example the same payee and address with a different miner fee). Only one can confirm on chain, but the fee changes what the payee receives, so a party could confirm a release it did not intend to be the final one. Risk: a lower net payout than the party confirmed on screen. To decide and implement separately: record the party's cooperative release per deposit and refuse a different one, while keeping the quorum ways out open for recovery. The one-decision-per-output guard stays for operators only.

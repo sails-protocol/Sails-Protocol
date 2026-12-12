@@ -145,3 +145,16 @@ describe("escrow signer automatic return", () => {
     ]) expect(allowedReturn(bad, list, true)).toBeNull()
   })
 })
+
+describe("escrow signer: what a link from the Market can reach", () => {
+  it("a request in the link only fills the release review: it never opens the manual ways out", () => {
+    const app = readFileSync(join(__dirname, '../src/escrow-signer/app.ts'), 'utf8')
+    const pendingBranch = app.slice(app.indexOf('if (pending) {'), app.indexOf('} else void home()'))
+    expect(pendingBranch).toContain('void requestFlow(req, err)')
+    expect(pendingBranch).not.toMatch(/signFlow|newExit|join\(|recordDeposit|restoreEscrow|signReceived|combine/)
+    const flow = app.slice(app.indexOf('const requestFlow = async'), app.indexOf('const signReceived = ()'))
+    expect(flow).toContain('signer.reviewRequest(req)')
+    expect(flow).toContain('signer.signRequest(req)')
+    expect(flow).not.toMatch(/signer\.(review|sign)\(|signFlow/)
+  })
+})

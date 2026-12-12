@@ -6,7 +6,7 @@ import {
 } from '../src/modules/gen2-signer'
 import * as bitcoin from 'bitcoinjs-lib'
 import { gen2SpendPsbt } from '../src/modules/gen2-spend'
-import { verifyEscrowSigningResponse } from '../src/modules/escrow-signing'
+import { checkEscrowSigningRequest, verifyEscrowSigningResponse } from '../src/modules/escrow-signing'
 import { gen2SpendSigningRequest, type Gen2NodeSpendRequest } from '../src/modules/gen2-escrow-verifier'
 import { HDKey } from '@scure/bip32'
 import * as ecc from '@bitcoinerlab/secp256k1'
@@ -235,7 +235,7 @@ describe("gen2 reference signer: release requests from the Market (signing envel
     }
     const request = (over: Partial<Gen2NodeSpendRequest> = {}) => gen2SpendSigningRequest({ ...node, ...over }, pub, 'regtest', { expiresAt: '2999-01-01T00:00:00Z', returnTo: 'https://market.example/trade/t-1' })
     const buyer = new Gen2Signer(new Uint8Array(32).fill(1), memStore(), { maxFeeRateSatPerVb: buyerCap })
-    return { signers, buyer, request, pub }
+    return { signers, buyer, request, pub, policy, dep }
   }
 
   it("cooperative release: buyer then seller answer from the public policy alone; each answer passes the Market's check and the joined PSBT is final", async () => {
@@ -248,6 +248,20 @@ describe("gen2 reference signer: release requests from the Market (signing envel
     const b = await signers[1].signRequest(toSeller)
     expect(verifyEscrowSigningResponse(toSeller, b)).toEqual({ ok: true })
     await expect(signers[1].combine([b.payload!.psbt], ESCROW)).resolves.toMatchObject({ complete: true, signers: ['BUYER', 'SELLER'] })
+  })
+
+  it("a Market request never reaches the quorum ways out: a well-formed buyer-with-quorum release is refused, and operators get no request at all", async () => {
+    const { signers, buyer, request, policy, dep } = await funded5()
+    const quorumPsbt = gen2SpendPsbt(policy, 'regtest', { funded: dep, path: 'BUYER_WITH_QUORUM', outputs: [{ address: PAYOUT, valueSats: 99_000n }], maxFeeRateSatPerVb: 10 })
+    const quorum = request({ path: 'BUYER_WITH_QUORUM', psbt: quorumPsbt, txid: bitcoin.Transaction.fromBuffer(bitcoin.Psbt.fromBase64(quorumPsbt).data.getTransaction()).getId() })
+    // The request itself is well formed (the envelope and payload checks pass); only this signer's rule refuses it.
+    expect(checkEscrowSigningRequest(quorum)).toEqual({ ok: true })
+    await expect(buyer.reviewRequest(quorum)).rejects.toThrow('this version signs a cooperative release only')
+    await expect(buyer.signRequest(quorum)).rejects.toThrow('this version signs a cooperative release only')
+    for (const operator of [signers[2], signers[3], signers[4]]) {
+      await expect(operator.reviewRequest(request())).rejects.toThrow('your key is not a party in this escrow')
+      await expect(operator.signRequest(quorum)).rejects.toThrow()
+    }
   })
 
   it("never offers a release it cannot vouch for: another chain or network, expired, relabeled, not a cooperative release, not a party, above its own fee cap, signed twice", async () => {
