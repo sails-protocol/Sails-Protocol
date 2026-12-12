@@ -1,5 +1,6 @@
 import { AssetType } from '../../common/types'
 import { EscrowType } from '../../common/types/trade'
+import { Prisma } from '@prisma/client'
 import { EscrowError } from '../../common/errors'
 import { config } from '../../config'
 import { assertArbitrationPolicyCompatible, resolveArbitrationModeForImplementation, type ArbitrationMode } from './arbitration-policy'
@@ -402,7 +403,11 @@ const REAL_ESCROW_TYPES: ReadonlySet<string> = new Set(['MULTISIG', 'MULTISIG_TA
 // PUBLISHED status without going through publish(), e.g. a raw-SQL
 // insert, which should never happen via any real application path but
 // must fail loudly, not silently snapshot, if it ever does).
-export function assertRailCanActivateFeeCollection(railScope: string): void {
+//
+// Gen-2 (MULTISIG_TAPROOT) may carry an explicit zero-rate policy, compared as an exact decimal: it commits to no fee
+// and collects nothing. Any positive rate stays refused; charging later needs a new version and its own authorization.
+export function assertRailCanActivateFeeCollection(railScope: string, protocolFeeRate: Prisma.Decimal | string): void {
+  if (railScope === 'MULTISIG_TAPROOT' && new Prisma.Decimal(protocolFeeRate).isZero()) return
   if (REAL_ESCROW_TYPES.has(railScope) && !FEE_COLLECTION_CAPABLE_RAILS.has(railScope)) {
     throw new EscrowError(
       `Fee policy activation is not supported for rail '${railScope}' — it has no real, atomic Protocol Fee collection implementation ` +

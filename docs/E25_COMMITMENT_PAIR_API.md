@@ -130,6 +130,21 @@ affected.
 
 - The rail is MULTISIG, through the existing eligibility (Day 0 closed rails, deployment eligibility, the rail's proven
   arbitration capability). For now it is enabled only on regtest.
+- A second BTC rail, MULTISIG_TAPROOT (Gen-2, regtest candidate), is used only when asked for by name
+  (`GET .../commitment-terms?rail=MULTISIG_TAPROOT`, or `rail` in the proposed commitment) and only while
+  `GEN2_TAPROOT_ESCROW=true` on regtest. BTC stays on MULTISIG by default; a rail that is not open is refused
+  (`E25_RAIL_NOT_ENABLED`), never replaced by the other.
+- The two rails sign different arbitration policies:
+  - MULTISIG (`sails-arbitration-multisig-fixed-v1`): one arbiter key fixed in the escrow script.
+  - MULTISIG_TAPROOT (`sails-arbitration-gen2-quorum-v1/<digest>`): three operators fixed by the policy version; a
+    dispute exit needs the favoured party plus two of the three. `<digest>` is the SHA-256 of
+    `sails-gen2-operator-set-v1`, then each operator's participant id and Ed25519 identity key in order, joined by 0x1F.
+    The terms return the set in clear (`arbitration.operators`) so each party can check it. Each set is its own version:
+    a change of operator applies to new pairs only, and an escrow's arbitrators are always those of the version its
+    parties signed, never the node's current configuration. This policy is not served by the public route above.
+  - Both use `FIXED_ARBITER_COMMITMENT`, which states only that the arbitration authority is fixed at commitment.
+- MULTISIG_TAPROOT commits to a fee policy whose rate is exactly zero; a positive rate cannot be published for it, and a
+  missing policy refuses the terms (`E25_FEE_POLICY_NOT_PUBLISHED`), never defaulting to zero.
 - `arbiterRef` is the Ed25519 public key that verifies arbitration rulings (`ARBITER_RULING_PUBLIC_KEY`), not the
   Bitcoin co-signing key. Its private key never lives on the node. In production, an enabled rail without a valid key
   refuses to boot.

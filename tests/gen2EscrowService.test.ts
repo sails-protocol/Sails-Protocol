@@ -73,7 +73,7 @@ beforeEach(() => {
   const ids = ['arb-1', 'arb-2', 'arb-3'], keys = ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64)]
   const digest = gen2OperatorSetDigest(ids, keys)
   operatorSets = [{ digest, operatorIds: ids, operatorPublicKeys: keys }]
-  pairRow = { rail: 'MULTISIG_TAPROOT', arbitration: { arbiterRef: digest } }
+  pairRow = { rail: 'MULTISIG_TAPROOT', policy: { policyVersion: `sails-arbitration-gen2-quorum-v1/${digest}` } }
 })
 
 async function registerAll() {
@@ -128,19 +128,24 @@ describe("gen-2 key registration and policy", () => {
 })
 
 describe("gen-2 arbitrators come from the signed pair, never the configuration", () => {
-  it("a reordered or replaced configuration does not change who registers ARBITER_n", async () => {
+  it("a reordered or replaced configuration, or a newer operator set, does not change who registers ARBITER_n", async () => {
     mockConfig.settlement.trustedArbitrators = ['arb-9', 'arb-3', 'arb-2']
+    const newer = { ids: ['arb-9', 'arb-3', 'arb-2'], keys: ['d'.repeat(64), 'c'.repeat(64), 'b'.repeat(64)] }
+    operatorSets.push({ digest: gen2OperatorSetDigest(newer.ids, newer.keys), operatorIds: newer.ids, operatorPublicKeys: newer.keys })
     await expect(registerGen2AccountKey(ESCROW_ID, 'ARBITER_1', 'arb-9', FIVE[2])).rejects.toThrow(/Not the ARBITER_1/)
     await registerGen2AccountKey(ESCROW_ID, 'ARBITER_1', 'arb-1', FIVE[2])
     expect(tables.keys).toEqual([expect.objectContaining({ role: 'ARBITER_1', participantId: 'arb-1' })])
   })
 
-  it("refuses without a Gen-2 pair, with an unrecorded set, or with a recorded set that does not hash to its digest", async () => {
-    pairRow = { rail: 'MULTISIG', arbitration: { arbiterRef: operatorSets[0].digest } }
+  it("refuses without a Gen-2 pair, with another policy version, an unrecorded set, or a set that does not hash to its digest", async () => {
+    const version = pairRow!.policy.policyVersion
+    pairRow = { rail: 'MULTISIG', policy: { policyVersion: version } }
     await expect(registerGen2AccountKey(ESCROW_ID, 'ARBITER_1', 'arb-1', FIVE[2])).rejects.toThrow(/no Gen-2 commitment pair/)
-    pairRow = { rail: 'MULTISIG_TAPROOT', arbitration: { arbiterRef: 'f'.repeat(64) } }
-    await expect(registerGen2AccountKey(ESCROW_ID, 'ARBITER_1', 'arb-1', FIVE[2])).rejects.toThrow(/not recorded/)
-    pairRow = { rail: 'MULTISIG_TAPROOT', arbitration: { arbiterRef: operatorSets[0].digest } }
+    for (const v of ['sails-arbitration-multisig-fixed-v1', operatorSets[0].digest, `sails-arbitration-gen2-quorum-v1/${'f'.repeat(64)}`]) {
+      pairRow = { rail: 'MULTISIG_TAPROOT', policy: { policyVersion: v } }
+      await expect(registerGen2AccountKey(ESCROW_ID, 'ARBITER_1', 'arb-1', FIVE[2])).rejects.toThrow(/not recorded/)
+    }
+    pairRow = { rail: 'MULTISIG_TAPROOT', policy: { policyVersion: version } }
     operatorSets[0] = { ...operatorSets[0], operatorIds: ['arb-9', 'arb-2', 'arb-3'] }
     await expect(registerGen2AccountKey(ESCROW_ID, 'ARBITER_1', 'arb-9', FIVE[2])).rejects.toThrow(/not recorded/)
   })

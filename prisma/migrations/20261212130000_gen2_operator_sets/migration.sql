@@ -1,6 +1,7 @@
--- Gen-2 Taproot escrow: the operator sets that Gen-2 commitment pairs fix (arbiterRef = digest of the set).
+-- Gen-2 Taproot escrow: the operator sets that Gen-2 arbitration policy versions name
+-- (policyVersion 'sails-arbitration-gen2-quorum-v1/<digest of the set>').
 -- Content-addressed and append-only: a set is recorded once by its digest and never changes, so the arbitrators of an
--- escrow always come from the pair its parties signed, never from the node's current configuration.
+-- escrow always come from the policy version its parties signed, never from the node's current configuration.
 -- Additive: one new table, no existing row touched. Reuses gen2_records_refuse_mutation() (20261212120000).
 --
 -- Reversal (manual, refused while a Gen-2 pair references a set, by design):

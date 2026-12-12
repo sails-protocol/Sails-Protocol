@@ -1978,8 +1978,14 @@ describe("MULTISIG_TAPROOT — explicit, gated, never swapped, moves nothing", (
     expect(Object.keys(NON_CUSTODIAL_PROVIDERS)).not.toContain('MULTISIG_TAPROOT')
   })
 
-  it("no fee policy can be activated for it", () => {
-    expect(() => assertRailCanActivateFeeCollection('MULTISIG_TAPROOT')).toThrow(/Fee policy activation is not supported for rail 'MULTISIG_TAPROOT'/)
+  it("only an exactly-zero fee policy can be activated for it; any positive or malformed rate is refused; other rails unchanged", () => {
+    for (const zero of ['0', '0.00000000', '0e0']) expect(() => assertRailCanActivateFeeCollection('MULTISIG_TAPROOT', zero)).not.toThrow()
+    for (const positive of ['0.00000001', '0.004', '1']) {
+      expect(() => assertRailCanActivateFeeCollection('MULTISIG_TAPROOT', positive)).toThrow(/Fee policy activation is not supported for rail 'MULTISIG_TAPROOT'/)
+    }
+    expect(() => assertRailCanActivateFeeCollection('MULTISIG_TAPROOT', 'zero')).toThrow()
+    expect(() => assertRailCanActivateFeeCollection('MULTISIG', '0.004')).not.toThrow()
+    expect(() => assertRailCanActivateFeeCollection('LIGHTNING_HODL', '0')).toThrow(/not supported for rail 'LIGHTNING_HODL'/) // the zero exception is Gen-2's only
   })
 
   it("production refuses it as not cleared for real funds (DISABLED), before any registration check", () => {

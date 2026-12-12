@@ -2970,7 +2970,7 @@ model Gen2DescriptorConfirmation {
   @@map("gen2_descriptor_confirmations")
 }
 
-// The operator set a Gen-2 commitment pair fixes (arbiterRef = digest). Append-only, content-addressed.
+// The operator set a Gen-2 arbitration policy version names (policyVersion suffix = digest). Append-only, content-addressed.
 model Gen2OperatorSet {
   digest             String   @id
   operatorIds        String[]

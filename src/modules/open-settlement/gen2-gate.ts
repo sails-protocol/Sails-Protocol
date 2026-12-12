@@ -9,6 +9,11 @@ import { config } from '../../config'
 
 export const GEN2_RAIL = 'MULTISIG_TAPROOT'
 export const GEN2_OPERATOR_SET_DOMAIN_TAG = 'sails-gen2-operator-set-v1'
+/**
+ * The Gen-2 arbitration policy version is this prefix plus the digest of its operator set: each set is its own immutable
+ * version, signed by the parties through the policy digest. Changing an operator makes a new version for new pairs only.
+ */
+export const GEN2_POLICY_VERSION_PREFIX = 'sails-arbitration-gen2-quorum-v1/'
 
 /** Open only with GEN2_TAPROOT_ESCROW=true on regtest. Existing escrows never pass through here. */
 export function gen2CreationOpen(): boolean {
@@ -26,7 +31,7 @@ export function assertGen2CreationOpen(): void {
 
 export interface Gen2OperatorSet { digest: string; operatorIds: string[]; operatorPublicKeys: string[] }
 
-/** The arbiterRef of a Gen-2 pair: the three operators, in order, with their identity keys. */
+/** The digest a Gen-2 policy version names: the three operators, in order, with their identity keys. */
 export function gen2OperatorSetDigest(operatorIds: readonly string[], operatorPublicKeys: readonly string[]): string {
   const fields = [GEN2_OPERATOR_SET_DOMAIN_TAG, ...operatorIds.flatMap((id, i) => [id, operatorPublicKeys[i]])]
   return createHash('sha256').update(fields.join('\x1f'), 'utf8').digest('hex')
@@ -52,12 +57,13 @@ export async function recordGen2OperatorSet(set: Gen2OperatorSet): Promise<void>
   await prisma.gen2OperatorSet.createMany({ data: [set], skipDuplicates: true })
 }
 
-/** The operators fixed by an escrow's signed commitment pair; never the current configuration. */
+/** The operators fixed by the policy version of an escrow's signed commitment pair; never the current configuration. */
 export async function gen2OperatorsOfPair(commitmentPairId: string | null): Promise<string[]> {
-  const pair = commitmentPairId ? await prisma.commitmentPair.findUnique({ where: { id: commitmentPairId }, select: { rail: true, arbitration: true } }) : null
+  const pair = commitmentPairId ? await prisma.commitmentPair.findUnique({ where: { id: commitmentPairId }, select: { rail: true, policy: true } }) : null
   if (!pair || pair.rail !== GEN2_RAIL) throw new EscrowError('This escrow has no Gen-2 commitment pair.')
-  const ref = (pair.arbitration as { arbiterRef?: unknown } | null)?.arbiterRef
-  const set = typeof ref === 'string' ? await prisma.gen2OperatorSet.findUnique({ where: { digest: ref } }) : null
+  const version = (pair.policy as { policyVersion?: unknown } | null)?.policyVersion
+  const digest = typeof version === 'string' && version.startsWith(GEN2_POLICY_VERSION_PREFIX) ? version.slice(GEN2_POLICY_VERSION_PREFIX.length) : null
+  const set = digest ? await prisma.gen2OperatorSet.findUnique({ where: { digest } }) : null
   if (!set || gen2OperatorSetDigest(set.operatorIds, set.operatorPublicKeys) !== set.digest) {
     throw new EscrowError('The operator set of this escrow\'s commitment pair is not recorded.')
   }
