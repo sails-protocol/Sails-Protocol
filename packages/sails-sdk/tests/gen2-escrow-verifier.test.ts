@@ -20,9 +20,9 @@ const pub = gen2PublicPolicy(policy, 'regtest')
 const FUNDED = { txid: 'ab'.repeat(32), vout: 1, amountSats: 100000n }
 const PAYOUT = 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080'
 const SELLER_PAYOUT = bitcoin.payments.p2wpkh({ pubkey: Buffer.from(accounts[1].deriveChild(9).deriveChild(0).publicKey!), network: bitcoin.networks.regtest }).address!
-/** A party's signed payout address for FUNDED (its account's /0/0 key on the bilateral leaf). */
-function destinationSig(role: 'BUYER' | 'SELLER', address: string): string {
-  const toSign = gen2DestinationRequest({ network: 'regtest', escrowId: 'e-1', role, funded: { txid: FUNDED.txid, vout: FUNDED.vout }, address }, gen2EscrowFromPolicy(policy, 'regtest')).toSign
+/** A party's signed payout address for a deposit, FUNDED by default (its account's /0/0 key on the bilateral leaf). */
+function destinationSig(role: 'BUYER' | 'SELLER', address: string, funded: { txid: string; vout: number } = FUNDED): string {
+  const toSign = gen2DestinationRequest({ network: 'regtest', escrowId: 'e-1', role, funded: { txid: funded.txid, vout: funded.vout }, address }, gen2EscrowFromPolicy(policy, 'regtest')).toSign
   const leafHash = gen2TapleafHash(Buffer.from(pub.leaves.buyerSeller, 'hex'))
   const sighash = toSign.hashForWitnessV1(0, [Buffer.from(pub.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, leafHash)
   return Buffer.from(ecc.signSchnorr(sighash, accounts[role === 'BUYER' ? 0 : 1].deriveChild(0).deriveChild(0).privateKey!)).toString('hex')
@@ -92,6 +92,17 @@ describe("bitcoin escrow verifier: spend requests", () => {
       const check = checkEscrowSigningRequest(r)
       expect([what, check.ok]).toEqual([what, false])
       expect(check.reason).toMatch(reason)
+    }
+  })
+
+  it("a payee's valid signature for another deposit of the same escrow is refused for this one", () => {
+    for (const other of [{ txid: FUNDED.txid, vout: 0 }, { txid: 'cd'.repeat(32), vout: FUNDED.vout }]) {
+      const signature = destinationSig('BUYER', PAYOUT, other)
+      // Genuine: the buyer's own signature, valid for the deposit it was made for.
+      expect(verifyGen2PublicDestination({ network: 'regtest', escrowId: 'e-1', role: 'BUYER', funded: other, address: PAYOUT }, signature, pub)).toBe(true)
+      expect(verifyGen2PublicDestination({ network: 'regtest', escrowId: 'e-1', role: 'BUYER', funded: { txid: FUNDED.txid, vout: FUNDED.vout }, address: PAYOUT }, signature, pub)).toBe(false)
+      const check = checkEscrowSigningRequest(request({}, { payee: { ...BUYER_PAYEE, signature } }))
+      expect(check).toEqual({ ok: false, reason: 'the payout address was not authorized by the buyer for this deposit' })
     }
   })
 
