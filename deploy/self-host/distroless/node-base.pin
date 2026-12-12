@@ -8,8 +8,9 @@
 # The value of node= is attested by a reviewer. It is NEVER derived from the image under test.
 #
 # Rule: whoever changes the digest in the Dockerfile changes base= AND node= in the SAME commit. CI refuses one without the other.
-# node=24.23.0 was read on 2026-12-07 by running `-e process.version` in this base itself (amd64, no network); the base declares no NODE_VERSION.
+# (previous base digest) node=24.23.0 was read on 2026-12-07 by running `-e process.version` in this base itself (amd64, no network); the base declares no NODE_VERSION.
 base=gcr.io/distroless/nodejs24-debian13@sha256:51e7a46572a894c9c7be64145d557fc3f9ae167d52b86aa9dcf8daea99d06e55
-# 2026-12-12: base digest bumped to the newer index (a libc6 fix); node= below is the PREVIOUS base's value and is NOT yet attested for this digest.
-# Pending: the value comes from the CI image-check step (it compares process.version exactly); record it here as 'attested by CI' in a follow-up commit.
-node=24.23.0
+# 2026-12-12: base digest bumped to the newer index (a libc6 fix). node=24.24.0 was read in this base itself (amd64) on 2026-12-12T23:22:44Z by running
+#   docker run --rm --entrypoint /nodejs/bin/node gcr.io/distroless/nodejs24-debian13@sha256:51e7a46572a894c9c7be64145d557fc3f9ae167d52b86aa9dcf8daea99d06e55 -e "console.log(process.version)"
+# which printed v24.24.0; the base declares no NODE_VERSION. The image-check step of CI run 49032681383 reported the same value for the tested image. arm64 not read.
+node=24.24.0
