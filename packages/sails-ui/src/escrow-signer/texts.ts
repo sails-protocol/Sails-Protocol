@@ -109,7 +109,8 @@ export const T = {
   noFunds: 'Isto não envia fundos. Você só assina uma prova.',
   proofPossession: 'O que você prova',
   proofPossessionText: 'que a chave deste papel no escrow é sua',
-  proofDestination: 'Seu endereço de recebimento',
+  // This page cannot know whose address it is: the person checks it before signing (the payee rule rests on this proof).
+  proofDestination: 'Endereço onde você autoriza receber. Confira que é seu antes de assinar',
   forDeposit: 'Para o depósito',
   payeeChecked: 'no endereço que essa pessoa assinou para este depósito (conferido aqui)',
   outputsInput: 'Destinos: um por linha, "endereço valor_em_sats"',

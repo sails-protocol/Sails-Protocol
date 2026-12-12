@@ -8,6 +8,7 @@ import {
 } from '../src/escrow-signer/vault'
 import { armAfterDelay, CONFIRM_DELAY_MS } from '../src/escrow-signer/app'
 import { refusal } from '../src/escrow-signer/reasons'
+import { T } from '../src/escrow-signer/texts'
 
 const kv = (): KeyValue & { raw: Map<string, string> } => {
   const raw = new Map<string, string>()
@@ -156,5 +157,12 @@ describe("escrow signer: what a link from the Market can reach", () => {
     expect(flow).toContain('signer.reviewRequest(req)')
     expect(flow).toContain('signer.signRequest(req)')
     expect(flow).not.toMatch(/signer\.(review|sign)\(|signFlow/)
+  })
+})
+
+describe("escrow signer: the payout address proof screen", () => {
+  it("asks the person to check the address is theirs and never states that it is", () => {
+    expect(T.proofDestination).toBe('Endereço onde você autoriza receber. Confira que é seu antes de assinar')
+    expect(T.proofDestination).not.toMatch(/^Seu endereço/)
   })
 })
