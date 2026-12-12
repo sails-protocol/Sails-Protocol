@@ -55,6 +55,10 @@ BEGIN
     -- append-only / write-once records
     ('offer_envelopes', 'append'),
     ('escrow_payout_destinations', 'append'),
+    ('gen2_escrow_keys', 'append'),
+    ('gen2_escrow_policies', 'append'),
+    ('gen2_key_possessions', 'append'),
+    ('gen2_descriptor_confirmations', 'append'),
     ('escrow_pending_round_retirements', 'append'),
     ('entitlement_ledger_entries', 'append'),
     ('distribution_policy_recipients', 'append'),

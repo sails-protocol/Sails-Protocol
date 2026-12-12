@@ -6,6 +6,7 @@
 export {
   GEN2_POLICY_TEMPLATE,
   buildGen2Policy,
+  gen2AccountKeyId,
   verifyGen2Policy,
   gen2EscrowFromPolicy,
   deviceAddressMatchesGen2Escrow,

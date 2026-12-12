@@ -1,6 +1,7 @@
 import { HDKey } from '@scure/bip32'
 import * as bitcoin from 'bitcoinjs-lib'
 import {
+  gen2AccountKeyId,
   GEN2_POLICY_TEMPLATE, buildGen2Policy, descriptorChecksum, deviceAddressMatchesGen2Escrow, gen2EscrowFromPolicy, gen2PossessionMessage,
   gen2PossessionRequest, verifyGen2KeyPossession, verifyGen2Policy, type Gen2Policy, type Gen2PossessionFields,
 } from '../src/modules/gen2-escrow'
@@ -165,5 +166,17 @@ describe("Generation-2 experimental key possession proof", () => {
     const consume = jest.fn(() => true)
     expect(await verifyGen2KeyPossession(PROOF.fields, PROOF.sig.slice(0, -2) + '00', escrow, consume)).toBe(false)
     expect(consume).not.toHaveBeenCalled()
+  })
+})
+
+describe("gen2AccountKeyId", () => {
+  it("is the key material: the same key with other origin metadata has the same id; another key, another id", () => {
+    const k = HDKey.fromExtendedKey(KEYS[1], TPUB)
+    const reorigined = new HDKey({ publicKey: k.publicKey!, chainCode: k.chainCode!, versions: TPUB, depth: 0, index: 0, parentFingerprint: 0 }).publicExtendedKey
+    expect(reorigined).not.toBe(KEYS[1])
+    expect(gen2AccountKeyId(reorigined, 'regtest')).toBe(gen2AccountKeyId(KEYS[1], 'regtest'))
+    expect(gen2AccountKeyId(KEYS[1], 'regtest')).toMatch(/^[0-9a-f]{130}$/)
+    expect(gen2AccountKeyId(KEYS[2], 'regtest')).not.toBe(gen2AccountKeyId(KEYS[1], 'regtest'))
+    expect(() => gen2AccountKeyId('nope', 'regtest')).toThrow()
   })
 })

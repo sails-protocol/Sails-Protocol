@@ -1,0 +1,184 @@
+/**
+ * Gen-2 Taproot escrow (MULTISIG_TAPROOT), regtest candidate: key registration, the policy the node builds, each
+ * party's key possession and descriptor confirmation, and the deposit offer.
+ *
+ * The node derives everything from the five per-escrow account xpubs it recorded: it never takes a policy, address or
+ * internal key from a client. A deposit address is offered only after both parties proved possession of their key,
+ * both returned the checksum of the descriptor they saved, and the client's own derivation matches the node's.
+ * Creation of new escrows of this type is open only with GEN2_TAPROOT_ESCROW=true on regtest; an escrow that already
+ * exists keeps its whole lifecycle regardless of the flag.
+ */
+import { randomBytes } from 'crypto'
+import { Prisma } from '@prisma/client'
+import { prisma } from '../../common/database'
+import { redis } from '../../common/redis'
+import { atomicConsume } from '../../common/redis/atomic-consume'
+import { config } from '../../config'
+import { EscrowError, ForbiddenError, NotFoundError, ValidationError } from '../../common/errors'
+import {
+  buildGen2Policy, gen2AccountKeyId, gen2EscrowFromPolicy, gen2PossessionRequest, gen2PossessionMessage,
+  verifyGen2KeyPossession, deviceAddressMatchesGen2Escrow, type Gen2Escrow, type Gen2Role,
+} from './gen2-btc'
+
+export const GEN2_ROLES: readonly Gen2Role[] = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
+const PARTY_ROLES = ['BUYER', 'SELLER'] as const
+type PartyRole = (typeof PARTY_ROLES)[number]
+const CHALLENGE_TTL_SECONDS = 600
+const challengeKey = (challenge: string) => `gen2:possession:${challenge}`
+
+/** Creation gate: refused unless the flag is on and the node runs on regtest. Existing escrows never pass here. */
+export function assertGen2CreationOpen(): void {
+  if (config.features.gen2TaprootEscrow !== true) {
+    throw new EscrowError('Gen-2 Taproot escrow creation is turned off on this node (GEN2_TAPROOT_ESCROW).', 'DISABLED')
+  }
+  if (config.multisig.network !== 'regtest') {
+    throw new EscrowError(`Gen-2 Taproot escrow creation is regtest-only; this node runs on ${config.multisig.network}.`, 'DISABLED')
+  }
+}
+
+const network = () => config.multisig.network
+
+async function loadEscrow(escrowId: string) {
+  const escrow = await prisma.escrow.findUnique({ where: { id: escrowId }, include: { trade: { select: { buyerId: true, sellerId: true } } } })
+  if (!escrow) throw new NotFoundError('Escrow', escrowId)
+  if (escrow.type !== 'MULTISIG_TAPROOT') throw new EscrowError(`Escrow ${escrowId} is not a Gen-2 Taproot escrow.`)
+  return escrow
+}
+
+/** Who may act for a role: the trade's buyer/seller, or the configured arbitrator at that position. */
+function assertActsFor(escrow: { trade: { buyerId: string; sellerId: string } }, role: Gen2Role, participantId: string): void {
+  const expected =
+    role === 'BUYER' ? escrow.trade.buyerId
+    : role === 'SELLER' ? escrow.trade.sellerId
+    : config.settlement.trustedArbitrators[Number(role.slice(-1)) - 1]
+  if (!expected || expected !== participantId) throw new ForbiddenError(`Not the ${role} of this escrow.`)
+}
+
+function asRole(role: string, allowed: readonly string[]): Gen2Role {
+  if (!allowed.includes(role)) throw new ValidationError(`role must be one of ${allowed.join(', ')}`)
+  return role as Gen2Role
+}
+
+const isUniqueViolation = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002'
+
+/**
+ * Records a role's per-escrow account xpub. One per role, write-once; the same key material is refused for any other
+ * escrow or role. When the fifth key arrives the node builds the policy (@5 computed) and records it.
+ */
+export async function registerGen2AccountKey(escrowId: string, roleInput: string, participantId: string, accountXpub: string) {
+  const role = asRole(roleInput, GEN2_ROLES)
+  const escrow = await loadEscrow(escrowId)
+  assertActsFor(escrow, role, participantId)
+  if (escrow.status !== 'CREATED') throw new EscrowError(`Escrow ${escrowId} no longer accepts keys (status ${escrow.status}).`)
+  let keyId: string
+  try {
+    keyId = gen2AccountKeyId(accountXpub, network())
+  } catch {
+    throw new ValidationError(`accountXpub is not a public extended key for ${network()}`)
+  }
+  try {
+    return await prisma.$transaction(async (tx) => {
+      await tx.gen2EscrowKey.create({ data: { escrowId, role, participantId, accountXpub, keyId } })
+      const keys = await tx.gen2EscrowKey.findMany({ where: { escrowId } })
+      if (keys.length < GEN2_ROLES.length) return { escrowId, role, policy: null }
+      const by = (r: Gen2Role) => keys.find((k) => k.role === r)!.accountXpub
+      const policy = buildGen2Policy({ buyer: by('BUYER'), seller: by('SELLER'), arbiters: [by('ARBITER_1'), by('ARBITER_2'), by('ARBITER_3')] }, network())
+      const out = gen2EscrowFromPolicy(policy, network())
+      await tx.gen2EscrowPolicy.create({
+        data: { escrowId, network: network(), template: policy.template, keys: policy.keys, descriptorChecksum: out.descriptor.slice(-8), address: out.address, outputScript: out.outputScript },
+      })
+      return { escrowId, role, policy }
+    })
+  } catch (e) {
+    if (isUniqueViolation(e)) throw new EscrowError('This key is already registered: one per role, and a key never serves two escrows or roles.')
+    if (e instanceof Error && /^gen2 policy: /.test(e.message)) throw new ValidationError(e.message)
+    throw e
+  }
+}
+
+async function loadPolicyEscrow(escrowId: string): Promise<{ escrow: Gen2Escrow; checksum: string }> {
+  const row = await prisma.gen2EscrowPolicy.findUnique({ where: { escrowId } })
+  if (!row) throw new EscrowError(`Escrow ${escrowId} has no Gen-2 policy yet: all five keys must be registered first.`)
+  if (row.network !== network()) throw new EscrowError(`Escrow ${escrowId} was built for ${row.network}, not ${network()}.`)
+  const escrow = gen2EscrowFromPolicy({ template: row.template, keys: row.keys }, row.network as 'regtest')
+  // The recorded derivation must still be what the policy derives; anything else is refused, never repaired.
+  if (escrow.outputScript !== row.outputScript || escrow.descriptor.slice(-8) !== row.descriptorChecksum) {
+    throw new EscrowError(`Escrow ${escrowId}: the recorded output does not match its policy.`)
+  }
+  return { escrow, checksum: row.descriptorChecksum }
+}
+
+/** Issues a single-use possession challenge for a party, and what its device must sign. */
+export async function issueGen2PossessionChallenge(escrowId: string, roleInput: string, participantId: string) {
+  const role = asRole(roleInput, PARTY_ROLES) as PartyRole
+  assertActsFor(await loadEscrow(escrowId), role, participantId)
+  const { escrow } = await loadPolicyEscrow(escrowId)
+  const challenge = randomBytes(32).toString('hex')
+  const fields = { network: network(), escrowId, role, challenge }
+  await redis.set(challengeKey(challenge), JSON.stringify({ escrowId, role, network: network() }), 'EX', CHALLENGE_TTL_SECONDS)
+  const { input, opReturnNote } = gen2PossessionRequest(fields, escrow)
+  return { ...fields, message: gen2PossessionMessage(fields, escrow), input, opReturnNote, expiresInSeconds: CHALLENGE_TTL_SECONDS }
+}
+
+/** Verifies and records a party's possession proof; the challenge is consumed only by a valid signature. */
+export async function submitGen2Possession(escrowId: string, roleInput: string, participantId: string, challenge: string, signatureHex: string) {
+  const role = asRole(roleInput, PARTY_ROLES) as PartyRole
+  assertActsFor(await loadEscrow(escrowId), role, participantId)
+  const { escrow } = await loadPolicyEscrow(escrowId)
+  const fields = { network: network(), escrowId, role, challenge: String(challenge) }
+  const consume = async () => {
+    const raw = await atomicConsume(challengeKey(fields.challenge))
+    if (!raw) return false
+    const c = JSON.parse(raw) as { escrowId: string; role: string; network: string }
+    return c.escrowId === escrowId && c.role === role && c.network === fields.network
+  }
+  if (!(await verifyGen2KeyPossession(fields, String(signatureHex), escrow, consume))) {
+    throw new ValidationError('Key possession proof refused: wrong signature, or an unknown, used or expired challenge.')
+  }
+  try {
+    await prisma.gen2KeyPossession.create({ data: { escrowId, role, challenge: fields.challenge, signature: String(signatureHex) } })
+  } catch (e) {
+    if (isUniqueViolation(e)) throw new EscrowError(`The ${role} key possession of escrow ${escrowId} is already recorded.`)
+    throw e
+  }
+  return { escrowId, role, verified: true }
+}
+
+/** S4: a party returns the checksum of the descriptor it saved; accepted only after its possession and when it matches. */
+export async function confirmGen2Descriptor(escrowId: string, roleInput: string, participantId: string, descriptorChecksum: string) {
+  const role = asRole(roleInput, PARTY_ROLES) as PartyRole
+  assertActsFor(await loadEscrow(escrowId), role, participantId)
+  const { checksum } = await loadPolicyEscrow(escrowId)
+  if (!(await prisma.gen2KeyPossession.findUnique({ where: { escrowId_role: { escrowId, role } } }))) {
+    throw new EscrowError(`The ${role} must prove key possession before confirming the descriptor.`)
+  }
+  if (String(descriptorChecksum) !== checksum) throw new ValidationError('The descriptor checksum does not match this escrow: the saved file is not this escrow\'s.')
+  try {
+    await prisma.gen2DescriptorConfirmation.create({ data: { escrowId, role, descriptorChecksum: checksum } })
+  } catch (e) {
+    if (!isUniqueViolation(e)) throw e
+  }
+  return { escrowId, role, confirmed: true }
+}
+
+/**
+ * The deposit address, offered only when both parties proved possession and confirmed the descriptor, and the
+ * requesting party's own derivation (clientAddress) pays the same script. A mismatch offers nothing.
+ */
+export async function gen2DepositOffer(escrowId: string, participantId: string, clientAddress: string) {
+  const escrowRow = await loadEscrow(escrowId)
+  if (participantId !== escrowRow.trade.buyerId && participantId !== escrowRow.trade.sellerId) throw new ForbiddenError('Not a party of this escrow.')
+  const { escrow, checksum } = await loadPolicyEscrow(escrowId)
+  const [possessions, confirmations] = await Promise.all([
+    prisma.gen2KeyPossession.findMany({ where: { escrowId } }),
+    prisma.gen2DescriptorConfirmation.findMany({ where: { escrowId } }),
+  ])
+  for (const role of PARTY_ROLES) {
+    if (!possessions.some((p) => p.role === role)) throw new EscrowError(`No deposit yet: the ${role} has not proved key possession.`)
+    if (!confirmations.some((c) => c.role === role && c.descriptorChecksum === checksum)) throw new EscrowError(`No deposit yet: the ${role} has not confirmed the descriptor.`)
+  }
+  if (!deviceAddressMatchesGen2Escrow(String(clientAddress), escrow, network())) {
+    throw new EscrowError('No deposit: your derivation of the escrow address differs from the node\'s. Do not send funds.')
+  }
+  return { escrowId, address: escrow.address, descriptorChecksum: checksum }
+}

@@ -88,6 +88,16 @@ function internalXpub(keys: HDKey[], n: Net): HDKey {
   return new HDKey({ publicKey: NUMS_H, chainCode: cc, versions: versions(n) })
 }
 
+/**
+ * The key material of a per-escrow account xpub, hex(public key || chain code): equal for two strings of the same key
+ * whatever origin metadata they carry. A node keeps it unique so one key never serves two escrows or roles. Throws on a
+ * malformed or private key.
+ */
+export function gen2AccountKeyId(xpub: string, network: EscrowKeyNetwork): string {
+  const k = parseXpub(xpub, netOf(network))
+  return bytesToHex(k.publicKey!) + bytesToHex(k.chainCode!)
+}
+
 /** Builds the policy from the five per-escrow account xpubs; @5 is computed here. Throws on bad input. */
 export function buildGen2Policy(keys: Gen2PolicyKeys, network: EscrowKeyNetwork): Gen2Policy {
   if (!Array.isArray(keys.arbiters) || keys.arbiters.length !== 3) throw new Error('gen2 policy: exactly three arbiter keys')

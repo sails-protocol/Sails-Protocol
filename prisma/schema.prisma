@@ -539,6 +539,10 @@ model Escrow {
   releaseApprovals   EscrowReleaseApproval[]
   participantKeys    EscrowParticipantKey[]
   payoutDestinations EscrowPayoutDestination[]
+  gen2Keys           Gen2EscrowKey[]
+  gen2Policy         Gen2EscrowPolicy?
+  gen2Possessions    Gen2KeyPossession[]
+  gen2Confirmations  Gen2DescriptorConfirmation[]
   pendingTransaction EscrowPendingTransaction?
   // Missão 11 Fase 9.1 §1 — the durable funding-evidence trail (see that
   // model's own header comment).
@@ -2902,6 +2906,68 @@ model EscrowPayoutDestination {
 
   @@unique([escrowId, role, signerPubkey])
   @@map("escrow_payout_destinations")
+}
+
+// ─── Gen-2 Taproot escrow (MULTISIG_TAPROOT, regtest candidate) ────────────
+// All four tables are append-only (DB triggers). The node derives the policy from these keys alone; it never takes a
+// policy, address or internal key from a client. Migration 20261212120000_gen2_escrow_policy_records.
+
+// One per-escrow account xpub per role (BUYER, SELLER, ARBITER_1..3). keyId = hex(public key || chain code): the
+// same key material can never serve two escrows or two roles, whatever origin metadata the xpub string carries.
+model Gen2EscrowKey {
+  id            String   @id @default(uuid())
+  escrowId      String
+  escrow        Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role          String
+  participantId String
+  accountXpub   String
+  keyId         String   @unique
+  createdAt     DateTime @default(now())
+
+  @@unique([escrowId, role])
+  @@map("gen2_escrow_keys")
+}
+
+// The policy the node built from the five keys (template + six xpubs, @5 computed), and what it derives.
+model Gen2EscrowPolicy {
+  escrowId           String   @id
+  escrow             Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  network            String
+  template           String
+  keys               String[]
+  descriptorChecksum String
+  address            String   @unique
+  outputScript       String   @unique
+  createdAt          DateTime @default(now())
+
+  @@map("gen2_escrow_policies")
+}
+
+// A party's verified key possession proof (BUYER, SELLER), against the escrow's policy.
+model Gen2KeyPossession {
+  id         String   @id @default(uuid())
+  escrowId   String
+  escrow     Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role       String
+  challenge  String   @unique
+  signature  String
+  verifiedAt DateTime @default(now())
+
+  @@unique([escrowId, role])
+  @@map("gen2_key_possessions")
+}
+
+// A party read its saved descriptor back and returned its checksum; accepted only when it matches the policy.
+model Gen2DescriptorConfirmation {
+  id                 String   @id @default(uuid())
+  escrowId           String
+  escrow             Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role               String
+  descriptorChecksum String
+  confirmedAt        DateTime @default(now())
+
+  @@unique([escrowId, role])
+  @@map("gen2_descriptor_confirmations")
 }
 
 // ─── Sails Console access (#885, #889) ──────────────────────────────────────
