@@ -207,23 +207,27 @@ export function deviceAddressMatchesGen2Escrow(address: string, escrow: Pick<Gen
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Experimental Taproot-leaf key possession proof (not standard BIP-322; does not replace the D13 proof).
-// to_spend (BIP-322 shape: null outpoint, message hash in its scriptSig) pays 1 sat to the escrow's own output
-// script; to_sign (version 2, one input, one OP_RETURN with a fixed note) spends it through the party's bilateral
-// leaf. to_spend can never exist on chain and a Taproot signature commits to its input's outpoint, so the signature
-// authorizes no real spend. Hardware signers refuse a 0-value input and an empty OP_RETURN, hence the 1 sat and the
-// note. The proof covers the party's key at …/0/0; with the account xpub, a non-hardened child private key reveals
-// the account, so it proves control of the whole per-escrow account.
+// Taproot-leaf proofs (not standard BIP-322; do not replace the D13 proof): key possession v2 and payout destination.
+// Both are virtual: to_spend (BIP-322 shape: null outpoint, the message's tagged hash in its scriptSig) pays 1 sat to
+// the escrow's own output script; to_sign (version 2, one input, one OP_RETURN with a fixed note) spends it through a
+// leaf of the role's key. to_spend can never exist on chain and a Taproot signature commits to its input's outpoint,
+// so a proof signature authorizes no real spend. Hardware signers refuse a 0-value input and an empty OP_RETURN, hence
+// the 1 sat and the note. Each proof covers the role's key at …/0/0; with the account xpub, a non-hardened child
+// private key reveals the account, so it proves control of the whole per-escrow account.
 
 export const GEN2_POSSESSION_NOTE = 'Sails key possession proof - moves no funds'
-const POSSESSION_HEADER = 'Sails escrow key possession (Taproot leaf, experimental) v0'
-const POSSESSION_VALUE = 1n
+const POSSESSION_HEADER = 'Sails escrow key possession v2'
+const DESTINATION_HEADER = 'Sails escrow payout destination v1'
+const PROOF_VALUE = 1n
 const CHALLENGE = /^[0-9a-f]{64}$/
+const TXID = /^[0-9a-f]{64}$/
+const NETWORKS = ['mainnet', 'testnet', 'regtest']
 
 export interface Gen2PossessionFields {
   network: 'mainnet' | 'testnet' | 'regtest'
   escrowId: string
-  role: 'BUYER' | 'SELLER'
+  role: Gen2Role
+  /** The node's single-use nonce for this escrow, policy version, role and key. */
   challenge: string
 }
 
@@ -233,19 +237,28 @@ export interface Gen2PossessionFields {
  */
 export type ConsumeGen2PossessionChallenge = (f: Gen2PossessionFields) => boolean | Promise<boolean>
 
-/** The party's key the proof is about, always from the escrow's registered policy by role. */
-function roleKey(escrow: Gen2Escrow, role: string): string {
-  if (role === 'BUYER') return escrow.derivedKeys.buyer[0]
-  if (role === 'SELLER') return escrow.derivedKeys.seller[0]
-  throw new Error('gen2 possession: role must be BUYER or SELLER')
+/** The role's proof key (…/0/0) and a leaf it sits in, always from the escrow's registered policy. */
+function proofKey(escrow: Gen2Escrow, role: string): { key: string; leaf: string } {
+  if (role === 'BUYER') return { key: escrow.derivedKeys.buyer[0], leaf: escrow.leaves.buyerSeller }
+  if (role === 'SELLER') return { key: escrow.derivedKeys.seller[0], leaf: escrow.leaves.buyerSeller }
+  const n = ['ARBITER_1', 'ARBITER_2', 'ARBITER_3'].indexOf(role)
+  if (n >= 0) return { key: escrow.derivedKeys.arbiters[n][0], leaf: escrow.leaves.buyerQuorum }
+  throw new Error('gen2 proof: unknown role')
+}
+
+const policyVersionOf = (escrow: Gen2Escrow) => escrow.descriptor.slice(escrow.descriptor.lastIndexOf('#') + 1)
+
+function commonLines(network: string, escrowId: string, escrow: Gen2Escrow, role: string): string[] {
+  const { key } = proofKey(escrow, role)
+  if (!NETWORKS.includes(network)) throw new Error('gen2 proof: unknown network')
+  if (!escrowId || /\s/.test(escrowId)) throw new Error('gen2 proof: escrowId required')
+  return [`network: ${network}`, `escrow: ${escrowId}`, `policy: ${policyVersionOf(escrow)}`, `role: ${role}`, `key: ${key}`]
 }
 
 export function gen2PossessionMessage(f: Gen2PossessionFields, escrow: Gen2Escrow): string {
-  const key = roleKey(escrow, f.role)
-  if (!['mainnet', 'testnet', 'regtest'].includes(f.network)) throw new Error('gen2 possession: unknown network')
-  if (!f.escrowId || /\s/.test(f.escrowId)) throw new Error('gen2 possession: escrowId required')
+  const lines = commonLines(f.network, f.escrowId, escrow, f.role)
   if (!CHALLENGE.test(f.challenge)) throw new Error('gen2 possession: challenge must be 32-byte hex')
-  return [POSSESSION_HEADER, 'purpose: register this key for this escrow only', `network: ${f.network}`, `escrow: ${f.escrowId}`, `role: ${f.role}`, `key: ${key}`, `challenge: ${f.challenge}`].join('\n')
+  return [POSSESSION_HEADER, 'purpose: register this key for this escrow only', ...lines, `challenge: ${f.challenge}`].join('\n')
 }
 
 const utf8 = (s: string) => new TextEncoder().encode(s)
@@ -261,34 +274,86 @@ export function gen2TapleafHash(script: Uint8Array): Uint8Array {
   return taggedHash('TapLeaf', Uint8Array.from([0xc0, script.length, ...script]))
 }
 
-/**
- * What the party's device signs: one input (txid/vout/value; keypath suffix `/0/0` under the party's per-escrow
- * account, i.e. its bilateral leaf) and one OP_RETURN output carrying GEN2_POSSESSION_NOTE; version 2, locktime 0.
- */
-export function gen2PossessionRequest(f: Gen2PossessionFields, escrow: Gen2Escrow) {
+function virtualRequest(message: string, note: string, escrow: Gen2Escrow) {
+  const noteBytes = utf8(note)
+  if (noteBytes.length > 80) throw new Error('gen2 proof: note longer than 80 bytes')
   const toSpend = new bitcoin.Transaction()
   toSpend.version = 0
-  toSpend.addInput(new Uint8Array(32), 0xffffffff, 0, bitcoin.script.compile([bitcoin.opcodes.OP_0, taggedHash('BIP0322-signed-message', utf8(gen2PossessionMessage(f, escrow)))]))
-  toSpend.addOutput(hexToBytes(escrow.outputScript), POSSESSION_VALUE)
+  toSpend.addInput(new Uint8Array(32), 0xffffffff, 0, bitcoin.script.compile([bitcoin.opcodes.OP_0, taggedHash('BIP0322-signed-message', utf8(message))]))
+  toSpend.addOutput(hexToBytes(escrow.outputScript), PROOF_VALUE)
   const toSign = new bitcoin.Transaction()
   toSign.version = 2
   toSign.addInput(toSpend.getHash(), 0, 0xfffffffd)
-  toSign.addOutput(bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, utf8(GEN2_POSSESSION_NOTE)]), 0n)
-  return { toSign, input: { txid: toSpend.getId(), vout: 0, valueSats: Number(POSSESSION_VALUE), sequence: 0xfffffffd, keypathSuffix: '/0/0' }, opReturnNote: GEN2_POSSESSION_NOTE }
+  toSign.addOutput(bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, noteBytes]), 0n)
+  return { toSign, input: { txid: toSpend.getId(), vout: 0, valueSats: Number(PROOF_VALUE), sequence: 0xfffffffd, keypathSuffix: '/0/0' }, opReturnNote: note }
+}
+
+function verifyVirtual(toSign: bitcoin.Transaction, escrow: Gen2Escrow, role: string, signatureHex: string): boolean {
+  if (!/^[0-9a-f]{128}$/.test(String(signatureHex))) return false
+  const { key, leaf } = proofKey(escrow, role)
+  const sighash = toSign.hashForWitnessV1(0, [hexToBytes(escrow.outputScript)], [PROOF_VALUE], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(hexToBytes(leaf)))
+  return ecc.verifySchnorr(sighash, hexToBytes(key), hexToBytes(signatureHex))
 }
 
 /**
- * Verifies a party's experimental possession proof against the escrow's registered policy. Key and leaf come from the
- * escrow by role, never from the caller; only a 64-byte SIGHASH_DEFAULT signature is accepted; the challenge is
- * consumed only after the signature verifies. Never throws; false on any mismatch.
+ * What the role's device signs: one input (txid/vout/value; keypath suffix `/0/0` under the role's per-escrow account)
+ * and one OP_RETURN output carrying GEN2_POSSESSION_NOTE; version 2, locktime 0. The leaf is the bilateral one for a
+ * party and the buyer's quorum leaf for an operator.
+ */
+export function gen2PossessionRequest(f: Gen2PossessionFields, escrow: Gen2Escrow) {
+  return virtualRequest(gen2PossessionMessage(f, escrow), GEN2_POSSESSION_NOTE, escrow)
+}
+
+/**
+ * Verifies a role's possession proof against the escrow's registered policy. Key and leaf come from the escrow by
+ * role, never from the caller; only a 64-byte SIGHASH_DEFAULT signature is accepted; the challenge is consumed only
+ * after the signature verifies. Never throws; false on any mismatch.
  */
 export async function verifyGen2KeyPossession(f: Gen2PossessionFields, signatureHex: string, escrow: Gen2Escrow, consumeChallenge: ConsumeGen2PossessionChallenge): Promise<boolean> {
   try {
-    if (!/^[0-9a-f]{128}$/.test(String(signatureHex))) return false
-    const { toSign } = gen2PossessionRequest(f, escrow)
-    const sighash = toSign.hashForWitnessV1(0, [hexToBytes(escrow.outputScript)], [POSSESSION_VALUE], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(hexToBytes(escrow.leaves.buyerSeller)))
-    if (!ecc.verifySchnorr(sighash, hexToBytes(roleKey(escrow, f.role)), hexToBytes(signatureHex))) return false
+    if (!verifyVirtual(gen2PossessionRequest(f, escrow).toSign, escrow, f.role, signatureHex)) return false
     return (await consumeChallenge(f)) === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A party's authorization of its payout address for one funded outpoint of one escrow. Signed once on the party's own
+ * device with its escrow key; anyone holding the policy re-verifies it, so the node is never its only source. It can
+ * not be changed: an authorized address is final for that outpoint.
+ */
+export interface Gen2DestinationFields {
+  network: 'mainnet' | 'testnet' | 'regtest'
+  escrowId: string
+  role: 'BUYER' | 'SELLER'
+  funded: { txid: string; vout: number }
+  address: string
+}
+
+export function gen2DestinationMessage(f: Gen2DestinationFields, escrow: Gen2Escrow): string {
+  if (f.role !== 'BUYER' && f.role !== 'SELLER') throw new Error('gen2 destination: role must be BUYER or SELLER')
+  const lines = commonLines(f.network, f.escrowId, escrow, f.role)
+  if (!TXID.test(String(f.funded?.txid)) || !Number.isInteger(f.funded?.vout) || f.funded.vout < 0) throw new Error('gen2 destination: bad funded outpoint')
+  let script: Uint8Array
+  try {
+    script = bitcoin.address.toOutputScript(String(f.address), btcNet(f.network))
+  } catch {
+    throw new Error('gen2 destination: the address is not valid for the escrow\'s network')
+  }
+  if (bytesToHex(script) === escrow.outputScript) throw new Error('gen2 destination: the escrow cannot pay itself')
+  return [DESTINATION_HEADER, 'purpose: pay this escrow\'s funds only to this address; it cannot be changed', ...lines, `funded: ${f.funded.txid}:${f.funded.vout}`, `address: ${f.address}`].join('\n')
+}
+
+/** What the party's device signs; its OP_RETURN note shows the address, for the party to read on the device. */
+export function gen2DestinationRequest(f: Gen2DestinationFields, escrow: Gen2Escrow) {
+  return virtualRequest(gen2DestinationMessage(f, escrow), `Sails payout to ${f.address}`, escrow)
+}
+
+/** Verifies a destination authorization against the escrow's policy. Never throws; false on any mismatch. */
+export function verifyGen2Destination(f: Gen2DestinationFields, signatureHex: string, escrow: Gen2Escrow): boolean {
+  try {
+    return verifyVirtual(gen2DestinationRequest(f, escrow).toSign, escrow, f.role, signatureHex)
   } catch {
     return false
   }

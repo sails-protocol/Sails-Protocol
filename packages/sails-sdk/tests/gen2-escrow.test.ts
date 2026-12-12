@@ -4,7 +4,9 @@ import {
   gen2AccountKeyId,
   GEN2_POLICY_TEMPLATE, buildGen2Policy, descriptorChecksum, deviceAddressMatchesGen2Escrow, gen2EscrowFromPolicy, gen2PossessionMessage,
   gen2PossessionRequest, verifyGen2KeyPossession, verifyGen2Policy, type Gen2Policy, type Gen2PossessionFields,
+  gen2TapleafHash, gen2DestinationMessage, gen2DestinationRequest, verifyGen2Destination, type Gen2DestinationFields,
 } from '../src/modules/gen2-escrow'
+import * as ecc from '@bitcoinerlab/secp256k1'
 
 // Regtest rehearsal vector: @0 is the per-escrow account xpub of an unmodified BitBox02 v9.29.0 simulator
 // (m/48'/1'/958823331'/3'), @1..@4 per-escrow software accounts, @5 computed by the convention. The device registered
@@ -20,12 +22,6 @@ const KEYS = [
 const POLICY: Gen2Policy = { template: GEN2_POLICY_TEMPLATE, keys: KEYS }
 const ADDRESS = 'bcrt1p25x7ljygs76jf4cktln885gpxmnn0mhxhr6duln7ukervgz92xzq9lm7ul'
 const CORE_CHECKSUM = 'ayfkaxte'
-
-// The same simulator signed this experimental possession proof through the buyer's bilateral leaf.
-const PROOF: { fields: Gen2PossessionFields; sig: string } = {
-  fields: { network: 'regtest', escrowId: 'bd8b6483-5a94-494f-8d48-fc5e951c12ea', role: 'BUYER', challenge: '76cea5ee269c6bbdfb6e88b58a1b5d58a45b678649ff31ba81f3c6b76bed730b' },
-  sig: 'f62aafa7736cde7ef43e075bb80970a7d77ec0baa0b79645833f2f8a65975ea3ac9cdc0d2f4fe91113a9826d9b9d5874c58e557f7e496ba886ab1ce555bbfff2',
-}
 
 const TPUB = { private: 0x04358394, public: 0x043587cf }
 const withKey = (i: number, xpub: string): Gen2Policy => ({ ...POLICY, keys: POLICY.keys.map((k, j) => (j === i ? xpub : k)) })
@@ -117,55 +113,70 @@ describe("Generation-2 escrow policy (BIP-388)", () => {
   })
 })
 
-describe("Generation-2 experimental key possession proof", () => {
-  const escrow = gen2EscrowFromPolicy(POLICY, 'regtest')
+describe("Generation-2 proofs: key possession v2 and payout destination", () => {
+  // Test keys only: per-escrow accounts m/86'/1'/0' of five fixed test seeds, signed in software.
+  const ROLES = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3'] as const
+  const accounts = ROLES.map((_, i) => HDKey.fromMasterSeed(new Uint8Array(32).fill(i + 1), TPUB).derive("m/86'/1'/0'"))
+  const policy = buildGen2Policy({ buyer: accounts[0].publicExtendedKey, seller: accounts[1].publicExtendedKey, arbiters: [accounts[2].publicExtendedKey, accounts[3].publicExtendedKey, accounts[4].publicExtendedKey] }, 'regtest')
+  const escrow = gen2EscrowFromPolicy(policy, 'regtest')
+  const leafFor = (role: string) => Buffer.from(role.startsWith('ARBITER') ? escrow.leaves.buyerQuorum : escrow.leaves.buyerSeller, 'hex')
+  const signProof = (toSign: bitcoin.Transaction, role: string) => {
+    const sighash = toSign.hashForWitnessV1(0, [Buffer.from(escrow.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(leafFor(role)))
+    return Buffer.from(ecc.signSchnorr(sighash, accounts[ROLES.indexOf(role as never)].deriveChild(0).deriveChild(0).privateKey!)).toString('hex')
+  }
+  const F: Gen2PossessionFields = { network: 'regtest', escrowId: 'bd8b6483-5a94-494f-8d48-fc5e951c12ea', role: 'BUYER', challenge: '76'.repeat(32) }
   const once = () => { let used = false; return () => (used ? false : (used = true)) }
 
-  test("accepts the device's proof and consumes the challenge once", async () => {
+  test.each(ROLES)("accepts the %s's proof once, from its own key in a leaf of the policy", async (role) => {
+    const f = { ...F, role }
+    const sig = signProof(gen2PossessionRequest(f, escrow).toSign, role)
     const consume = once()
-    expect(await verifyGen2KeyPossession(PROOF.fields, PROOF.sig, escrow, consume)).toBe(true)
-    expect(await verifyGen2KeyPossession(PROOF.fields, PROOF.sig, escrow, consume)).toBe(false)
+    expect(await verifyGen2KeyPossession(f, sig, escrow, consume)).toBe(true)
+    expect(await verifyGen2KeyPossession(f, sig, escrow, consume)).toBe(false)
   })
 
-  test("the request is what the device signed: version 2, one input, the fixed OP_RETURN note", () => {
-    const { toSign, input, opReturnNote } = gen2PossessionRequest(PROOF.fields, escrow)
+  test("the message binds network, escrow, policy version, role, key and nonce; the request is a virtual spend", () => {
+    const m = gen2PossessionMessage({ ...F, role: 'ARBITER_2' }, escrow)
+    for (const line of ['Sails escrow key possession v2', 'network: regtest', `escrow: ${F.escrowId}`, `policy: ${escrow.descriptor.split('#')[1]}`, 'role: ARBITER_2', `key: ${escrow.derivedKeys.arbiters[1][0]}`, `challenge: ${F.challenge}`]) expect(m).toContain(line)
+    const { toSign, input, opReturnNote } = gen2PossessionRequest(F, escrow)
     expect(toSign.version).toBe(2)
     expect(toSign.ins).toHaveLength(1)
     expect(toSign.outs).toHaveLength(1)
     expect(Number(toSign.outs[0].value)).toBe(0)
     expect(Buffer.from(toSign.outs[0].script).toString('hex')).toBe('6a' + opReturnNote.length.toString(16) + Buffer.from(opReturnNote).toString('hex'))
     expect(input).toMatchObject({ vout: 0, valueSats: 1, keypathSuffix: '/0/0' })
-    expect(gen2PossessionMessage(PROOF.fields, escrow)).toContain(`key: ${escrow.derivedKeys.buyer[0]}`)
   })
 
-  test.each([
-    ["the seller presenting the buyer's valid proof", { ...PROOF.fields, role: 'SELLER' as const }],
-    ["another challenge", { ...PROOF.fields, challenge: 'ab'.repeat(32) }],
-    ["another escrow", { ...PROOF.fields, escrowId: 'aba9ac83-13be-406f-bbdd-7ef3be4cd957' }],
-    ["another network", { ...PROOF.fields, network: 'mainnet' as const }],
-    ["an arbiter role", { ...PROOF.fields, role: 'ARBITER_1' as unknown as 'BUYER' }],
-  ])("refuses %s", async (_label, fields) => {
-    expect(await verifyGen2KeyPossession(fields, PROOF.sig, escrow, () => true)).toBe(false)
-  })
-
-  test("refuses the proof against another escrow's policy", async () => {
-    const other = gen2EscrowFromPolicy(buildGen2Policy({ buyer: KEYS[0], seller: KEYS[2], arbiters: [KEYS[1], KEYS[3], KEYS[4]] }, 'regtest'), 'regtest')
-    expect(await verifyGen2KeyPossession(PROOF.fields, PROOF.sig, other, () => true)).toBe(false)
-  })
-
-  test.each([
-    ["a 65-byte signature", PROOF.sig + '01'],
-    ["an uppercase signature", PROOF.sig.toUpperCase()],
-    ["a tampered signature", PROOF.sig.slice(0, -2) + '00'],
-  ])("refuses %s", async (_label, sig) => {
-    expect(await verifyGen2KeyPossession(PROOF.fields, sig, escrow, () => true)).toBe(false)
-  })
-
-  test("refuses an expired or foreign challenge, and a bad signature burns no challenge", async () => {
-    expect(await verifyGen2KeyPossession(PROOF.fields, PROOF.sig, escrow, () => false)).toBe(false)
+  test("refuses another role, nonce, escrow, network or policy; a bad signature; and burns no nonce on refusal", async () => {
+    const sig = signProof(gen2PossessionRequest(F, escrow).toSign, 'BUYER')
+    for (const f of [{ ...F, role: 'SELLER' as const }, { ...F, role: 'ARBITER_1' as const }, { ...F, challenge: 'ab'.repeat(32) }, { ...F, escrowId: 'other' }, { ...F, network: 'mainnet' as const }]) {
+      expect(await verifyGen2KeyPossession(f, sig, escrow, () => true)).toBe(false)
+    }
+    expect(await verifyGen2KeyPossession(F, sig, gen2EscrowFromPolicy(POLICY, 'regtest'), () => true)).toBe(false)
+    for (const bad of [sig + '01', sig.toUpperCase(), sig.slice(0, -2) + (sig.endsWith('00') ? '01' : '00')]) expect(await verifyGen2KeyPossession(F, bad, escrow, () => true)).toBe(false)
     const consume = jest.fn(() => true)
-    expect(await verifyGen2KeyPossession(PROOF.fields, PROOF.sig.slice(0, -2) + '00', escrow, consume)).toBe(false)
+    expect(await verifyGen2KeyPossession(F, sig.slice(0, -2) + (sig.endsWith('00') ? '01' : '00'), escrow, consume)).toBe(false)
     expect(consume).not.toHaveBeenCalled()
+  })
+
+  const PAYOUT = 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk'
+  const D: Gen2DestinationFields = { network: 'regtest', escrowId: F.escrowId, role: 'SELLER', funded: { txid: 'ab'.repeat(32), vout: 1 }, address: PAYOUT }
+
+  test("a party's destination authorization verifies for that outpoint and address only; the device shows the address", () => {
+    const { toSign, opReturnNote } = gen2DestinationRequest(D, escrow)
+    expect(opReturnNote).toBe(`Sails payout to ${PAYOUT}`)
+    expect(gen2DestinationMessage(D, escrow)).toContain('it cannot be changed')
+    const sig = signProof(toSign, 'SELLER')
+    expect(verifyGen2Destination(D, sig, escrow)).toBe(true)
+    for (const f of [{ ...D, address: 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080' }, { ...D, funded: { ...D.funded, vout: 0 } }, { ...D, funded: { ...D.funded, txid: 'cd'.repeat(32) } }, { ...D, role: 'BUYER' as const }, { ...D, escrowId: 'other' }]) {
+      expect(verifyGen2Destination(f, sig, escrow)).toBe(false)
+    }
+  })
+
+  test("refuses an operator role, an address of another network, and the escrow paying itself", () => {
+    expect(() => gen2DestinationMessage({ ...D, role: 'ARBITER_1' as never }, escrow)).toThrow(/BUYER or SELLER/)
+    expect(() => gen2DestinationMessage({ ...D, address: bitcoin.address.fromOutputScript(bitcoin.address.toOutputScript(PAYOUT, bitcoin.networks.regtest), bitcoin.networks.testnet) }, escrow)).toThrow(/network/)
+    expect(() => gen2DestinationMessage({ ...D, address: escrow.address }, escrow)).toThrow(/pay itself/)
   })
 })
 

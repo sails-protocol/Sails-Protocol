@@ -3,7 +3,7 @@ import * as path from 'path'
 import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
-import { buildGen2Policy, deviceAddressMatchesGen2Escrow, gen2EscrowFromPolicy, gen2TapleafHash, type Gen2Role } from '../src/modules/gen2-escrow'
+import { buildGen2Policy, deviceAddressMatchesGen2Escrow, gen2DestinationRequest, gen2EscrowFromPolicy, gen2PossessionRequest, gen2TapleafHash, type Gen2Role } from '../src/modules/gen2-escrow'
 import {
   checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendPsbt, type Gen2SpendRequest,
 } from '../src/modules/gen2-spend'
@@ -157,6 +157,24 @@ describe("gen2 device address check bound to the escrow's network", () => {
     expect(deviceAddressMatchesGen2Escrow(tb, escrow, 'testnet')).toBe(true)
     expect(deviceAddressMatchesGen2Escrow(bcrt, escrow, 'testnet')).toBe(false)
     expect(deviceAddressMatchesGen2Escrow(bcrt, escrow, 'regtest')).toBe(true)
+  })
+})
+
+describe("a proof signature never serves a real spend", () => {
+  it("possession and destination signatures of the same key and leaf are invalid in the escrow's spend", () => {
+    const r = req()
+    const leafHash = gen2TapleafHash(leafScript(r))
+    const key = accounts[0].deriveChild(0).deriveChild(0)
+    const proofs = [
+      gen2PossessionRequest({ network: 'regtest', escrowId: 'esc_test_1', role: 'BUYER', challenge: '11'.repeat(32) }, escrow).toSign,
+      gen2DestinationRequest({ network: 'regtest', escrowId: 'esc_test_1', role: 'BUYER', funded, address: PAYOUT }, escrow).toSign,
+    ]
+    for (const toSign of proofs) {
+      const sighash = toSign.hashForWitnessV1(0, [Buffer.from(escrow.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, leafHash)
+      const psbt = bitcoin.Psbt.fromBase64(gen2SpendPsbt(policy, 'regtest', r), { network: bitcoin.networks.regtest })
+      psbt.updateInput(0, { tapScriptSig: [{ pubkey: key.publicKey!.subarray(1), leafHash, signature: ecc.signSchnorr(sighash, key.privateKey!) }] })
+      expect(checkGen2SignedPsbt(psbt.toBase64(), policy, 'regtest', r)).toEqual({ ok: false, reason: 'an invalid signature' })
+    }
   })
 })
 
