@@ -62,6 +62,10 @@ function grantExpiryState(grant: CapabilityGrant): 'live' | 'expired' | 'malform
 }
 
 
+function malformedGrantError(capabilityName: string): SailsValidationError {
+  return new SailsValidationError(`Capability grant for "${capabilityName}" has an invalid expiresAt; the SDK will not replace it. Request an explicit new authorization with register().`)
+}
+
 export class SailsCapabilitiesModule {
   constructor(private readonly transport: SailsTransport) {}
 
@@ -99,7 +103,7 @@ export class SailsCapabilitiesModule {
     // A malformed grant is never replaced here: any new authority, and any expiry it carries, must come from an explicit register() call. Checked before registering anything, so nothing is created partially.
     const blocked = missing.find(([capabilityName]) => all.some((g) => g.capabilityName === capabilityName && grantExpiryState(g) === 'malformed'))
     if (blocked) {
-      throw new SailsValidationError(`Capability grant for "${blocked[0]}" has an invalid expiresAt; ensureCanonicalGrants() will not replace it. Request an explicit new authorization with register().`)
+      throw malformedGrantError(blocked[0])
     }
     for (const [capabilityName, scopes] of missing) {
       live.push(await this.register({ capabilityName, scope: [...scopes] }))
@@ -118,7 +122,15 @@ export class SailsCapabilitiesModule {
    * self-issues both canonical grants (trade-coordination, settlement) and
    * returns the trade-coordination one. Prefer ensureCanonicalGrants().
    */
-  async registerFromWallet(_wallet: WalletAdapter): Promise<CapabilityGrant> {
+  async registerFromWallet(_wallet: WalletAdapter, participantId?: string): Promise<CapabilityGrant> {
+    // Same guard as ensureCanonicalGrants(): a malformed grant is never replaced, and neither canonical grant is registered.
+    // Without participantId the SDK cannot list the caller's grants, so the guard does NOT act and the method behaves as before. Pass the id to get the guard.
+    if (participantId !== undefined) {
+      const malformed = (await this.list(participantId)).find(
+        (g) => Object.prototype.hasOwnProperty.call(CANONICAL_CAPABILITY_SCOPES, g.capabilityName) && grantExpiryState(g) === 'malformed'
+      )
+      if (malformed) throw malformedGrantError(malformed.capabilityName)
+    }
     const grants: CapabilityGrant[] = []
     for (const [capabilityName, scopes] of Object.entries(CANONICAL_CAPABILITY_SCOPES)) {
       grants.push(await this.register({ capabilityName, scope: [...scopes] }))

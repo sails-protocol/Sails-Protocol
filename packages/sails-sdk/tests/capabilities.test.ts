@@ -76,6 +76,26 @@ describe('SailsCapabilitiesModule', () => {
   })
 })
 
+describe('SailsCapabilitiesModule.registerFromWallet guard', () => {
+  const ok = (status: number, data: unknown) => ({ ok: true, status, json: async () => ({ success: true, data }) })
+  const wallet = {} as unknown as WalletAdapter
+  const bad = { grantId: 'bad', grantedTo: 'u', capabilityName: 'settlement', scope: ['settlement.escrow.released'], issuedBy: 'u', constraints: { expiresAt: '2099-12-03T12:00:00' } }
+
+  it('refuses when a canonical grant is malformed and registers neither canonical grant', async () => {
+    const fetchImpl = jest.fn().mockResolvedValueOnce(ok(200, [bad]))
+    await expect(new SailsCapabilitiesModule(authedTransport(fetchImpl)).registerFromWallet(wallet, 'u')).rejects.toThrow(/explicit new authorization/)
+    expect(fetchImpl).toHaveBeenCalledTimes(1) // only the list call, no POST /register
+  })
+
+  it('still registers both canonical grants when none is malformed', async () => {
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce(ok(200, []))
+      .mockResolvedValue(ok(201, { grantId: 'g', grantedTo: 'u', capabilityName: 'trade-coordination', scope: [], issuedBy: 'u' }))
+    await new SailsCapabilitiesModule(authedTransport(fetchImpl)).registerFromWallet(wallet, 'u')
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+  })
+})
+
 describe('SailsCapabilitiesModule.ensureCanonicalGrants (Issue #303)', () => {
   const trade = { grantId: 't', grantedTo: 'u', capabilityName: 'trade-coordination', scope: ['intent.created', 'intent.discovering'], issuedBy: 'u' }
   const settlement = { grantId: 's', grantedTo: 'u', capabilityName: 'settlement', scope: ['settlement.escrow.released', 'settlement.escrow.refunded', 'settlement.escrow.split'], issuedBy: 'u' }
