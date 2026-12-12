@@ -41,12 +41,12 @@ export const PAYMENT_METHODS_FILTERABLE = [
   'ADVCASH', 'BANCOLOMBIA', 'BOLETO', 'CREDIT_DEBIT_CARD', 'CASH_APP', 'CRYPTO_DIRECT',
   'DEPIX', 'MOBILE_MONEY', // LIGHTNING_DIRECT: future modality (CTO 28), not filterable on Day 0
   'MERCADO_PAGO', 'NETELLER', 'NEQUI', 'OTHER', 'PAYEER', 'PAYONEER', 'PAYPAL', 'PERFECT_MONEY',
-  'PICPAY', 'PIX', 'PLIN', 'REVOLUT', 'SKRILL', 'TED', 'BANK_TRANSFER', 'VENMO', 'WALLY',
+  'PICPAY', 'PIX', 'PLIN', 'REVOLUT', 'SKRILL', 'TED', 'BANK_TRANSFER', 'GIFT_CARD', 'VENMO', 'WALLY',
   'WEBMONEY', 'WISE', 'YAPE', 'ZELLE', 'ZINLI',
   // HodlHodl (2026-08-01) — see types.ts's own comment on this same group
   // for why these 8 and not HodlHodl's full bank-name-granular list.
   'UPI', 'INTERAC', 'ALIPAY', 'WECHAT_PAY', 'BIZUM', 'AIRTM', 'ASTROPAY', 'BINANCE_PAY',
-  // 2026-12-11: seen on Bisq/Hodl Hodl/Peach/Binance; "Em breve" until they are enabled. No cash, no gift card.
+  // 2026-12-11: seen on Bisq/Hodl Hodl/Peach/Binance; "Em breve" until they are enabled. No cash, no gift card in new offers (GIFT_CARD stays only so existing offers can still be filtered).
   'SEPA', 'SEPA_INSTANT', 'FASTER_PAYMENTS', 'SWIFT', 'ACH', 'SPEI', 'PAYID', 'SWISH', 'TWINT', 'BLIK', 'IDEAL', 'GCASH', 'PROMPTPAY', 'STRIKE', 'DAVIPLATA', 'PAPARA', 'WERO',
 ] as const
 

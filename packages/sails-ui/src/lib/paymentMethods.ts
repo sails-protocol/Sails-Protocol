@@ -4,7 +4,6 @@
  * need a schema + SDK change (LOOSE_WIRES.multiPaymentMethods, issue #735).
  */
 import type { PaymentMethod } from '../types'
-import { PAYMENT_METHODS } from '../data/mock'
 
 /** Product rule (PO, 2026-11-20): at most 5 methods per offer. Issue #735 makes it a contract rule. */
 export const MAX_PAYMENT_METHODS = 5
@@ -40,5 +39,7 @@ export function acceptsAnyMethod<T>(offerMethods: readonly T[], selected: readon
   return selected.length === 0 || offerMethods.some((m) => selected.includes(m))
 }
 
-/** True when this method is enabled in the offer form today; everything else is shown with "Em breve" (PO 2026-12-11). */
-export const isPaymentMethodAvailable = (m: PaymentMethod): boolean => (PAYMENT_METHODS as readonly string[]).includes(m) && !isFuturePaymentMethod(m)
+/** Methods added to the catalog on 2026-12-11 (seen on Bisq/Hodl Hodl/Peach/Binance P2P): shown as "Em breve", never chosen. */
+export const COMING_SOON_PAYMENT_METHODS: ReadonlySet<string> = new Set(['SEPA', 'SEPA_INSTANT', 'FASTER_PAYMENTS', 'SWIFT', 'ACH', 'SPEI', 'PAYID', 'SWISH', 'TWINT', 'BLIK', 'IDEAL', 'GCASH', 'PROMPTPAY', 'STRIKE', 'DAVIPLATA', 'PAPARA', 'WERO'])
+/** False for the not-yet-enabled methods (new catalog entries and the future modalities); every method that already existed stays available. */
+export const isPaymentMethodAvailable = (m: PaymentMethod): boolean => !COMING_SOON_PAYMENT_METHODS.has(m) && !isFuturePaymentMethod(m)
