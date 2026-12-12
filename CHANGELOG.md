@@ -39,6 +39,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **Console entry in the Market UI (#885, development only).** `/console`: passkey sign-in or first access by invitation, switching between granted roles, and an optional receiving-address link for receiving roles, signed in the person's own wallet and pasted back. No wallet, seed or key in the page.
 - **Fee statement in the Console** (#888). `GET /v1/console/fee-statement` returns the same lines to a `WALLET_INTEGRATOR` or `NODE_OPERATOR` grant, for the grant's own scope. A production node answers `503` until possession of the participant's key is proven.
 - **Fee statement for recipients** (#888, step 1). New `GET /v1/settlement/fee-statement` and SDK `settlement.getFeeStatement()`: the caller's own entitlement lines with network, status and confirmations required. No payout exists yet, so TXID, current confirmations and batch are null. A caller with no distribution recipient gets `state: "NO_RECIPIENT"` and `entries: null`, never an empty statement.
 - **Confirmations in the trade list.** `GET /v1/openp2p/trades` adds `settlement` to each trade: the release/refund TXID, its confirmations (null when not read) and, when the Protocol Fee is an output of that transaction, the confirmations it requires. At most 20 explorer status reads and one tip read per page, each shared for 60 s.
