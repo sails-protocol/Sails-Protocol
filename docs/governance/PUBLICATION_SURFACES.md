@@ -16,6 +16,10 @@ Candidate content before this ledger update: `36bb0cf1efee9ba34b8f1ce2597a479f49
 
 Integration remains blocked pending a current-main composition check, exact-head CI and GK review, renderer and route/link verification, and EPM-controlled transition of the existing public GitBook sync. Do not merge the historical #845 branch wholesale.
 
+## Navigation and legacy-route checkpoint — 2026-12-12
+
+Static source inspection at `bb28d9113d4d2955451ee331be7ea64a6def7568`: SUMMARY.md contains 35 distinct relative Markdown destinations (welcome plus 34 pages), no duplicate relative destinations, and four external source/evidence links. The preserved .gitbook.yaml contains 284 legacy redirect entries: 60 target paths listed in SUMMARY.md and 224 target paths outside the curated navigation. This is a migration-risk inventory, not proof of broken links: off-navigation import and redirect behavior must be tested in a non-public GitBook preview before changing live sync. Do not delete redirects or restore all technical pages to the institutional navigation solely to make this count zero. Each legacy route must resolve to an appropriate verified destination; canonical GitHub content remains retained. The live Mintlify target and cross-surface route mapping are still unverified. No sync or publication change.
+
 ## Residual inventory (candidate edits prepared; independent acceptance pending)
 
 - `docs/00-INDEX.md` (+12/−8)
