@@ -22,7 +22,6 @@ export const FIAT_CURRENCIES: { code: FiatCurrency; label: string; locale: strin
   { code: 'PEN', label: 'Sol Peruano', locale: 'es-PE' },
   { code: 'BOB', label: 'Boliviano', locale: 'es-BO' },
   { code: 'EGP', label: 'Libra Egípcia', locale: 'ar-EG' },
-  { code: 'PYG', label: 'Guarani Paraguaio', locale: 'es-PY' },
 ]
 
 // Quick amounts for the Market amount filter, which compares in USD (the only real price unit). Other currencies

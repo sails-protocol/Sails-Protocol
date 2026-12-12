@@ -141,7 +141,7 @@ export type OfferStatus = 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'CANCELLED'
 // (help.airtm.com's own "top regions" list; El Dorado's Nequi/
 // Bancolombia/Yape/Plin support implies COP/PEN, its own blog names BOB
 // for Bolivia directly) and Egypt (Airtm's own direct-withdrawals page).
-export type FiatCurrency = 'BRL' | 'USD' | 'EUR' | 'GBP' | 'ARS' | 'MXN' | 'NGN' | 'INR' | 'VES' | 'COP' | 'PEN' | 'BOB' | 'EGP' | 'PYG'
+export type FiatCurrency = 'BRL' | 'USD' | 'EUR' | 'GBP' | 'ARS' | 'MXN' | 'NGN' | 'INR' | 'VES' | 'COP' | 'PEN' | 'BOB' | 'EGP'
 
 export type TradeStatus = 'PENDING' | 'ACTIVE' | 'COMPLETED' | 'DISPUTED' | 'CANCELLED'
 
