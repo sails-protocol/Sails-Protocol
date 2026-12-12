@@ -16,10 +16,16 @@ const FILES: Partial<Record<PaymentMethod, string>> = {
   PAYPAL: 'paypal.png', // official PayPal monogram (brand kit PNG), scaled to 64 px high, not redrawn
   VENMO: 'venmo.png', // official Venmo logo (brand kit PNG), scaled, not redrawn
   BLIK: 'blik.png', // official BLIK logo (brand kit PNG), scaled, not redrawn
+  // From each brand's own website or kit (header logo, scaled or cleaned only, never redrawn).
+  WISE: 'wise.svg', REVOLUT: 'revolut.svg', ZELLE: 'zelle.png', NEQUI: 'nequi.svg', SKRILL: 'skrill.svg',
+  NETELLER: 'neteller.svg', INTERAC: 'interac.svg', PAYONEER: 'payoneer.png', PIX: 'pix.png', BIZUM: 'bizum.svg',
+  YAPE: 'yape.png', BANCOLOMBIA: 'bancolombia.svg',
 }
 
-/** Logos drawn in dark colours: the picker puts them on a small light chip so they read in the dark theme. */
-export const paymentLogoNeedsLightChip = (m: PaymentMethod): boolean => m === 'MERCADO_PAGO'
+/** Logos that vanish on one theme sit on a small chip: dark-ink logos on a light chip, white/light logos on a dark chip. */
+const LIGHT_CHIP = new Set<PaymentMethod>(['MERCADO_PAGO', 'NEQUI', 'NETELLER', 'BIZUM', 'BANCOLOMBIA', 'PIX'])
+const DARK_CHIP = new Set<PaymentMethod>(['WISE', 'REVOLUT', 'ZELLE', 'SKRILL'])
+export const paymentLogoChip = (m: PaymentMethod): 'light' | 'dark' | undefined => (LIGHT_CHIP.has(m) ? 'light' : DARK_CHIP.has(m) ? 'dark' : undefined)
 
 /** URL of the method's logo, or undefined when it has none. */
 export const paymentLogoUrl = (m: PaymentMethod): string | undefined => {

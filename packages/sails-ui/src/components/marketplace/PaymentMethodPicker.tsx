@@ -16,7 +16,7 @@ import { PAYMENT_METHOD_LABELS } from '../../lib/labels'
 import { PAYMENT_METHOD_CATEGORY, PAYMENT_METHOD_CATEGORY_LABELS, PAYMENT_METHOD_CATEGORY_ORDER, type PaymentMethodCategory } from '../../lib/paymentMethodMeta'
 import { isPaymentMethodAvailable } from '../../lib/paymentMethods'
 import { isDemoMode } from '../../lib/demoMarkers'
-import { paymentLogoNeedsLightChip, paymentLogoUrl } from '../../lib/paymentLogos'
+import { paymentLogoChip, paymentLogoUrl } from '../../lib/paymentLogos'
 import { Combobox, type ComboboxOption } from '../ui/combobox'
 import { t } from '../../i18n'
 
@@ -27,6 +27,7 @@ interface Props {
 }
 
 // Neutral icon per category: a brand logo needs the brand's permission, so none is used by default.
+const LOGO_CLASS = { none: 'h-4 w-auto max-w-[3.5rem]', light: 'h-4 w-auto max-w-[4.5rem] rounded bg-white px-1', dark: 'h-4 w-auto max-w-[4.5rem] rounded bg-black px-1' } as const
 const CATEGORY_ICON: Record<PaymentMethodCategory, typeof Landmark> = { BANK: Landmark, WALLET: Wallet, CASH: CircleDot, CRYPTO: Bitcoin, REMITTANCE: Send, OTHER: CircleDot }
 
 // Combobox primitive (2026-11-20): same multi-select toggle, search and "Limpar seleção"; the list stays open.
@@ -37,7 +38,7 @@ export function PaymentMethodPicker({ methods, value, onChange }: Props) {
     const soon = !isDemoMode() && !isPaymentMethodAvailable(m)
     const cat = PAYMENT_METHOD_CATEGORY[m]
     const logo = paymentLogoUrl(m)
-    return { value: m, label: PAYMENT_METHOD_LABELS[m], group: PAYMENT_METHOD_CATEGORY_LABELS[cat], leading: logo ? <img src={logo} alt="" className={paymentLogoNeedsLightChip(m) ? 'h-4 w-auto max-w-[4.5rem] rounded bg-white px-1' : 'h-4 w-auto max-w-[3.5rem]'} /> : <Icon className="h-4 w-4 text-brand-text-secondary" aria-hidden />, disabled: soon, detail: soon ? t('common.soon') : undefined, order: PAYMENT_METHOD_CATEGORY_ORDER.indexOf(cat) * 2 + (soon ? 1 : 0) }
+    return { value: m, label: PAYMENT_METHOD_LABELS[m], group: PAYMENT_METHOD_CATEGORY_LABELS[cat], leading: logo ? <img src={logo} alt="" className={LOGO_CLASS[paymentLogoChip(m) ?? 'none']} /> : <Icon className="h-4 w-4 text-brand-text-secondary" aria-hidden />, disabled: soon, detail: soon ? t('common.soon') : undefined, order: PAYMENT_METHOD_CATEGORY_ORDER.indexOf(cat) * 2 + (soon ? 1 : 0) }
   }).sort((a, b) => a.order - b.order), [methods])
   const toggle = (m: PaymentMethod) => {
     onChange(value.includes(m) ? value.filter((x) => x !== m) : [...value, m])
