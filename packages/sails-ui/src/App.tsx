@@ -109,6 +109,8 @@ export default function App() {
             <ThemedToaster />
             <SessionExpiryRedirect />
             <Routes>
+              {/* Console (dev only): one interface per role, outside the Market shell */}
+              {ConsolePreview && <Route path="/dev/console/:roleId" element={<Suspense fallback={<RouteFallback />}><ConsolePreview /></Suspense>} />}
               <Route element={<Layout />}>
                 {/* Connect-wallet dialog over the Market: the app stays open without a session */}
                 <Route path="/login" element={<><Suspense fallback={<RouteFallback />}><Marketplace /></Suspense><Login /></>} />
@@ -134,7 +136,6 @@ export default function App() {
                 {DepositStatusPreview && <Route path="/dev/deposit-status" element={<Suspense fallback={<RouteFallback />}><DepositStatusPreview /></Suspense>} />}
                 {MarketContextPreview && <Route path="/dev/market-context" element={<Suspense fallback={<RouteFallback />}><MarketContextPreview /></Suspense>} />}
                 {DesignSystemPreview && <Route path="/dev/design-system" element={<Suspense fallback={<RouteFallback />}><DesignSystemPreview /></Suspense>} />}
-                {ConsolePreview && <Route path="/dev/console" element={<Suspense fallback={<RouteFallback />}><ConsolePreview /></Suspense>} />}
                 {WiringMap && <Route path="/dev/wiring" element={<Suspense fallback={<RouteFallback />}><WiringMap /></Suspense>} />}
                 <Route path="*" element={<NotFound />} />
               </Route>
