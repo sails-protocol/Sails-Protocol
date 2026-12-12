@@ -1054,7 +1054,9 @@ export class DisputeService {
     const pair = escrowForBranch.commitmentPairId
       ? await prisma.commitmentPair.findUnique({ where: { id: escrowForBranch.commitmentPairId }, select: { trade: true, arbitration: true } })
       : null
-    if (pair && isTradeCommitmentV2(pair.trade as unknown as TradeCommitmentV1)) {
+    // A Gen-2 escrow always binds its ruling key this way, whatever the version of its trade commitment.
+    if (gen2 && !pair) throw new ForbiddenError(`Escrow ${dispute.escrowId} is a Gen-2 escrow without a commitment pair: no ruling key to check`)
+    if (pair && (gen2 || isTradeCommitmentV2(pair.trade as unknown as TradeCommitmentV1))) {
       const arbiterRef = (pair.arbitration as unknown as ArbitrationCommitmentV1).arbiterRef
       if (!authority.publicKey || authority.publicKey.toLowerCase() !== arbiterRef) {
         throw new ForbiddenError(`${arbiterId}'s ruling key is not the arbiter key committed in escrow ${dispute.escrowId}'s commitment pair`)

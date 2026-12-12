@@ -180,8 +180,8 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     const set = await prisma.gen2OperatorSet.findFirstOrThrow()
     await expect(prisma.gen2OperatorSet.update({ where: { digest: set.digest }, data: { operatorIds: ['x', 'y', 'z'] } })).rejects.toThrow()
     // Operators prove possession too; any other role is refused by the CHECK. A possession is never rewritten.
-    const op = await prisma.gen2KeyPossession.create({ data: { escrowId: e.escrow.id, role: 'ARBITER_1', challenge: 'c'.repeat(64), signature: 's' } })
-    await expect(prisma.gen2KeyPossession.create({ data: { escrowId: e.escrow.id, role: 'ARBITER_4', challenge: 'd'.repeat(64), signature: 's' } })).rejects.toThrow()
+    const op = await prisma.gen2KeyPossession.create({ data: { escrowId: e.escrow.id, role: 'ARBITER_1', challenge: randomBytes(32).toString('hex'), signature: 's' } })
+    await expect(prisma.gen2KeyPossession.create({ data: { escrowId: e.escrow.id, role: 'ARBITER_4', challenge: randomBytes(32).toString('hex'), signature: 's' } })).rejects.toThrow()
     await expect(prisma.gen2KeyPossession.update({ where: { id: op.id }, data: { signature: 't' } })).rejects.toThrow()
     // A payout destination is write-once per party, for a party role only, with a well-formed outpoint and signature.
     const dest = { escrowId: e.escrow.id, role: 'SELLER', fundingTxid: 'ab'.repeat(32), fundingVout: 1, address: 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk', signature: 'cd'.repeat(64) }
