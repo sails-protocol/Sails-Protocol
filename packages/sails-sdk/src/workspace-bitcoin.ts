@@ -22,3 +22,13 @@ export {
   type Gen2PossessionFields,
   type ConsumeGen2PossessionChallenge,
 } from './modules/gen2-escrow'
+export {
+  gen2SpendPsbt,
+  checkGen2SignedPsbt,
+  finalizeGen2Psbt,
+  type Gen2SpendPath,
+  type Gen2Funded,
+  type Gen2KeyOrigin,
+  type Gen2SpendRequest,
+  type Gen2SignedCheck,
+} from './modules/gen2-spend'
