@@ -26,13 +26,50 @@
  * `atomicConsume()` — a single Redis-server-side operation with exactly
  * one winner across any number of concurrent callers, real across every
  * process/instance sharing this Redis, not just within one.
+ *
+ * Issue #312 — a ticket is accepted only while the session that issued it is
+ * still live: the value carries that session token, and the session key is
+ * checked after the ticket is consumed (so a ticket of an ended session is
+ * burned, never left reusable). An already-open connection is not closed
+ * when its session later ends.
  */
 import { atomicConsume } from '../redis/atomic-consume'
+import { redis } from '../redis'
 
-const WS_TICKET_PREFIX = 'auth:ws-ticket:'
+// v2: the value is JSON {participantId, sessionToken}. A new namespace, so an instance still running the previous
+// release never reads a v2 ticket and this one never reads a v1 ticket (no fallback): both fail closed during a
+// rolling deploy, at the cost of the in-flight tickets of one TTL.
+export const WS_TICKET_PREFIX = 'auth:ws-ticket:v2:'
+const SESSION_PREFIX = 'auth:session:'
+// The only session writer (auth.ts verifySignedChallenge) mints randomBytes(32).toString('hex').
+export const SESSION_TOKEN_FORMAT = /^[0-9a-f]{64}$/
+
+/** The ticket's value, parsed strictly: exactly these two non-empty string keys, or null. Never logs the value. */
+function parseTicketValue(raw: unknown): { participantId: string; sessionToken: string } | null {
+  if (typeof raw !== 'string') return null
+  let v: unknown
+  try {
+    v = JSON.parse(raw)
+  } catch {
+    return null // the SyntaxError message quotes the input, which carries a session token: never logged
+  }
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null
+  const keys = Object.keys(v)
+  if (keys.length !== 2 || !keys.includes('participantId') || !keys.includes('sessionToken')) return null
+  const { participantId, sessionToken } = v as Record<string, unknown>
+  if (typeof participantId !== 'string' || participantId.length === 0) return null
+  if (typeof sessionToken !== 'string' || !SESSION_TOKEN_FORMAT.test(sessionToken)) return null
+  return { participantId, sessionToken }
+}
 
 export async function resolveParticipantFromTicket(ticket: string | undefined): Promise<string | null> {
   if (!ticket) return null
-  const key = `${WS_TICKET_PREFIX}${ticket}`
-  return atomicConsume(key)
+  const bound = parseTicketValue(await atomicConsume(`${WS_TICKET_PREFIX}${ticket}`))
+  if (!bound) return null
+  try {
+    const live = await redis.get(`${SESSION_PREFIX}${bound.sessionToken}`)
+    return live === bound.participantId ? bound.participantId : null
+  } catch {
+    return null // a session lookup that cannot be answered never admits the ticket
+  }
 }

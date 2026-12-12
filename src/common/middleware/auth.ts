@@ -20,6 +20,7 @@ import { atomicCompareAndConsume } from '../redis/atomic-consume'
 import { prisma } from '../database'
 import { config } from '../../config'
 import { AuthError } from '../errors'
+import { SESSION_TOKEN_FORMAT, WS_TICKET_PREFIX } from './ws-auth'
 
 /**
  * Typed request object for authenticated routes. Every route that uses
@@ -28,11 +29,12 @@ import { AuthError } from '../errors'
  */
 export interface AuthenticatedRequest extends FastifyRequest {
   participantId: string
+  /** The bearer session token requireAuth validated; a WS ticket is bound to it. Never logged or returned. */
+  sessionToken: string
 }
 
 const CHALLENGE_PREFIX = 'auth:challenge:'
 const SESSION_PREFIX = 'auth:session:'
-const WS_TICKET_PREFIX = 'auth:ws-ticket:'
 // Issue #302 — deliberately a SEPARATE Redis key namespace from
 // CHALLENGE_PREFIX above: a registration challenge and an
 // authentication challenge for the same public key must never be able
@@ -275,11 +277,16 @@ export async function verifyRegistrationProof(
  * second time regardless. Resolution + one-time burn lives in
  * ws-auth.ts's resolveParticipantFromTicket().
  */
-export async function issueWsTicket(participantId: string): Promise<{ ticket: string; expiresIn: number }> {
+export async function issueWsTicket(participantId: string, sessionToken: string): Promise<{ ticket: string; expiresIn: number }> {
+  // The ticket is bound to the session that issued it (ws-auth.ts checks it is still live). Refuse to mint one for
+  // anything but a real session token, so a missing token can never produce a ticket bound to "undefined".
+  if (!participantId || typeof sessionToken !== 'string' || !SESSION_TOKEN_FORMAT.test(sessionToken)) {
+    throw new AuthError('Session expired or invalid — re-authenticate via /v1/identity/challenge')
+  }
   const ticket = randomBytes(32).toString('hex')
   await redis.set(
     `${WS_TICKET_PREFIX}${ticket}`,
-    participantId,
+    JSON.stringify({ participantId, sessionToken }),
     'EX',
     config.auth.wsTicketTtlSeconds
   )
@@ -304,4 +311,5 @@ export async function requireAuth(req: FastifyRequest, _reply: any): Promise<voi
   }
 
   ;(req as AuthenticatedRequest).participantId = participantId
+  ;(req as AuthenticatedRequest).sessionToken = token
 }
