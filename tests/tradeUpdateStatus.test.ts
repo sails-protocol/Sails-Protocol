@@ -79,6 +79,17 @@ describe('TradeService.updateStatus() — manual-transition guard (Missão 04)',
     expect(mockEmit).not.toHaveBeenCalled()
   })
 
+  it('#403: a cancel is refused with the next step once funds may exist (ECONOMIC_COMMITMENT), and nothing is emitted', async () => {
+    mockFindById.mockResolvedValue(trade('PENDING'))
+    mockUpdateStatus.mockResolvedValue({ ok: false, reason: 'ECONOMIC_COMMITMENT', detail: 'its escrow has a funding address, which may already hold funds' })
+    const service = new TradeService(fakeRepo())
+    const attempt = service.updateStatus('trade-1', 'CANCELLED', 'buyer-1')
+    await expect(attempt).rejects.toThrow(/can no longer be cancelled this way: its escrow has a funding address/)
+    await expect(attempt).rejects.toThrow(/refund, dispute or settlement/)
+    await expect(attempt).rejects.toThrow(/nothing is returned automatically/)
+    expect(mockEmit).not.toHaveBeenCalled()
+  })
+
   it('Issue #294: a manual transition whose validated status changed concurrently is refused (STALE_STATUS), not applied', async () => {
     mockFindById.mockResolvedValue(trade('PENDING'))
     mockUpdateStatus.mockResolvedValue({ ok: false, reason: 'STALE_STATUS' })

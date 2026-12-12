@@ -382,7 +382,9 @@ export class TradeService {
       throw new ValidationError(
         transition.reason === 'ESCROW_GOVERNED'
           ? `Trade ${tradeId} can no longer be changed manually: its escrow is ${transition.escrowStatus} and governs the outcome`
-          : `Trade ${tradeId} changed concurrently (it is no longer ${trade.status}) - reload and retry`
+          : transition.reason === 'ECONOMIC_COMMITMENT'
+            ? `Trade ${tradeId} can no longer be cancelled this way: ${transition.detail}. Funds may already exist for it, so it ends through refund, dispute or settlement, not a simple cancellation. Check the escrow status for the next step; nothing is returned automatically`
+            : `Trade ${tradeId} changed concurrently (it is no longer ${trade.status}) - reload and retry`
       )
     }
     const updated = transition.trade

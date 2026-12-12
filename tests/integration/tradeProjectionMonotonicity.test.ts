@@ -182,6 +182,23 @@ describe('Issue #294 - authoritative Escrow -> Trade projection (real PostgreSQL
     await expect(tradeService.updateStatus(d.tradeId, 'CANCELLED', d.sellerId)).rejects.toThrow(/Escrow|escrow/)
   })
 
+  it('#403: a simple cancellation works BEFORE the escrow shows a deposit address, and no party can cancel that way AFTER', async () => {
+    requirePostgres('#403 cancellation')
+    const before = await makeTradeWithEscrow('CREATED')
+    await tradeService.updateStatus(before.tradeId, 'CANCELLED', before.sellerId)
+    expect((await tradeOf(before.tradeId))!.status).toBe('CANCELLED')
+
+    for (const status of ['FUNDS_LOCKED', 'PAYMENT_PENDING', 'EXPIRED']) {
+      const after = await makeTradeWithEscrow(status)
+      for (const party of [after.sellerId, after.buyerId]) {
+        await expect(tradeService.updateStatus(after.tradeId, 'CANCELLED', party)).rejects.toThrow(/Escrow|escrow/)
+      }
+      // late or concurrent deposit: the escrow is untouched and keeps its own recovery path (refund/dispute), the trade is not rewritten
+      expect((await tradeOf(after.tradeId))!.status).not.toBe('CANCELLED')
+      expect((await prisma.escrow.findUnique({ where: { id: after.escrowId } }))!.status).toBe(status)
+    }
+  })
+
   it('MANUAL transition is CAS-guarded: a manual cancel racing another status change is not applied over a status it did not validate', async () => {
     requirePostgres('manual CAS')
     const { tradeId } = await makeTradeWithEscrow('CREATED')
