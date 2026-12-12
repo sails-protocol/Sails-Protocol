@@ -233,7 +233,7 @@ converse with a counterparty, or hold state across calls.
 - `list(participantId)` → `CapabilityGrant[]`
 - `revoke(grantId)` → `void`
 - `ensureCanonicalGrants(participantId)` → `CapabilityGrant[]` *(Issue #303, additive: idempotent self-issued onboarding of the canonical `trade-coordination` + `settlement` grants)*
-- `registerFromWallet(wallet, participantId?)` → `CapabilityGrant` *(**deprecated 2026-09-21, Issue #303**: ignores the wallet's technical capabilities and self-issues both canonical grants; returns the `trade-coordination` one)*
+- `registerFromWallet(wallet, participantId?)` → `CapabilityGrant` *(**deprecated 2026-09-21, Issue #303**: ignores the wallet's technical capabilities and self-issues both canonical grants; returns the `trade-coordination` one. **Behaviour change:** without `participantId` it now throws a validation error and registers nothing; with it, an invalid existing canonical grant also makes it throw. `participantId` is optional only in the signature)*
 
 ### Top-level (Intent facade, delegated straight off `SailsClient`)
 🔒 `createIntent`, `cancelIntent`, `dispute`, `submitProof(intentId,

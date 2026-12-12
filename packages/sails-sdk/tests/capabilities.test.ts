@@ -58,6 +58,7 @@ describe('SailsCapabilitiesModule', () => {
   // Issue #303 - a wallet's technical capabilities are NOT permission.
   it('registerFromWallet() is deprecated: it ignores the wallet declaration and self-issues both canonical grants', async () => {
     const fetchImpl = jest.fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, data: [] }) })
       .mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ success: true, data: { grantId: 'g1', grantedTo: 'u', capabilityName: 'trade-coordination', scope: ['intent.created', 'intent.discovering'], issuedBy: 'u' } }) })
       .mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ success: true, data: { grantId: 'g2', grantedTo: 'u', capabilityName: 'settlement', scope: [], issuedBy: 'u' } }) })
     const capabilities = new SailsCapabilitiesModule(authedTransport(fetchImpl))
@@ -65,10 +66,10 @@ describe('SailsCapabilitiesModule', () => {
       getCapabilities: async () => ({ assets: ['USDT'], fiatRails: ['PIX'], supportsP2PTrading: false, supportsOnchainSettlement: false }),
     } as unknown as WalletAdapter
 
-    const grant = await capabilities.registerFromWallet(wallet)
+    const grant = await capabilities.registerFromWallet(wallet, 'u')
 
     expect(grant.grantId).toBe('g1')
-    const bodies = fetchImpl.mock.calls.map(([, init]) => JSON.parse(init.body))
+    const bodies = fetchImpl.mock.calls.slice(1).map(([, init]) => JSON.parse(init.body))
     expect(bodies).toEqual([
       { capabilityName: 'trade-coordination', scope: ['intent.created', 'intent.discovering'] },
       { capabilityName: 'settlement', scope: ['settlement.escrow.released', 'settlement.escrow.refunded', 'settlement.escrow.split'] },
@@ -80,6 +81,12 @@ describe('SailsCapabilitiesModule.registerFromWallet guard', () => {
   const ok = (status: number, data: unknown) => ({ ok: true, status, json: async () => ({ success: true, data }) })
   const wallet = {} as unknown as WalletAdapter
   const bad = { grantId: 'bad', grantedTo: 'u', capabilityName: 'settlement', scope: ['settlement.escrow.released'], issuedBy: 'u', constraints: { expiresAt: '2099-12-03T12:00:00' } }
+
+  it('without participantId it throws and sends no request at all (no list, no POST /register)', async () => {
+    const fetchImpl = jest.fn()
+    await expect(new SailsCapabilitiesModule(authedTransport(fetchImpl)).registerFromWallet(wallet)).rejects.toThrow(/needs the participantId/)
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
 
   it('refuses when a canonical grant is malformed and registers neither canonical grant', async () => {
     const fetchImpl = jest.fn().mockResolvedValueOnce(ok(200, [bad]))

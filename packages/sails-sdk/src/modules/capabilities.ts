@@ -124,13 +124,15 @@ export class SailsCapabilitiesModule {
    */
   async registerFromWallet(_wallet: WalletAdapter, participantId?: string): Promise<CapabilityGrant> {
     // Same guard as ensureCanonicalGrants(): a malformed grant is never replaced, and neither canonical grant is registered.
-    // Without participantId the SDK cannot list the caller's grants, so the guard does NOT act and the method behaves as before. Pass the id to get the guard.
-    if (participantId !== undefined) {
-      const malformed = (await this.list(participantId)).find(
-        (g) => Object.prototype.hasOwnProperty.call(CANONICAL_CAPABILITY_SCOPES, g.capabilityName) && grantExpiryState(g) === 'malformed'
-      )
-      if (malformed) throw malformedGrantError(malformed.capabilityName)
+    // BEHAVIOUR CHANGE: without participantId this now throws and registers nothing. If the SDK does not know whose grants these
+    // are, it cannot check them, and it does not give up the check. participantId is optional only in the signature (source compatibility).
+    if (participantId === undefined) {
+      throw new SailsValidationError('registerFromWallet() needs the participantId so the existing grants can be checked before anything is registered. Pass it, or use ensureCanonicalGrants(participantId) / register() for an explicit authorization.')
     }
+    const malformed = (await this.list(participantId)).find(
+      (g) => Object.prototype.hasOwnProperty.call(CANONICAL_CAPABILITY_SCOPES, g.capabilityName) && grantExpiryState(g) === 'malformed'
+    )
+    if (malformed) throw malformedGrantError(malformed.capabilityName)
     const grants: CapabilityGrant[] = []
     for (const [capabilityName, scopes] of Object.entries(CANONICAL_CAPABILITY_SCOPES)) {
       grants.push(await this.register({ capabilityName, scope: [...scopes] }))
