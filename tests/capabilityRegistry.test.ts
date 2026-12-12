@@ -234,6 +234,15 @@ describe('CapabilityGrant expiry validation (ADR-004)', () => {
     expect(repo.create).not.toHaveBeenCalled()
   })
 
+  it('accepts lower-case t/z but stores T/Z in upper case, leaving other constraints untouched', async () => {
+    const repo = fakeRepo({ create: jest.fn().mockResolvedValue({ grantId: 'g' }) })
+    await createCapabilityRegistry(repo).grant({
+      grantedTo: 'user-1', issuedBy: 'user-1', capabilityName: 'settlement', scope: ['settlement.escrow.released'],
+      constraints: { expiresAt: '2099-12-03t12:00:00.500z', maxValue: 5 },
+    })
+    expect(repo.create.mock.calls[0][0].constraints).toEqual({ expiresAt: '2099-12-03T12:00:00.500Z', maxValue: 5 })
+  })
+
   it.each(['2099-12-03T12:00:00+14:00', '2099-12-03T12:00:00-14:00'])('accepts the maximum Sails-profile UTC offsets at registration: %s', async (expiresAt) => {
     const repo = fakeRepo()
     const registry = createCapabilityRegistry(repo)
