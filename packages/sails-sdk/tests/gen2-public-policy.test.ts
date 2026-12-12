@@ -73,13 +73,13 @@ describe("Generation-2 public policy: what a party receives, with no account key
   })
 
   it.each([
-    ["an address", (p: Gen2PublicPolicy) => ({ ...p, address: 'bcrt1pw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7kt5nd6y' })],
-    ["an output script", (p: Gen2PublicPolicy) => ({ ...p, outputScript: '51' + '20' + '00'.repeat(32) })],
-    ["a leaf", (p: Gen2PublicPolicy) => ({ ...p, leaves: { ...p.leaves, sellerQuorum: p.leaves.buyerQuorum } })],
-    ["the descriptor", (p: Gen2PublicPolicy) => ({ ...p, descriptor: p.descriptor.replace('multi_a(2,', 'multi_a(1,') })],
-    ["the checksum", (p: Gen2PublicPolicy) => ({ ...p, publicDescriptorChecksum: 'qqqqqqqq' })],
-    ["a repeated key", (p: Gen2PublicPolicy) => ({ ...p, derivedKeys: { ...p.derivedKeys, seller: [p.derivedKeys.buyer[0], p.derivedKeys.seller[1]] as [string, string] } })],
-  ])("refuses a policy with a changed %s", (_what, change) => {
+    ["address", (p: Gen2PublicPolicy) => ({ ...p, address: 'bcrt1pw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7kt5nd6y' })],
+    ["output script", (p: Gen2PublicPolicy) => ({ ...p, outputScript: '51' + '20' + '00'.repeat(32) })],
+    ["leaf", (p: Gen2PublicPolicy) => ({ ...p, leaves: { ...p.leaves, sellerQuorum: p.leaves.buyerQuorum } })],
+    ["descriptor", (p: Gen2PublicPolicy) => ({ ...p, descriptor: p.descriptor.replace('multi_a(2,', 'multi_a(1,') })],
+    ["checksum", (p: Gen2PublicPolicy) => ({ ...p, publicDescriptorChecksum: 'qqqqqqqq' })],
+    ["leaf keys (one repeated)", (p: Gen2PublicPolicy) => ({ ...p, derivedKeys: { ...p.derivedKeys, seller: [p.derivedKeys.buyer[0], p.derivedKeys.seller[1]] as [string, string] } })],
+  ])("refuses a policy whose %s was changed", (_what, change) => {
     expect(verifyGen2PublicPolicy(change(pub), 'regtest').ok).toBe(false)
   })
 })
@@ -87,7 +87,7 @@ describe("Generation-2 public policy: what a party receives, with no account key
 describe("Generation-2 proof PSBT from the public policy", () => {
   const F: Gen2PossessionFields = { network: 'regtest', escrowId: 'bd8b6483-5a94-494f-8d48-fc5e951c12ea', role: 'BUYER', challenge: '76'.repeat(32) }
 
-  it.each([[0, 'BUYER'], [2, 'ARBITER_1']] as const)("is the possession transaction the node verifies, signable by the %s's own key", async (i, role) => {
+  it.each([['BUYER', 0], ['ARBITER_1', 2]] as const)("is the possession transaction the node verifies, signable by the %s's own key", async (role, i) => {
     const f = { ...F, role }
     const b64 = gen2ProofPsbt(pub, 'regtest', role, { message: gen2PossessionMessage(f, escrow), opReturnNote: GEN2_POSSESSION_NOTE }, origin(i))
     const psbt = bitcoin.Psbt.fromBase64(b64, { network: bitcoin.networks.regtest })
