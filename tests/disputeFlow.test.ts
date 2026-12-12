@@ -349,6 +349,8 @@ describe('DisputeService — Task 2 raiseDispute/resolveDispute', () => {
     // Issue #254 - dispute.id is now threaded through as real, immutable, generation-scoped provenance
     // (see escrow.service.ts's releaseFunds() and handlers.ts's wasCausedByDisputeRuling()).
     expect(mockReleaseFunds).toHaveBeenCalledWith('escrow-1', undefined, 'arbiter-1', 'dispute-1', expect.objectContaining({ lockKey: 'economic-disposition:dispute-1', revert: expect.any(Function) }))
+    // A ruling records how the dispute closed: RULING (an agreement is recorded only by the cooperative spend).
+    expect(mockDisputeUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'RESOLVED', ruling: 'RELEASE', resolution: 'RULING' }) }))
     expect(mockEmit).toHaveBeenCalledWith(
       'dispute.resolved',
       expect.objectContaining({ ruling: 'RELEASE', tradeId: 'trade-1' }),
@@ -510,7 +512,7 @@ describe('DisputeService — Task 2 raiseDispute/resolveDispute', () => {
       // committed before reverting it — never a bare update() by id alone.
       expect(mockDisputeUpdateMany).toHaveBeenLastCalledWith({
         where: { id: 'dispute-1', status: 'RESOLVED', ruling: 'SPLIT', arbiterId: 'arbiter-1', appealRound: undefined, authoritySignature: sig6 },
-        data: { status: 'OPENED', ruling: null, resolvedAt: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
+        data: { status: 'OPENED', ruling: null, resolvedAt: null, resolution: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
       })
     })
 
@@ -545,7 +547,7 @@ describe('DisputeService — Task 2 raiseDispute/resolveDispute', () => {
       // not a silent skip of the attempt itself.
       expect(mockDisputeUpdateMany).toHaveBeenLastCalledWith({
         where: { id: 'dispute-1', status: 'RESOLVED', ruling: 'SPLIT', arbiterId: 'arbiter-1', appealRound: undefined, authoritySignature: sig7 },
-        data: { status: 'OPENED', ruling: null, resolvedAt: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
+        data: { status: 'OPENED', ruling: null, resolvedAt: null, resolution: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
       })
       expect(mockDisputeUpdateMany).toHaveBeenCalledTimes(2)
     })
@@ -682,6 +684,7 @@ describe('DisputeService — appeal() (RFC-021 D6)', () => {
         arbiterId: 'new-arbiter',
         ruling: null,
         resolvedAt: null,
+        resolution: null,
       },
     })
     expect(result.appealFeeRequired).toBe('2.00000000') // 1.0 * APPEAL_FEE_MULTIPLIER(2)

@@ -247,6 +247,7 @@ export type {
   EscrowStatus,
   PaymentMethod,
   DisputeStatus,
+  DisputeResolution,
   DisputeRuling,
   IntentStatus,
   Participant,

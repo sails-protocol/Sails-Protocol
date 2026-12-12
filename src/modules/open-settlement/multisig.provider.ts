@@ -109,7 +109,7 @@ bitcoin.initEccLib(ecc)
 const bip32 = BIP32Factory(ecc)
 const log = childLogger('multisig-provider')
 
-type ExplorerUtxo = { txid: string; vout: number; value: number; status: { confirmed: boolean; block_height?: number } }
+export type ExplorerUtxo = { txid: string; vout: number; value: number; status: { confirmed: boolean; block_height?: number } }
 
 export type DepositClassification = 'BOUND' | 'EXACT_CANDIDATE' | 'AMOUNT_MISMATCH' | 'CLAIMED_BY_OTHER_ESCROW'
 export type DepositReturnable = 'NOT_APPLICABLE' | 'KEY_CONTROL_PROOF_REQUIRED' | 'RESOLUTION_ONLY'
@@ -383,6 +383,88 @@ export async function fetchOutpointSpendStatus(txid: string, vout: number): Prom
 // tipHeight - blockHeight + 1. Same esplora/mempool.space REST shape
 // (`GET /blocks/tip/height`, a bare integer response) every other
 // explorer call in this file already relies on.
+/** Every UTXO the explorer reports at an address (confirmed or not). */
+export async function fetchAddressUtxos(address: string): Promise<ExplorerUtxo[]> {
+  const res = await boundedFetch(`${config.multisig.explorerApiUrl}/address/${address}/utxo`, {}, {
+    timeoutMs: config.multisig.explorerRequestTimeoutMs,
+    retry: EXPLORER_READ_RETRY,
+  })
+  if (!res.ok) {
+    throw new EscrowError(`MULTISIG provider: explorer API returned ${res.status} for ${address}`)
+  }
+  return res.json() as Promise<ExplorerUtxo[]>
+}
+
+/** One output of a transaction as the explorer reports it (script hex and value in sats), or null if it has no such output. */
+export async function fetchTransactionOutput(txid: string, vout: number): Promise<{ scriptpubkey: string; value: number } | null> {
+  const res = await boundedFetch(`${config.multisig.explorerApiUrl}/tx/${txid}`, {}, {
+    timeoutMs: config.multisig.explorerRequestTimeoutMs,
+    retry: EXPLORER_READ_RETRY,
+  })
+  if (!res.ok) throw new EscrowError(`explorer API returned ${res.status} for transaction ${txid}`)
+  const tx = await res.json() as { vout?: Array<{ scriptpubkey?: unknown; value?: unknown }> }
+  const out = tx.vout?.[vout]
+  return out && typeof out.scriptpubkey === 'string' && typeof out.value === 'number' ? { scriptpubkey: out.scriptpubkey, value: out.value } : null
+}
+
+// Fee rate from the node's single explorer, Esplora's GET /fee-estimates: confirmation target (blocks) -> sat/vB.
+// Target 3 (about half an hour). No floor, no other target, no default: anything else refuses the spend.
+export async function fetchFeeRateSatsPerVByte(): Promise<number> {
+  const endpoint = `${config.multisig.explorerApiUrl}/fee-estimates`
+  const refuse = (why: string, detail = '') => new EscrowError(`MULTISIG provider: ${why} (${endpoint}) — refusing to guess a fee for a real Bitcoin spend${detail}`)
+  let res: Response
+  let estimates: unknown
+  try {
+    res = await boundedFetch(endpoint, {}, { timeoutMs: config.multisig.explorerRequestTimeoutMs, retry: EXPLORER_READ_RETRY })
+  } catch (err) {
+    throw refuse('failed to reach the fee-estimate endpoint', `: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  if (!res.ok) throw refuse(`fee-estimate endpoint returned ${res.status}`)
+  try {
+    estimates = await res.json()
+  } catch {
+    throw refuse('fee-estimate endpoint returned a body that is not JSON')
+  }
+  const rate = (estimates as Record<string, unknown> | null)?.['3']
+  if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) {
+    throw refuse('fee-estimate endpoint returned no usable rate for the 3-block target')
+  }
+  return rate
+}
+
+/** POSTs a raw transaction to the explorer; outcome rules in MultisigProvider.broadcast()'s comment (also used by Gen-2). */
+export async function broadcastRawTransaction(txHex: string): Promise<void> {
+  let res: Response
+  try {
+    res = await boundedFetch(`${config.multisig.explorerApiUrl}/tx`, { method: 'POST', body: txHex }, {
+      timeoutMs: config.multisig.explorerRequestTimeoutMs,
+    })
+  } catch (err) {
+    throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, no answer: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  const txid = bitcoin.Transaction.fromHex(txHex).getId()
+  if (res.ok) {
+    // The node answers a broadcast with the txid of what it accepted; anything else (another txid, a proxy page, an
+    // empty body) proves nothing about these bytes.
+    if ((await res.text()).trim().toLowerCase() === txid) return
+    throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${res.status} without the txid ${txid}`)
+  }
+  // Bounded (GK S4): the remote body reaches error messages, manual-review reasons and logs.
+  const body = await res.text()
+  const answer = `${res.status}: ${body.length > BROADCAST_BODY_LIMIT ? `${body.slice(0, BROADCAST_BODY_LIMIT)}... [${body.length - BROADCAST_BODY_LIMIT} more chars]` : body}`
+  if (res.status !== 400 || !/sendrawtransaction RPC error/i.test(answer)) {
+    throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${answer}`)
+  }
+  let known: boolean
+  try {
+    known = (await fetchTransactionExistence(txid)).exists
+  } catch (err) {
+    throw new EscrowError(`MULTISIG provider: broadcast of ${txid} rejected with ${answer}, and the explorer could not be read back - outcome unknown: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  if (known) return
+  throw new BroadcastRejected(`MULTISIG provider: broadcast of ${txid} rejected with ${answer} - not visible on this explorer, outcome unknown (another node may have it)`)
+}
+
 export async function fetchChainTipHeight(): Promise<number> {
   const res = await boundedFetch(`${config.multisig.explorerApiUrl}/blocks/tip/height`, {}, {
     timeoutMs: config.multisig.explorerRequestTimeoutMs,
@@ -404,7 +486,7 @@ export async function fetchChainTipHeight(): Promise<number> {
 // index. Exported for direct unit testing, same reason those are.
 /** "txid:vout" of each given UTXO already recorded as the funding of an escrow other than this trade's. Required
  *  lazily: this module is otherwise free of the database, and many tests load it without one. */
-async function outpointsClaimedByOtherEscrows(utxos: readonly ExplorerUtxo[], tradeId: string): Promise<Set<string>> {
+export async function outpointsClaimedByOtherEscrows(utxos: readonly ExplorerUtxo[], tradeId: string): Promise<Set<string>> {
   if (utxos.length === 0) return new Set()
   const { prisma } = require('../../common/database') // eslint-disable-line @typescript-eslint/no-var-requires
   const rows: { txLockId: string | null; txLockVout: number | null }[] = await prisma.escrow.findMany({
@@ -777,14 +859,7 @@ export class MultisigProvider implements SettlementProvider {
   }
 
   private async fetchUtxos(address: string): Promise<ExplorerUtxo[]> {
-    const res = await boundedFetch(`${config.multisig.explorerApiUrl}/address/${address}/utxo`, {}, {
-      timeoutMs: config.multisig.explorerRequestTimeoutMs,
-      retry: EXPLORER_READ_RETRY,
-    })
-    if (!res.ok) {
-      throw new EscrowError(`MULTISIG provider: explorer API returned ${res.status} for ${address}`)
-    }
-    return res.json() as Promise<ExplorerUtxo[]>
+    return fetchAddressUtxos(address)
   }
 
   private expectedSats(lockedAmount: string): number {
@@ -1115,60 +1190,12 @@ export class MultisigProvider implements SettlementProvider {
   // success (positive evidence, locally-derived txid), and a 400 carrying an identifiable RPC rejection is
   // BroadcastRejected, so PASS 1 can route it to manual review instead of retrying blindly.
   private async broadcast(txHex: string): Promise<void> {
-    let res: Response
-    try {
-      res = await boundedFetch(`${config.multisig.explorerApiUrl}/tx`, { method: 'POST', body: txHex }, {
-        timeoutMs: config.multisig.explorerRequestTimeoutMs,
-      })
-    } catch (err) {
-      throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, no answer: ${err instanceof Error ? err.message : String(err)}`)
-    }
-    const txid = bitcoin.Transaction.fromHex(txHex).getId()
-    if (res.ok) {
-      // The node answers a broadcast with the txid of what it accepted; anything else (another txid, a proxy page, an
-      // empty body) proves nothing about these bytes.
-      if ((await res.text()).trim().toLowerCase() === txid) return
-      throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${res.status} without the txid ${txid}`)
-    }
-    // Bounded (GK S4): the remote body reaches error messages, manual-review reasons and logs.
-    const body = await res.text()
-    const answer = `${res.status}: ${body.length > BROADCAST_BODY_LIMIT ? `${body.slice(0, BROADCAST_BODY_LIMIT)}... [${body.length - BROADCAST_BODY_LIMIT} more chars]` : body}`
-    if (res.status !== 400 || !/sendrawtransaction RPC error/i.test(answer)) {
-      throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${answer}`)
-    }
-    let known: boolean
-    try {
-      known = (await fetchTransactionExistence(txid)).exists
-    } catch (err) {
-      throw new EscrowError(`MULTISIG provider: broadcast of ${txid} rejected with ${answer}, and the explorer could not be read back - outcome unknown: ${err instanceof Error ? err.message : String(err)}`)
-    }
-    if (known) return
-    throw new BroadcastRejected(`MULTISIG provider: broadcast of ${txid} rejected with ${answer} - not visible on this explorer, outcome unknown (another node may have it)`)
+    return broadcastRawTransaction(txHex)
   }
 
-  // Fee rate from the node's single explorer, Esplora's GET /fee-estimates: confirmation target (blocks) -> sat/vB.
-  // Target 3 (about half an hour). No floor, no other target, no default: anything else refuses the spend.
+  // Fee rate from the node's single explorer: see fetchFeeRateSatsPerVByte() below.
   private async fetchFeeRateSatsPerVByte(): Promise<number> {
-    const endpoint = `${config.multisig.explorerApiUrl}/fee-estimates`
-    const refuse = (why: string, detail = '') => new EscrowError(`MULTISIG provider: ${why} (${endpoint}) — refusing to guess a fee for a real Bitcoin spend${detail}`)
-    let res: Response
-    let estimates: unknown
-    try {
-      res = await boundedFetch(endpoint, {}, { timeoutMs: config.multisig.explorerRequestTimeoutMs, retry: EXPLORER_READ_RETRY })
-    } catch (err) {
-      throw refuse('failed to reach the fee-estimate endpoint', `: ${err instanceof Error ? err.message : String(err)}`)
-    }
-    if (!res.ok) throw refuse(`fee-estimate endpoint returned ${res.status}`)
-    try {
-      estimates = await res.json()
-    } catch {
-      throw refuse('fee-estimate endpoint returned a body that is not JSON')
-    }
-    const rate = (estimates as Record<string, unknown> | null)?.['3']
-    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) {
-      throw refuse('fee-estimate endpoint returned no usable rate for the 3-block target')
-    }
-    return rate
+    return fetchFeeRateSatsPerVByte()
   }
 
   // Conservative, documented vByte estimate for a 2-of-3 P2WSH spend —

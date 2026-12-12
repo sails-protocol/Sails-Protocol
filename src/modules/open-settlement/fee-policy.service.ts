@@ -132,7 +132,7 @@ export class FeePolicyService {
     // Blocker B): a rail with no real, atomic fee-aware construction must
     // never have a policy go live, regardless of how structurally valid
     // its rate/bucket-split/confirmation-depth fields are.
-    assertRailCanActivateFeeCollection(policy.railScope)
+    assertRailCanActivateFeeCollection(policy.railScope, policy.protocolFeeRate)
 
     return this.repo.publish(id)
   }

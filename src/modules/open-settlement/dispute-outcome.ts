@@ -295,6 +295,7 @@ export async function commitAuthoritativeDisputeRuling(
         status: 'RESOLVED',
         ruling: payload.outcome,
         resolvedAt: new Date(),
+        resolution: 'RULING',
         authoritySignature: authoritySignatureHex,
         authorityIssuedAt: new Date(payload.issuedAt),
         authorityBuyerBps: payload.buyerBps,

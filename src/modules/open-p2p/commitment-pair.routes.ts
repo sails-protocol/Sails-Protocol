@@ -17,6 +17,8 @@ import {
 const idParams = z.object({ id: z.string().min(1).max(200) })
 const pairParams = z.object({ pairId: z.string().uuid() })
 const railParams = z.object({ rail: z.string().min(1).max(64) })
+// A rail other than the asset's default is used only when asked for by name.
+const termsQuery = z.object({ rail: z.string().min(1).max(64).optional() }).strict()
 const key = z.string().min(1).max(200)
 const hex = z.string().min(1).max(256)
 // The objects' exact keys and canonical forms are judged by the verification itself; here only their outer shape.
@@ -43,10 +45,11 @@ export async function commitmentPairRoutes(app: FastifyInstance): Promise<void> 
 
   app.get('/v1/openp2p/trades/:id/commitment-terms', {
     preHandler: requireAuth,
-    ...docsOnlySchema({ tags: ['open-p2p'], params: idParams }),
+    ...docsOnlySchema({ tags: ['open-p2p'], params: idParams, querystring: termsQuery }),
   }, async (request, reply) => {
     const { id } = idParams.parse(request.params)
-    return reply.code(200).send({ success: true, data: await commitmentTerms(id, participant(request)) })
+    const { rail } = termsQuery.parse(request.query ?? {})
+    return reply.code(200).send({ success: true, data: await commitmentTerms(id, participant(request), rail) })
   })
 
   app.post('/v1/openp2p/trades/:id/commitment-pairs', {

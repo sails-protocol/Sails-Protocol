@@ -1,0 +1,389 @@
+/**
+ * @satsails/p2p-trading-sdk — Generation-2 BTC escrow as a BIP-388 wallet policy (RFC-024 amendment 1, candidate;
+ * not a live rail).
+ *
+ * One fixed policy, registrable on hardware signers that only sign registered policies:
+ *
+ *   tr(@5/<0;1>/*,{multi_a(2,@0/<0;1>/*,@1/<0;1>/*),
+ *      {and_v(v:pk(@0/<2;3>/*),multi_a(2,@2/<0;1>/*,@3/<0;1>/*,@4/<0;1>/*)),
+ *       and_v(v:pk(@1/<2;3>/*),multi_a(2,@2/<2;3>/*,@3/<2;3>/*,@4/<2;3>/*))}})
+ *
+ * @0 buyer, @1 seller, @2..@4 the three arbiter operators, @5 the internal key nobody can spend with. Every leaf needs
+ * the buyer or the seller; the arbiters alone never spend; any 2 of the 3 operators form the quorum; no timelock.
+ * Each key is the xpub of a hardened account used for this escrow only, so keys never link two escrows. Every key
+ * appears at most once per derivation, as BIP-388 requires. One address per escrow: index 0 of the receive branches.
+ *
+ * @5 is the xpub of the BIP-341 NUMS point H with chain code sha256 of the leaf keys' public keys in leaf order and
+ * depth/parent/child zero (the convention hardware signers show as provably unspendable). A device registers any
+ * @5 it is given and only drops that label, so every party and every arbiter signer must run verifyGen2Policy()
+ * before registering or signing: the exact template, @5 as above, and its own xpub at its own placeholder.
+ *
+ * The node persists only the derived keys at index 0 (gen2EscrowFromPolicy().derivedKeys); the xpubs are relayed
+ * to the escrow's participants and kept in each person's own backup of the policy.
+ */
+import * as bitcoin from 'bitcoinjs-lib'
+import * as ecc from '@bitcoinerlab/secp256k1'
+import { HDKey } from '@scure/bip32'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { normalizeBitcoinNetwork } from '@satsails/p2p-schemas'
+import { bytesToHex, hexToBytes } from '../encoding'
+import type { EscrowKeyNetwork } from './escrow-key-derivation'
+
+bitcoin.initEccLib(ecc)
+
+/** The one Gen-2 policy template. Anything else is refused. */
+export const GEN2_POLICY_TEMPLATE =
+  'tr(@5/<0;1>/*,{multi_a(2,@0/<0;1>/*,@1/<0;1>/*),{and_v(v:pk(@0/<2;3>/*),multi_a(2,@2/<0;1>/*,@3/<0;1>/*,@4/<0;1>/*)),and_v(v:pk(@1/<2;3>/*),multi_a(2,@2/<2;3>/*,@3/<2;3>/*,@4/<2;3>/*))}})'
+
+/** BIP-341 NUMS point H, compressed. */
+const NUMS_H = hexToBytes('0250929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0')
+
+export type Gen2Role = 'BUYER' | 'SELLER' | 'ARBITER_1' | 'ARBITER_2' | 'ARBITER_3'
+const PLACEHOLDER: Record<Gen2Role, number> = { BUYER: 0, SELLER: 1, ARBITER_1: 2, ARBITER_2: 3, ARBITER_3: 4 }
+
+/** Per-escrow account xpubs (xpub on mainnet, tpub otherwise). */
+export interface Gen2PolicyKeys {
+  buyer: string
+  seller: string
+  arbiters: [string, string, string]
+}
+
+/** A Gen-2 policy as registered on a device: the template and its six keys, @0..@5. */
+export interface Gen2Policy {
+  template: string
+  keys: string[]
+}
+
+export interface Gen2Escrow {
+  /** Output descriptor with BIP-380 checksum (receive branches), as Bitcoin Core derives it. */
+  descriptor: string
+  address: string
+  /** Hex scriptPubKey; compare a device-reported address by this, never by string (network prefixes differ). */
+  outputScript: string
+  internalKey: string
+  leaves: { buyerSeller: string; buyerQuorum: string; sellerQuorum: string }
+  /** The x-only keys at index 0 ([bilateral, arbitral] per party), the only key material the node keeps. */
+  derivedKeys: { buyer: [string, string]; seller: [string, string]; arbiters: [[string, string], [string, string], [string, string]]; internal: string }
+}
+
+type Net = 'mainnet' | 'testnet' | 'regtest'
+const netOf = (network: EscrowKeyNetwork): Net => normalizeBitcoinNetwork(network) as Net
+const btcNet = (n: Net) => (n === 'mainnet' ? bitcoin.networks.bitcoin : n === 'regtest' ? bitcoin.networks.regtest : bitcoin.networks.testnet)
+const versions = (n: Net) => (n === 'mainnet' ? { private: 0x0488ade4, public: 0x0488b21e } : { private: 0x04358394, public: 0x043587cf })
+
+/** Leaf key occurrences, left to right: [placeholder, receive-branch index]. Fixed by the template. */
+const LEAF_KEYS: [number, number][] = [[0, 0], [1, 0], [0, 2], [2, 0], [3, 0], [4, 0], [1, 2], [2, 2], [3, 2], [4, 2]]
+
+function parseXpub(xpub: string, n: Net): HDKey {
+  const k = HDKey.fromExtendedKey(String(xpub), versions(n))
+  if (k.privateKey) throw new Error('gen2 policy: a private extended key was given')
+  return k
+}
+
+/** Same key material: public key and chain code (origin metadata never matters). */
+const sameKey = (a: HDKey, b: HDKey) => bytesToHex(a.publicKey!) === bytesToHex(b.publicKey!) && bytesToHex(a.chainCode!) === bytesToHex(b.chainCode!)
+
+function internalXpub(keys: HDKey[], n: Net): HDKey {
+  const cc = sha256(Uint8Array.from(LEAF_KEYS.flatMap(([i]) => [...keys[i].publicKey!])))
+  return new HDKey({ publicKey: NUMS_H, chainCode: cc, versions: versions(n) })
+}
+
+/**
+ * The key material of a per-escrow account xpub, hex(public key || chain code): equal for two strings of the same key
+ * whatever origin metadata they carry. A node keeps it unique so one key never serves two escrows or roles. Throws on a
+ * malformed or private key.
+ */
+export function gen2AccountKeyId(xpub: string, network: EscrowKeyNetwork): string {
+  const k = parseXpub(xpub, netOf(network))
+  return bytesToHex(k.publicKey!) + bytesToHex(k.chainCode!)
+}
+
+/** Builds the policy from the five per-escrow account xpubs; @5 is computed here. Throws on bad input. */
+export function buildGen2Policy(keys: Gen2PolicyKeys, network: EscrowKeyNetwork): Gen2Policy {
+  if (!Array.isArray(keys.arbiters) || keys.arbiters.length !== 3) throw new Error('gen2 policy: exactly three arbiter keys')
+  const n = netOf(network)
+  const five = [keys.buyer, keys.seller, ...keys.arbiters]
+  const parsed = five.map((x) => parseXpub(x, n))
+  if (parsed.some((a, i) => parsed.some((b, j) => i < j && sameKey(a, b)))) throw new Error('gen2 policy: the five keys must differ')
+  const policy = { template: GEN2_POLICY_TEMPLATE, keys: [...five, internalXpub(parsed, n).publicExtendedKey] }
+  const check = verifyGen2Policy(policy, network)
+  if (!check.ok) throw new Error(`gen2 policy: ${check.reason}`)
+  return policy
+}
+
+export type Gen2PolicyCheck = { ok: true } | { ok: false; reason: string }
+
+/**
+ * What every party (before registering on its device) and every arbiter signer (before signing) must check, on its
+ * own and never trusting the node: the exact template, six distinct well-formed keys, @5 = H with the convention
+ * above, and, when `own` is given, its own per-escrow xpub at the placeholder of its own role. Never throws.
+ */
+export function verifyGen2Policy(policy: Gen2Policy, network: EscrowKeyNetwork, own?: { role: Gen2Role; xpub: string }): Gen2PolicyCheck {
+  try {
+    const n = netOf(network)
+    if (policy.template !== GEN2_POLICY_TEMPLATE) return { ok: false, reason: 'the policy is not the Gen-2 template' }
+    if (!Array.isArray(policy.keys) || policy.keys.length !== 6) return { ok: false, reason: 'the policy needs exactly six keys' }
+    const keys = policy.keys.map((x) => parseXpub(x, n))
+    const five = keys.slice(0, 5)
+    if (five.some((a, i) => five.some((b, j) => i < j && sameKey(a, b)))) return { ok: false, reason: 'the five keys must differ' }
+    const h = keys[5]
+    if (h.depth !== 0 || h.parentFingerprint !== 0 || h.index !== 0 || !sameKey(h, internalXpub(keys, n))) {
+      return { ok: false, reason: 'the internal key is not the unspendable H for these keys' }
+    }
+    if (own) {
+      const at = PLACEHOLDER[own.role]
+      if (at === undefined) return { ok: false, reason: 'unknown role' }
+      if (!sameKey(keys[at], parseXpub(own.xpub, n))) return { ok: false, reason: 'your key is not at your role in this policy' }
+    }
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, reason: String((e as Error).message).replace(/^gen2 policy: /, '') }
+  }
+}
+
+function multiA(ks: Uint8Array[]): Uint8Array {
+  const o = bitcoin.opcodes
+  return bitcoin.script.compile([ks[0], o.OP_CHECKSIG, ...ks.slice(1).flatMap((k) => [k, o.OP_CHECKSIGADD]), o.OP_2, o.OP_NUMEQUAL])
+}
+
+/** Miniscript `and_v(v:pk(P),multi_a(2,A1,A2,A3))` as tapscript. */
+function partyAndQuorum(p: Uint8Array, quorum: Uint8Array[]): Uint8Array {
+  return Uint8Array.from([...bitcoin.script.compile([p, bitcoin.opcodes.OP_CHECKSIGVERIFY]), ...multiA(quorum)])
+}
+
+/** Rebuilds the escrow output from a verified policy (index 0). Throws when verifyGen2Policy() refuses it. */
+export function gen2EscrowFromPolicy(policy: Gen2Policy, network: EscrowKeyNetwork): Gen2Escrow {
+  const check = verifyGen2Policy(policy, network)
+  if (!check.ok) throw new Error(`gen2 policy: ${check.reason}`)
+  const n = netOf(network)
+  const keys = policy.keys.map((x) => parseXpub(x, n))
+  const at = (i: number, branch: number) => keys[i].deriveChild(branch).deriveChild(0).publicKey!.subarray(1)
+  const occ = LEAF_KEYS.map(([i, b]) => at(i, b))
+  const internal = at(5, 0)
+  const leaves = { buyerSeller: multiA([occ[0], occ[1]]), buyerQuorum: partyAndQuorum(occ[2], occ.slice(3, 6)), sellerQuorum: partyAndQuorum(occ[6], occ.slice(7, 10)) }
+  const payment = bitcoin.payments.p2tr({
+    internalPubkey: internal,
+    scriptTree: [{ output: leaves.buyerSeller }, [{ output: leaves.buyerQuorum }, { output: leaves.sellerQuorum }]],
+    network: btcNet(n),
+  })
+  const body = GEN2_POLICY_TEMPLATE.replace(/@(\d)\/<(\d);\d>\/\*/g, (_m, i: string, a: string) => `${policy.keys[Number(i)]}/${a}/*`)
+  const h = bytesToHex
+  return {
+    descriptor: `${body}#${descriptorChecksum(body)}`,
+    address: payment.address!,
+    outputScript: h(payment.output!),
+    internalKey: h(internal),
+    leaves: { buyerSeller: h(leaves.buyerSeller), buyerQuorum: h(leaves.buyerQuorum), sellerQuorum: h(leaves.sellerQuorum) },
+    derivedKeys: {
+      buyer: [h(occ[0]), h(occ[2])],
+      seller: [h(occ[1]), h(occ[6])],
+      arbiters: [[h(occ[3]), h(occ[7])], [h(occ[4]), h(occ[8])], [h(occ[5]), h(occ[9])]],
+      internal: h(internal),
+    },
+  }
+}
+
+/**
+ * True only when `address` pays exactly the escrow's output script under a prefix of the escrow's own network:
+ * mainnet only bc1; testnet only tb1; regtest bcrt1 or tb1 (hardware signers register policies on BTC/TBTC only, so a
+ * device shows a regtest escrow as tb1p…). Same script, no fallback. Never throws.
+ */
+export function deviceAddressMatchesGen2Escrow(address: string, escrow: Pick<Gen2Escrow, 'outputScript'>, network: EscrowKeyNetwork): boolean {
+  try {
+    // mainnet only bc1; testnet only tb1; regtest bcrt1, or tb1 as a hardware signer shows it.
+    const n = netOf(network)
+    const nets = n === 'mainnet' ? [bitcoin.networks.bitcoin] : n === 'testnet' ? [bitcoin.networks.testnet] : [bitcoin.networks.testnet, bitcoin.networks.regtest]
+    for (const net of nets) {
+      try {
+        return bytesToHex(bitcoin.address.toOutputScript(address, net)) === escrow.outputScript
+      } catch {
+        /* try the next prefix */
+      }
+    }
+  } catch {
+    /* unknown network */
+  }
+  return false
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Taproot-leaf proofs (not standard BIP-322; do not replace the D13 proof): key possession v2 and payout destination.
+// Both are virtual: to_spend (BIP-322 shape: null outpoint, the message's tagged hash in its scriptSig) pays 1 sat to
+// the escrow's own output script; to_sign (version 2, one input, one OP_RETURN with a fixed note) spends it through a
+// leaf of the role's key. to_spend can never exist on chain and a Taproot signature commits to its input's outpoint,
+// so a proof signature authorizes no real spend. Hardware signers refuse a 0-value input and an empty OP_RETURN, hence
+// the 1 sat and the note. Each proof covers the role's key at …/0/0; with the account xpub, a non-hardened child
+// private key reveals the account, so it proves control of the whole per-escrow account.
+
+export const GEN2_POSSESSION_NOTE = 'Sails key possession proof - moves no funds'
+const POSSESSION_HEADER = 'Sails escrow key possession v2'
+const DESTINATION_HEADER = 'Sails escrow payout destination v1'
+const PROOF_VALUE = 1n
+const CHALLENGE = /^[0-9a-f]{64}$/
+const TXID = /^[0-9a-f]{64}$/
+const NETWORKS = ['mainnet', 'testnet', 'regtest']
+
+export interface Gen2PossessionFields {
+  network: 'mainnet' | 'testnet' | 'regtest'
+  escrowId: string
+  role: Gen2Role
+  /** The node's single-use nonce for this escrow, policy version, role and key. */
+  challenge: string
+}
+
+/**
+ * The node's challenge store: issued for (escrow, role) with a short expiry, consumed atomically once. Return true
+ * only for an unexpired, unused challenge issued for exactly this escrow and role.
+ */
+export type ConsumeGen2PossessionChallenge = (f: Gen2PossessionFields) => boolean | Promise<boolean>
+
+/** The role's proof key (…/0/0) and a leaf it sits in, always from the escrow's registered policy. */
+function proofKey(escrow: Gen2Escrow, role: string): { key: string; leaf: string } {
+  if (role === 'BUYER') return { key: escrow.derivedKeys.buyer[0], leaf: escrow.leaves.buyerSeller }
+  if (role === 'SELLER') return { key: escrow.derivedKeys.seller[0], leaf: escrow.leaves.buyerSeller }
+  const n = ['ARBITER_1', 'ARBITER_2', 'ARBITER_3'].indexOf(role)
+  if (n >= 0) return { key: escrow.derivedKeys.arbiters[n][0], leaf: escrow.leaves.buyerQuorum }
+  throw new Error('gen2 proof: unknown role')
+}
+
+const policyVersionOf = (escrow: Gen2Escrow) => escrow.descriptor.slice(escrow.descriptor.lastIndexOf('#') + 1)
+
+function commonLines(network: string, escrowId: string, escrow: Gen2Escrow, role: string): string[] {
+  const { key } = proofKey(escrow, role)
+  if (!NETWORKS.includes(network)) throw new Error('gen2 proof: unknown network')
+  if (!escrowId || /\s/.test(escrowId)) throw new Error('gen2 proof: escrowId required')
+  return [`network: ${network}`, `escrow: ${escrowId}`, `policy: ${policyVersionOf(escrow)}`, `role: ${role}`, `key: ${key}`]
+}
+
+export function gen2PossessionMessage(f: Gen2PossessionFields, escrow: Gen2Escrow): string {
+  const lines = commonLines(f.network, f.escrowId, escrow, f.role)
+  if (!CHALLENGE.test(f.challenge)) throw new Error('gen2 possession: challenge must be 32-byte hex')
+  return [POSSESSION_HEADER, 'purpose: register this key for this escrow only', ...lines, `challenge: ${f.challenge}`].join('\n')
+}
+
+const utf8 = (s: string) => new TextEncoder().encode(s)
+
+function taggedHash(tag: string, msg: Uint8Array): Uint8Array {
+  const t = sha256(utf8(tag))
+  return sha256(Uint8Array.from([...t, ...t, ...msg]))
+}
+
+/** BIP-341 tapleaf hash, leaf version 0xc0 (Gen-2 leaves are well under 253 bytes). */
+export function gen2TapleafHash(script: Uint8Array): Uint8Array {
+  if (script.length >= 253) throw new Error('gen2 leaf: script too long for a one-byte length')
+  return taggedHash('TapLeaf', Uint8Array.from([0xc0, script.length, ...script]))
+}
+
+function virtualRequest(message: string, note: string, escrow: Gen2Escrow) {
+  const noteBytes = utf8(note)
+  if (noteBytes.length > 80) throw new Error('gen2 proof: note longer than 80 bytes')
+  const toSpend = new bitcoin.Transaction()
+  toSpend.version = 0
+  toSpend.addInput(new Uint8Array(32), 0xffffffff, 0, bitcoin.script.compile([bitcoin.opcodes.OP_0, taggedHash('BIP0322-signed-message', utf8(message))]))
+  toSpend.addOutput(hexToBytes(escrow.outputScript), PROOF_VALUE)
+  const toSign = new bitcoin.Transaction()
+  toSign.version = 2
+  toSign.addInput(toSpend.getHash(), 0, 0xfffffffd)
+  toSign.addOutput(bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, noteBytes]), 0n)
+  return { toSign, input: { txid: toSpend.getId(), vout: 0, valueSats: Number(PROOF_VALUE), sequence: 0xfffffffd, keypathSuffix: '/0/0' }, opReturnNote: note }
+}
+
+function verifyVirtual(toSign: bitcoin.Transaction, escrow: Gen2Escrow, role: string, signatureHex: string): boolean {
+  if (!/^[0-9a-f]{128}$/.test(String(signatureHex))) return false
+  const { key, leaf } = proofKey(escrow, role)
+  const sighash = toSign.hashForWitnessV1(0, [hexToBytes(escrow.outputScript)], [PROOF_VALUE], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(hexToBytes(leaf)))
+  return ecc.verifySchnorr(sighash, hexToBytes(key), hexToBytes(signatureHex))
+}
+
+/**
+ * What the role's device signs: one input (txid/vout/value; keypath suffix `/0/0` under the role's per-escrow account)
+ * and one OP_RETURN output carrying GEN2_POSSESSION_NOTE; version 2, locktime 0. The leaf is the bilateral one for a
+ * party and the buyer's quorum leaf for an operator.
+ */
+export function gen2PossessionRequest(f: Gen2PossessionFields, escrow: Gen2Escrow) {
+  return virtualRequest(gen2PossessionMessage(f, escrow), GEN2_POSSESSION_NOTE, escrow)
+}
+
+/**
+ * Verifies a role's possession proof against the escrow's registered policy. Key and leaf come from the escrow by
+ * role, never from the caller; only a 64-byte SIGHASH_DEFAULT signature is accepted; the challenge is consumed only
+ * after the signature verifies. Never throws; false on any mismatch.
+ */
+export async function verifyGen2KeyPossession(f: Gen2PossessionFields, signatureHex: string, escrow: Gen2Escrow, consumeChallenge: ConsumeGen2PossessionChallenge): Promise<boolean> {
+  try {
+    if (!verifyVirtual(gen2PossessionRequest(f, escrow).toSign, escrow, f.role, signatureHex)) return false
+    return (await consumeChallenge(f)) === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A party's authorization of its payout address for one funded outpoint of one escrow. Signed once on the party's own
+ * device with its escrow key; anyone holding the policy re-verifies it, so the node is never its only source. It can
+ * not be changed: an authorized address is final for that outpoint.
+ */
+export interface Gen2DestinationFields {
+  network: 'mainnet' | 'testnet' | 'regtest'
+  escrowId: string
+  role: 'BUYER' | 'SELLER'
+  funded: { txid: string; vout: number }
+  address: string
+}
+
+export function gen2DestinationMessage(f: Gen2DestinationFields, escrow: Gen2Escrow): string {
+  if (f.role !== 'BUYER' && f.role !== 'SELLER') throw new Error('gen2 destination: role must be BUYER or SELLER')
+  const lines = commonLines(f.network, f.escrowId, escrow, f.role)
+  if (!TXID.test(String(f.funded?.txid)) || !Number.isInteger(f.funded?.vout) || f.funded.vout < 0) throw new Error('gen2 destination: bad funded outpoint')
+  let script: Uint8Array
+  try {
+    script = bitcoin.address.toOutputScript(String(f.address), btcNet(f.network))
+  } catch {
+    throw new Error('gen2 destination: the address is not valid for the escrow\'s network')
+  }
+  if (bytesToHex(script) === escrow.outputScript) throw new Error('gen2 destination: the escrow cannot pay itself')
+  return [DESTINATION_HEADER, 'purpose: pay this escrow\'s funds only to this address; it cannot be changed', ...lines, `funded: ${f.funded.txid}:${f.funded.vout}`, `address: ${f.address}`].join('\n')
+}
+
+/** What the party's device signs; its OP_RETURN note shows the address, for the party to read on the device. */
+export function gen2DestinationRequest(f: Gen2DestinationFields, escrow: Gen2Escrow) {
+  return virtualRequest(gen2DestinationMessage(f, escrow), `Sails payout to ${f.address}`, escrow)
+}
+
+/** Verifies a destination authorization against the escrow's policy. Never throws; false on any mismatch. */
+export function verifyGen2Destination(f: Gen2DestinationFields, signatureHex: string, escrow: Gen2Escrow): boolean {
+  try {
+    return verifyVirtual(gen2DestinationRequest(f, escrow).toSign, escrow, f.role, signatureHex)
+  } catch {
+    return false
+  }
+}
+
+const INPUT_CHARSET = '0123456789()[],\'/*abcdefgh@:$%{}IJKLMNOPQRSTUVWXYZ&+-.;<=>?!^_|~ijklmnopqrstuvwxyzABCDEFGH`#"\\ '
+const CHECKSUM_CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'
+const GENERATORS = [0xf5dee51989n, 0xa9fdca3312n, 0x1bab10e32dn, 0x3706b1677an, 0x644d626ffdn]
+
+function polymod(c: bigint, val: number): bigint {
+  const c0 = c >> 35n
+  let next = ((c & 0x7ffffffffn) << 5n) ^ BigInt(val)
+  GENERATORS.forEach((g, i) => { if ((c0 >> BigInt(i)) & 1n) next ^= g })
+  return next
+}
+
+/** BIP-380 descriptor checksum (8 characters). */
+export function descriptorChecksum(descriptor: string): string {
+  let c = 1n
+  let cls = 0
+  let count = 0
+  for (const ch of descriptor) {
+    const pos = INPUT_CHARSET.indexOf(ch)
+    if (pos === -1) throw new Error(`descriptor: invalid character ${JSON.stringify(ch)}`)
+    c = polymod(c, pos & 31)
+    cls = cls * 3 + (pos >> 5)
+    if (++count === 3) { c = polymod(c, cls); cls = 0; count = 0 }
+  }
+  if (count > 0) c = polymod(c, cls)
+  for (let i = 0; i < 8; i++) c = polymod(c, 0)
+  c ^= 1n
+  return Array.from({ length: 8 }, (_, j) => CHECKSUM_CHARSET[Number((c >> BigInt(5 * (7 - j))) & 31n)]).join('')
+}

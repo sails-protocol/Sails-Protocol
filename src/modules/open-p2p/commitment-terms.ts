@@ -12,6 +12,7 @@ import { offerEnvelopeRepository } from '../open-liquidity/offer-envelope-reposi
 import { feePolicyService } from '../open-settlement/fee-policy.service'
 import { assertDeploymentEligible } from '../open-settlement/escrow-providers'
 import { arbitrationCapabilityFor } from '../open-settlement/arbitration-policy'
+import { GEN2_POLICY_VERSION_PREFIX, GEN2_RAIL, currentGen2OperatorSet, gen2CreationOpen, recordGen2OperatorSet } from '../open-settlement/gen2-gate'
 import { hashArbitrationPolicy, type ArbitrationCommitmentV1, type ArbitrationPolicyV1 } from './arbitration-commitment'
 import { CommitmentPairRefused, CommitmentPairService, loadFeePolicy, type PairRole } from './commitment-pair.service'
 import { feePolicyDigest, isTradeCommitmentV2, TRADE_COMMITMENT_V2_DOMAIN_TAG, type TradeCommitmentV1, type TradeCommitmentV2 } from './trade-commitment'
@@ -19,7 +20,11 @@ import { feePolicyDigest, isTradeCommitmentV2, TRADE_COMMITMENT_V2_DOMAIN_TAG, t
 /** A pending pair must be completed within this window (database clock); after it, the parties sign a new pair. */
 export const COMMITMENT_PENDING_MS = 15 * 60 * 1000
 
-/** Arbitration policies by rail. Immutable per policyVersion: a change is a new version, never an edit. */
+/**
+ * Arbitration policies by rail. Immutable per policyVersion: a change is a new version, never an edit.
+ * MULTISIG (legacy) names one fixed arbiter in the script. Gen-2 is not here: its policy names its operator set, so it
+ * is built per set by gen2ArbitrationPolicy() below.
+ */
 export const ARBITRATION_POLICIES: Readonly<Record<string, Readonly<ArbitrationPolicyV1>>> = Object.freeze({
   MULTISIG: Object.freeze({
     policyVersion: 'sails-arbitration-multisig-fixed-v1',
@@ -33,8 +38,32 @@ export const ARBITRATION_POLICIES: Readonly<Record<string, Readonly<ArbitrationP
   }),
 })
 
+/**
+ * Gen-2 policy: one designated person decides the dispute (arbiterRef, the Ed25519 key that signs rulings). To execute
+ * the decision, the favoured party and at least two of the three operators must sign; the operators check the decision
+ * and the destination but do not vote on who is right. The operators are fixed by the version the parties sign (its
+ * policyVersion names the digest of their ids and identity keys). FIXED_ARBITER_COMMITMENT means only that this
+ * authority is fixed at commitment.
+ */
+export function gen2ArbitrationPolicy(operatorSetDigest: string): Readonly<ArbitrationPolicyV1> {
+  return Object.freeze({
+    policyVersion: GEN2_POLICY_VERSION_PREFIX + operatorSetDigest,
+    capability: 'FIXED_ARBITER_COMMITMENT',
+    mode: 'trusted-list',
+    rail: GEN2_RAIL,
+    arbiterSelection: 'fixed',
+    appeal: 'NONE_SCRIPT_FIXED',
+    hosting: 'PARTIES_KEEP_EVIDENCE_NODE_MAY_HOST_NOT_SOLE_SOURCE',
+    liveness: 'NONE_UNDER_CURRENT_SCRIPT',
+  })
+}
+
+const policyCapability = (rail: string) => (rail === GEN2_RAIL ? 'FIXED_ARBITER_COMMITMENT' : ARBITRATION_POLICIES[rail]?.capability)
+
 /** The rail of a new pair for a trade of this asset. */
 const RAIL_FOR_ASSET: Readonly<Record<string, string>> = { BTC: 'MULTISIG' }
+/** Rails a pair uses only when asked for by name; never chosen by default. */
+const OPT_IN_RAILS_FOR_ASSET: Readonly<Record<string, readonly string[]>> = { BTC: [GEN2_RAIL] }
 
 function railEligible(rail: string): boolean {
   try {
@@ -43,7 +72,7 @@ function railEligible(rail: string): boolean {
   } catch {
     return false
   }
-  return ARBITRATION_POLICIES[rail]?.capability === arbitrationCapabilityFor(rail)
+  return policyCapability(rail) === arbitrationCapabilityFor(rail)
 }
 
 /**
@@ -52,7 +81,7 @@ function railEligible(rail: string): boolean {
  */
 export function commitmentEnabledRails(): ReadonlySet<string> {
   if (config.multisig?.network !== 'regtest' || !config.settlement?.arbiterRulingPublicKey) return new Set()
-  return new Set(['MULTISIG'].filter(railEligible))
+  return new Set(['MULTISIG', ...(gen2CreationOpen() ? [GEN2_RAIL] : [])].filter(railEligible))
 }
 
 // Built on first use, so importing the routes (src/app.ts) has no side effect.
@@ -82,10 +111,19 @@ async function acceptedRevision(trade: { acceptedEnvelopeId: string | null }) {
   return row
 }
 
-function enabledRailFor(asset: string): string {
-  const rail = RAIL_FOR_ASSET[asset]
-  if (!rail || !commitmentEnabledRails().has(rail)) throw new CommitmentPairRefused('E25_RAIL_NOT_ENABLED')
+/** The asset's default rail, or the one asked for by name; a rail that is not open is refused, never swapped for another. */
+function enabledRailFor(asset: string, requested?: unknown): string {
+  const rail = requested === undefined ? RAIL_FOR_ASSET[asset] : requested
+  const known = rail === RAIL_FOR_ASSET[asset] || (OPT_IN_RAILS_FOR_ASSET[asset] ?? []).includes(rail as string)
+  if (typeof rail !== 'string' || !known || !commitmentEnabledRails().has(rail)) throw new CommitmentPairRefused('E25_RAIL_NOT_ENABLED')
   return rail
+}
+
+/** The policy a new pair on this rail signs, and for Gen-2 the operator set its version names. */
+async function arbitrationPolicyFor(rail: string) {
+  if (rail !== GEN2_RAIL) return { policy: ARBITRATION_POLICIES[rail], operators: undefined }
+  const operators = await currentGen2OperatorSet()
+  return { policy: gen2ArbitrationPolicy(operators.digest), operators }
 }
 
 async function liveFeePolicyId(rail: string): Promise<string> {
@@ -95,9 +133,9 @@ async function liveFeePolicyId(rail: string): Promise<string> {
 }
 
 /** The canonical terms of a new pair for this trade (GET /v1/openp2p/trades/:id/commitment-terms). */
-export async function commitmentTerms(tradeId: string, participantId: string) {
+export async function commitmentTerms(tradeId: string, participantId: string, requestedRail?: string) {
   const trade = await tradeForParty(tradeId, participantId)
-  const rail = enabledRailFor(trade.asset)
+  const rail = enabledRailFor(trade.asset, requestedRail)
   const envelope = await acceptedRevision(trade)
   const takerId = trade.offer.userId === trade.buyerId ? trade.sellerId : trade.buyerId
   const taker = await prisma.user.findUniqueOrThrow({ where: { id: takerId }, select: { publicKey: true } })
@@ -106,7 +144,7 @@ export async function commitmentTerms(tradeId: string, participantId: string) {
   const [{ t }] = await prisma.$queryRaw<Array<{ t: Date }>>`SELECT date_trunc('milliseconds', clock_timestamp()) AS t`
   const proposedAt = t.toISOString()
   const expiresAt = new Date(Math.min(t.getTime() + COMMITMENT_PENDING_MS, envelope.expiresAt.getTime())).toISOString()
-  const policy = ARBITRATION_POLICIES[rail]
+  const { policy, operators } = await arbitrationPolicyFor(rail)
   const signed = offerEnvelopeRepository.reconstructSignedEnvelope(envelope)
   const tradeTerms: Omit<TradeCommitmentV2, 'paymentDestinationDigest'> = {
     commitmentVersion: 2, anchorRef: trade.tradeIntentId!, offerEnvelopeDigest: envelope.contentDigest, offerLogicalId: envelope.logicalOfferId,
@@ -119,7 +157,9 @@ export async function commitmentTerms(tradeId: string, participantId: string) {
     takerPublicKey: tradeTerms.takerPublicKey, rail, arbitrationCapability: policy.capability, arbitrationPolicyDigest: hashArbitrationPolicy(policy),
     arbiterRef: config.settlement.arbiterRulingPublicKey!, proposedAt, expiresAt,
   }
-  return { trade: tradeTerms, feePolicy, arbitration: { commitment: arbitration, policy }, offerEnvelope: signed }
+  // For Gen-2 the operator set in clear, so each party can check the digest its policy version names.
+  const arbitrationTerms = operators ? { commitment: arbitration, policy, operators } : { commitment: arbitration, policy }
+  return { trade: tradeTerms, feePolicy, arbitration: arbitrationTerms, offerEnvelope: signed }
 }
 
 export interface ProposeBody {
@@ -132,7 +172,7 @@ export interface ProposeBody {
 export async function proposeCommitmentPair(tradeId: string, participantId: string, body: ProposeBody) {
   const trade = await tradeForParty(tradeId, participantId)
   const c = body.trade.commitment
-  const rail = enabledRailFor(trade.asset)
+  const rail = enabledRailFor(trade.asset, c?.rail)
   if (!isTradeCommitmentV2(c) || c.commitmentVersion !== 2) throw new CommitmentPairRefused('E25_COMMITMENT_VERSION_REQUIRED', { field: 'commitmentVersion' })
   if (c.anchorRef !== trade.tradeIntentId) throw new CommitmentPairRefused('E25_ANCHOR_MISMATCH')
   if (c.rail !== rail) throw new CommitmentPairRefused('E25_RAIL_NOT_ENABLED')
@@ -141,10 +181,12 @@ export async function proposeCommitmentPair(tradeId: string, participantId: stri
   if (c.offerEnvelopeDigest !== envelope.contentDigest) throw new CommitmentPairRefused('E25_OFFER_ENVELOPE_INVALID', { field: 'offerEnvelopeDigest' })
   if (c.feePolicyVersionId !== await liveFeePolicyId(rail)) throw new CommitmentPairRefused('E25_FEE_POLICY_DIGEST_MISMATCH', { field: 'feePolicyVersionId' })
   if (body.arbitration.commitment.arbiterRef !== config.settlement.arbiterRulingPublicKey) throw new CommitmentPairRefused('E26_ARBITER_REF_INVALID')
+  const { policy, operators } = await arbitrationPolicyFor(rail)
+  if (operators) await recordGen2OperatorSet(operators) // the set the policy version names, before the pair exists
   return pairService().proposePair({
     participantId, idempotencyKey: body.idempotencyKey,
     trade: body.trade,
-    arbitration: { ...body.arbitration, policy: { ...ARBITRATION_POLICIES[rail] } },
+    arbitration: { ...body.arbitration, policy: { ...policy } },
   })
 }
 
