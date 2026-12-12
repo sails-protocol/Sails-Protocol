@@ -1,0 +1,23 @@
+/**
+ * Workspace-internal Bitcoin escrow entry: the one implementation of the Gen-2 escrow policy, for the node in this
+ * monorepo. Never part of the published package: it is not reachable from src/index.ts (tsup's only entry) and the
+ * package exports only '.'. tests/workspace-bitcoin-entry.test.ts keeps it that way.
+ */
+export {
+  GEN2_POLICY_TEMPLATE,
+  buildGen2Policy,
+  verifyGen2Policy,
+  gen2EscrowFromPolicy,
+  deviceAddressMatchesGen2Escrow,
+  gen2PossessionMessage,
+  gen2PossessionRequest,
+  verifyGen2KeyPossession,
+  descriptorChecksum,
+  type Gen2Role,
+  type Gen2PolicyKeys,
+  type Gen2Policy,
+  type Gen2Escrow,
+  type Gen2PolicyCheck,
+  type Gen2PossessionFields,
+  type ConsumeGen2PossessionChallenge,
+} from './modules/gen2-escrow'
