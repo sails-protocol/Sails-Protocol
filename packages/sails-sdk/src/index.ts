@@ -167,6 +167,7 @@ export {
   decodeBitcoinAddressNetwork,
   type DecodedBitcoinNetwork,
   SigningIntentVerificationError,
+  type EscrowOperation,
   type ExpectedSigningIntent,
   type SigningIntentMismatch,
   type SigningIntentVerification,
