@@ -65,6 +65,13 @@ describe("gen-2 Taproot escrow type sentinel", () => {
     })
   })
 
+  it("only gen2-btc.ts imports the SDK's Gen-2 code (one door to one implementation)", () => {
+    const importers = files(SRC)
+      .filter((f) => /from\s*['"][^'"]*(sails-sdk\/src\/(workspace-bitcoin|modules\/gen2-)|\/gen2-(escrow|spend|signer)['"])/.test(fs.readFileSync(f, 'utf8')))
+      .map((f) => path.relative(SRC, f).split(path.sep).join('/'))
+    expect(importers).toEqual(['modules/open-settlement/gen2-btc.ts'])
+  })
+
   it("MULTISIG_TAPROOT is named only where it is refused", () => {
     expect(countPerFile(/MULTISIG_TAPROOT/g)).toEqual({
       'common/types/trade.ts': 1,
