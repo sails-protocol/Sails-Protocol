@@ -20,6 +20,16 @@ export function gen2CreationOpen(): boolean {
   return config.features?.gen2TaprootEscrow === true && config.multisig?.network === 'regtest'
 }
 
+/**
+ * Every Gen-2 operation on an escrow (keys, proofs, deposit, destination, spend, reconciliation) runs on regtest only.
+ * The flag gates creation alone: with it off, escrows already created keep their whole lifecycle on regtest.
+ */
+export function assertGen2Network(): void {
+  if (config.multisig?.network !== 'regtest') {
+    throw new EscrowError(`Gen-2 Taproot escrows are regtest-only; this node runs on ${config.multisig?.network}.`, 'DISABLED')
+  }
+}
+
 export function assertGen2CreationOpen(): void {
   if (config.features?.gen2TaprootEscrow !== true) {
     throw new EscrowError('Gen-2 Taproot escrow creation is turned off on this node (GEN2_TAPROOT_ESCROW).', 'DISABLED')

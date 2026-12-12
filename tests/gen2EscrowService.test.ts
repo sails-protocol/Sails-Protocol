@@ -260,7 +260,29 @@ describe("gen-2 possession, descriptor confirmation and deposit offer", () => {
     await expect(issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).rejects.toThrow(/does not match its policy/)
     tables.policies[0].outputScript = undefined
     mockConfig.multisig.network = 'testnet'
-    await expect(issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).rejects.toThrow(/built for regtest/)
+    await expect(issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).rejects.toThrow(/regtest-only/)
+  })
+
+  it("off regtest every operation on an existing Gen-2 escrow is refused, before anything is read or written", async () => {
+    await registerAll()
+    const before = JSON.stringify(tables)
+    for (const n of ['testnet', 'mainnet']) {
+      mockConfig.multisig.network = n
+      await expect(registerGen2AccountKey(ESCROW_ID, 'BUYER', 'buyer-1', 'x'.repeat(111))).rejects.toThrow(/regtest-only/)
+      await expect(issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).rejects.toThrow(/regtest-only/)
+      await expect(confirmGen2Descriptor(ESCROW_ID, 'BUYER', 'buyer-1', 'ayfkaxte')).rejects.toThrow(/regtest-only/)
+      await expect(gen2DepositOffer(ESCROW_ID, 'seller-1', ADDRESS)).rejects.toThrow(/regtest-only/)
+      await expect(gen2DestinationRequestFor(ESCROW_ID, 'BUYER', 'buyer-1', ADDRESS)).rejects.toThrow(/regtest-only/)
+    }
+    expect(JSON.stringify(tables)).toBe(before)
+  })
+
+  it("with the flag off on regtest, an escrow already created keeps its lifecycle (only new escrows are blocked)", async () => {
+    await registerAll()
+    mockConfig.features.gen2TaprootEscrow = false
+    expect(() => assertGen2CreationOpen()).toThrow(/turned off/)
+    const challenge = await issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')
+    expect(challenge).toEqual(expect.objectContaining({ challenge: expect.stringMatching(/^[0-9a-f]{64}$/) }))
   })
 })
 

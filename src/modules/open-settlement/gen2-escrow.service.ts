@@ -14,7 +14,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../../common/database'
 import { redis } from '../../common/redis'
 import { atomicConsume } from '../../common/redis/atomic-consume'
-import { gen2OperatorsOfPair } from './gen2-gate'
+import { assertGen2Network, gen2OperatorsOfPair } from './gen2-gate'
 import { assertFundingOpen } from '../../common/funding-gate'
 import { config } from '../../config'
 import { AppError, EscrowError, ForbiddenError, NotFoundError, ValidationError } from '../../common/errors'
@@ -35,6 +35,7 @@ const challengeKey = (challenge: string) => `gen2:possession:${challenge}`
 const network = () => config.multisig.network
 
 export async function loadEscrow(escrowId: string) {
+  assertGen2Network()
   const escrow = await prisma.escrow.findUnique({ where: { id: escrowId }, include: { trade: { select: { buyerId: true, sellerId: true } } } })
   if (!escrow) throw new NotFoundError('Escrow', escrowId)
   if (escrow.type !== 'MULTISIG_TAPROOT') throw new EscrowError(`Escrow ${escrowId} is not a Gen-2 Taproot escrow.`)
@@ -96,6 +97,7 @@ export async function registerGen2AccountKey(escrowId: string, roleInput: string
 }
 
 export async function loadPolicyEscrow(escrowId: string): Promise<{ escrow: Gen2Escrow; checksum: string; policy: { template: string; keys: string[] } }> {
+  assertGen2Network()
   const row = await prisma.gen2EscrowPolicy.findUnique({ where: { escrowId } })
   if (!row) throw new EscrowError(`Escrow ${escrowId} has no Gen-2 policy yet: all five keys must be registered first.`)
   if (row.network !== network()) throw new EscrowError(`Escrow ${escrowId} was built for ${row.network}, not ${network()}.`)

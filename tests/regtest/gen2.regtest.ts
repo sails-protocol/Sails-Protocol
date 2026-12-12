@@ -11,9 +11,13 @@
 //        refused; the seller plus two of the three operators complete it; mined and confirmed.
 //   G2-E agreement during a dispute: the buyer opens a dispute, then both parties sign a cooperative refund before any
 //        ruling; mined; the dispute closes without a ruling.
+//   G2-F reorg before the 3 confirmations: a cooperative release reaches 2 confirmations, its block leaves the active
+//        chain; the escrow stays open, nothing is spent again, a restarted node decides the same; once the block is back
+//        and the spend reaches 3 confirmations the escrow closes exactly once.
 //   In every case the escrow moves only once its spend has 3 confirmations, and the trade follows it. G2-C also takes
 //   the closed payout out of the active chain (invalidateblock): the reorg check flags it for manual review, nothing is
-//   spent again or moved twice, and it records RECONFIRMED once the block is back.
+//   spent again or moved twice, a restarted node does not record it again, and it records RECONFIRMED once the block is
+//   back.
 import { randomBytes } from 'crypto'
 import nacl from 'tweetnacl'
 import * as ecc from 'tiny-secp256k1'
@@ -174,6 +178,19 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     expect(tx.fee * 20).toBeLessThanOrEqual(Number(request.funded.amountSats)) // within 5%
     console.log(`[gen2] fee ${tx.fee} sats at ${rate.toFixed(2)} sat/vB (estimate ${SHIM_FEE_SATS_PER_VBYTE}), net ${tx.vout[0].value} of ${request.funded.amountSats}`)
   }
+  /** A restarted node: the modules loaded again from scratch (nothing kept in memory), on the same database and chain. */
+  async function afterRestart<T>(use: (load: (path: string) => any) => Promise<T>): Promise<T> {
+    let fresh: { load: (path: string) => any; db: any; kv: any } | undefined
+    jest.isolateModules(() => {
+      fresh = { load: (path: string) => require(path), db: require('../../src/common/database').prisma, kv: require('../../src/common/redis').redis }
+    })
+    try {
+      return await use(fresh!.load)
+    } finally {
+      await fresh!.db.$disconnect()
+      fresh!.kv.disconnect()
+    }
+  }
   const unspent = async (e: { funded: { txid: string; vout: number } }) =>
     expect(JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))).toMatchObject({ spent: false })
 
@@ -207,6 +224,14 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     expect((await sweepFor()).requiresManualReview).toEqual([expect.objectContaining({ reason: expect.stringMatching(/back in the mempool/) })])
     expect((await sweepFor()).stillPending).toEqual([e.escrowId]) // recorded once
     const events = await prisma.escrowEvent.count({ where: { escrowId: e.escrowId } })
+    // After a restart: the same decisions from the database alone, nothing recorded or sent again.
+    await afterRestart(async (load) => {
+      const r = await load('../../src/modules/open-settlement/multisig-release-reorg-sweep').sweepMultisigReleaseReorgs()
+      expect(r.stillPending).toContain(e.escrowId)
+      expect(r.requiresManualReview.map((x: { escrowId: string }) => x.escrowId)).not.toContain(e.escrowId)
+      expect(await load('../../src/modules/open-settlement/gen2-spend.service').submitGen2SpendSignature(e.escrowId, e.ids.BUYER, 'again')).toMatchObject({ txid: done.txid })
+    })
+    expect(await prisma.gen2SpendBroadcast.count({ where: { escrowId: e.escrowId } })).toBe(1)
     expect(await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, 'again')).toMatchObject({ txid: done.txid })
     await expect(spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'REFUND')).rejects.toThrow()
     expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId } })).status).toBe('COMPLETED')
@@ -271,5 +296,48 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     expect(await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).toMatchObject({ status: 'RESOLVED', ruling: null, resolution: 'AGREEMENT' })
     console.log(`[gen2] agreement ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
     console.log('REGTEST GEN2 AGREEMENT DURING DISPUTE: PASS')
+  })
+
+  it('G2-F: the spend loses its block before 3 confirmations; the escrow stays open, nothing is spent again, a restart decides the same; it closes once at 3', async () => {
+    const e = await fundedEscrow()
+    await escrowService.markPaymentSent(e.escrowId, e.ids.BUYER)
+    const payout = freshAddress()
+    await authorize(e, 'BUYER', payout)
+    const r = await spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'RELEASE')
+    await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, signSpend(r.psbt, r.path, e.accounts, 'BUYER'), 'RELEASE')
+    const sent = await spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'RELEASE')
+    expect(sent).toMatchObject({ complete: false, sent: true })
+    await mine(2)
+    expect(await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, 'mined')).toMatchObject({ complete: false, confirmations: 2 })
+    const status = async () => (await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId } })).status
+    const before = { status: await status(), events: await prisma.escrowEvent.count({ where: { escrowId: e.escrowId } }) }
+    expect(before.status).toBe('PAYMENT_PENDING')
+
+    const block = JSON.parse(await esplora(`/tx/${sent.txid}/status`)).block_hash as string
+    cli('invalidateblock', block)
+    await waitFor('the spend back in the mempool', async () => (JSON.parse(await esplora(`/tx/${sent.txid}/status`)).confirmed === false ? true : undefined))
+    expect(await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, 'reorged')).toMatchObject({ complete: false, txid: sent.txid, confirmations: 0 })
+    await expect(spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'REFUND', true)).rejects.toThrow() // the outpoint is taken by the recorded spend
+    await afterRestart(async (load) => {
+      expect(await load('../../src/modules/open-settlement/gen2-spend.service').submitGen2SpendSignature(e.escrowId, e.ids.SELLER, 'after restart')).toMatchObject({ complete: false, txid: sent.txid, confirmations: 0 })
+    })
+    expect({ status: await status(), events: await prisma.escrowEvent.count({ where: { escrowId: e.escrowId } }) }).toEqual(before)
+    expect(await prisma.gen2SpendBroadcast.count({ where: { escrowId: e.escrowId } })).toBe(1)
+    expect(JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))).toMatchObject({ spent: true, txid: sent.txid }) // no other spend
+
+    cli('reconsiderblock', block)
+    await waitFor('the spend confirmed again', async () => (JSON.parse(await esplora(`/tx/${sent.txid}/status`)).confirmed === true ? true : undefined))
+    expect(await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, 'back')).toMatchObject({ complete: false, confirmations: 2 })
+    await mine(1)
+    await afterRestart(async (load) => {
+      expect(await load('../../src/modules/open-settlement/gen2-spend.service').submitGen2SpendSignature(e.escrowId, e.ids.BUYER, 'at 3')).toMatchObject({ complete: true, status: 'COMPLETED', txid: sent.txid })
+    })
+    expect(await spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, 'again')).toMatchObject({ txid: sent.txid })
+    expect(await status()).toBe('COMPLETED')
+    expect(await prisma.escrowEvent.count({ where: { escrowId: e.escrowId } })).toBe(before.events + 1) // moved exactly once
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId } })).txReleaseId).toBe(sent.txid)
+    await confirmedPayout(sent.txid, r)
+    console.log(`[gen2] reorg before 3 confirmations: ${sent.txid} stayed open at 0, closed once at 3`)
+    console.log('REGTEST GEN2 REORG BEFORE CLOSE: PASS')
   })
 })

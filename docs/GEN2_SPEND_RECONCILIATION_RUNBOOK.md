@@ -60,9 +60,15 @@ npx ts-node --transpile-only scripts/resolve-held-settlement-provenance.ts --eff
 
 ## Known limits
 
-- The escrow moves after 3 confirmations of the spend. A reorganization deeper than that is detected by the release
-  reorg sweeper (`MULTISIG_RELEASE_REORG_SWEEPER`, off by default: enable it for Gen-2), which also covers Gen-2
-  escrows: it records the payout as no longer confirmed (`REORGED_INVALIDATED`) and logs a warning for manual
-  review, and `RECONFIRMED` once it is mined again. It never moves the escrow or authorizes another spend; the
-  recorded transaction stays the outpoint's only valid spend, and re-broadcasting it (a re-drive) is the recovery.
+- Network and flag: every Gen-2 operation on an escrow is refused off regtest. `GEN2_TAPROOT_ESCROW` gates creation
+  only: with it off, escrows already created keep their whole lifecycle (keys, proofs, deposit, destination, spend,
+  reconciliation) under the same authorizations.
+- The escrow moves after 3 confirmations of the spend. A reorganization before that leaves it open ("waiting for
+  confirmation"): the recorded spend stays the only one, and it closes once that spend reaches 3 confirmations again.
+- A reorganization after that is detected by the release reorg sweeper (`MULTISIG_RELEASE_REORG_SWEEPER`, off by
+  default: enable it for Gen-2). For a Gen-2 escrow whose payout falls back to the mempool, it records the payout as
+  no longer confirmed (`REORGED_INVALIDATED`), logs a warning for manual review, and records `RECONFIRMED` once the
+  payout is mined again. It never moves the escrow or authorizes another spend. The recorded transaction stays the
+  outpoint's only valid spend, and re-broadcasting it (a re-drive) is the recovery. Gen-1 (`MULTISIG`) escrows keep
+  the sweeper's existing behaviour.
 - A recorded spend that the network refuses for good (a defect) keeps the outpoint locked until reviewed code resolves it.

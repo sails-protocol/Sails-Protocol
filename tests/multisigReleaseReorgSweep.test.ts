@@ -148,8 +148,20 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
     expect(mockRecord).not.toHaveBeenCalled()
   })
 
-  it("World B after a confirmed baseline: the closed escrow's payout lost its block and is back in the mempool — recorded once and flagged", async () => {
+  it("World B after a confirmed baseline, Gen-1 (MULTISIG): unchanged, still pending and nothing recorded", async () => {
     mockEscrowFindMany.mockResolvedValue([escrowFixture()])
+    mockListForEscrow.mockResolvedValue([confirmedEvidence()])
+    mockChain({ tipHeight: 800_010, existence: { exists: true, confirmed: false }, outspend: { spent: true, txid: TXID } })
+
+    const result = await sweepMultisigReleaseReorgs()
+
+    expect(result.stillPending).toEqual(['escrow-1'])
+    expect(result.requiresManualReview).toEqual([])
+    expect(mockRecord).not.toHaveBeenCalled()
+  })
+
+  it("World B after a confirmed baseline, Gen-2: the closed escrow's payout lost its block and is back in the mempool — recorded once and flagged", async () => {
+    mockEscrowFindMany.mockResolvedValue([escrowFixture({ type: 'MULTISIG_TAPROOT' })])
     mockListForEscrow.mockResolvedValue([confirmedEvidence()])
     mockChain({ tipHeight: 800_010, existence: { exists: true, confirmed: false }, outspend: { spent: true, txid: TXID } })
 
