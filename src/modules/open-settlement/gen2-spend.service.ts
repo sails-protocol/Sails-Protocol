@@ -181,10 +181,12 @@ export async function gen2SpendRequestFor(escrowId: string, participantId: strin
   if (recorded) refuseOtherPath(escrowId, recorded, f)
   const p = await planFor(escrowId, kind, cooperative)
   const out = p.request.outputs[0]
+  // The payee's signed destination travels with the request: a signer checks who the spend pays without trusting the node.
+  const authorized = await prisma.gen2DestinationAuthorization.findUnique({ where: { escrowId_role: { escrowId, role: p.payee } }, select: { signature: true } })
   return {
     escrowId, kind: p.kind, path: p.path, txid: p.txid, psbt: p.psbt,
     funded: { txid: p.request.funded.txid, vout: p.request.funded.vout, amountSats: p.request.funded.amountSats.toString() },
-    destination: { role: p.payee, address: out.address, amountSats: out.valueSats.toString() },
+    destination: { role: p.payee, address: out.address, amountSats: out.valueSats.toString(), signature: authorized?.signature ?? null },
     feeSats: p.feeSats.toString(), maxFeeRateSatPerVb: p.request.maxFeeRateSatPerVb, maxFeeProportionBps: p.request.maxFeeProportionBps,
     decision: p.decision,
   }

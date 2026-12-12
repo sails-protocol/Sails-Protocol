@@ -3,10 +3,10 @@ import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import {
   buildGen2Policy, gen2PublicPolicy, gen2TapleafHash, gen2EscrowFromPolicy, gen2ProofPsbt, gen2PossessionMessage, gen2DestinationMessage, verifyGen2KeyPossession,
-  verifyGen2Destination, GEN2_POSSESSION_NOTE,
+  verifyGen2Destination, GEN2_POSSESSION_NOTE, gen2DestinationRequest, verifyGen2PublicDestination,
 } from '../src/modules/gen2-escrow'
 import { gen2SpendPsbt, gen2SpendSummary, type Gen2SpendRequest } from '../src/modules/gen2-spend'
-import { registerBitcoinEscrowChain, gen2SpendRequestSummary, type Gen2SpendPayloadV1, type Gen2ProofPayloadV1 } from '../src/modules/gen2-escrow-verifier'
+import { registerBitcoinEscrowChain, gen2SpendRequestSummary, gen2SpendSigningRequest, type Gen2SpendPayloadV1, type Gen2ProofPayloadV1 } from '../src/modules/gen2-escrow-verifier'
 import {
   checkEscrowSigningRequest, verifyEscrowSigningResponse, escrowSigningRequestDigest, cancelEscrowSigningRequest, registerEscrowChain,
   type EscrowSigningRequest,
@@ -19,12 +19,21 @@ const policy = buildGen2Policy({ buyer: accounts[0].publicExtendedKey, seller: a
 const pub = gen2PublicPolicy(policy, 'regtest')
 const FUNDED = { txid: 'ab'.repeat(32), vout: 1, amountSats: 100000n }
 const PAYOUT = 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080'
+const SELLER_PAYOUT = bitcoin.payments.p2wpkh({ pubkey: Buffer.from(accounts[1].deriveChild(9).deriveChild(0).publicKey!), network: bitcoin.networks.regtest }).address!
+/** A party's signed payout address for FUNDED (its account's /0/0 key on the bilateral leaf). */
+function destinationSig(role: 'BUYER' | 'SELLER', address: string): string {
+  const toSign = gen2DestinationRequest({ network: 'regtest', escrowId: 'e-1', role, funded: { txid: FUNDED.txid, vout: FUNDED.vout }, address }, gen2EscrowFromPolicy(policy, 'regtest')).toSign
+  const leafHash = gen2TapleafHash(Buffer.from(pub.leaves.buyerSeller, 'hex'))
+  const sighash = toSign.hashForWitnessV1(0, [Buffer.from(pub.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, leafHash)
+  return Buffer.from(ecc.signSchnorr(sighash, accounts[role === 'BUYER' ? 0 : 1].deriveChild(0).deriveChild(0).privateKey!)).toString('hex')
+}
+const BUYER_PAYEE = { role: 'BUYER' as const, address: PAYOUT, signature: destinationSig('BUYER', PAYOUT) }
 const spend = (over: Partial<Gen2SpendRequest> = {}): Gen2SpendRequest => ({ funded: FUNDED, path: 'BILATERAL', outputs: [{ address: PAYOUT, valueSats: 99500n }], maxFeeRateSatPerVb: 25, ...over })
 
 function request(over: Partial<EscrowSigningRequest<Gen2SpendPayloadV1>> = {}, payload: Partial<Gen2SpendPayloadV1> = {}): EscrowSigningRequest<Gen2SpendPayloadV1> {
   return {
     envelope: 1, chain: 'bitcoin', network: 'regtest', escrowId: 'e-1', roundId: 'r-1', operation: 'RELEASE', payloadVersion: 1,
-    payload: { psbt: gen2SpendPsbt(policy, 'regtest', spend()), policy: pub, path: 'BILATERAL', funded: { txid: FUNDED.txid, vout: FUNDED.vout, amountSats: '100000' }, ...payload },
+    payload: { psbt: gen2SpendPsbt(policy, 'regtest', spend()), policy: pub, path: 'BILATERAL', funded: { txid: FUNDED.txid, vout: FUNDED.vout, amountSats: '100000' }, payee: BUYER_PAYEE, ...payload },
     expiresAt: new Date(Date.now() + 600_000).toISOString(),
     ...over,
   }
@@ -64,6 +73,37 @@ describe("bitcoin escrow verifier: spend requests", () => {
     const check = checkEscrowSigningRequest(make())
     expect(check.ok).toBe(false)
     expect(check.reason).toMatch(reason)
+  })
+
+  it("the operation must match who the spend pays: a label alone never gets a confirmation", () => {
+    const refundPsbt = gen2SpendPsbt(policy, 'regtest', spend({ outputs: [{ address: SELLER_PAYOUT, valueSats: 99500n }] }))
+    const sellerPayee = { role: 'SELLER' as const, address: SELLER_PAYOUT, signature: destinationSig('SELLER', SELLER_PAYOUT) }
+    // The honest refund: pays the seller at the address the seller signed.
+    expect(checkEscrowSigningRequest(request({ operation: 'REFUND' }, { psbt: refundPsbt, payee: sellerPayee }))).toEqual({ ok: true })
+    const refused: [string, EscrowSigningRequest<Gen2SpendPayloadV1>, RegExp][] = [
+      ["a release relabeled as a refund", request({ operation: 'REFUND' }), /a REFUND pays the seller, not the buyer/],
+      ["a refund relabeled as a release", request({}, { psbt: refundPsbt, payee: sellerPayee }), /a RELEASE pays the buyer, not the seller/],
+      ["a payee role swapped without the payee's signature", request({ operation: 'REFUND' }, { payee: { ...BUYER_PAYEE, role: 'SELLER' } }), /not authorized by the seller/],
+      ["an address the buyer never signed", request({}, { payee: { ...BUYER_PAYEE, address: SELLER_PAYOUT } }), /not authorized by the buyer/],
+      ["a buyer-signed address the PSBT does not pay", request({}, { psbt: refundPsbt }), /pays someone other than the buyer's authorized address/],
+      ["no payee at all", request({}, { payee: undefined as never }), /pays the buyer, not the undefined/],
+    ]
+    for (const [what, r, reason] of refused) {
+      const check = checkEscrowSigningRequest(r)
+      expect([what, check.ok]).toEqual([what, false])
+      expect(check.reason).toMatch(reason)
+    }
+  })
+
+  it("builds the signing request from the node's spend request; no payee signature, no request", () => {
+    const r0 = request()
+    const node = { escrowId: 'e-1', kind: 'RELEASE' as const, path: 'BILATERAL' as const, txid: gen2SpendRequestSummary(r0).txid, psbt: r0.payload.psbt,
+      funded: { txid: FUNDED.txid, vout: FUNDED.vout, amountSats: '100000' }, destination: { role: 'BUYER' as const, address: PAYOUT, signature: BUYER_PAYEE.signature } }
+    const r = gen2SpendSigningRequest(node, pub, 'regtest', { expiresAt: r0.expiresAt, returnTo: 'https://market.example/trade/t-1' })
+    expect(r).toMatchObject({ chain: 'bitcoin', escrowId: 'e-1', roundId: node.txid, operation: 'RELEASE', returnTo: 'https://market.example/trade/t-1', payload: { payee: BUYER_PAYEE } })
+    expect(checkEscrowSigningRequest(r)).toEqual({ ok: true })
+    expect(() => gen2SpendSigningRequest({ ...node, destination: { ...node.destination, signature: null } }, pub, 'regtest', { expiresAt: r0.expiresAt })).toThrow(/has not signed its payout address/)
+    expect(verifyGen2PublicDestination({ network: 'regtest', escrowId: 'e-1', role: 'BUYER', funded: { txid: FUNDED.txid, vout: FUNDED.vout }, address: PAYOUT }, BUYER_PAYEE.signature, pub)).toBe(true)
   })
 
   it("the 'bitcoin' chain is registered once, and by nobody else", () => {

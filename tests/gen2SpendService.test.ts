@@ -181,7 +181,7 @@ describe("gen-2 cooperative spend (both parties)", () => {
     const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')
     const fee = gen2SpendFee(policy, 'regtest', { funded: { txid: FUNDED, vout: 1, amountSats: 100_000n }, path: 'BILATERAL', address: BUYER_ADDR, maxFeeRateSatPerVb: 25, feeRateSatPerVb: 10 })
     expect(fee).toBeLessThan(25n * 100n) // the estimate (10 sat/vB) over the leaf's size bound, not the cap
-    expect(r).toMatchObject({ kind: 'RELEASE', path: 'BILATERAL', destination: { role: 'BUYER', address: BUYER_ADDR, amountSats: (100_000n - fee).toString() }, feeSats: fee.toString(), maxFeeRateSatPerVb: 25, maxFeeProportionBps: 500, decision: null })
+    expect(r).toMatchObject({ kind: 'RELEASE', path: 'BILATERAL', destination: { role: 'BUYER', address: BUYER_ADDR, amountSats: (100_000n - fee).toString(), signature: destinations.find((d) => d.role === 'BUYER')!.signature }, feeSats: fee.toString(), maxFeeRateSatPerVb: 25, maxFeeProportionBps: 500, decision: null })
     const tx = bitcoin.Psbt.fromBase64(r.psbt).txOutputs
     expect(tx).toHaveLength(1)
     expect(await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'RELEASE')).toMatchObject({ complete: false, signers: ['BUYER'] })

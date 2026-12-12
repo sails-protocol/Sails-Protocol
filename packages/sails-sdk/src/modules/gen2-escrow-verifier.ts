@@ -11,7 +11,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes } from '../encoding'
 import { registerReservedEscrowChain, type EscrowChainVerifier, type EscrowSigningRequest, type EscrowSigningResponse, type ExternalSigningCheck } from './escrow-signing'
 import {
-  gen2TapleafHash, gen2ProofPsbt, gen2PublicDestinationMessage, gen2PublicPossessionMessage, verifyGen2PublicPolicy, GEN2_POSSESSION_NOTE,
+  gen2TapleafHash, gen2ProofPsbt, gen2PublicDestinationMessage, gen2PublicPossessionMessage, verifyGen2PublicPolicy, verifyGen2PublicDestination, GEN2_POSSESSION_NOTE,
   type Gen2PublicPolicy, type Gen2Role,
 } from './gen2-escrow'
 import { gen2PublicSpendSummary, type Gen2PublicSpendSummary, type Gen2SpendPath } from './gen2-spend'
@@ -23,6 +23,8 @@ export interface Gen2SpendPayloadV1 {
   path: Gen2SpendPath
   /** amountSats as a decimal string (JSON has no bigint). */
   funded: { txid: string; vout: number; amountSats: string }
+  /** Who the spend pays: the payee's role, its address and its signed destination proof for the funded outpoint. */
+  payee: { role: 'BUYER' | 'SELLER'; address: string; signature: string }
 }
 
 /** Signed response payload v1: the same PSBT with the signer's script-path signatures. */
@@ -93,7 +95,46 @@ function leafOf(p: Gen2SpendPayloadV1): { script: string; keys: string[] } {
 export function gen2SpendRequestSummary(request: EscrowSigningRequest<Gen2SpendPayloadV1>): Gen2PublicSpendSummary {
   const p = request.payload
   if (!/^\d{1,16}$/.test(String(p?.funded?.amountSats))) throw new Error('bad funded amount')
-  return gen2PublicSpendSummary(String(p.psbt), p.policy, request.network as 'regtest', p.path, { txid: String(p.funded.txid), vout: p.funded.vout, amountSats: BigInt(p.funded.amountSats) })
+  const summary = gen2PublicSpendSummary(String(p.psbt), p.policy, request.network as 'regtest', p.path, { txid: String(p.funded.txid), vout: p.funded.vout, amountSats: BigInt(p.funded.amountSats) })
+  // The operation's label alone proves nothing: RELEASE must pay the buyer and REFUND the seller, at the address that
+  // party signed for this deposit. Anything else is refused, so a screen never offers to confirm it.
+  const payee = PAYEE_OF[request.operation]
+  if (!payee) throw new Error('the bitcoin escrow spends by RELEASE or REFUND only')
+  if (p.payee?.role !== payee) throw new Error(`a ${request.operation} pays the ${payee.toLowerCase()}, not the ${String(p.payee?.role).toLowerCase()}`)
+  const f = { network: request.network as 'regtest', escrowId: request.escrowId, role: payee, funded: { txid: String(p.funded.txid), vout: p.funded.vout }, address: String(p.payee.address) }
+  if (!verifyGen2PublicDestination(f, String(p.payee.signature), p.policy)) throw new Error(`the payout address was not authorized by the ${payee.toLowerCase()} for this deposit`)
+  if (summary.outputs.some((o) => o.address !== f.address)) throw new Error(`the spend pays someone other than the ${payee.toLowerCase()}'s authorized address`)
+  return summary
+}
+
+const PAYEE_OF: Record<string, 'BUYER' | 'SELLER' | undefined> = { RELEASE: 'BUYER', REFUND: 'SELLER' }
+
+/** The spend request the node returns (POST …/spend-request), as far as a signing request needs it. */
+export interface Gen2NodeSpendRequest {
+  escrowId: string
+  kind: 'RELEASE' | 'REFUND'
+  path: Gen2SpendPath
+  txid: string
+  psbt: string
+  funded: { txid: string; vout: number; amountSats: string }
+  destination: { role: 'BUYER' | 'SELLER'; address: string; signature: string | null }
+}
+
+/**
+ * Builds the envelope request for a node spend request: the operation is the spend's kind, the round its transaction
+ * id. Throws when the payee's destination proof is missing. The request still has to pass checkEscrowSigningRequest.
+ */
+export function gen2SpendSigningRequest(spend: Gen2NodeSpendRequest, policy: Gen2PublicPolicy, network: 'regtest', opts: { expiresAt: string; returnTo?: string }): EscrowSigningRequest<Gen2SpendPayloadV1> {
+  if (!spend.destination?.signature) throw new Error('the payee has not signed its payout address')
+  return {
+    envelope: 1, chain: 'bitcoin', network, escrowId: spend.escrowId, roundId: spend.txid, operation: spend.kind, payloadVersion: 1,
+    payload: {
+      psbt: spend.psbt, policy, path: spend.path, funded: { txid: spend.funded.txid, vout: spend.funded.vout, amountSats: String(spend.funded.amountSats) },
+      payee: { role: spend.destination.role, address: spend.destination.address, signature: spend.destination.signature },
+    },
+    ...(opts.returnTo !== undefined ? { returnTo: opts.returnTo } : {}),
+    expiresAt: opts.expiresAt,
+  }
 }
 
 export const bitcoinEscrowVerifier: EscrowChainVerifier = {
@@ -118,7 +159,7 @@ export const bitcoinEscrowVerifier: EscrowChainVerifier = {
     }
     const p = request.payload as Gen2SpendPayloadV1
     const s = gen2SpendRequestSummary(request as EscrowSigningRequest<Gen2SpendPayloadV1>)
-    const canonical = JSON.stringify([s.txid, p.path, p.policy.outputScript, p.policy.publicDescriptorChecksum, p.funded.txid, p.funded.vout, String(p.funded.amountSats)])
+    const canonical = JSON.stringify([s.txid, p.path, p.policy.outputScript, p.policy.publicDescriptorChecksum, p.funded.txid, p.funded.vout, String(p.funded.amountSats), p.payee.role, p.payee.address, p.payee.signature])
     return bytesToHex(sha256(new TextEncoder().encode(canonical)))
   },
   verifySigned(request: EscrowSigningRequest, response: EscrowSigningResponse): ExternalSigningCheck {

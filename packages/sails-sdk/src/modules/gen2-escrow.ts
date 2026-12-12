@@ -551,3 +551,11 @@ export function gen2PublicPossessionMessage(f: Gen2PossessionFields, p: Gen2Publ
 export function gen2PublicDestinationMessage(f: Gen2DestinationFields, p: Gen2PublicPolicy): string {
   return gen2DestinationMessage(f, proofViewOf(p))
 }
+
+/**
+ * verifyGen2Destination() from the public policy alone: whether the role signed this payout address for this funded
+ * outpoint. Lets any signer check who a spend pays without the node's word for it.
+ */
+export function verifyGen2PublicDestination(f: Gen2DestinationFields, signatureHex: string, p: Gen2PublicPolicy): boolean {
+  return verifyGen2Destination(f, signatureHex, proofViewOf(p))
+}
