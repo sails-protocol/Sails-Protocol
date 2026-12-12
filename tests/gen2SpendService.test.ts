@@ -308,7 +308,7 @@ describe("the recorded plan, one spend per outpoint, and the recorded broadcast"
     disputeRow = { id: 'd-1', status: 'OPEN', ruling: null }
     await expect(gen2SpendRequestFor(ESCROW_ID, 'arb-1')).rejects.toThrow(/only a cooperative spend of both parties/)
     const r = await gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'REFUND', true)
-    expect(r).toMatchObject({ kind: 'REFUND', path: 'BILATERAL', destination: { role: 'SELLER', address: SELLER_ADDR } })
+    expect(r).toMatchObject({ kind: 'REFUND', path: 'BILATERAL', destination: { role: 'SELLER', address: SELLER_ADDR, signature: destinations.find((d) => d.role === 'SELLER')!.signature } }) // only the payee's proof
     await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'REFUND', true)
     expect(await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'REFUND', true)).toMatchObject({ complete: true, status: 'REFUNDED' })
     expect(broadcasts).toHaveLength(1) // the valid agreement is sent, once
