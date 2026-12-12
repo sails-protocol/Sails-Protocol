@@ -40,5 +40,5 @@ export function acceptsAnyMethod<T>(offerMethods: readonly T[], selected: readon
   return selected.length === 0 || offerMethods.some((m) => selected.includes(m))
 }
 
-/** True when the node accepts this method today; everything else is shown with "Em breve" (PO 2026-12-11). */
+/** True when this method is enabled in the offer form today; everything else is shown with "Em breve" (PO 2026-12-11). */
 export const isPaymentMethodAvailable = (m: PaymentMethod): boolean => (PAYMENT_METHODS as readonly string[]).includes(m) && !isFuturePaymentMethod(m)

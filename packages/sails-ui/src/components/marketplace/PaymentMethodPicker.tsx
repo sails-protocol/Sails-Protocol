@@ -34,7 +34,7 @@ const CATEGORY_ICON: Record<PaymentMethodCategory, typeof Landmark> = { BANK: La
 export function PaymentMethodPicker({ methods, value, onChange }: Props) {
   const options = useMemo<ComboboxOption<PaymentMethod>[]>(() => methods.map((m) => {
     const Icon = CATEGORY_ICON[PAYMENT_METHOD_CATEGORY[m]]
-    // Not accepted by the node yet: drawn and tagged "Em breve", not selectable (the demo keeps all selectable).
+    // Not enabled yet: drawn and tagged "Em breve", not selectable (the demo keeps all selectable).
     const soon = !isDemoMode() && !isPaymentMethodAvailable(m)
     const cat = PAYMENT_METHOD_CATEGORY[m]
     const logo = paymentLogoUrl(m)
