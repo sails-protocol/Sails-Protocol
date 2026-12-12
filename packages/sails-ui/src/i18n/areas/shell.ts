@@ -43,7 +43,7 @@ export default defineArea(
     'shell.tradesTabs.inDispute': 'em disputa',
 
     'shell.onboarding.marketplace.title': 'Marketplace P2P com escrow',
-    'shell.onboarding.marketplace.description': 'Compre e venda cripto direto com outra pessoa. Cada trade mostra o tipo de escrow e quem pode assinar a liberação; em uma disputa, um árbitro designado também pode assinar.',
+    'shell.onboarding.marketplace.description': 'Compre e venda cripto direto com outra pessoa. O tipo de escrow define quais assinaturas são necessárias para liberar os fundos. Quando uma disputa precisa de decisão, uma pessoa designada decide.',
     'shell.onboarding.escrow.title': 'Os fundos ficam no escrow durante o trade',
     'shell.onboarding.escrow.description': 'O vendedor deposita os fundos no escrow. O comprador paga e marca o pagamento como enviado; o vendedor confere e libera. Se algo der errado, o trade pode ir para disputa. Cada trade mostra quem decide a disputa e o que acontece ao fim do prazo.',
     'shell.onboarding.chat.title': 'Chat direto, com criptografia opcional',
@@ -129,7 +129,7 @@ export default defineArea(
       'shell.tradesTabs.inDispute': 'in dispute',
 
       'shell.onboarding.marketplace.title': 'P2P marketplace with escrow',
-      'shell.onboarding.marketplace.description': 'Buy and sell crypto directly with another person. Each trade shows the escrow type and who can sign the release; in a dispute, an assigned arbitrator can also sign.',
+      'shell.onboarding.marketplace.description': 'Buy and sell crypto directly with another person. The escrow type defines which signatures are needed to release the funds. When a dispute needs a decision, a designated person decides.',
       'shell.onboarding.escrow.title': 'The funds stay in escrow during the trade',
       'shell.onboarding.escrow.description': 'The seller deposits the funds in escrow. The buyer pays and marks the payment as sent; the seller checks and releases. If something goes wrong, the trade can go to a dispute. Each trade shows who decides the dispute and what happens when the deadline ends.',
       'shell.onboarding.chat.title': 'Direct chat, with optional encryption',
@@ -214,7 +214,7 @@ export default defineArea(
       'shell.tradesTabs.inDispute': 'en disputa',
 
       'shell.onboarding.marketplace.title': 'Mercado P2P con escrow',
-      'shell.onboarding.marketplace.description': 'Compra y vende cripto directamente con otra persona. Cada trade muestra el tipo de escrow y quién puede firmar la liberación; en una disputa, un árbitro designado también puede firmar.',
+      'shell.onboarding.marketplace.description': 'Compra y vende cripto directamente con otra persona. El tipo de escrow define qué firmas se necesitan para liberar los fondos. Cuando una disputa necesita una decisión, la decide una persona designada.',
       'shell.onboarding.escrow.title': 'Los fondos permanecen en el escrow durante el trade',
       'shell.onboarding.escrow.description': 'El vendedor deposita los fondos en el escrow. El comprador paga y marca el pago como enviado; el vendedor comprueba y libera. Si algo sale mal, el trade puede ir a disputa. Cada trade muestra quién decide la disputa y qué pasa al vencer el plazo.',
       'shell.onboarding.chat.title': 'Chat directo, con cifrado opcional',
@@ -299,7 +299,7 @@ export default defineArea(
       'shell.tradesTabs.inDispute': 'en litige',
 
       'shell.onboarding.marketplace.title': 'Place de marché P2P avec escrow',
-      'shell.onboarding.marketplace.description': 'Achetez et vendez des cryptos directement avec une autre personne. Chaque trade indique le type d’escrow et qui peut signer la libération ; en cas de litige, un arbitre désigné peut aussi signer.',
+      'shell.onboarding.marketplace.description': 'Achetez et vendez des cryptos directement avec une autre personne. Le type d’escrow définit quelles signatures sont nécessaires pour libérer les fonds. Lorsqu’un litige nécessite une décision, une personne désignée tranche.',
       'shell.onboarding.escrow.title': 'Les fonds restent dans l’escrow pendant le trade',
       'shell.onboarding.escrow.description': 'Le vendeur dépose les fonds dans l’escrow. L’acheteur paie et marque le paiement comme envoyé ; le vendeur vérifie et libère. En cas de problème, le trade peut passer en litige. Chaque trade indique qui tranche le litige et ce qui se passe à la fin du délai.',
       'shell.onboarding.chat.title': 'Chat direct, avec chiffrement facultatif',
@@ -384,7 +384,7 @@ export default defineArea(
       'shell.tradesTabs.inDispute': 'im Streitfall',
 
       'shell.onboarding.marketplace.title': 'P2P-Marktplatz mit Escrow',
-      'shell.onboarding.marketplace.description': 'Kaufe und verkaufe Krypto direkt mit einer anderen Person. Jeder Trade zeigt den Escrow-Typ und wer die Freigabe signieren kann; in einem Streitfall kann auch eine zugewiesene Schiedsperson signieren.',
+      'shell.onboarding.marketplace.description': 'Kaufe und verkaufe Krypto direkt mit einer anderen Person. Der Escrow-Typ legt fest, welche Signaturen zur Freigabe der Gelder nötig sind. Wenn ein Streitfall eine Entscheidung braucht, entscheidet eine benannte Schiedsperson.',
       'shell.onboarding.escrow.title': 'Die Mittel bleiben während des Trades im Escrow',
       'shell.onboarding.escrow.description': 'Der Verkäufer hinterlegt die Mittel im Escrow. Der Käufer zahlt und markiert die Zahlung als gesendet; der Verkäufer prüft und gibt frei. Wenn etwas schiefgeht, kann der Trade in einen Streitfall gehen. Jeder Trade zeigt, wer den Streitfall entscheidet und was nach Ablauf der Frist passiert.',
       'shell.onboarding.chat.title': 'Direkter Chat mit optionaler Verschlüsselung',

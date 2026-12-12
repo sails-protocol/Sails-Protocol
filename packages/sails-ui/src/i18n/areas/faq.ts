@@ -98,7 +98,7 @@ export default defineArea(
     'faq.fees.t4.spaceNote': 'O preço da hospedagem não muda a taxa do protocolo',
 
     'faq.dispute.q': 'O que faço se a outra parte não responde ou o pagamento deu problema?',
-    'faq.dispute.a': 'Abra uma disputa no trade e junte as evidências. O árbitro registra uma decisão. A liberação ainda pode depender de assinaturas, por isso a tela diz “Decisão registrada”.',
+    'faq.dispute.a': 'Abra uma disputa no trade e junte as evidências. Quando uma disputa precisa de decisão, uma pessoa designada decide. Registrar a decisão, por si só, não movimenta os fundos. A execução depende das assinaturas exigidas pelo tipo de escrow.',
     'faq.d2.s1': 'Pagamento enviado',
     'faq.d2.s2': 'Disputa aberta',
     'faq.d2.s3': 'Decisão registrada',
@@ -223,7 +223,7 @@ export default defineArea(
       'faq.fees.t4.spaceNote': 'The hosting price does not change the protocol fee',
 
       'faq.dispute.q': 'What do I do if the other party does not respond or there is a problem with the payment?',
-      'faq.dispute.a': 'Open a dispute in the trade and gather the evidence. The arbitrator records a ruling. The release may still depend on signatures, so the screen says “Ruling recorded”.',
+      'faq.dispute.a': 'Open a dispute in the trade and gather the evidence. When a dispute needs a decision, a designated person decides. Recording the decision, by itself, does not move the funds. Carrying it out depends on the signatures the escrow type requires.',
       'faq.d2.s1': 'Payment sent',
       'faq.d2.s2': 'Dispute opened',
       'faq.d2.s3': 'Ruling recorded',
@@ -347,7 +347,7 @@ export default defineArea(
       'faq.fees.t4.spaceNote': 'El precio del alojamiento no cambia la comisión del protocolo',
 
       'faq.dispute.q': '¿Qué hago si la otra parte no responde o el pago tuvo un problema?',
-      'faq.dispute.a': 'Abre una disputa en el trade y reúne las pruebas. El árbitro registra una decisión. La liberación aún puede depender de firmas, por eso la pantalla dice “Decisión registrada”.',
+      'faq.dispute.a': 'Abre una disputa en el trade y reúne las pruebas. Cuando una disputa necesita una decisión, la decide una persona designada. El solo hecho de registrar la decisión no transfiere fondos. La ejecución depende de las firmas que exige el tipo de escrow.',
       'faq.d2.s1': 'Pago enviado',
       'faq.d2.s2': 'Disputa abierta',
       'faq.d2.s3': 'Decisión registrada',
@@ -471,7 +471,7 @@ export default defineArea(
       'faq.fees.t4.spaceNote': 'Le prix de l’hébergement ne change pas les frais du protocole',
 
       'faq.dispute.q': 'Que faire si l’autre partie ne répond pas ou si le paiement a posé problème ?',
-      'faq.dispute.a': 'Ouvrez un litige dans le trade et rassemblez les preuves. L’arbitre enregistre une décision. La libération peut encore dépendre de signatures, c’est pourquoi l’écran indique « Décision enregistrée ».',
+      'faq.dispute.a': 'Ouvrez un litige dans le trade et rassemblez les preuves. Lorsqu’un litige nécessite une décision, une personne désignée tranche. Le simple fait d’enregistrer la décision ne transfère pas de fonds. L’exécution dépend des signatures exigées par le type d’escrow.',
       'faq.d2.s1': 'Paiement envoyé',
       'faq.d2.s2': 'Litige ouvert',
       'faq.d2.s3': 'Décision enregistrée',
@@ -595,7 +595,7 @@ export default defineArea(
       'faq.fees.t4.spaceNote': 'Der Hosting-Preis ändert die Protokollgebühr nicht',
 
       'faq.dispute.q': 'Was tun, wenn die andere Partei nicht antwortet oder es ein Problem mit der Zahlung gab?',
-      'faq.dispute.a': 'Eröffne im Trade einen Streitfall und füge die Nachweise hinzu. Die Schiedsperson erfasst eine Entscheidung. Die Freigabe kann noch von Signaturen abhängen, deshalb zeigt der Bildschirm „Entscheidung erfasst“.',
+      'faq.dispute.a': 'Eröffne im Trade einen Streitfall und füge die Nachweise hinzu. Wenn ein Streitfall eine Entscheidung braucht, entscheidet eine benannte Schiedsperson. Das Erfassen der Entscheidung allein bewegt keine Gelder. Die Ausführung hängt von den Signaturen ab, die der Escrow-Typ verlangt.',
       'faq.d2.s1': 'Zahlung gesendet',
       'faq.d2.s2': 'Streitfall eröffnet',
       'faq.d2.s3': 'Entscheidung erfasst',
