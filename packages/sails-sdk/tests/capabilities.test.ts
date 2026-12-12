@@ -113,7 +113,11 @@ describe('SailsCapabilitiesModule.ensureCanonicalGrants (Issue #303)', () => {
     '2026-12-03T12:00:00-14:01',
     '2026-12-03T12:00:00+23:59',
     '2026-12-03T12:00:00-23:59',
-  ])('re-issues a canonical grant with an out-of-range UTC offset: %s', async (expiresAt) => {
+    '2099-12-03T12:00:00',
+    '2099-12-03',
+    '2099-12-03 12:00:00Z',
+    '4070908800000',
+  ])('re-issues a canonical grant whose expiry is outside the Sails timestamp profile: %s', async (expiresAt) => {
     const malformed = { ...settlement, constraints: { expiresAt } }
     const fetchImpl = jest.fn()
       .mockResolvedValueOnce(ok(200, [trade, malformed]))
@@ -124,8 +128,8 @@ describe('SailsCapabilitiesModule.ensureCanonicalGrants (Issue #303)', () => {
     expect(result.map((g) => g.grantId).sort()).toEqual(['s2', 't'])
   })
 
-  it('keeps a canonical grant with the maximum valid UTC offset live', async () => {
-    const valid = { ...settlement, constraints: { expiresAt: '2099-12-03T12:00:00+14:00' } }
+  it.each(['2099-12-03T12:00:00+14:00', '2099-12-03T12:00:00-14:00'])('keeps a canonical grant with the maximum valid UTC offset live: %s', async (expiresAt) => {
+    const valid = { ...settlement, constraints: { expiresAt } }
     const fetchImpl = jest.fn().mockResolvedValueOnce(ok(200, [trade, valid]))
     await new SailsCapabilitiesModule(authedTransport(fetchImpl)).ensureCanonicalGrants('u')
     expect(fetchImpl).toHaveBeenCalledTimes(1)

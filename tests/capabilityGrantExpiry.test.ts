@@ -30,6 +30,10 @@ describe('CapabilityGrant expiry semantics (ADR-004)', () => {
     '2026-02-30T00:00:00.000Z',
     '2026-12-03T25:00:00.000Z',
     '2026-12-03T12:00:00',
+    '2099-12-03T12:00:00',
+    '2099-12-03',
+    '2099-12-03 12:00:00Z',
+    '4070908800000',
     123,
     null,
   ])('treats malformed expiresAt %p as invalid and expired', (expiresAt) => {
