@@ -87,6 +87,13 @@ describe("gen-2 steps: resume the same escrow from recorded facts", () => {
 })
 
 describe("gen-2 steps: who may read them", () => {
+  it("a failure while resolving the roles is not turned into a refusal", async () => {
+    const gate = require('../src/modules/open-settlement/gen2-gate')
+    const spy = jest.spyOn(gate, 'gen2OperatorsOfPair').mockRejectedValueOnce(new Error('database unavailable'))
+    await expect(gen2StepsFor(ESCROW_ID, 'buyer-1')).rejects.toThrow('database unavailable')
+    spy.mockRestore()
+  })
+
   it("a third party is refused; an unknown escrow is not found", async () => {
     await expect(gen2StepsFor(ESCROW_ID, 'someone-else')).rejects.toBeInstanceOf(ForbiddenError)
     escrowRow = null

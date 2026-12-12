@@ -20,7 +20,12 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   const escrow = await loadEscrow(escrowId)
   const mine: Gen2Role[] = []
   for (const role of GEN2_ROLES) {
-    try { await assertActsFor(escrow, role, participantId); mine.push(role) } catch { /* not this role */ }
+    try {
+      await assertActsFor(escrow, role, participantId)
+      mine.push(role)
+    } catch (e) {
+      if (!(e instanceof ForbiddenError)) throw e // only "not this role" is skipped; a lookup failure is not a 403
+    }
   }
   if (mine.length === 0) throw new ForbiddenError('Not a participant of this escrow.')
 
