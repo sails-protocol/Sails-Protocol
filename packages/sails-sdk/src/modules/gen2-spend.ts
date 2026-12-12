@@ -120,6 +120,15 @@ function build(policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequ
   return { psbt, escrow, leaf, leafHash }
 }
 
+/**
+ * The miner fee that pays exactly the cap for a one-output spend to `address`: floor(cap × the finalized size bound of
+ * the path's leaf). The size does not depend on the output value, so this is the fee the spend pays.
+ */
+export function gen2SpendFeeAtCap(policy: Gen2Policy, network: EscrowKeyNetwork, req: Omit<Gen2SpendRequest, 'outputs'> & { address: string }): bigint {
+  const { psbt, leaf } = build(policy, network, { ...req, outputs: [{ address: req.address, valueSats: req.funded.amountSats - 1n }] })
+  return BigInt(Math.floor(req.maxFeeRateSatPerVb * estimatedVsize(bitcoin.Transaction.fromBuffer(psbt.data.getTransaction()), leaf, req.path)))
+}
+
 const u32 = (v: number) => Uint8Array.from([v >>> 24, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff])
 
 /** The PSBT (base64) for one decision. Throws on any input it refuses. */

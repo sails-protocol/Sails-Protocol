@@ -23,12 +23,18 @@ const fns = {
   submitGen2Destination: jest.fn(async (..._a: unknown[]) => ({ authorized: true })),
 }
 jest.mock('../src/modules/open-settlement/gen2-escrow.service', () => fns)
+const spendFns = {
+  gen2SpendRequestFor: jest.fn(async (..._a: unknown[]) => ({ psbt: 'p' })),
+  submitGen2SpendSignature: jest.fn(async (..._a: unknown[]) => ({ complete: false })),
+}
+jest.mock('../src/modules/open-settlement/gen2-spend.service', () => spendFns)
 
 import { gen2EscrowRoutes } from '../src/modules/open-settlement/gen2-escrow.routes'
 
 const ID = '123e4567-e89b-12d3-a456-426614174000'
 const XPUB = 'tpub' + 'x'.repeat(107)
 const base = `/v1/settlement/gen2/escrows/${ID}`
+const PSBT = 'cHNidP8B' + 'A'.repeat(60)
 const PAYOUT = 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk'
 const ADDR = 'bcrt1p25x7ljygs76jf4cktln885gpxmnn0mhxhr6duln7ukervgz92xzq9lm7ul'
 const bodies: Record<string, object> = {
@@ -39,19 +45,21 @@ const bodies: Record<string, object> = {
   'deposit-offer': { clientAddress: ADDR },
   'destination-request': { role: 'SELLER', address: PAYOUT },
   destination: { role: 'BUYER', address: PAYOUT, signature: 'c'.repeat(128) },
+  'spend-request': { kind: 'RELEASE' },
+  'spend-signature': { psbt: PSBT, cooperative: true },
 }
 
 describe("gen-2 escrow routes", () => {
   const app = Fastify()
   beforeAll(async () => { await app.register(gen2EscrowRoutes); await app.ready() })
   afterAll(async () => { await app.close() })
-  beforeEach(() => { Object.values(fns).forEach((f) => f.mockClear()); limited.length = 0 })
+  beforeEach(() => { [...Object.values(fns), ...Object.values(spendFns)].forEach((f) => f.mockClear()); limited.length = 0 })
   const post = (path: string, payload: object, participant?: string) =>
     app.inject({ method: 'POST', url: `${base}/${path}`, payload, headers: participant ? { 'x-participant': participant } : {} })
 
   it("every route requires a session", async () => {
     for (const [path, body] of Object.entries(bodies)) expect((await post(path, body)).statusCode).toBe(401)
-    Object.values(fns).forEach((f) => expect(f).not.toHaveBeenCalled())
+    for (const f of [...Object.values(fns), ...Object.values(spendFns)]) expect(f).not.toHaveBeenCalled()
   })
 
   it("passes the session participant and the path id; only challenge issuance is rate limited", async () => {
@@ -61,6 +69,8 @@ describe("gen-2 escrow routes", () => {
     expect(fns.submitGen2Possession).toHaveBeenCalledWith(ID, 'ARBITER_3', 'u1', 'a'.repeat(64), 'b'.repeat(128))
     expect(fns.gen2DestinationRequestFor).toHaveBeenCalledWith(ID, 'SELLER', 'u1', PAYOUT)
     expect(fns.submitGen2Destination).toHaveBeenCalledWith(ID, 'BUYER', 'u1', PAYOUT, 'c'.repeat(128))
+    expect(spendFns.gen2SpendRequestFor).toHaveBeenCalledWith(ID, 'u1', 'RELEASE', undefined)
+    expect(spendFns.submitGen2SpendSignature).toHaveBeenCalledWith(ID, 'u1', PSBT, undefined, true)
     expect(fns.confirmGen2Descriptor).toHaveBeenCalledWith(ID, 'BUYER', 'u1', 'ayfkaxte')
     expect(fns.gen2DepositOffer).toHaveBeenCalledWith(ID, 'u1', ADDR)
     expect(limited).toEqual([`gen2-challenge:${base}/possession-challenge`])
@@ -74,8 +84,9 @@ describe("gen-2 escrow routes", () => {
       ['deposit-offer', { clientAddress: 'x', policy: {} }],
       ['destination-request', { role: 'ARBITER_1', address: PAYOUT }], ['destination', { ...bodies.destination, fundingTxid: 'ab'.repeat(32) }],
       ['destination', { ...bodies.destination, signature: 'C'.repeat(128) }],
+      ['spend-request', { kind: 'SPLIT' }], ['spend-signature', { psbt: PSBT, role: 'ARBITER_1' }], ['spend-request', { kind: 'REFUND', cooperative: 'yes' }],
     ] as const) expect((await post(path, body, 'u1')).statusCode).toBeGreaterThanOrEqual(400)
     expect((await app.inject({ method: 'POST', url: '/v1/settlement/gen2/escrows/nope/keys', payload: bodies.keys, headers: { 'x-participant': 'u1' } })).statusCode).toBeGreaterThanOrEqual(400)
-    Object.values(fns).forEach((f) => expect(f).not.toHaveBeenCalled())
+    for (const f of [...Object.values(fns), ...Object.values(spendFns)]) expect(f).not.toHaveBeenCalled()
   })
 })

@@ -543,6 +543,9 @@ model Escrow {
   gen2Policy         Gen2EscrowPolicy?
   gen2Possessions    Gen2KeyPossession[]
   gen2Destinations   Gen2DestinationAuthorization[]
+  gen2SpendSignatures Gen2SpendSignature[]
+  gen2SpendPlans      Gen2SpendPlan[]
+  gen2SpendBroadcast  Gen2SpendBroadcast?
   gen2Confirmations  Gen2DescriptorConfirmation[]
   pendingTransaction EscrowPendingTransaction?
   // Missão 11 Fase 9.1 §1 — the durable funding-evidence trail (see that
@@ -2972,6 +2975,55 @@ model Gen2DestinationAuthorization {
 
   @@unique([escrowId, role])
   @@map("gen2_destination_authorizations")
+}
+
+/// A role's checked Schnorr signature for the escrow's one Gen-2 spend (unsigned txid). Append-only.
+model Gen2SpendSignature {
+  id        String   @id @default(uuid())
+  escrowId  String
+  escrow    Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  txid      String
+  path      String
+  role      String
+  pubkey    String
+  signature String
+  createdAt DateTime @default(now())
+
+  @@unique([escrowId, txid, role])
+  @@map("gen2_spend_signatures")
+}
+
+model Gen2SpendPlan {
+  id                 String              @id @default(uuid())
+  escrowId           String
+  escrow             Escrow              @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  kind               String
+  path               String
+  payee              String
+  address            String
+  valueSats          BigInt
+  feeSats            BigInt
+  maxFeeRateSatPerVb Float
+  txid               String
+  psbt               String
+  createdAt          DateTime            @default(now())
+  broadcasts         Gen2SpendBroadcast[]
+
+  @@unique([escrowId, path, kind])
+  @@map("gen2_spend_plans")
+}
+
+model Gen2SpendBroadcast {
+  id        String        @id @default(uuid())
+  escrowId  String        @unique
+  escrow    Escrow        @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  planId    String
+  plan      Gen2SpendPlan @relation(fields: [planId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  txid      String
+  rawHex    String
+  createdAt DateTime      @default(now())
+
+  @@map("gen2_spend_broadcasts")
 }
 
 // A party read its saved descriptor back and returned its checksum; accepted only when it matches the policy.

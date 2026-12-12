@@ -13,6 +13,7 @@ import {
   registerGen2AccountKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer,
   gen2DestinationRequestFor, submitGen2Destination,
 } from './gen2-escrow.service'
+import { gen2SpendRequestFor, submitGen2SpendSignature } from './gen2-spend.service'
 
 // A challenge costs a Redis entry: issuance is limited like the identity challenges.
 const challengeRateLimit = createSharedRateLimit({ max: config.rateLimit.authMax, windowMs: config.rateLimit.authWindowMs, keyPrefix: 'gen2-challenge' })
@@ -26,6 +27,9 @@ const possessionSchema = z.object({ role, challenge: z.string().regex(/^[0-9a-f]
 const confirmSchema = z.object({ role: partyRole, descriptorChecksum: z.string().regex(/^[0-9a-z]{8}$/) }).strict()
 const depositSchema = z.object({ clientAddress: z.string().min(14).max(100) }).strict()
 const destinationRequestSchema = z.object({ role: partyRole, address: z.string().min(14).max(100) }).strict()
+const spendKind = z.enum(['RELEASE', 'REFUND']).optional()
+const spendRequestSchema = z.object({ kind: spendKind, cooperative: z.boolean().optional() }).strict()
+const spendSignatureSchema = z.object({ kind: spendKind, cooperative: z.boolean().optional(), psbt: z.string().min(40).max(20000) }).strict()
 const destinationSchema = z.object({ role: partyRole, address: z.string().min(14).max(100), signature: z.string().regex(/^[0-9a-f]{128}$/) }).strict()
 
 const participant = (request: unknown) => (request as AuthenticatedRequest).participantId
@@ -71,5 +75,15 @@ export async function gen2EscrowRoutes(app: FastifyInstance): Promise<void> {
     const { id } = params.parse(request.params)
     const b = destinationSchema.parse(request.body)
     return reply.code(201).send({ success: true, data: await submitGen2Destination(id, b.role, participant(request), b.address, b.signature) })
+  })
+  app.post('/v1/settlement/gen2/escrows/:id/spend-request', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: spendRequestSchema }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    const b = spendRequestSchema.parse(request.body)
+    return reply.code(200).send({ success: true, data: await gen2SpendRequestFor(id, participant(request), b.kind, b.cooperative) })
+  })
+  app.post('/v1/settlement/gen2/escrows/:id/spend-signature', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: spendSignatureSchema }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    const b = spendSignatureSchema.parse(request.body)
+    return reply.code(201).send({ success: true, data: await submitGen2SpendSignature(id, participant(request), b.psbt, b.kind, b.cooperative) })
   })
 }

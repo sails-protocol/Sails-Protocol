@@ -123,12 +123,13 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     const disputeFor = async (arbiterFor: (arbiterRef: string) => Promise<string>) => {
       const e = await newEscrow()
       const row = await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrow.id }, include: { commitmentPair: true } })
+      await prisma.escrow.update({ where: { id: row.id }, data: { txLockId: randomBytes(32).toString('hex'), txLockVout: 0 } }) // a v2 decision names it
       const arbiterId = await arbiterFor((row.commitmentPair!.arbitration as any).arbiterRef as string)
       const d = await prisma.dispute.create({ data: { tradeId: row.tradeId, escrowId: row.id, openedBy: e.ids.BUYER, reason: 'gen-2 authority point', arbiterId } })
       return { disputeId: d.id, arbiterId }
     }
     const resolve = (disputeId: string, arbiterId: string) =>
-      getDisputeService().resolveDispute(disputeId, arbiterId, 'RELEASE', undefined, undefined, undefined, 'ab'.repeat(32), new Date().toISOString())
+      getDisputeService().resolveDispute(disputeId, arbiterId, 'RELEASE', undefined, undefined, undefined, 'ab'.repeat(32), new Date().toISOString(), 2)
     const committed = /ruling key is not the arbiter key committed/
 
     const tag = () => randomBytes(4).toString('hex')
@@ -137,10 +138,39 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
 
     const ruler = await disputeFor((arbiterRef) => authority(`gen2-int-ruler-${tag()}`, arbiterRef))
     const outcome = await resolve(ruler.disputeId, ruler.arbiterId).then(() => 'resolved', (err: any) => String(err?.message))
-    expect(outcome).not.toMatch(committed) // past the authority point; what follows (signature, execution) is G2's
+    expect(outcome).not.toMatch(committed) // past the authority point (this decision's signature is a placeholder)
   })
 
-  it("the records are append-only and their CHECKs hold (operator possession, write-once destination)", async () => {
+  it("a Gen-2 dispute opens with the pair's ruling-key holder as arbiter; a v2 decision for its funding outpoint is recorded and moves nothing", async () => {
+    pg.requirePostgres('gen-2 dispute opening')
+    const { getDisputeService } = require('../../src/modules/open-settlement/dispute.service')
+    const { signAuthorityDecision } = require('../../src/modules/open-settlement/arbitration-authority')
+    const e = await newEscrow()
+    const row = await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrow.id }, include: { commitmentPair: true } })
+    const arbiterRef = (row.commitmentPair!.arbitration as any).arbiterRef as string
+    const ruling = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(0x53)) // the fixture's deterministic ruling key
+    expect(Buffer.from(ruling.publicKey).toString('hex')).toBe(arbiterRef)
+    const ruler = (await prisma.user.findUnique({ where: { publicKey: arbiterRef } })) ?? (await prisma.user.create({ data: { id: `gen2-int-ruler-${randomBytes(4).toString('hex')}`, publicKey: arbiterRef, displayName: 'Gen-2 Test Authority' } }))
+    const txLockId = randomBytes(32).toString('hex')
+    await prisma.escrow.update({ where: { id: row.id }, data: { status: 'FUNDS_LOCKED', txLockId, txLockVout: 1, fundedAmount: '0.001' } })
+
+    const dispute = await getDisputeService().raiseDispute(row.tradeId, e.ids.BUYER, 'gen-2 dispute opening')
+    expect(dispute.arbiterId).toBe(ruler.id) // in the opening transaction; never drawn from the provider
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: row.id } })).status).toBe('DISPUTED')
+
+    const issuedAt = new Date().toISOString()
+    const decide = (outpoint: string) => signAuthorityDecision({ disputeId: dispute.id, escrowId: row.id, appealRound: 0, authorityId: ruler.id, outcome: 'RELEASE', buyerBps: null, issuedAt, version: 2, outpoint }, ruling.secretKey)
+    const resolve = (sig: string, ruling2: string = 'RELEASE') => getDisputeService().resolveDispute(dispute.id, ruler.id, ruling2, undefined, undefined, ruling2 === 'SPLIT' ? 5000 : undefined, sig, issuedAt, 2)
+    await expect(resolve(decide(`${txLockId}:0`))).rejects.toMatchObject({ statusCode: 403 }) // a decision for another outpoint
+    await expect(resolve(decide(`${txLockId}:1`), 'SPLIT')).rejects.toThrow(/no split path/)
+    const resolved = await resolve(decide(`${txLockId}:1`))
+    expect(resolved).toMatchObject({ status: 'RESOLVED', ruling: 'RELEASE', authorityDecisionVersion: 2 })
+    const after = await prisma.escrow.findUniqueOrThrow({ where: { id: row.id } })
+    expect(after.status).toBe('DISPUTED') // the spend (favoured party + 2 of 3 operators) moves the funds later
+    expect(after.txReleaseId).toBeNull()
+  })
+
+  it("the records are append-only and their CHECKs hold (operator possession, write-once destination, spend plan, signatures and the one spend)", async () => {
     pg.requirePostgres('append-only')
     const e = await newEscrow()
     await e.register('BUYER')
@@ -162,5 +192,28 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     for (const bad of [{ role: 'ARBITER_1' }, { role: 'BUYER', fundingTxid: 'AB'.repeat(32) }, { role: 'BUYER', fundingVout: -1 }, { role: 'BUYER', signature: 'x' }]) {
       await expect(prisma.gen2DestinationAuthorization.create({ data: { ...dest, ...bad } })).rejects.toThrow()
     }
+    // A spend signature is recorded once per role and transaction and never rewritten or removed.
+    const sig = { escrowId: e.escrow.id, txid: 'ef'.repeat(32), path: 'SELLER_WITH_QUORUM', role: 'ARBITER_2', pubkey: '12'.repeat(32), signature: '34'.repeat(64) }
+    const sigRow = await prisma.gen2SpendSignature.create({ data: sig })
+    await expect(prisma.gen2SpendSignature.create({ data: { ...sig, signature: '56'.repeat(64) } })).rejects.toThrow()
+    await expect(prisma.gen2SpendSignature.update({ where: { id: sigRow.id }, data: { signature: '56'.repeat(64) } })).rejects.toThrow()
+    await expect(prisma.gen2SpendSignature.delete({ where: { id: sigRow.id } })).rejects.toThrow()
+    for (const bad of [{ path: 'SPLIT' }, { role: 'ARBITER_4' }, { txid: 'EF'.repeat(32) }, { signature: '34'.repeat(65) }]) {
+      await expect(prisma.gen2SpendSignature.create({ data: { ...sig, role: 'ARBITER_1', ...bad } })).rejects.toThrow()
+    }
+    // The plan is recorded once per (escrow, path, kind); the escrow's complete spend once per escrow; neither is rewritten.
+    const plan = { escrowId: e.escrow.id, kind: 'REFUND', path: 'SELLER_WITH_QUORUM', payee: 'SELLER', address: dest.address, valueSats: 90_000n, feeSats: 10_000n, maxFeeRateSatPerVb: 50, txid: 'ef'.repeat(32), psbt: 'cHNidP8B' }
+    const planRow = await prisma.gen2SpendPlan.create({ data: plan })
+    await expect(prisma.gen2SpendPlan.create({ data: { ...plan, valueSats: 89_000n } })).rejects.toThrow()
+    await expect(prisma.gen2SpendPlan.update({ where: { id: planRow.id }, data: { maxFeeRateSatPerVb: 2 } })).rejects.toThrow()
+    await expect(prisma.gen2SpendPlan.delete({ where: { id: planRow.id } })).rejects.toThrow()
+    for (const bad of [{ payee: 'BUYER' }, { kind: 'SPLIT' }, { feeSats: 0n }, { txid: 'x' }]) {
+      await expect(prisma.gen2SpendPlan.create({ data: { ...plan, path: 'BILATERAL', ...bad } })).rejects.toThrow()
+    }
+    const spent = await prisma.gen2SpendBroadcast.create({ data: { escrowId: e.escrow.id, planId: planRow.id, txid: plan.txid, rawHex: '0200' } })
+    const otherPlan = await prisma.gen2SpendPlan.create({ data: { ...plan, kind: 'RELEASE', path: 'BILATERAL', payee: 'BUYER' } })
+    await expect(prisma.gen2SpendBroadcast.create({ data: { escrowId: e.escrow.id, planId: otherPlan.id, txid: '12'.repeat(32), rawHex: '0200' } })).rejects.toThrow() // one spend per outpoint
+    await expect(prisma.gen2SpendBroadcast.update({ where: { id: spent.id }, data: { rawHex: '0300' } })).rejects.toThrow()
+    await expect(prisma.gen2SpendBroadcast.delete({ where: { id: spent.id } })).rejects.toThrow()
   })
 })

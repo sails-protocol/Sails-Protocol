@@ -5,7 +5,7 @@ import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
 import { buildGen2Policy, deviceAddressMatchesGen2Escrow, gen2DestinationRequest, gen2EscrowFromPolicy, gen2PossessionRequest, gen2TapleafHash, type Gen2Role } from '../src/modules/gen2-escrow'
 import {
-  checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendPsbt, type Gen2SpendRequest,
+  checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFeeAtCap, gen2SpendPsbt, type Gen2SpendRequest,
 } from '../src/modules/gen2-spend'
 
 bitcoin.initEccLib(ecc)
@@ -57,6 +57,16 @@ describe("gen2 spend PSBT", () => {
     expect(() => gen2SpendPsbt(policy, 'regtest', req({ outputs: [{ address: 'tb1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk', valueSats: 99_000n }] }))).toThrow()
     expect(() => gen2SpendPsbt(policy, 'regtest', req({ outputs: [{ address: PAYOUT, valueSats: 100_001n }] }))).toThrow('exceed')
     expect(() => gen2SpendPsbt(policy, 'regtest', req({ maxFeeRateSatPerVb: Infinity }))).toThrow('cap')
+  })
+
+  it("the fee at the cap is accepted exactly; one sat more is refused; the quorum leaf costs more than the bilateral one", () => {
+    for (const path of ['BILATERAL', 'BUYER_WITH_QUORUM', 'SELLER_WITH_QUORUM'] as const) {
+      const fee = gen2SpendFeeAtCap(policy, 'regtest', { funded, path, address: PAYOUT, maxFeeRateSatPerVb: 10 })
+      expect(() => gen2SpendPsbt(policy, 'regtest', req({ path, outputs: [{ address: PAYOUT, valueSats: funded.amountSats - fee }] }))).not.toThrow()
+      expect(() => gen2SpendPsbt(policy, 'regtest', req({ path, outputs: [{ address: PAYOUT, valueSats: funded.amountSats - fee - 1n }] }))).toThrow('above the cap')
+    }
+    const at = (path: 'BILATERAL' | 'SELLER_WITH_QUORUM') => gen2SpendFeeAtCap(policy, 'regtest', { funded, path, address: PAYOUT, maxFeeRateSatPerVb: 10 })
+    expect(at('SELLER_WITH_QUORUM')).toBeGreaterThan(at('BILATERAL'))
   })
 })
 

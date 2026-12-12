@@ -29,6 +29,7 @@ export {
 } from './modules/gen2-escrow'
 export {
   gen2SpendPsbt,
+  gen2SpendFeeAtCap,
   checkGen2SignedPsbt,
   finalizeGen2Psbt,
   type Gen2SpendPath,

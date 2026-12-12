@@ -34,7 +34,7 @@ const challengeKey = (challenge: string) => `gen2:possession:${challenge}`
 
 const network = () => config.multisig.network
 
-async function loadEscrow(escrowId: string) {
+export async function loadEscrow(escrowId: string) {
   const escrow = await prisma.escrow.findUnique({ where: { id: escrowId }, include: { trade: { select: { buyerId: true, sellerId: true } } } })
   if (!escrow) throw new NotFoundError('Escrow', escrowId)
   if (escrow.type !== 'MULTISIG_TAPROOT') throw new EscrowError(`Escrow ${escrowId} is not a Gen-2 Taproot escrow.`)
@@ -42,7 +42,7 @@ async function loadEscrow(escrowId: string) {
 }
 
 /** Who may act for a role: the trade's buyer/seller, or the operator at that position in the escrow's signed pair. */
-async function assertActsFor(escrow: { commitmentPairId: string | null; trade: { buyerId: string; sellerId: string } }, role: Gen2Role, participantId: string): Promise<void> {
+export async function assertActsFor(escrow: { commitmentPairId: string | null; trade: { buyerId: string; sellerId: string } }, role: Gen2Role, participantId: string): Promise<void> {
   const expected =
     role === 'BUYER' ? escrow.trade.buyerId
     : role === 'SELLER' ? escrow.trade.sellerId
@@ -95,16 +95,17 @@ export async function registerGen2AccountKey(escrowId: string, roleInput: string
   }
 }
 
-async function loadPolicyEscrow(escrowId: string): Promise<{ escrow: Gen2Escrow; checksum: string }> {
+export async function loadPolicyEscrow(escrowId: string): Promise<{ escrow: Gen2Escrow; checksum: string; policy: { template: string; keys: string[] } }> {
   const row = await prisma.gen2EscrowPolicy.findUnique({ where: { escrowId } })
   if (!row) throw new EscrowError(`Escrow ${escrowId} has no Gen-2 policy yet: all five keys must be registered first.`)
   if (row.network !== network()) throw new EscrowError(`Escrow ${escrowId} was built for ${row.network}, not ${network()}.`)
-  const escrow = gen2EscrowFromPolicy({ template: row.template, keys: row.keys }, row.network as 'regtest')
+  const policy = { template: row.template, keys: row.keys }
+  const escrow = gen2EscrowFromPolicy(policy, row.network as 'regtest')
   // The recorded derivation must still be what the policy derives; anything else is refused, never repaired.
   if (escrow.outputScript !== row.outputScript || escrow.descriptor.slice(-8) !== row.descriptorChecksum) {
     throw new EscrowError(`Escrow ${escrowId}: the recorded output does not match its policy.`)
   }
-  return { escrow, checksum: row.descriptorChecksum }
+  return { escrow, checksum: row.descriptorChecksum, policy }
 }
 
 /** Issues a single-use possession nonce for a role (party or operator), and what its device must sign. */

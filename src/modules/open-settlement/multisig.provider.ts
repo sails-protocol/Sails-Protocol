@@ -407,6 +407,39 @@ export async function fetchTransactionOutput(txid: string, vout: number): Promis
   return out && typeof out.scriptpubkey === 'string' && typeof out.value === 'number' ? { scriptpubkey: out.scriptpubkey, value: out.value } : null
 }
 
+/** POSTs a raw transaction to the explorer; outcome rules in MultisigProvider.broadcast()'s comment (also used by Gen-2). */
+export async function broadcastRawTransaction(txHex: string): Promise<void> {
+  let res: Response
+  try {
+    res = await boundedFetch(`${config.multisig.explorerApiUrl}/tx`, { method: 'POST', body: txHex }, {
+      timeoutMs: config.multisig.explorerRequestTimeoutMs,
+    })
+  } catch (err) {
+    throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, no answer: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  const txid = bitcoin.Transaction.fromHex(txHex).getId()
+  if (res.ok) {
+    // The node answers a broadcast with the txid of what it accepted; anything else (another txid, a proxy page, an
+    // empty body) proves nothing about these bytes.
+    if ((await res.text()).trim().toLowerCase() === txid) return
+    throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${res.status} without the txid ${txid}`)
+  }
+  // Bounded (GK S4): the remote body reaches error messages, manual-review reasons and logs.
+  const body = await res.text()
+  const answer = `${res.status}: ${body.length > BROADCAST_BODY_LIMIT ? `${body.slice(0, BROADCAST_BODY_LIMIT)}... [${body.length - BROADCAST_BODY_LIMIT} more chars]` : body}`
+  if (res.status !== 400 || !/sendrawtransaction RPC error/i.test(answer)) {
+    throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${answer}`)
+  }
+  let known: boolean
+  try {
+    known = (await fetchTransactionExistence(txid)).exists
+  } catch (err) {
+    throw new EscrowError(`MULTISIG provider: broadcast of ${txid} rejected with ${answer}, and the explorer could not be read back - outcome unknown: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  if (known) return
+  throw new BroadcastRejected(`MULTISIG provider: broadcast of ${txid} rejected with ${answer} - not visible on this explorer, outcome unknown (another node may have it)`)
+}
+
 export async function fetchChainTipHeight(): Promise<number> {
   const res = await boundedFetch(`${config.multisig.explorerApiUrl}/blocks/tip/height`, {}, {
     timeoutMs: config.multisig.explorerRequestTimeoutMs,
@@ -1132,35 +1165,7 @@ export class MultisigProvider implements SettlementProvider {
   // success (positive evidence, locally-derived txid), and a 400 carrying an identifiable RPC rejection is
   // BroadcastRejected, so PASS 1 can route it to manual review instead of retrying blindly.
   private async broadcast(txHex: string): Promise<void> {
-    let res: Response
-    try {
-      res = await boundedFetch(`${config.multisig.explorerApiUrl}/tx`, { method: 'POST', body: txHex }, {
-        timeoutMs: config.multisig.explorerRequestTimeoutMs,
-      })
-    } catch (err) {
-      throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, no answer: ${err instanceof Error ? err.message : String(err)}`)
-    }
-    const txid = bitcoin.Transaction.fromHex(txHex).getId()
-    if (res.ok) {
-      // The node answers a broadcast with the txid of what it accepted; anything else (another txid, a proxy page, an
-      // empty body) proves nothing about these bytes.
-      if ((await res.text()).trim().toLowerCase() === txid) return
-      throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${res.status} without the txid ${txid}`)
-    }
-    // Bounded (GK S4): the remote body reaches error messages, manual-review reasons and logs.
-    const body = await res.text()
-    const answer = `${res.status}: ${body.length > BROADCAST_BODY_LIMIT ? `${body.slice(0, BROADCAST_BODY_LIMIT)}... [${body.length - BROADCAST_BODY_LIMIT} more chars]` : body}`
-    if (res.status !== 400 || !/sendrawtransaction RPC error/i.test(answer)) {
-      throw new EscrowError(`MULTISIG provider: broadcast outcome unknown, the explorer answered ${answer}`)
-    }
-    let known: boolean
-    try {
-      known = (await fetchTransactionExistence(txid)).exists
-    } catch (err) {
-      throw new EscrowError(`MULTISIG provider: broadcast of ${txid} rejected with ${answer}, and the explorer could not be read back - outcome unknown: ${err instanceof Error ? err.message : String(err)}`)
-    }
-    if (known) return
-    throw new BroadcastRejected(`MULTISIG provider: broadcast of ${txid} rejected with ${answer} - not visible on this explorer, outcome unknown (another node may have it)`)
+    return broadcastRawTransaction(txHex)
   }
 
   // Fee rate from the node's single explorer, Esplora's GET /fee-estimates: confirmation target (blocks) -> sat/vB.
