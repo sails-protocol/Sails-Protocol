@@ -5,7 +5,7 @@ import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
 import nacl from 'tweetnacl'
 import { Prisma } from '@prisma/client'
-import { buildGen2Policy, gen2EscrowFromPolicy, gen2SpendFee } from '../src/modules/open-settlement/gen2-btc'
+import { buildGen2Policy, gen2DestinationRequest, gen2EscrowFromPolicy, gen2SpendFee, gen2TapleafHash } from '../src/modules/open-settlement/gen2-btc'
 import { BroadcastRejected } from '../src/modules/open-settlement/broadcast-outcome'
 import { signAuthorityDecision, type AuthorityDecisionPayload } from '../src/modules/open-settlement/arbitration-authority'
 
@@ -140,6 +140,13 @@ function sign(psbtB64: string, path: string, role: string): string {
   return psbt.toBase64()
 }
 
+/** A party's destination authorization, signed with its escrow key (…/0/0) on the bilateral leaf, as its device does. */
+function destinationSignature(role: 'BUYER' | 'SELLER', address: string): string {
+  const req = gen2DestinationRequest({ network: 'regtest', escrowId: ESCROW_ID, role, funded: { txid: FUNDED, vout: 1 }, address }, escrow)
+  const sighash = req.toSign.hashForWitnessV1(0, [Buffer.from(escrow.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(Buffer.from(escrow.leaves.buyerSeller, 'hex')))
+  const key = SOFT[ROLES.indexOf(role)].deriveChild(0).deriveChild(0)
+  return Buffer.from(ecc.signSchnorr(sighash, key.privateKey!)).toString('hex')
+}
 function ruling(outcome: 'RELEASE' | 'REFUND', outpoint = `${FUNDED}:1`) {
   const issued = new Date('2026-12-12T10:00:00.000Z')
   const payload: AuthorityDecisionPayload = { disputeId: 'd-1', escrowId: ESCROW_ID, appealRound: 0, authorityId: 'ruler-1', outcome, buyerBps: null, issuedAt: issued.toISOString(), version: 2, outpoint }
@@ -150,7 +157,10 @@ beforeEach(() => {
   mockConfig = { features: { gen2TaprootEscrow: true, fundingOpen: true }, multisig: { network: 'regtest', requiredConfirmations: 2 }, settlement: { trustedArbitrators: [] } }
   escrowRow = { id: ESCROW_ID, type: 'MULTISIG_TAPROOT', status: 'PAYMENT_PENDING', commitmentPairId: 'pair-1', txLockId: FUNDED, txLockVout: 1, fundedAmount: new Prisma.Decimal('0.001'), trade: { buyerId: 'buyer-1', sellerId: 'seller-1' } }
   disputeRow = null
-  destinations = [{ role: 'BUYER', fundingTxid: FUNDED, fundingVout: 1, address: BUYER_ADDR }, { role: 'SELLER', fundingTxid: FUNDED, fundingVout: 1, address: SELLER_ADDR }]
+  destinations = [
+    { role: 'BUYER', fundingTxid: FUNDED, fundingVout: 1, address: BUYER_ADDR, signature: destinationSignature('BUYER', BUYER_ADDR) },
+    { role: 'SELLER', fundingTxid: FUNDED, fundingVout: 1, address: SELLER_ADDR, signature: destinationSignature('SELLER', SELLER_ADDR) },
+  ]
   signatures = []
   plans = []
   spends = []
@@ -301,6 +311,7 @@ describe("the recorded plan, one spend per outpoint, and the recorded broadcast"
     expect(r).toMatchObject({ kind: 'REFUND', path: 'BILATERAL', destination: { role: 'SELLER', address: SELLER_ADDR } })
     await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'REFUND', true)
     expect(await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'REFUND', true)).toMatchObject({ complete: true, status: 'REFUNDED' })
+    expect(broadcasts).toHaveLength(1) // the valid agreement is sent, once
     expect(transitions).toEqual(['DISPUTED->REFUNDED'])
     // The agreement ends the dispute without a ruling; its event carries no dispute (it is no ruling against anyone).
     expect(disputeRow).toMatchObject({ status: 'RESOLVED', ruling: null, resolvedAt: expect.any(Date), resolution: 'AGREEMENT' })
@@ -395,5 +406,34 @@ describe("the recorded plan, one spend per outpoint, and the recorded broadcast"
     expect(spends).toHaveLength(0)
     expect(broadcasts).toHaveLength(0)
     expect(transitions).toHaveLength(0)
+  })
+})
+
+describe("choosing the cooperative spend grants nothing: the server authorizes the send", () => {
+  beforeEach(() => {
+    escrowRow.status = 'DISPUTED'
+    disputeRow = { id: 'd-1', status: 'OPEN', ruling: null }
+    broadcasts.length = 0
+  })
+
+  it("one party alone, during a dispute, prepares and signs but never finalizes or sends: zero broadcast, nothing recorded", async () => {
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'REFUND', true)
+    expect(await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'REFUND', true)).toMatchObject({ complete: false, signers: ['BUYER'] })
+    expect(await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'REFUND', true)).toMatchObject({ complete: false }) // again: still one party
+    await expect(submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(sign(r.psbt, 'BILATERAL', 'BUYER'), 'BILATERAL', 'SELLER'), 'REFUND', true)).rejects.toThrow(/a role you do not hold/)
+    expect(broadcasts).toHaveLength(0)
+    expect(spends).toHaveLength(0)
+    expect(escrowRow.status).toBe('DISPUTED')
+    expect(disputeRow).toMatchObject({ status: 'OPEN' })
+  })
+
+  it("both signatures but a payee destination that no longer verifies is never finalized or sent: zero broadcast", async () => {
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'REFUND', true)
+    destinations[1].signature = destinationSignature('SELLER', BUYER_ADDR) // a signature for another address
+    await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'REFUND', true)
+    await expect(submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'REFUND', true)).rejects.toThrow(/signed destination for this funding outpoint: nothing finalized or broadcast/)
+    expect(broadcasts).toHaveLength(0)
+    expect(spends).toHaveLength(0)
+    expect(escrowRow.status).toBe('DISPUTED')
   })
 })

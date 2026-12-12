@@ -191,9 +191,13 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
         cwd: path.resolve(__dirname, '../..'), env: { ...process.env, TS_NODE_TRANSPILE_ONLY: '1' }, encoding: 'utf8', timeout: 180_000, maxBuffer: 64 * 1024 * 1024,
       }, (err, stdout, stderr) => resolve({ status: err ? Number((err as NodeJS.ErrnoException).code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) }))
     })
-    const line = run.stdout.split('\n').find((l) => l.startsWith('GEN2_NODE_RESULT '))
-    if (!line) throw new Error(`gen2 node ${op} gave no result (exit ${run.status}): ${run.stderr.slice(-2000)}`)
-    const res = JSON.parse(line.slice('GEN2_NODE_RESULT '.length))
+    const lines = run.stdout.split('\n')
+    const at = lines.findIndex((l) => l.startsWith('GEN2_NODE_RESULT '))
+    if (at < 0) throw new Error(`gen2 node ${op} gave no result (exit ${run.status}): ${run.stderr.slice(-2000)}`)
+    const json = lines[at].slice('GEN2_NODE_RESULT '.length)
+    // The child exits only after its write is flushed: the end line follows with the result's exact length.
+    expect(lines[at + 1]).toBe(`GEN2_NODE_END ${json.length}`)
+    const res = JSON.parse(json)
     expect(res.pid).not.toBe(process.pid)
     console.log(`[gen2] node process ${res.pid} (test process ${process.pid}) ${op} ${escrowId}: exit ${run.status}`)
     if (!res.ok) throw new Error(`gen2 node ${op}: ${res.error}`)

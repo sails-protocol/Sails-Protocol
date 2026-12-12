@@ -3,11 +3,14 @@
 // JSON line and stops. `close-and-stop` closes the escrow with no event handler attached and stops: the published
 // transition is never handled in that process, as when a node crashes during publish. (Events reach other processes
 // only through the cross-instance fan-out, which app.ts enables and these processes do not load.)
-import { writeSync } from 'fs'
-
 const [op, escrowId, participantId, signature, kind] = process.argv.slice(2)
 
-const out = (value: unknown) => writeSync(1, `\nGEN2_NODE_RESULT ${JSON.stringify(value)}\n`)
+// The result goes to standard output; the process exits only after the write is flushed (its callback). The end line
+// carries the result's length, so the test knows it read the whole result, not a cut one.
+const out = (value: unknown) => new Promise<void>((resolve, reject) => {
+  const json = JSON.stringify(value)
+  process.stdout.write(`\nGEN2_NODE_RESULT ${json}\nGEN2_NODE_END ${json.length}\n`, (e) => (e ? reject(e) : resolve()))
+})
 
 async function projected(): Promise<boolean> {
   const { prisma } = require('../../src/common/database')
@@ -44,14 +47,14 @@ async function run(): Promise<unknown> {
 
 run().then(
   async (result) => {
-    out({ ok: true, pid: process.pid, result })
+    await out({ ok: true, pid: process.pid, result })
     if (op === 'close-and-stop') process.exit(0)
     await require('../../src/common/database').prisma.$disconnect()
     require('../../src/common/redis').redis.disconnect()
     process.exit(0)
   },
-  (e: Error) => {
-    out({ ok: false, pid: process.pid, error: e.message })
+  async (e: Error) => {
+    await out({ ok: false, pid: process.pid, error: e.message }).catch(() => undefined)
     process.exit(1)
   },
 )
