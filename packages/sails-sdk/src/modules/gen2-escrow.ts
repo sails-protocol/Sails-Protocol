@@ -207,6 +207,113 @@ export function deviceAddressMatchesGen2Escrow(address: string, escrow: Pick<Gen
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Public policy: what a party receives, with no account key of anyone. @5 (H with its chain code) is nobody's key.
+
+const XONLY = /^[0-9a-f]{64}$/
+
+/**
+ * The escrow's public policy. A party checks it with verifyGen2PublicPolicy() before importing, signing or confirming,
+ * and keeps it whole in its recovery file with its own account key, so recovery never needs the node.
+ */
+export interface Gen2PublicPolicy {
+  network: 'mainnet' | 'testnet' | 'regtest'
+  /** Checksum of the account-key descriptor: the policy id every proof message carries. A party cannot recompute it. */
+  policyVersion: string
+  /** @5: the BIP-341 point H with a chain code, depth 0. Nobody can spend with any key derived from it. */
+  internalXpub: string
+  internalKey: string
+  /** x-only keys at index 0: [bilateral, arbitral] per party, [buyer quorum, seller quorum] per arbiter. */
+  derivedKeys: { buyer: [string, string]; seller: [string, string]; arbiters: [[string, string], [string, string], [string, string]] }
+  leaves: Gen2Escrow['leaves']
+  outputScript: string
+  address: string
+  /** Concrete descriptor with the x-only keys, as Bitcoin Core imports it (a party swaps in its own keys to sign). */
+  descriptor: string
+  publicDescriptorChecksum: string
+}
+
+function publicPolicyOf(network: Gen2PublicPolicy['network'], policyVersion: string, internalXpub: string, d: Gen2PublicPolicy['derivedKeys']): Gen2PublicPolicy {
+  const n = netOf(network)
+  const h = HDKey.fromExtendedKey(String(internalXpub), versions(n))
+  if (h.privateKey || bytesToHex(h.publicKey!) !== bytesToHex(NUMS_H) || h.depth !== 0 || h.parentFingerprint !== 0 || h.index !== 0) {
+    throw new Error('gen2 public policy: the internal key is not the unspendable H')
+  }
+  const A = d?.arbiters
+  const all = [d?.buyer, d?.seller, ...(Array.isArray(A) ? A : [])]
+  if (!Array.isArray(A) || A.length !== 3 || all.some((pair) => !Array.isArray(pair) || pair.length !== 2 || pair.some((k) => !XONLY.test(String(k))))) {
+    throw new Error('gen2 public policy: ten x-only keys are required')
+  }
+  if (new Set(all.flat()).size !== 10) throw new Error('gen2 public policy: the leaf keys must differ')
+  const k = hexToBytes
+  const internal = h.deriveChild(0).deriveChild(0).publicKey!.subarray(1)
+  const leaves = {
+    buyerSeller: multiA([k(d.buyer[0]), k(d.seller[0])]),
+    buyerQuorum: partyAndQuorum(k(d.buyer[1]), A.map((a) => k(a[0]))),
+    sellerQuorum: partyAndQuorum(k(d.seller[1]), A.map((a) => k(a[1]))),
+  }
+  const payment = bitcoin.payments.p2tr({
+    internalPubkey: internal,
+    scriptTree: [{ output: leaves.buyerSeller }, [{ output: leaves.buyerQuorum }, { output: leaves.sellerQuorum }]],
+    network: btcNet(n),
+  })
+  const body = `tr(${bytesToHex(internal)},{multi_a(2,${d.buyer[0]},${d.seller[0]}),{and_v(v:pk(${d.buyer[1]}),multi_a(2,${A[0][0]},${A[1][0]},${A[2][0]})),and_v(v:pk(${d.seller[1]}),multi_a(2,${A[0][1]},${A[1][1]},${A[2][1]}))}})`
+  return {
+    network,
+    policyVersion: String(policyVersion),
+    internalXpub: String(internalXpub),
+    internalKey: bytesToHex(internal),
+    derivedKeys: { buyer: [...d.buyer], seller: [...d.seller], arbiters: A.map((a) => [...a]) as Gen2PublicPolicy['derivedKeys']['arbiters'] },
+    leaves: { buyerSeller: bytesToHex(leaves.buyerSeller), buyerQuorum: bytesToHex(leaves.buyerQuorum), sellerQuorum: bytesToHex(leaves.sellerQuorum) },
+    outputScript: bytesToHex(payment.output!),
+    address: payment.address!,
+    descriptor: body,
+    publicDescriptorChecksum: descriptorChecksum(body),
+  }
+}
+
+/** The node's side: the public policy of a registered (verified) policy. Throws when verifyGen2Policy() refuses it. */
+export function gen2PublicPolicy(policy: Gen2Policy, network: EscrowKeyNetwork): Gen2PublicPolicy {
+  const escrow = gen2EscrowFromPolicy(policy, network)
+  const { internal: _internal, ...derivedKeys } = escrow.derivedKeys
+  return publicPolicyOf(netOf(network), policyVersionOf(escrow), policy.keys[5], derivedKeys)
+}
+
+const OWN_KEYS: Record<Gen2Role, (d: Gen2PublicPolicy['derivedKeys']) => [string, string]> = {
+  BUYER: (d) => d.buyer, SELLER: (d) => d.seller, ARBITER_1: (d) => d.arbiters[0], ARBITER_2: (d) => d.arbiters[1], ARBITER_3: (d) => d.arbiters[2],
+}
+
+/**
+ * What a party (or arbiter signer) checks on its own before importing, signing or confirming: the exact template
+ * rebuilt from the x-only keys, @5 = H at depth 0 with internalKey = @5/0/0 (so no key path), every derived field,
+ * and, when `own` is given, its own account key at its role (/0/0 and /2/0). The other roles' keys are taken as
+ * relayed, as with the account keys today. Never throws.
+ */
+export function verifyGen2PublicPolicy(p: Gen2PublicPolicy, network: EscrowKeyNetwork, own?: { role: Gen2Role; xpub: string }): Gen2PolicyCheck {
+  try {
+    const n = netOf(network)
+    if (p?.network !== n) return { ok: false, reason: 'the policy is for another network' }
+    const rebuilt = publicPolicyOf(n, p.policyVersion, p.internalXpub, p.derivedKeys)
+    for (const f of ['internalKey', 'outputScript', 'address', 'descriptor', 'publicDescriptorChecksum'] as const) {
+      if (rebuilt[f] !== p[f]) return { ok: false, reason: `${f} does not follow from the keys` }
+    }
+    for (const f of ['buyerSeller', 'buyerQuorum', 'sellerQuorum'] as const) {
+      if (rebuilt.leaves[f] !== p.leaves?.[f]) return { ok: false, reason: 'a leaf does not follow from the keys' }
+    }
+    if (own) {
+      const pick = OWN_KEYS[own.role]
+      if (!pick) return { ok: false, reason: 'unknown role' }
+      const acct = parseXpub(own.xpub, n)
+      const mine = [0, 2].map((b) => bytesToHex(acct.deriveChild(b).deriveChild(0).publicKey!.subarray(1)))
+      const at = pick(p.derivedKeys)
+      if (mine[0] !== at[0] || mine[1] !== at[1]) return { ok: false, reason: 'your key is not at your role in this policy' }
+    }
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, reason: String((e as Error).message).replace(/^gen2 public policy: /, '') }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Taproot-leaf proofs (not standard BIP-322; do not replace the D13 proof): key possession v2 and payout destination.
 // Both are virtual: to_spend (BIP-322 shape: null outpoint, the message's tagged hash in its scriptSig) pays 1 sat to
 // the escrow's own output script; to_sign (version 2, one input, one OP_RETURN with a fixed note) spends it through a
@@ -274,7 +381,7 @@ export function gen2TapleafHash(script: Uint8Array): Uint8Array {
   return taggedHash('TapLeaf', Uint8Array.from([0xc0, script.length, ...script]))
 }
 
-function virtualRequest(message: string, note: string, escrow: Gen2Escrow) {
+function virtualRequest(message: string, note: string, escrow: Pick<Gen2Escrow, 'outputScript'>) {
   const noteBytes = utf8(note)
   if (noteBytes.length > 80) throw new Error('gen2 proof: note longer than 80 bytes')
   const toSpend = new bitcoin.Transaction()
@@ -386,4 +493,42 @@ export function descriptorChecksum(descriptor: string): string {
   for (let i = 0; i < 8; i++) c = polymod(c, 0)
   c ^= 1n
   return Array.from({ length: 8 }, (_, j) => CHECKSUM_CHARSET[Number((c >> BigInt(5 * (7 - j))) & 31n)]).join('')
+}
+
+/**
+ * A ready-to-sign PSBT for a possession or destination proof, built from the verified public policy and the signer's
+ * own key origin (from its recovery file): what a signer such as Bitcoin Core processes. `request` is what the node's
+ * challenge or destination route returned (message and OP_RETURN note); the transaction is the one the node verifies.
+ * The proof key is the role's …/0/0 in the bilateral leaf (parties) or the buyer's quorum leaf (arbiters).
+ */
+export function gen2ProofPsbt(p: Gen2PublicPolicy, network: EscrowKeyNetwork, role: Gen2Role, request: { message: string; opReturnNote: string }, origin: { fingerprint: string; path: string }): string {
+  const check = verifyGen2PublicPolicy(p, network)
+  if (!check.ok) throw new Error(`gen2 public policy: ${check.reason}`)
+  const pick = OWN_KEYS[role]
+  if (!pick) throw new Error('gen2 proof: unknown role')
+  const fingerprint = hexToBytes(String(origin?.fingerprint))
+  const base = String(origin?.path).replace(/\/$/, '')
+  if (fingerprint.length !== 4 || !/^m(\/\d+['h]?)*$/.test(base)) throw new Error('gen2 proof: bad key origin')
+  const net = btcNet(netOf(network))
+  const leaf = hexToBytes(role === 'BUYER' || role === 'SELLER' ? p.leaves.buyerSeller : p.leaves.buyerQuorum)
+  const redeemed = bitcoin.payments.p2tr({
+    internalPubkey: hexToBytes(p.internalKey),
+    scriptTree: [{ output: hexToBytes(p.leaves.buyerSeller) }, [{ output: hexToBytes(p.leaves.buyerQuorum) }, { output: hexToBytes(p.leaves.sellerQuorum) }]],
+    redeem: { output: leaf, redeemVersion: 0xc0 },
+    network: net,
+  })
+  const { toSign } = virtualRequest(request.message, request.opReturnNote, p)
+  const psbt = new bitcoin.Psbt({ network: net })
+  psbt.setVersion(2)
+  psbt.setLocktime(0)
+  psbt.addInput({
+    hash: toSign.ins[0].hash, index: 0, sequence: toSign.ins[0].sequence,
+    witnessUtxo: { script: hexToBytes(p.outputScript), value: PROOF_VALUE },
+    tapInternalKey: hexToBytes(p.internalKey),
+    tapMerkleRoot: redeemed.hash!,
+    tapLeafScript: [{ leafVersion: 0xc0, script: leaf, controlBlock: redeemed.witness![redeemed.witness!.length - 1] }],
+    tapBip32Derivation: [{ masterFingerprint: fingerprint, path: `${base}/0/0`, pubkey: hexToBytes(pick(p.derivedKeys)[0]), leafHashes: [gen2TapleafHash(leaf)] }],
+  })
+  psbt.addOutput({ script: toSign.outs[0].script, value: 0n })
+  return psbt.toBase64()
 }
