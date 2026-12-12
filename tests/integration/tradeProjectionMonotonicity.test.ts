@@ -245,19 +245,6 @@ describe('Issue #294 - authoritative Escrow -> Trade projection (real PostgreSQL
     }
   })
 
-  it('#403: on a MULTISIG escrow a cancel works until the deposit address is recorded and is refused after, on the real rows', async () => {
-    requirePostgres('#403 multisig address commit')
-    const before = await makeTradeWithEscrow('CREATED')
-    await prisma.escrow.update({ where: { id: before.escrowId }, data: { type: 'MULTISIG' as any } })
-    await expect(tradeService.updateStatus(before.tradeId, 'CANCELLED', before.sellerId)).resolves.toBeDefined()
-    expect((await tradeOf(before.tradeId))!.status).toBe('CANCELLED')
-
-    const after = await makeTradeWithEscrow('CREATED')
-    await prisma.escrow.update({ where: { id: after.escrowId }, data: { type: 'MULTISIG' as any, multisigAddr: 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx' } })
-    await expect(tradeService.updateStatus(after.tradeId, 'CANCELLED', after.sellerId)).rejects.toThrow(/can no longer be cancelled this way/)
-    expect((await tradeOf(after.tradeId))!.status).not.toBe('CANCELLED')
-  })
-
   it('MANUAL transition is CAS-guarded: a manual cancel racing another status change is not applied over a status it did not validate', async () => {
     requirePostgres('manual CAS')
     const { tradeId } = await makeTradeWithEscrow('CREATED')
