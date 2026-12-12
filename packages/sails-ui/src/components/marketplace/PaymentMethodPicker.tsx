@@ -11,7 +11,11 @@
  */
 import { useMemo } from 'react'
 import type { PaymentMethod } from '../../types'
+import { Landmark, Wallet, Bitcoin, Send, CircleDot } from 'lucide-react'
 import { PAYMENT_METHOD_LABELS } from '../../lib/labels'
+import { PAYMENT_METHOD_CATEGORY, PAYMENT_METHOD_CATEGORY_LABELS, PAYMENT_METHOD_CATEGORY_ORDER, type PaymentMethodCategory } from '../../lib/paymentMethodMeta'
+import { isPaymentMethodAvailable } from '../../lib/paymentMethods'
+import { isDemoMode } from '../../lib/demoMarkers'
 import { Combobox, type ComboboxOption } from '../ui/combobox'
 import { t } from '../../i18n'
 
@@ -21,9 +25,18 @@ interface Props {
   onChange: (methods: PaymentMethod[]) => void
 }
 
+// Neutral icon per category: the method's name in text plus a generic icon, never a third-party logo (CTO 2026-12-12).
+const CATEGORY_ICON: Record<PaymentMethodCategory, typeof Landmark> = { BANK: Landmark, WALLET: Wallet, CASH: CircleDot, CRYPTO: Bitcoin, REMITTANCE: Send, OTHER: CircleDot }
+
 // Combobox primitive (2026-11-20): same multi-select toggle, search and "Limpar seleção"; the list stays open.
 export function PaymentMethodPicker({ methods, value, onChange }: Props) {
-  const options = useMemo<ComboboxOption<PaymentMethod>[]>(() => methods.map((m) => ({ value: m, label: PAYMENT_METHOD_LABELS[m] })), [methods])
+  const options = useMemo<ComboboxOption<PaymentMethod>[]>(() => methods.map((m) => {
+    // Not enabled yet: drawn and tagged "Em breve", not selectable (the demo keeps all selectable).
+    const soon = !isDemoMode() && !isPaymentMethodAvailable(m)
+    const cat = PAYMENT_METHOD_CATEGORY[m]
+    const Icon = CATEGORY_ICON[cat]
+    return { value: m, label: PAYMENT_METHOD_LABELS[m], group: PAYMENT_METHOD_CATEGORY_LABELS[cat], leading: <Icon className="h-4 w-4 text-brand-text-secondary" aria-hidden />, disabled: soon, detail: soon ? t('common.soon') : undefined, order: PAYMENT_METHOD_CATEGORY_ORDER.indexOf(cat) * 2 + (soon ? 1 : 0) }
+  }).sort((a, b) => a.order - b.order), [methods])
   const toggle = (m: PaymentMethod) => {
     onChange(value.includes(m) ? value.filter((x) => x !== m) : [...value, m])
   }
