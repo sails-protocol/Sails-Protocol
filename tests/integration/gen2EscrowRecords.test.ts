@@ -111,6 +111,35 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     await expect(a.register('SELLER', a.ids.SELLER, a.xpubs.BUYER)).rejects.toThrow(/already registered/)
   })
 
+  // The dispute authority point only: a funded Gen-2 escrow, a real dispute opening and the spend that executes a ruling
+  // arrive with G2 (its acceptance: a dispute decided end to end in regtest). The dispute row is seeded here.
+  it("dispute authority point: only the ruling key the Gen-2 pair committed (arbiterRef) passes; any other authority gets 403", async () => {
+    pg.requirePostgres('dispute authority point')
+    const { getDisputeService } = require('../../src/modules/open-settlement/dispute.service')
+    // The fixture's ruling key is deterministic: reuse the user that already holds it (publicKey is unique).
+    const authority = async (id: string, publicKey: string) =>
+      (await prisma.user.findUnique({ where: { publicKey } }) ?? await prisma.user.create({ data: { id, publicKey, displayName: 'Gen-2 Test Authority' } })).id
+    // The arbitrator is chosen once the pair's arbiterRef is known.
+    const disputeFor = async (arbiterFor: (arbiterRef: string) => Promise<string>) => {
+      const e = await newEscrow()
+      const row = await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrow.id }, include: { commitmentPair: true } })
+      const arbiterId = await arbiterFor((row.commitmentPair!.arbitration as any).arbiterRef as string)
+      const d = await prisma.dispute.create({ data: { tradeId: row.tradeId, escrowId: row.id, openedBy: e.ids.BUYER, reason: 'gen-2 authority point', arbiterId } })
+      return { disputeId: d.id, arbiterId }
+    }
+    const resolve = (disputeId: string, arbiterId: string) =>
+      getDisputeService().resolveDispute(disputeId, arbiterId, 'RELEASE', undefined, undefined, undefined, 'ab'.repeat(32), new Date().toISOString())
+    const committed = /ruling key is not the arbiter key committed/
+
+    const tag = () => randomBytes(4).toString('hex')
+    const other = await disputeFor(() => authority(`gen2-int-other-${tag()}`, Buffer.from(nacl.sign.keyPair().publicKey).toString('hex')))
+    await expect(resolve(other.disputeId, other.arbiterId)).rejects.toMatchObject({ statusCode: 403, message: expect.stringMatching(committed) })
+
+    const ruler = await disputeFor((arbiterRef) => authority(`gen2-int-ruler-${tag()}`, arbiterRef))
+    const outcome = await resolve(ruler.disputeId, ruler.arbiterId).then(() => 'resolved', (err: any) => String(err?.message))
+    expect(outcome).not.toMatch(committed) // past the authority point; what follows (signature, execution) is G2's
+  })
+
   it("the records are append-only and their CHECKs hold", async () => {
     pg.requirePostgres('append-only')
     const e = await newEscrow()
