@@ -276,7 +276,7 @@ jest.mock('../src/common/database', () => ({
 import { escrowService, recommendedEscrowType, resolveEscrowType } from '../src/modules/open-settlement/escrow.service'
 import { MULTISIG_CAPABILITY_PROFILE_V1, ESCROW_TYPE_VALUES } from '@satsails/p2p-schemas'
 import { EscrowError } from '../src/common/errors'
-import { getSettlementProvider, assertDeploymentEligible, getSignatureCollectionProvider } from '../src/modules/open-settlement/escrow-providers'
+import { getSettlementProvider, assertDeploymentEligible, getSignatureCollectionProvider, NON_CUSTODIAL_PROVIDERS, assertRailCanActivateFeeCollection } from '../src/modules/open-settlement/escrow-providers'
 import * as fs from 'fs'
 import * as path from 'path'
 
@@ -1922,5 +1922,50 @@ describe('getEscrow() / getEscrowByTrade() — includes custodyModel (Missão 11
     mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'WDK_USDT_EVM', disputes: [] })
     const result = await escrowService.getEscrowByTrade('trade-1')
     expect(result.custodyModel).toBe('server-custodial-reference-implementation')
+  })
+})
+
+// Gen-2 Taproot escrow: the type exists in the database enum only. No provider is registered, so creation refuses on every
+// asset before persistence, no dispatch can resolve it, no fee policy can go live for it, and production refuses it.
+describe("MULTISIG_TAPROOT — present in the enum, refused everywhere until its provider exists", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockEscrowFeatureFlag = false
+    isProductionFlag = false
+  })
+
+  it("a BTC trade asking for MULTISIG_TAPROOT is refused before persistence, never resolved to MULTISIG", async () => {
+    mockCommittedTrade('trade-tr-1', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
+    await expect(
+      escrowService.createEscrow({ tradeId: 'trade-tr-1', type: 'MULTISIG_TAPROOT' as any, lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')
+    ).rejects.toThrow(/MULTISIG_TAPROOT/)
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
+  })
+
+  it("an asset outside the registry asking for MULTISIG_TAPROOT is refused UNAVAILABLE, never falls back to MOCK", async () => {
+    mockCommittedTrade('trade-tr-2', { asset: 'SPARK', amount: '1' })
+    await expect(
+      escrowService.createEscrow({ tradeId: 'trade-tr-2', type: 'MULTISIG_TAPROOT' as any, lockedAmount: '1', asset: 'SPARK' as any }, 'buyer-1')
+    ).rejects.toThrow("No SettlementProvider registered for escrow type 'MULTISIG_TAPROOT'")
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
+  })
+
+  it("no dispatch registry resolves it, and it never counts as a client-key (P2WSH) rail", () => {
+    expect(() => getSettlementProvider('MULTISIG_TAPROOT')).toThrow(/No SettlementProvider registered/)
+    expect(getSignatureCollectionProvider('MULTISIG_TAPROOT')).toBeUndefined()
+    expect(Object.keys(NON_CUSTODIAL_PROVIDERS)).not.toContain('MULTISIG_TAPROOT')
+  })
+
+  it("no fee policy can be activated for it", () => {
+    expect(() => assertRailCanActivateFeeCollection('MULTISIG_TAPROOT')).toThrow(/Fee policy activation is not supported for rail 'MULTISIG_TAPROOT'/)
+  })
+
+  it("production refuses it as not cleared for real funds (DISABLED), before any registration check", () => {
+    isProductionFlag = true
+    let caught: unknown
+    try { assertDeploymentEligible('MULTISIG_TAPROOT') } catch (err) { caught = err }
+    expect(caught).toBeInstanceOf(EscrowError)
+    expect((caught as InstanceType<typeof EscrowError>).reason).toBe('DISABLED')
+    expect(() => getSettlementProvider('MULTISIG_TAPROOT')).toThrow(/not economically eligible in production/)
   })
 })

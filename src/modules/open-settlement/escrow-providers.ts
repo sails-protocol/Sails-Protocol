@@ -370,15 +370,16 @@ const RECOMMENDED_ESCROW_TYPE: Partial<Record<AssetType, EscrowType>> = {
 // construct a real, tested fee output — never in anticipation of one.
 export const FEE_COLLECTION_CAPABLE_RAILS: ReadonlySet<string> = new Set(['MULTISIG'])
 
-// The five real EscrowType values this gate applies to — deliberately
+// The real EscrowType values this gate applies to — deliberately
 // NOT every possible railScope string. FeePolicyVersion.railScope is
 // intentionally free-form (this file's own EscrowRecord/PROVIDERS
 // comments explain why), and this codebase's own isolated accounting
 // tests (Fase 2.2/3) legitimately publish policies against fixture rail
 // names that were never meant to represent a real settlement rail — this
 // gate must never reject those. It only ever fires for a railScope that
-// IS one of these five real, addressable rails.
-const REAL_ESCROW_TYPES: ReadonlySet<string> = new Set(['MULTISIG', 'LIGHTNING_HODL', 'SAFE_GUARD_EVM', 'WDK_USDT_EVM', 'MOCK'])
+// IS one of these real, addressable rails. MULTISIG_TAPROOT is listed so no fee policy can go live for it before it
+// collects one.
+const REAL_ESCROW_TYPES: ReadonlySet<string> = new Set(['MULTISIG', 'MULTISIG_TAPROOT', 'LIGHTNING_HODL', 'SAFE_GUARD_EVM', 'WDK_USDT_EVM', 'MOCK'])
 
 // Missão 11 Fase 4.2's own Activation Blocker B, closed here: a
 // FeePolicyVersion must not become active for a rail with no real
@@ -502,6 +503,7 @@ const PRODUCTION_INELIGIBLE_TYPES: ReadonlyMap<string, string> = new Map([
   ['MOCK', 'it fabricates settlement success without moving real funds (see MockSettlementProvider).'],
   ['LIGHTNING_HODL', 'its own provider declares it testnet (mutinynet) only, with a server-held arbiter key (lightning-hodl.provider.ts).'],
   ['SAFE_GUARD_EVM', 'its own provider declares it testnet-target only, Sepolia by default (safe-guard-evm.provider.ts).'],
+  ['MULTISIG_TAPROOT', 'it is the Gen-2 Taproot escrow, a regtest candidate that has not been cleared for real funds.'],
   ['WDK_USDT_EVM', 'it is a server-custodial reference implementation, production-ineligible by frozen CTO decision (RFC-019, Missão 11 Fase 9.1.1 §4).'],
 ])
 

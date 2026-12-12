@@ -1,0 +1,75 @@
+/**
+ * Sentinel for the Gen-2 Taproot escrow type (MULTISIG_TAPROOT). Generic code that branches on escrow type was written
+ * when MULTISIG meant P2WSH; a new value must never be treated as P2WSH by a generic branch. Two frozen facts:
+ *
+ * 1. Every place in src/ that names the MULTISIG type (string literal, or a map/set key) is counted per file. A change
+ *    to this table means a branch was added or removed: review whether MULTISIG_TAPROOT needs its own branch or a
+ *    refusal there, then update the table.
+ * 2. MULTISIG_TAPROOT itself appears only in the listed files. Wiring it anywhere else is a reviewed change.
+ *
+ * Behaviour (refused at creation, no dispatch, no fee policy, production-ineligible) is in escrowProviderWiring.test.ts.
+ */
+import * as fs from 'fs'
+import * as path from 'path'
+
+const SRC = path.join(__dirname, '..', 'src')
+
+function files(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = path.join(dir, e.name)
+    return e.isDirectory() ? files(p) : p.endsWith('.ts') ? [p] : []
+  })
+}
+
+function codeLines(file: string): string[] {
+  return fs.readFileSync(file, 'utf8').split('\n').map((l) => l.trim()).filter((l) => !l.startsWith('//') && !l.startsWith('*'))
+}
+
+function countPerFile(pattern: RegExp): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const f of files(SRC)) {
+    const n = codeLines(f).reduce((acc, l) => acc + (l.match(pattern) ?? []).length, 0)
+    if (n) out[path.relative(SRC, f).split(path.sep).join('/')] = n
+  }
+  return out
+}
+
+describe("gen-2 Taproot escrow type sentinel", () => {
+  it("every place that names the MULTISIG type is the reviewed set", () => {
+    expect(countPerFile(/['"]MULTISIG['"]|^\s*MULTISIG\s*:/g)).toEqual({
+      'common/settlement-provider-registry.ts': 1,
+      'common/types/trade.ts': 1,
+      'modules/open-p2p/commitment-terms.ts': 4,
+      'modules/open-settlement/arbitration-policy.ts': 1,
+      'modules/open-settlement/capability-profile.ts': 1,
+      'modules/open-settlement/dispute-correspondence.ts': 1,
+      'modules/open-settlement/dispute-dispatch-recovery.ts': 2,
+      'modules/open-settlement/dispute-dispatch.ts': 2,
+      'modules/open-settlement/dispute-pending-reconciliation.ts': 1,
+      'modules/open-settlement/dispute.service.ts': 1,
+      'modules/open-settlement/escrow-lifecycle.ts': 1,
+      'modules/open-settlement/escrow-pending-tx.ts': 10,
+      'modules/open-settlement/escrow-providers.ts': 7,
+      'modules/open-settlement/escrow-settlement-reconciliation.service.ts': 4,
+      'modules/open-settlement/escrow.service.ts': 2,
+      'modules/open-settlement/fee-activation-readiness.ts': 2,
+      'modules/open-settlement/fee-statement.service.ts': 1,
+      'modules/open-settlement/multisig-fee-confirmation-job.ts': 1,
+      'modules/open-settlement/multisig-fee-reorg-sweep.ts': 1,
+      'modules/open-settlement/multisig-funding-reorg-sweep.ts': 1,
+      'modules/open-settlement/multisig-release-reorg-sweep.ts': 1,
+      'modules/open-settlement/multisig.provider.ts': 1,
+      'modules/open-settlement/party-absence-signals.service.ts': 1,
+      'modules/open-settlement/payout-destination-records.ts': 1,
+      'modules/open-settlement/settlement-confirmations.ts': 1,
+    })
+  })
+
+  it("MULTISIG_TAPROOT is named only where it is refused", () => {
+    expect(countPerFile(/MULTISIG_TAPROOT/g)).toEqual({
+      'common/types/trade.ts': 1,
+      'modules/open-settlement/escrow-providers.ts': 2, // REAL_ESCROW_TYPES (no fee policy) and PRODUCTION_INELIGIBLE_TYPES
+      'modules/open-settlement/settlement-orchestrator.ts': 1, // excluded from auto-settlement
+    })
+  })
+})

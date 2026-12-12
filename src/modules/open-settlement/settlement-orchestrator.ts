@@ -67,7 +67,7 @@ export interface ExecuteSettlementInput {
   // sellerId when no agent is acting (a human seller, or a route that
   // hasn't been given an agent identity).
   sellerAgentId?: string
-  escrowType?: EscrowType // defaults to WDK_USDT_EVM
+  escrowType?: Exclude<EscrowType, 'MULTISIG_TAPROOT'> // defaults to WDK_USDT_EVM; the Gen-2 Taproot escrow is never auto-settled
 }
 
 export interface PixReceiptConfirmation {
