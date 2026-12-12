@@ -3,6 +3,7 @@
  * The session token is the Bearer header only; it lives in memory (see consoleSession.ts), never in storage or the URL.
  * Every answer is {success:true,data} or {success:false,error:{code,message}}.
  */
+import { t } from '../../i18n'
 type Fetcher = (url: string, init?: RequestInit) => Promise<Response>
 
 export class ConsoleApiError extends Error {
@@ -58,12 +59,12 @@ export class ConsoleApi {
 
 /** One plain sentence per refusal. The server answers every verification failure the same on purpose, so this does too. */
 export function consoleErrorText(e: unknown): string {
-  if (!(e instanceof ConsoleApiError)) return 'Não foi possível falar com o nó. Tente de novo.'
-  if (e.code === 'REAUTH_REQUIRED') return 'Esta alteração pede um novo login com a passkey.'
-  if (e.status === 401 && e.code === 'AUTH_ERROR') return 'Sua sessão terminou. Entre de novo.'
-  if (e.status === 401) return 'Não foi possível entrar.'
-  if (e.status === 403) return 'O nó recusou esta ação.'
-  if (e.code === 'CONSOLE_UNCONFIGURED') return 'A Console não está disponível neste nó.'
-  if (e.status === 429) return 'Muitas tentativas. Aguarde um pouco.'
-  return 'Não foi possível concluir. Confira os dados e tente de novo.'
+  if (!(e instanceof ConsoleApiError)) return t('console.err.network')
+  if (e.code === 'REAUTH_REQUIRED') return t('console.err.reauth')
+  if (e.status === 401 && e.code === 'AUTH_ERROR') return t('console.err.session')
+  if (e.status === 401) return t('console.err.login')
+  if (e.status === 403) return t('console.err.refused')
+  if (e.code === 'CONSOLE_UNCONFIGURED') return t('console.err.unconfigured')
+  if (e.status === 429) return t('console.err.tooMany')
+  return t('console.err.generic')
 }
