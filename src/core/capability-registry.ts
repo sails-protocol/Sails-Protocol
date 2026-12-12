@@ -35,6 +35,7 @@
 import { NotFoundError, ForbiddenError, ValidationError } from '../common/errors'
 import type { CapabilityGrant } from '../common/types/capability'
 import { capabilityGrantRepository, type CapabilityGrantRepository } from './capability-grant-repository'
+import { hasMalformedCapabilityGrantExpiry, isCapabilityGrantExpired, withCanonicalGrantExpiry } from './capability-grant-expiry'
 
 // RFC-005's own module <-> Capability mapping table, illustrative but
 // stable enough to encode directly — a genuinely new Capability (a new
@@ -101,7 +102,10 @@ export function createCapabilityRegistry(repo: CapabilityGrantRepository = capab
   return {
     async grant(input) {
       assertCanonicalCapabilityGrant(input.capabilityName, input.scope)
-      return repo.create(input)
+      if (hasMalformedCapabilityGrantExpiry(input.constraints)) {
+        throw new ValidationError('constraints.expiresAt must be a Sails-profile timestamp: Z or an explicit UTC offset up to +/-14:00')
+      }
+      return repo.create({ ...input, constraints: withCanonicalGrantExpiry(input.constraints) })
     },
 
     async resolveActiveGrant(grantedTo, capabilityName, requiredScope) {
@@ -109,8 +113,7 @@ export function createCapabilityRegistry(repo: CapabilityGrantRepository = capab
       const now = new Date()
       return grants.find((g) => {
         if (!g.scope.includes(requiredScope)) return false
-        const expiresAt = g.constraints?.expiresAt as string | undefined
-        if (expiresAt && new Date(expiresAt) <= now) return false
+        if (isCapabilityGrantExpired(g.constraints, now)) return false
         return true
       }) ?? null
     },
