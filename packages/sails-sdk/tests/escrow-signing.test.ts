@@ -5,6 +5,7 @@ import {
   cancelEscrowSigningRequest, checkEscrowSigningRequest, escrowSigningRequestDigest, registerEscrowChain, registerReservedEscrowChain,
   verifyEscrowSigningResponse, checkEscrowSigningReturn, ESCROW_OPERATIONS, ESCROW_SPEND_OPERATIONS, ESCROW_PROOF_OPERATIONS, type EscrowSigningRequest, type EscrowSigningReturnExpectation,
 } from '../src/modules/escrow-signing'
+import { escrowSigningFragment, readEscrowSigningFragment, EscrowSigningRounds } from '../src/modules/escrow-signing-transport'
 
 const SRC = path.join(__dirname, '../src')
 
@@ -61,6 +62,12 @@ describe("escrow signing envelope: the neutral module knows no chain format", ()
     }
   })
 
+  it("the signing link format and the rounds are not in the SDK's public entry", async () => {
+    const exported = Object.keys(await import('../src/index'))
+    for (const name of ['escrowSigningFragment', 'readEscrowSigningFragment', 'EscrowSigningRounds', 'memoryRoundStore']) expect([name, exported.includes(name)]).toEqual([name, false])
+    expect(Object.keys(await import('../src/modules/escrow-signing'))).not.toContain('escrowSigningFragment')
+  })
+
   it("names exported from the envelope say nothing of a chain format", async () => {
     const exported = Object.keys(await import('../src/modules/escrow-signing'))
     expect(exported.filter((n) => /btc|bitcoin|psbt|taproot|tapleaf|script|asset/i.test(n))).toEqual([])
@@ -87,6 +94,73 @@ describe("escrow signing envelope: a new chain plugs in without the Bitcoin modu
     expect(checkEscrowSigningRequest(request)).toEqual({ ok: true })
     expect(verifyEscrowSigningResponse(request, signed)).toEqual({ ok: true })
     expect(verifyEscrowSigningResponse(request, { ...signed, payload: { text: 'signed:other' } })).toEqual({ ok: false, reason: 'bad test signature' })
+  })
+
+  it("fragment: a request and a response round-trip through #req= / #res=; anything else is null, never an error", () => {
+    const withAccents = { ...request, payload: { text: 'negociação ✓' } }
+    const frag = escrowSigningFragment('req', withAccents)
+    expect(frag).toMatch(/^#req=[A-Za-z0-9_-]+$/)
+    expect(readEscrowSigningFragment(frag, 'req')).toEqual(withAccents)
+    expect(readEscrowSigningFragment(frag, 'res')).toBeNull()
+    expect(readEscrowSigningFragment(escrowSigningFragment('res', signed), 'res')).toEqual(signed)
+    // Near the 200 kB limit, encoded in chunks (no stack overflow), and past it refused.
+    const big = { ...request, payload: { text: 'x'.repeat(140_000) } }
+    const bigFrag = escrowSigningFragment('req', big)
+    expect(bigFrag.length).toBeGreaterThan(180_000)
+    expect(bigFrag.length).toBeLessThan(200_000)
+    expect(readEscrowSigningFragment(bigFrag, 'req')).toEqual(big)
+    expect(() => escrowSigningFragment('req', { ...request, payload: { text: 'x'.repeat(2_000_000) } })).not.toThrow()
+    expect(readEscrowSigningFragment(escrowSigningFragment('req', { ...request, payload: { text: 'x'.repeat(160_000) } }), 'req')).toBeNull()
+    for (const bad of ['', '#', '#req=', '#req=%%%', '#req=bm90IGpzb24', '#req=' + 'A'.repeat(200_001), '#other=abc']) expect(readEscrowSigningFragment(bad, 'req')).toBeNull()
+  })
+
+  it("rounds: only the open round's answer counts; once applied, the same answer changes nothing", () => {
+    const rounds = new EscrowSigningRounds()
+    expect(rounds.open(request)).toBe(digest)
+    expect(rounds.current('esc-1')).toEqual(request)
+    expect(rounds.receive('esc-2', signed)).toEqual({ status: 'refused', reason: 'response answers a different request' })
+    expect(rounds.receive('esc-1', { ...signed, escrowId: 'esc-2' })).toEqual({ status: 'refused', reason: 'response is for another escrow' })
+    expect(verifyEscrowSigningResponse(request, { ...signed, escrowId: 'esc-2' })).toEqual({ ok: false, reason: 'response is for another escrow' })
+    expect(rounds.receive('esc-1', { ...signed, payload: { text: 'signed:other' } })).toEqual({ status: 'refused', reason: 'bad test signature' })
+    expect(rounds.receive('esc-1', signed)).toEqual({ status: 'accepted', request })
+    expect(rounds.current('esc-1')).toBeUndefined()
+    expect(rounds.receive('esc-1', signed)).toEqual({ status: 'already-applied' })
+    expect(rounds.receive('esc-1', { nope: 1 } as never)).toEqual({ status: 'refused', reason: 'malformed response' })
+  })
+
+  it("rounds: an answer to a replaced round is refused and never advances the new one", () => {
+    const rounds = new EscrowSigningRounds()
+    rounds.open(request)
+    const next = { ...request, roundId: 'round-2' }
+    rounds.open(next)
+    expect(rounds.receive('esc-1', signed)).toEqual({ status: 'refused', reason: 'this answer is from an earlier round; nothing changed' })
+    expect(rounds.current('esc-1')).toEqual(next)
+    const nextSigned = { ...signed, requestDigest: escrowSigningRequestDigest(next) }
+    expect(rounds.receive('esc-1', nextSigned)).toEqual({ status: 'accepted', request: next })
+  })
+
+  it("rounds: a cancellation, real or forged, never closes the round; the signed answer of that round is still accepted", () => {
+    const rounds = new EscrowSigningRounds()
+    rounds.open(request)
+    expect(rounds.receive('esc-1', cancelEscrowSigningRequest(request))).toEqual({ status: 'cancelled' })
+    const forged = { envelope: 1 as const, escrowId: 'esc-1', requestDigest: digest, status: 'cancelled' as const }
+    expect(rounds.receive('esc-1', forged)).toEqual({ status: 'cancelled' })
+    expect(rounds.current('esc-1')).toEqual(request)
+    expect(rounds.receive('esc-1', signed)).toEqual({ status: 'accepted', request })
+  })
+
+  it("rounds: an expired round's answer is refused; a page reload rebuilds the open round from the store", () => {
+    const now = Date.parse('2026-12-11T00:00:00Z')
+    const kept = new Map<string, unknown>()
+    const store = { get: (id: string) => kept.get(id) as never, set: (id: string, v: unknown) => { kept.set(id, JSON.parse(JSON.stringify(v))) } }
+    const short = { ...request, expiresAt: '2026-12-11T00:10:00Z' }
+    new EscrowSigningRounds(store).open(short, now)
+    const reloaded = new EscrowSigningRounds(store)
+    expect(reloaded.current('esc-1')).toEqual(short)
+    const ans = { ...signed, requestDigest: escrowSigningRequestDigest(short) }
+    expect(reloaded.receive('esc-1', ans, Date.parse('2026-12-11T00:11:00Z'))).toEqual({ status: 'refused', reason: 'the request has expired' })
+    expect(reloaded.receive('esc-1', ans, Date.parse('2026-12-11T00:05:00Z'))).toEqual({ status: 'accepted', request: short })
+    expect(() => reloaded.open({ ...request, chain: 'nochain' })).toThrow('unknown chain')
   })
 
   it("the three spend operations still work; the two proofs are separate kinds that move no funds", () => {
