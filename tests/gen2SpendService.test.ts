@@ -303,7 +303,7 @@ describe("the recorded plan, one spend per outpoint, and the recorded broadcast"
     expect(await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'REFUND', true)).toMatchObject({ complete: true, status: 'REFUNDED' })
     expect(transitions).toEqual(['DISPUTED->REFUNDED'])
     // The agreement ends the dispute without a ruling; its event carries no dispute (it is no ruling against anyone).
-    expect(disputeRow).toMatchObject({ status: 'RESOLVED', ruling: null, resolvedAt: expect.any(Date) })
+    expect(disputeRow).toMatchObject({ status: 'RESOLVED', ruling: null, resolvedAt: expect.any(Date), resolution: 'AGREEMENT' })
     expect(published).toEqual([expect.objectContaining({ from: 'DISPUTED', to: 'REFUNDED', by: 'seller-1', event: 'settlement.escrow.refunded' })])
     expect(published[0].disputeId).toBeUndefined()
   })

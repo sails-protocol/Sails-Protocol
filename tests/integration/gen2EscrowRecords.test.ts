@@ -164,7 +164,7 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     await expect(resolve(decide(`${txLockId}:0`))).rejects.toMatchObject({ statusCode: 403 }) // a decision for another outpoint
     await expect(resolve(decide(`${txLockId}:1`), 'SPLIT')).rejects.toThrow(/no split path/)
     const resolved = await resolve(decide(`${txLockId}:1`))
-    expect(resolved).toMatchObject({ status: 'RESOLVED', ruling: 'RELEASE', authorityDecisionVersion: 2 })
+    expect(resolved).toMatchObject({ status: 'RESOLVED', ruling: 'RELEASE', resolution: 'RULING', authorityDecisionVersion: 2 })
     const after = await prisma.escrow.findUniqueOrThrow({ where: { id: row.id } })
     expect(after.status).toBe('DISPUTED') // the spend (favoured party + 2 of 3 operators) moves the funds later
     expect(after.txReleaseId).toBeNull()

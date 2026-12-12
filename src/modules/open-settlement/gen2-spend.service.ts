@@ -296,7 +296,7 @@ async function reconcile(escrowId: string, recorded: { txid: string; rawHex: str
     if (!now || now.status === to) return null // already moved, in the same transaction as its event
     const from = now.status
     const dispute = await tx.dispute.findFirst({ where: { escrowId, status: { not: 'RESOLVED' } } })
-    if (dispute && recorded.plan.path === 'BILATERAL') await tx.dispute.updateMany({ where: { id: dispute.id, status: { not: 'RESOLVED' } }, data: { status: 'RESOLVED', resolvedAt: new Date() } })
+    if (dispute && recorded.plan.path === 'BILATERAL') await tx.dispute.updateMany({ where: { id: dispute.id, status: { not: 'RESOLVED' } }, data: { status: 'RESOLVED', resolvedAt: new Date(), resolution: 'AGREEMENT' } })
     await claimEscrowTransition(escrowId, from, to, tx)
     await tx.escrow.update({ where: { id: escrowId }, data: { txReleaseId: recorded.txid, ...(to === 'COMPLETED' ? { releasedAt: new Date() } : {}) } })
     // A ruling's spend carries its dispute; a bilateral agreement does not (it is no ruling against either party).

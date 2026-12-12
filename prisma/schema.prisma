@@ -49,7 +49,7 @@ enum EscrowType {
   LIGHTNING_HODL
   LIQUID_COVENANT
   WDK_USDT_EVM // real @tetherto/wdk-wallet-evm USDT (ERC-20) settlement — see wdk-settlement.provider.ts
-  // Gen-2 Taproot escrow (D14 policy), regtest candidate: no provider is registered, so creation and every dispatch refuse.
+  // Gen-2 Taproot escrow (three-leaf policy), regtest candidate: no provider is registered, so creation and every dispatch refuse.
   MULTISIG_TAPROOT
   SAFE_GUARD_EVM // RFC-020 — Safe Transaction Guard + ERC-4337, KMS-backed arbiter co-signer — see safe-guard-evm.provider.ts
   MOCK
@@ -1554,6 +1554,12 @@ enum DisputeRuling {
   SPLIT // §1.9's third option — no direct buyer/seller equivalent, kept as-is
 }
 
+// How a RESOLVED dispute was closed. null = unknown (earlier rows, or not resolved): never read as an agreement.
+enum DisputeResolution {
+  RULING // closed by a ruling of the dispute's decision path
+  AGREEMENT // closed by both parties' cooperative spend, confirmed on chain; no ruling against anyone
+}
+
 model Dispute {
   id                           String             @id @default(uuid())
   tradeId                      String
@@ -1567,6 +1573,7 @@ model Dispute {
   status                       DisputeStatus      @default(OPENED)
   ruling                       DisputeRuling?
   resolvedAt                   DateTime?
+  resolution                   DisputeResolution?
   // RFC-021 D6 — appeal state. appealRound is 0 until the first appeal;
   // previousRuling/previousArbiterId snapshot the ruling being appealed
   // so resolveDispute() can compare the appeal panel's new ruling against

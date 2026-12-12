@@ -555,7 +555,7 @@ export class DisputeService {
       }
       const claim = await tx.dispute.updateMany({
         where: { id: dispute.id, status: { not: 'RESOLVED' }, arbiterId },
-        data: { status: 'RESOLVED', ruling, resolvedAt: new Date(), authoritySignature: authority.authoritySignature, authorityIssuedAt: authority.authorityIssuedAt, authorityBuyerBps: null, authorityDecisionVersion: 2 },
+        data: { status: 'RESOLVED', ruling, resolvedAt: new Date(), resolution: 'RULING', authoritySignature: authority.authoritySignature, authorityIssuedAt: authority.authorityIssuedAt, authorityBuyerBps: null, authorityDecisionVersion: 2 },
       })
       if (claim.count === 0) throw new ValidationError(`Dispute ${dispute.id} is no longer authorized for a ruling from ${arbiterId}.`)
       return tx.dispute.findUniqueOrThrow({ where: { id: dispute.id } })
@@ -610,6 +610,7 @@ export class DisputeService {
           status: 'RESOLVED',
           ruling,
           resolvedAt: new Date(),
+          resolution: 'RULING',
           ...(authority
             ? {
                 authoritySignature: authority.authoritySignature,
@@ -677,6 +678,7 @@ export class DisputeService {
         status: dispute.status as DisputeStatus,
         ruling: null,
         resolvedAt: null,
+        resolution: null,
         // Missão 13 Fase 2 — a reverted ruling never leaves a verified
         // authority decision attached to a dispute that in fact never
         // settled; the arbiter must re-submit (their real decision may
@@ -926,7 +928,7 @@ export class DisputeService {
             appealRound: dispute.appealRound,
             authoritySignature,
           },
-          data: { status: dispute.status as DisputeStatus, ruling: null, resolvedAt: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
+          data: { status: dispute.status as DisputeStatus, ruling: null, resolvedAt: null, resolution: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
         })
       })
       await revertDisputeRulingRecord(dispute.escrowId, dispute.appealRound)
@@ -1446,6 +1448,7 @@ export class DisputeService {
           arbiterId: newArbiterId,
           ruling: null,
           resolvedAt: null,
+          resolution: null,
         },
       })
       if (claim.count === 0) {
