@@ -478,5 +478,33 @@ describe('Escrow funding-evidence concurrency — real Postgres (Missão 11 Fase
       expect(await x.submit('seller')).toMatchObject({ ok: false, code: 'TRADE_CANCELLED' })
       expect(await x.state()).toEqual({ trade: 'CANCELLED', multisigAddr: null, keyRoles: [] })
     })
+
+    // Stage 2: the seller's key (the one that commits the address) races the cancellation, 8 times. Cancel may land before
+    // the key write, between the key write and the address commit, or after the address; each interleaving ends in
+    // exactly one outcome, never "cancelled with an address".
+    it('concurrent: the second key and the cancellation never both succeed (8 runs; exactly one outcome each)', async () => {
+      requirePostgres('#403 concurrent cancel x address')
+      let cancelled = 0
+      let addressed = 0
+      for (let i = 0; i < 8; i++) {
+        const x = await makeMultisigEscrowAwaitingKeys()
+        expect(await x.submit('buyer')).toMatchObject({ ok: true })
+        const [c, k] = await Promise.all([x.cancel(), x.submit('seller')])
+        const end = await x.state()
+        expect(c.ok).not.toBe(k.ok) // never both, never neither
+        if (c.ok) {
+          cancelled++
+          expect(k.code).toBe('TRADE_CANCELLED')
+          expect(end.trade).toBe('CANCELLED')
+          expect(end.multisigAddr).toBeNull()
+        } else {
+          addressed++
+          expect(c.message).toMatch(/can no longer be cancelled this way/)
+          expect(end.trade).not.toBe('CANCELLED')
+          expect(end.multisigAddr).toBeTruthy()
+        }
+      }
+      expect(cancelled + addressed).toBe(8)
+    })
   })
 })
