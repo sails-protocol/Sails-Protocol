@@ -16,7 +16,7 @@ import { PAYMENT_METHOD_LABELS } from '../../lib/labels'
 import { PAYMENT_METHOD_CATEGORY, PAYMENT_METHOD_CATEGORY_LABELS, PAYMENT_METHOD_CATEGORY_ORDER, type PaymentMethodCategory } from '../../lib/paymentMethodMeta'
 import { isPaymentMethodAvailable } from '../../lib/paymentMethods'
 import { isDemoMode } from '../../lib/demoMarkers'
-import { paymentLogoUrl } from '../../lib/paymentLogos'
+import { paymentLogoNeedsLightChip, paymentLogoUrl } from '../../lib/paymentLogos'
 import { Combobox, type ComboboxOption } from '../ui/combobox'
 import { t } from '../../i18n'
 
@@ -37,7 +37,7 @@ export function PaymentMethodPicker({ methods, value, onChange }: Props) {
     const soon = !isDemoMode() && !isPaymentMethodAvailable(m)
     const cat = PAYMENT_METHOD_CATEGORY[m]
     const logo = paymentLogoUrl(m)
-    return { value: m, label: PAYMENT_METHOD_LABELS[m], group: PAYMENT_METHOD_CATEGORY_LABELS[cat], leading: logo ? <img src={logo} alt="" className="h-4 w-auto max-w-[3.5rem]" /> : <Icon className="h-4 w-4 text-brand-text-secondary" aria-hidden />, disabled: soon, detail: soon ? t('common.soon') : undefined, order: PAYMENT_METHOD_CATEGORY_ORDER.indexOf(cat) * 2 + (soon ? 1 : 0) }
+    return { value: m, label: PAYMENT_METHOD_LABELS[m], group: PAYMENT_METHOD_CATEGORY_LABELS[cat], leading: logo ? <img src={logo} alt="" className={paymentLogoNeedsLightChip(m) ? 'h-4 w-auto max-w-[4.5rem] rounded bg-white px-1' : 'h-4 w-auto max-w-[3.5rem]'} /> : <Icon className="h-4 w-4 text-brand-text-secondary" aria-hidden />, disabled: soon, detail: soon ? t('common.soon') : undefined, order: PAYMENT_METHOD_CATEGORY_ORDER.indexOf(cat) * 2 + (soon ? 1 : 0) }
   }).sort((a, b) => a.order - b.order), [methods])
   const toggle = (m: PaymentMethod) => {
     onChange(value.includes(m) ? value.filter((x) => x !== m) : [...value, m])
