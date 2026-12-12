@@ -23,6 +23,22 @@
 
 ---
 
+## Day-0 economic launch requirement — owner clarification, 2026-12-01
+
+The protocol fee of 0.40% is a Day-0 launch requirement, not an optional post-launch feature. This product direction does not establish that fee collection is currently active or homologated. Implementation, validation, applicable economic-policy authority and explicit production activation remain required before charging real operations. The implementation and activation gates remain open; see `PROTOCOL_ECONOMY.md` for the economic authority and accounting boundaries. This clarification does not authorize a persistent migration, collection, distribution or payout.
+
+---
+
+## Release stages — historical 2026-10-26 direction reconciled with current gates
+
+- **Partner Beta:** bounded staging and independent partner integration evidence; no external real funds by virtue of this label. Single-operator staging is not evidence of multi-operator readiness or shared liquidity.
+- **Controlled Beta:** any external real-value use requires applicable security review, external audit, rail eligibility and explicit authorization; internal self-funded rehearsals do not establish external readiness.
+- **Public Production:** only explicitly authorized and homologated capabilities, subject to Issues #105, #165 and #220. Disabled capabilities are not delivered capabilities. The Day-0 0.40% protocol fee remains a launch requirement, subject to the binding and accounting evidence in #165; this note does not activate collection or payout. The successor 14-combination scope in ADR-002 governs over historical scope counts.
+
+These stages describe the historical release direction, not current gate closure or authorization to proceed.
+
+---
+
 ## Status Legend (used throughout this document and every other doc in this handoff)
 
 - **✅ Proven** — implemented and functional in a reference implementation, with the evidence named in its row. Implementation, validation and production homologation are three different states: this label covers only implementation with the named evidence, and is not a production homologation or a conformance certification
@@ -208,10 +224,7 @@ above only" is historical.
 Specific funding discussions, amounts, and counterparties are intentionally
 not disclosed in this public document — internal only, and not finalized.
 The Months 1-3/4-6/7-9/10-12 phases above stand on their own regardless of
-external funding outcomes: `PROTOCOL_ECONOMY.md` §3 (**revised 2026-08-11**)
-has the Protocol Fee active from launch, independent of whether any
-external funding is secured, so the roadmap does not depend on a specific
-grant landing to fund engineering, security, SDK work, or operations.
+external funding outcomes. [Issue #165](https://github.com/sails-protocol/Sails-Protocol/issues/165) prohibits production launch at a 0% Protocol Fee and specifies a 0.40% launch target through explicit policy freeze and activation. This is a launch gate, not evidence of active collection or authorization. The roadmap does not depend on a specific grant landing to fund engineering, security, SDK work, or operations.
 
 ---
 
