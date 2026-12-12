@@ -30,6 +30,7 @@ jest.mock('../src/common/database', () => ({
       updateMany: (...args: unknown[]) => mockDisputeUpdateMany(...args),
     },
     escrowParticipantKey: { findUnique: (...args: unknown[]) => mockEscrowParticipantKeyFindUnique(...args) },
+    escrow: { findUnique: async () => ({ type: 'MULTISIG', commitmentPairId: null }) }, // Gen-1: no Gen-2 ruling-key arbiter
   },
 }))
 jest.mock('../src/common/events/event-bus', () => ({
