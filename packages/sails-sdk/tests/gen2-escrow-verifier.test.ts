@@ -4,9 +4,10 @@ import * as ecc from '@bitcoinerlab/secp256k1'
 import {
   buildGen2Policy, gen2PublicPolicy, gen2TapleafHash, gen2EscrowFromPolicy, gen2ProofPsbt, gen2PossessionMessage, gen2DestinationMessage, verifyGen2KeyPossession,
   verifyGen2Destination, GEN2_POSSESSION_NOTE, gen2DestinationRequest, verifyGen2PublicDestination,
+  GEN2_KEY_PROOF_NOTE, gen2KeyProofMessage, gen2KeyProofPsbt, verifyGen2KeyProof, type Gen2KeyProofFields,
 } from '../src/modules/gen2-escrow'
 import { gen2SpendPsbt, gen2SpendSummary, type Gen2SpendRequest } from '../src/modules/gen2-spend'
-import { registerBitcoinEscrowChain, gen2SpendRequestSummary, gen2SpendSigningRequest, type Gen2SpendPayloadV1, type Gen2ProofPayloadV1 } from '../src/modules/gen2-escrow-verifier'
+import { registerBitcoinEscrowChain, gen2SpendRequestSummary, gen2SpendSigningRequest, type Gen2SpendPayloadV1, type Gen2ProofPayloadV1, type Gen2KeyProofPayloadV2 } from '../src/modules/gen2-escrow-verifier'
 import {
   checkEscrowSigningRequest, verifyEscrowSigningResponse, escrowSigningRequestDigest, cancelEscrowSigningRequest, registerEscrowChain,
   type EscrowSigningRequest,
@@ -226,5 +227,58 @@ describe("bitcoin escrow verifier: key possession and payout destination are sep
     const extra = twice.data.inputs[0].tapScriptSig![0]
     twice.updateInput(0, { tapScriptSig: [{ ...extra, pubkey: Buffer.from(pub.derivedKeys.seller[0], 'hex') }] })
     expect(verifyEscrowSigningResponse(p, answer(p, twice.toBase64())).reason).toBe('a proof carries exactly one signature')
+  })
+})
+
+describe("bitcoin escrow verifier: key registration requests (payload version 2, no policy yet)", () => {
+  const CH = '5a'.repeat(32)
+  const key = (slot: 0 | 2) => accounts[1].deriveChild(slot).deriveChild(0)
+  const F = (over: Partial<Gen2KeyProofFields> = {}): Gen2KeyProofFields =>
+    ({ network: 'regtest', escrowId: 'e-1', role: 'SELLER', slot: 2, key: Buffer.from(key(2).publicKey!.subarray(1)).toString('hex'), challenge: CH, ...over })
+  const reg = (f = F(), over: Partial<EscrowSigningRequest<Gen2KeyProofPayloadV2>> = {}, payload: Partial<Gen2KeyProofPayloadV2> = {}): EscrowSigningRequest<Gen2KeyProofPayloadV2> => ({
+    envelope: 1, chain: 'bitcoin', network: 'regtest', escrowId: f.escrowId, roundId: f.challenge, operation: 'KEY_POSSESSION', payloadVersion: 2,
+    payload: { psbt: gen2KeyProofPsbt(f, { fingerprint: '00000000', path: "m/86'/1'/0'" }), role: f.role, slot: f.slot, key: f.key, message: gen2KeyProofMessage(f), opReturnNote: GEN2_KEY_PROOF_NOTE, challenge: f.challenge, ...payload },
+    expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    ...over,
+  })
+  const signReg = (r: EscrowSigningRequest<Gen2KeyProofPayloadV2>, slot: 0 | 2 = 2) => {
+    const psbt = bitcoin.Psbt.fromBase64(r.payload.psbt, { network: bitcoin.networks.regtest })
+    const tx = bitcoin.Transaction.fromBuffer(psbt.data.getTransaction())
+    const leaf = psbt.data.inputs[0].tapLeafScript![0].script
+    const leafHash = gen2TapleafHash(leaf)
+    const sig = ecc.signSchnorr(tx.hashForWitnessV1(0, [psbt.data.inputs[0].witnessUtxo!.script], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, leafHash), key(slot).privateKey!)
+    psbt.updateInput(0, { tapScriptSig: [{ pubkey: key(slot).publicKey!.subarray(1), signature: sig, leafHash }] })
+    return { psbt: psbt.toBase64(), sigHex: Buffer.from(sig).toString('hex') }
+  }
+  const answer = (r: EscrowSigningRequest, psbt: string) => ({ envelope: 1 as const, escrowId: r.escrowId, requestDigest: escrowSigningRequestDigest(r), status: 'signed' as const, payload: { psbt } })
+
+  it("accepts a registration proof the node also accepts, rebuilt from the fields", async () => {
+    const r = reg()
+    expect(checkEscrowSigningRequest(r)).toEqual({ ok: true })
+    const { psbt, sigHex } = signReg(r)
+    expect(verifyEscrowSigningResponse(r, answer(r, psbt))).toEqual({ ok: true })
+    expect(await verifyGen2KeyProof(F(), sigHex, () => true)).toBe(true)
+    expect(bitcoin.Psbt.fromBase64(r.payload.psbt).data.inputs[0].tapBip32Derivation![0].path).toBe("m/86'/1'/0'/2/0")
+  })
+
+  it("refuses another slot's, role's or escrow's text, another round, another PSBT, and version 2 for anything but key registration", () => {
+    const r = reg()
+    expect(checkEscrowSigningRequest(reg(F(), {}, { slot: 0 }))).toMatchObject({ ok: false, reason: expect.stringContaining('the proof text is not the one') })
+    expect(checkEscrowSigningRequest(reg(F(), {}, { role: 'BUYER' }))).toMatchObject({ ok: false, reason: expect.stringContaining('the proof text is not the one') })
+    expect(checkEscrowSigningRequest(reg(F(), { escrowId: 'e-2' }))).toMatchObject({ ok: false, reason: expect.stringContaining('the proof text is not the one') })
+    expect(checkEscrowSigningRequest(reg(F(), { roundId: 'r-other' }))).toMatchObject({ ok: false, reason: expect.stringContaining('the round is not') })
+    expect(checkEscrowSigningRequest(reg(F(), {}, { psbt: reg(F({ slot: 0, key: Buffer.from(key(0).publicKey!.subarray(1)).toString('hex') })).payload.psbt }))).toMatchObject({ ok: false })
+    expect(checkEscrowSigningRequest({ ...r, operation: 'PAYOUT_DESTINATION' })).toMatchObject({ ok: false, reason: expect.stringContaining('payload version 2 is for key registration only') })
+    expect(checkEscrowSigningRequest({ ...r, operation: 'RELEASE' })).toMatchObject({ ok: false, reason: expect.stringContaining('payload version 2 is for key registration only') })
+  })
+
+  it("a signed answer by another key or with two signatures is refused", () => {
+    const r = reg()
+    const other = signReg(r, 0)
+    expect(verifyEscrowSigningResponse(r, answer(r, other.psbt))).toMatchObject({ ok: false })
+    const one = bitcoin.Psbt.fromBase64(signReg(r).psbt)
+    const extra = bitcoin.Psbt.fromBase64(other.psbt).data.inputs[0].tapScriptSig![0]
+    one.data.inputs[0].tapScriptSig!.push(extra)
+    expect(verifyEscrowSigningResponse(r, answer(r, one.toBase64()))).toMatchObject({ ok: false, reason: expect.stringContaining('exactly one signature') })
   })
 })

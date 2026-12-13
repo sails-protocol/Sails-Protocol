@@ -11,7 +11,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes } from '../encoding'
 import { registerReservedEscrowChain, type EscrowChainVerifier, type EscrowSigningRequest, type EscrowSigningResponse, type ExternalSigningCheck } from './escrow-signing'
 import {
-  gen2TapleafHash, gen2ProofPsbt, gen2PublicDestinationMessage, gen2PublicPossessionMessage, verifyGen2PublicPolicy, verifyGen2PublicDestination, GEN2_POSSESSION_NOTE,
+  gen2TapleafHash, gen2ProofPsbt, gen2PublicDestinationMessage, gen2PublicPossessionMessage, verifyGen2PublicPolicy, verifyGen2PublicDestination, GEN2_POSSESSION_NOTE, GEN2_KEY_PROOF_NOTE, gen2KeyProofMessage, gen2KeyProofRequest,
   type Gen2PublicPolicy, type Gen2Role,
 } from './gen2-escrow'
 import { gen2PublicSpendSummary, type Gen2PublicSpendSummary, type Gen2SpendPath } from './gen2-spend'
@@ -48,12 +48,28 @@ export interface Gen2ProofPayloadV1 {
   address?: string
 }
 
+/**
+ * Key registration request payload v2 (KEY_POSSESSION only, version-2 policies): one key proves possession before the
+ * policy exists, on its own one-key leaf (gen2KeyProofRequest). No policy travels: everything is rebuilt from the
+ * fields. The round is the challenge.
+ */
+export interface Gen2KeyProofPayloadV2 {
+  psbt: string
+  role: Gen2Role
+  slot: 0 | 2
+  key: string
+  message: string
+  opReturnNote: string
+  challenge: string
+}
+
 const SPEND_OPERATIONS = ['RELEASE', 'REFUND']
 const PROOF_OPERATIONS = ['KEY_POSSESSION', 'PAYOUT_DESTINATION']
 const txOf = (p: bitcoin.Psbt) => bitcoin.Transaction.fromBuffer(p.data.getTransaction())
 
 /** The one transaction, leaf and key of a proof request; throws on anything that is not exactly this escrow's proof. */
 function proofOf(request: EscrowSigningRequest): { tx: bitcoin.Transaction; leaf: string; key: string; outputScript: string } {
+  if (request.payloadVersion === 2) return keyProofOf(request)
   const p = request.payload as Gen2ProofPayloadV1
   const network = request.network as 'regtest'
   const check = verifyGen2PublicPolicy(p.policy, network)
@@ -80,6 +96,20 @@ function proofOf(request: EscrowSigningRequest): { tx: bitcoin.Transaction; leaf
   const leaf = bytesToHex(expected.data.inputs[0].tapLeafScript![0].script)
   if (given.data.inputs[0]?.tapLeafScript?.length !== 1 || bytesToHex(given.data.inputs[0].tapLeafScript[0].script) !== leaf) throw new Error('the proof PSBT offers another leaf')
   return { tx: txOf(given), leaf, key: bytesToHex(expected.data.inputs[0].tapBip32Derivation![0].pubkey), outputScript: p.policy.outputScript }
+}
+
+/** Payload v2: a key registration proof, rebuilt from its fields; the request's own leaf, output or text are only compared. */
+function keyProofOf(request: EscrowSigningRequest): { tx: bitcoin.Transaction; leaf: string; key: string; outputScript: string } {
+  if (request.operation !== 'KEY_POSSESSION') throw new Error('payload version 2 is for key registration only')
+  const p = request.payload as Gen2KeyProofPayloadV2
+  const f = { network: request.network as 'regtest', escrowId: request.escrowId, role: p.role, slot: p.slot, key: String(p.key), challenge: String(p.challenge) }
+  const r = gen2KeyProofRequest(f)
+  if (p.message !== gen2KeyProofMessage(f) || p.opReturnNote !== GEN2_KEY_PROOF_NOTE) throw new Error('the proof text is not the one for this escrow and operation')
+  if (request.roundId !== f.challenge) throw new Error('the round is not this proof\'s')
+  const given = bitcoin.Psbt.fromBase64(String(p.psbt))
+  if (txOf(given).getId() !== r.toSign.getId()) throw new Error('the proof PSBT is not this proof\'s transaction')
+  if (given.data.inputs[0]?.tapLeafScript?.length !== 1 || bytesToHex(given.data.inputs[0].tapLeafScript[0].script) !== r.leaf) throw new Error('the proof PSBT offers another leaf')
+  return { tx: txOf(given), leaf: r.leaf, key: f.key, outputScript: r.outputScript }
 }
 const fail = (reason: string): ExternalSigningCheck => ({ ok: false, reason })
 
@@ -139,11 +169,12 @@ export function gen2SpendSigningRequest(spend: Gen2NodeSpendRequest, policy: Gen
 
 export const bitcoinEscrowVerifier: EscrowChainVerifier = {
   networks: ['regtest'],
-  payloadVersions: [1],
+  payloadVersions: [1, 2],
   checkPayload(request) {
     const proof = PROOF_OPERATIONS.includes(request.operation)
     if (!proof && !SPEND_OPERATIONS.includes(request.operation)) return fail('the bitcoin escrow signs RELEASE, REFUND, KEY_POSSESSION or PAYOUT_DESTINATION only')
     try {
+      if (request.payloadVersion === 2 && request.operation !== 'KEY_POSSESSION') return fail('payload version 2 is for key registration only')
       if (proof) proofOf(request)
       else gen2SpendRequestSummary(request as EscrowSigningRequest<Gen2SpendPayloadV1>)
       return { ok: true }
@@ -155,6 +186,7 @@ export const bitcoinEscrowVerifier: EscrowChainVerifier = {
     if (PROOF_OPERATIONS.includes(request.operation)) {
       const pr = proofOf(request)
       const p = request.payload as Gen2ProofPayloadV1
+      if (request.payloadVersion === 2) return bytesToHex(sha256(new TextEncoder().encode(JSON.stringify([request.operation, 2, pr.tx.getId(), p.role, pr.key, pr.outputScript]))))
       return bytesToHex(sha256(new TextEncoder().encode(JSON.stringify([request.operation, pr.tx.getId(), p.role, p.policy.publicDescriptorChecksum, pr.outputScript]))))
     }
     const p = request.payload as Gen2SpendPayloadV1

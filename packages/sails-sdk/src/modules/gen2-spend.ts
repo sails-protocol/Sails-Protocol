@@ -16,7 +16,7 @@ import { HDKey } from '@scure/bip32'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { normalizeBitcoinNetwork } from '@satsails/p2p-schemas'
 import { bytesToHex, hexToBytes } from '../encoding'
-import { deviceAddressMatchesGen2Escrow, gen2EscrowFromPolicy, gen2TapleafHash, verifyGen2Policy, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
+import { GEN2_PUBLIC_POLICY_V2, deviceAddressMatchesGen2Escrow, gen2EscrowFromPolicy, gen2TapleafHash, verifyGen2Policy, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
 import type { EscrowKeyNetwork } from './escrow-key-derivation'
 
 bitcoin.initEccLib(ecc)
@@ -393,4 +393,87 @@ export async function openGen2RecoveryFile(text: string, env: Gen2RecoveryEnv): 
   } catch (e) {
     return { ok: false, reason: String((e as Error).message).replace(/^gen2 (policy|recovery): /, '') }
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Recovery file version 3: for a version-2 public policy (no account xpub). It carries the public policy whole (its
+// ten concrete keys, @5, leaves and descriptor) and nothing secret; opening it needs no xpub from anyone: the person's
+// own two keys at the file's role come from their own wallet.
+
+export interface Gen2RecoveryContentV3 {
+  format: typeof GEN2_RECOVERY_FORMAT
+  version: 3
+  escrowId: string
+  network: Net
+  publicPolicy: Gen2PublicPolicy
+  role: Gen2Role
+  address: string
+  funded: { txid: string; vout: number; amountSats: string }
+  outputScript: string
+}
+
+/** Writes a version-3 recovery file for a version-2 public policy. Throws on a policy the checks refuse. */
+export function gen2RecoveryFileV3(p: Gen2PublicPolicy, network: EscrowKeyNetwork, role: Gen2Role, funded: Gen2Funded, escrowId: string): string {
+  if (!String(p?.policyVersion).startsWith(GEN2_PUBLIC_POLICY_V2)) throw new Error('gen2 recovery: a version-3 file is for a version-2 policy')
+  const check = verifyGen2PublicPolicy(p, network)
+  if (!check.ok) throw new Error(`gen2 recovery: ${check.reason}`)
+  if (!ROLES.includes(role)) throw new Error('gen2 recovery: unknown role')
+  if (!GEN2_ESCROW_ID.test(String(escrowId))) throw new Error('gen2 recovery: bad escrow id')
+  const content: Gen2RecoveryContentV3 = {
+    format: GEN2_RECOVERY_FORMAT, version: 3, escrowId, network: netOf(network), publicPolicy: JSON.parse(JSON.stringify(p)), role,
+    address: p.address, funded: { txid: funded.txid, vout: funded.vout, amountSats: funded.amountSats.toString() }, outputScript: p.outputScript,
+  }
+  return canonicalJson({ ...content, digest: digestOf(content) }) + '\n'
+}
+
+export interface Gen2RecoveryEnvV3 {
+  network: EscrowKeyNetwork
+  /** The person's own two x-only keys at the file's role ([/0/0, /2/0]), from their own wallet. */
+  ownKeys: [string, string]
+  readOutput: Gen2RecoveryEnv['readOutput']
+}
+
+export type Gen2RecoveryOpenV3 =
+  | { ok: true; escrowId: string; publicPolicy: Gen2PublicPolicy; role: Gen2Role; funded: Gen2Funded }
+  | { ok: false; reason: string }
+
+/**
+ * Opens a version-3 recovery file, with the same order of checks as version 2: format and version (any other version
+ * refused), digest, network on its own, the version-2 public policy rebuilt from its keys, the person's own two keys at
+ * the file's role, the address paying exactly the policy's script under that network, and the funded output from the
+ * person's own source (exists, same script and amount, unspent). Never throws.
+ */
+export async function openGen2RecoveryFileV3(text: string, env: Gen2RecoveryEnvV3): Promise<Gen2RecoveryOpenV3> {
+  try {
+    let parsed: Record<string, unknown>
+    try { parsed = JSON.parse(String(text)) } catch { return { ok: false, reason: 'this is not an escrow recovery file' } }
+    if (!parsed || parsed.format !== GEN2_RECOVERY_FORMAT) return { ok: false, reason: 'this is not an escrow recovery file' }
+    if (parsed.version !== 3) return { ok: false, reason: 'this recovery file version is not supported' }
+    const { digest, ...content } = parsed
+    if (typeof digest !== 'string' || digest !== digestOf(content)) return { ok: false, reason: 'the file is corrupted' }
+    const c = content as unknown as Gen2RecoveryContentV3
+    if (c.network !== netOf(env.network)) return { ok: false, reason: `the file is for ${c.network}, not ${netOf(env.network)}` }
+    if (!ROLES.includes(c.role)) return { ok: false, reason: 'unknown role in the file' }
+    if (!GEN2_ESCROW_ID.test(String(c.escrowId))) return { ok: false, reason: 'bad escrow id in the file' }
+    const p = c.publicPolicy
+    if (!String(p?.policyVersion).startsWith(GEN2_PUBLIC_POLICY_V2)) return { ok: false, reason: 'this recovery file version is not supported' }
+    const check = verifyGen2PublicPolicy(p, env.network)
+    if (!check.ok) return { ok: false, reason: check.reason }
+    const at = OWN_PAIR[c.role](p.derivedKeys)
+    if (at[0] !== String(env.ownKeys?.[0]).toLowerCase() || at[1] !== String(env.ownKeys?.[1]).toLowerCase()) return { ok: false, reason: 'your key is not at your role in this policy' }
+    if (p.outputScript !== c.outputScript) return { ok: false, reason: 'the file does not match its own escrow output' }
+    if (!deviceAddressMatchesGen2Escrow(String(c.address), p, env.network)) return { ok: false, reason: 'the address in the file does not match the policy' }
+    const funded: Gen2Funded = { txid: c.funded.txid, vout: c.funded.vout, amountSats: BigInt(c.funded.amountSats) }
+    const out = await env.readOutput(funded.txid, funded.vout)
+    if (!out) return { ok: false, reason: 'the escrow output was not found' }
+    if (out.scriptHex !== p.outputScript || out.valueSats !== funded.amountSats) return { ok: false, reason: 'the file is for another escrow' }
+    if (out.spent) return { ok: false, reason: 'this escrow was already spent' }
+    return { ok: true, escrowId: c.escrowId, publicPolicy: p, role: c.role, funded }
+  } catch (e) {
+    return { ok: false, reason: String((e as Error).message).replace(/^gen2 (public policy|recovery): /, '') }
+  }
+}
+
+const OWN_PAIR: Record<Gen2Role, (d: Gen2PublicPolicy['derivedKeys']) => [string, string]> = {
+  BUYER: (d) => d.buyer, SELLER: (d) => d.seller, ARBITER_1: (d) => d.arbiters[0], ARBITER_2: (d) => d.arbiters[1], ARBITER_3: (d) => d.arbiters[2],
 }

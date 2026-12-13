@@ -34,6 +34,13 @@ export {
   type Gen2PolicyCheck,
   type Gen2PossessionFields,
   type ConsumeGen2PossessionChallenge,
+  GEN2_PUBLIC_POLICY_V2,
+  gen2PublicPolicyV2,
+  gen2KeyProofRequest,
+  gen2KeyProofPsbt,
+  verifyGen2KeyProof,
+  type Gen2KeyProofFields,
+  type ConsumeGen2KeyProofChallenge,
 } from './modules/gen2-escrow'
 export {
   gen2SpendPsbt,
@@ -59,6 +66,7 @@ export {
   type Gen2SpendPayloadV1,
   type Gen2SignedPayloadV1,
   type Gen2ProofPayloadV1,
+  type Gen2KeyProofPayloadV2,
   gen2SpendSigningRequest,
   type Gen2NodeSpendRequest,
 } from './modules/gen2-escrow-verifier'
