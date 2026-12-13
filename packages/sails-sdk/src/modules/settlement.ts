@@ -17,6 +17,7 @@ import { SailsValidationError } from "../errors";
 import type { WalletAdapter } from "../wallet-adapter";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "../encoding";
+import { SailsSettlementGen2Calls } from "./settlement-gen2";
 // Missão 11 Fase 9.1 §4/§5 — re-exported (not just imported) so a caller
 // depending only on @satsails/p2p-trading-sdk can declare the real
 // capability profile this SDK's own escrow-key-derivation.ts/
@@ -399,7 +400,12 @@ export function recommendedEscrowType(
 }
 
 export class SailsSettlementModule {
-  constructor(private readonly transport: SailsTransport) {}
+  /** A policy escrow's set-up and spend calls (names provisional). */
+  readonly gen2: SailsSettlementGen2Calls;
+
+  constructor(private readonly transport: SailsTransport) {
+    this.gen2 = new SailsSettlementGen2Calls(transport);
+  }
 
   /**
    * Requires an active session. If `type` is omitted, it's resolved via
