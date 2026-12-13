@@ -940,6 +940,19 @@ if (config.multisig.network === 'mainnet' && config.multisig.explorerApiUrl.toLo
   )
 }
 
+// The Gen-2 signet rehearsal boots only with its required pairs: the mock escrow skips the commitment pair, and any
+// other value or node network would leave a rehearsal setting that the Gen-2 gate then refuses at each call.
+if (config.features.gen2RehearsalNetwork !== undefined) {
+  const r = config.features.gen2RehearsalNetwork
+  if (r !== 'signet' || config.multisig.network !== 'testnet' || config.features.mockEscrow) {
+    throw new Error(
+      `FATAL: GEN2_REHEARSAL_NETWORK='${r}' needs GEN2_REHEARSAL_NETWORK=signet, MULTISIG_NETWORK=testnet and MOCK_ESCROW=false ` +
+      `(got MULTISIG_NETWORK=${config.multisig.network ?? 'unset'}, MOCK_ESCROW ${config.features.mockEscrow ? 'on' : 'false'}). ` +
+      'Refusing to boot the signet rehearsal without its required settings. Unset GEN2_REHEARSAL_NETWORK to run on regtest.'
+    )
+  }
+}
+
 // Missão 11 Fase 9.1.1 §4 — CTO decision, frozen: WDK_USDT_EVM
 // (wdk-settlement.provider.ts) is a SERVER-CUSTODIAL REFERENCE
 // IMPLEMENTATION / PRODUCTION-INELIGIBLE — one server-held seed can move
