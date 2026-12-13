@@ -36,6 +36,25 @@ const stepsFns = { gen2StepsFor: jest.fn(async (id: string) => ({ escrowId: id, 
 jest.mock('../src/modules/open-settlement/gen2-steps.service', () => stepsFns)
 
 import { gen2EscrowRoutes } from '../src/modules/open-settlement/gen2-escrow.routes'
+import type { issueGen2LeafKeyRound, submitGen2LeafKeyRound, confirmGen2Descriptor } from '../src/modules/open-settlement/gen2-escrow.service'
+import type { gen2SpendRequestFor, submitGen2SpendSignature } from '../src/modules/open-settlement/gen2-spend.service'
+import type { gen2DepositTxFor, gen2PolicyConfirmationRequestFor, gen2DepositRecordRequestFor } from '../src/modules/open-settlement/gen2-steps.service'
+import type { SailsSettlementGen2Calls } from '../packages/sails-sdk/src/modules/settlement-gen2'
+
+// Each SDK call's result type is what its route's service really returns: a change on either side fails type checking.
+type Served<F extends (...a: never[]) => unknown> = Awaited<ReturnType<F>>
+type Sdk<K extends keyof SailsSettlementGen2Calls> = Awaited<ReturnType<SailsSettlementGen2Calls[K]>>
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
+export const sdkTypesMatch: [
+  Served<typeof issueGen2LeafKeyRound> extends Sdk<'keyRound'> ? true : false,
+  Same<Served<typeof submitGen2LeafKeyRound>['policyBuilt'], Sdk<'answerKeyRound'>['policyBuilt']>,
+  Served<typeof confirmGen2Descriptor> extends Sdk<'confirmPolicy'> ? true : false,
+  Served<typeof gen2PolicyConfirmationRequestFor> extends Sdk<'policyConfirmationRequest'> ? true : false,
+  Served<typeof gen2DepositRecordRequestFor> extends Sdk<'depositRecordRequest'> ? true : false,
+  Served<typeof gen2DepositTxFor> extends Sdk<'depositTransaction'> ? true : false,
+  Served<typeof gen2SpendRequestFor> extends Sdk<'spendRequest'> ? true : false,
+  Served<typeof submitGen2SpendSignature> extends Sdk<'submitSpend'> ? true : false,
+] = [true, true, true, true, true, true, true, true]
 
 const ID = '123e4567-e89b-12d3-a456-426614174000'
 const XPUB = 'tpub' + 'x'.repeat(107)
