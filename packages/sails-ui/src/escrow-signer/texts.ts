@@ -14,7 +14,7 @@ export const PATH: Record<Gen2SpendPath, string> = {
 
 export const T = {
   brand: 'Assinador de escrow Sails',
-  header: 'Suas chaves ficam só neste navegador. Este assinador não recebe nem envia bitcoin e não se conecta à internet por conta própria. Depois que você confirma, ele volta para a página da negociação levando a sua assinatura. Sem a volta automática, a assinatura vira um arquivo.',
+  header: 'Suas chaves ficam só neste navegador. Este assinador não recebe nem envia bitcoin. Este assinador não transmite transações à rede Bitcoin. Depois que você confirma, ele volta para a página da negociação levando a sua assinatura. Sem a volta automática, a assinatura vira um arquivo.',
   returnNote: 'Depois de assinar, você volta para a página da negociação. Se cancelar, também volta, e nada é assinado.',
   pendingRequest: 'Há um pedido de assinatura esperando. Desbloqueie para conferir.',
   framed: 'Este assinador não abre dentro de outra página. Abra-o direto, numa janela própria.',
@@ -107,6 +107,8 @@ export const T = {
   paysTo: 'Recebe',
   proofTitle: 'Confira a prova antes de assinar',
   noFunds: 'Isto não envia fundos. Você só assina uma prova.',
+  // A payout proof moves nothing now but decides where this deposit is paid if paid to this person.
+  noFundsDestination: 'Assinar esta prova não movimenta fundos. Você autoriza que o pagamento deste depósito, se executado a seu favor, seja enviado para o endereço abaixo. Confira que o endereço é seu antes de assinar.',
   proofPossession: 'O que você prova',
   proofPossessionText: 'que a chave deste papel no escrow é sua',
   // This page cannot know whose address it is: the person checks it before signing (the payee rule rests on this proof).

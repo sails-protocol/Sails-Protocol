@@ -284,7 +284,7 @@ export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pending
       const confirmed = await new Promise<boolean>((resolve) => {
         const ok = button(T.sign, () => resolve(true))
         armAfterDelay(ok)
-        show(h('h1', { tabindex: '-1' }, T.proofTitle), h('p', {}, T.noFunds),
+        show(h('h1', { tabindex: '-1' }, T.proofTitle), h('p', {}, shown.operation === 'PAYOUT_DESTINATION' ? T.noFundsDestination : T.noFunds),
           h('dl', {},
             h('dt', {}, T.escrow), h('dd', {}, shown.escrowId),
             h('dt', {}, T.role), h('dd', {}, ROLE[shown.role]),

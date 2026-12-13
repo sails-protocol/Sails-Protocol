@@ -165,4 +165,16 @@ describe("escrow signer: the payout address proof screen", () => {
     expect(T.proofDestination).toBe('Endereço onde você autoriza receber. Confira que é seu antes de assinar')
     expect(T.proofDestination).not.toMatch(/^Seu endereço/)
   })
+
+  it("the payout proof says it moves no funds now but decides where this deposit is paid; the possession proof keeps the short notice", () => {
+    expect(T.noFundsDestination).toBe('Assinar esta prova não movimenta fundos. Você autoriza que o pagamento deste depósito, se executado a seu favor, seja enviado para o endereço abaixo. Confira que o endereço é seu antes de assinar.')
+    expect(T.noFunds).toBe('Isto não envia fundos. Você só assina uma prova.')
+    const app = readFileSync(join(__dirname, '../src/escrow-signer/app.ts'), 'utf8')
+    expect(app).toContain("shown.operation === 'PAYOUT_DESTINATION' ? T.noFundsDestination : T.noFunds")
+  })
+
+  it("the header says the signer never broadcasts to the Bitcoin network", () => {
+    expect(T.header).toBe('Suas chaves ficam só neste navegador. Este assinador não recebe nem envia bitcoin. Este assinador não transmite transações à rede Bitcoin. Depois que você confirma, ele volta para a página da negociação levando a sua assinatura. Sem a volta automática, a assinatura vira um arquivo.')
+    expect(T.header).not.toContain('internet')
+  })
 })
