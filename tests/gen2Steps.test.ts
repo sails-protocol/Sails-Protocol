@@ -133,7 +133,7 @@ describe("gen-2 steps: who may read them", () => {
 describe("gen-2 steps: network and creation flag", () => {
   it("is refused off regtest", async () => {
     mockConfig.multisig.network = 'testnet'
-    await expect(gen2StepsFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/regtest-only/)
+    await expect(gen2StepsFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/do not run on/)
   })
 
   it("with new Gen-2 escrows turned off, an existing regtest escrow can still be resumed", async () => {

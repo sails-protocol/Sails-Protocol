@@ -21,8 +21,14 @@ import {
 } from './vault'
 import { PATH, ROLE, T, btc } from './texts'
 import { refusal } from './reasons'
+import { ESCROW_SIGNER_NETWORKS, type EscrowSignerNetwork } from './environments'
 
-const NETWORK = 'regtest' as const // this build is for rehearsal only
+declare const __ESCROW_SIGNER_NETWORK__: string | undefined
+/** The network the build's environment fixed (environments.ts); none, or an unlisted one, and the page does not start. */
+export function buildNetwork(n: unknown = typeof __ESCROW_SIGNER_NETWORK__ === 'string' ? __ESCROW_SIGNER_NETWORK__ : undefined): EscrowSignerNetwork {
+  if (typeof n !== 'string' || !(ESCROW_SIGNER_NETWORKS as readonly string[]).includes(n)) throw new Error(`escrow signer: this build names no listed network (${String(n ?? 'none')})`)
+  return n as EscrowSignerNetwork
+}
 declare const __ESCROW_SIGNER_VERSION__: string | undefined
 const VERSION = typeof __ESCROW_SIGNER_VERSION__ === 'string' ? __ESCROW_SIGNER_VERSION__ : 'dev'
 const ROLES: Gen2Role[] = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
@@ -85,6 +91,7 @@ export function idbStore(name = 'sails-escrow-signer'): KeyValue {
 }
 
 export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pendingRequest: unknown = null): Promise<void> {
+  const NETWORK = buildNetwork()
   let pending = pendingRequest
   const show = (...children: Child[]) => {
     root.replaceChildren(h('header', {}, h('strong', {}, T.brand), h('p', {}, T.header), h('p', { class: 'warning' }, T.regtestOnly), h('p', { class: 'note' }, T.version(VERSION))), h('main', {}, ...children))

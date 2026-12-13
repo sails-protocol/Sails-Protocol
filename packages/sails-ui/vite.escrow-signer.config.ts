@@ -1,7 +1,7 @@
 /**
  * Escrow signer build: its own HTML and output, served from its own origin or opened from a local file. Not an input of
  * the Market build and not the identity signer.
- *   npx vite build -c vite.escrow-signer.config.ts
+ *   ESCROW_SIGNER_ENV=local npx vite build -c vite.escrow-signer.config.ts   (environments: src/escrow-signer/environments.ts)
  * One classic script and relative paths, so the versioned package also runs from a file (no module loading over
  * file://). The bundle is an allowlist: the signer's own source, the SDK's Gen-2 modules, the protocol schemas and the
  * packages below. Anything else entering the bundle fails the build.
@@ -10,19 +10,20 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
+import { escrowSignerEnvironment } from './src/escrow-signer/environments'
 
 const posix = (p: string) => p.replace(/\\/g, '/')
 const SIGNER_SRC = posix(path.resolve(__dirname, 'src/escrow-signer')) + '/'
 const SDK_SRC = posix(path.resolve(__dirname, '../sails-sdk/src')) + '/'
-/** Only the Gen-2 modules of the SDK and the two helpers they import. */
-const SDK_ALLOWED = /^(modules\/gen2-(escrow|spend|signer)\.ts|modules\/escrow-key-derivation\.ts|modules\/(bitcoin-)?escrow-signing\.ts|encoding\.ts)$/
+/** Only the Gen-2 modules of the SDK (escrow, spend, signer, the signing-request verifier and its link transport) and the helpers they import. */
+const SDK_ALLOWED = /^(modules\/gen2-(escrow|spend|signer|escrow-verifier)\.ts|modules\/escrow-signing-transport\.ts|modules\/escrow-key-derivation\.ts|modules\/(bitcoin-)?escrow-signing\.ts|encoding\.ts)$/
 const SIGNER_HTML = posix(path.resolve(__dirname, 'escrow-signer.html'))
 /** npm packages allowed in the bundle: Bitcoin transactions, keys and the BIP-39 phrase. */
 const ALLOWED_PACKAGES = /\/node_modules\/(@noble\/[^/]+|@scure\/[^/]+|@bitcoinerlab\/secp256k1|bitcoinjs-lib|bech32|bip174|bs58check|bs58|base-x|uint8array-tools|valibot|varuint-bitcoin)\//
 const SCHEMAS_PACKAGE = /\/packages\/sails-p2p-schemas\//
 /** The versioned package: shown on the page and written next to its files with their SHA-256 (no automatic update). */
-export const ESCROW_SIGNER_VERSION = '0.4.1-regtest'
-export const ESCROW_SIGNER_RETURN_TO = ['http://localhost:5240/trade', 'http://127.0.0.1:5240/trade']
+const ENV = escrowSignerEnvironment(process.env.ESCROW_SIGNER_ENV) // absent or unknown: the build fails
+export const ESCROW_SIGNER_VERSION = `0.5.0-${ENV.name}-${ENV.network}`
 const OUT_DIR = path.resolve(__dirname, 'dist-escrow-signer')
 
 function allowlist(): Plugin {
@@ -73,8 +74,10 @@ export default defineConfig({
   plugins: [allowlist(), classicScript(), versionedPackage()],
   define: {
     __ESCROW_SIGNER_VERSION__: JSON.stringify(ESCROW_SIGNER_VERSION),
-    // Where the signer may return automatically: exact origin + path. This regtest build: the local rehearsal Market only.
-    __ESCROW_SIGNER_RETURN_TO__: JSON.stringify(ESCROW_SIGNER_RETURN_TO),
+    // Fixed by the environment: the network, and where the signer may return automatically (exact origin + path).
+    __ESCROW_SIGNER_NETWORK__: JSON.stringify(ENV.network),
+    __ESCROW_SIGNER_RETURN_TO__: JSON.stringify(ENV.returnTo),
+    __ESCROW_SIGNER_LOCALHOST__: JSON.stringify(ENV.localhost),
   },
   build: {
     outDir: OUT_DIR,

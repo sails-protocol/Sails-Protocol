@@ -14,7 +14,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../../common/database'
 import { redis } from '../../common/redis'
 import { atomicConsume } from '../../common/redis/atomic-consume'
-import { assertGen2Network, gen2OperatorsOfPair } from './gen2-gate'
+import { assertGen2Network, gen2Network, gen2OperatorsOfPair } from './gen2-gate'
 import { assertFundingOpen } from '../../common/funding-gate'
 import { config } from '../../config'
 import { AppError, EscrowError, ForbiddenError, NotFoundError, ValidationError } from '../../common/errors'
@@ -34,7 +34,7 @@ const CHALLENGE_TTL_SECONDS = 600
 const challengeKey = (challenge: string) => `gen2:possession:${challenge}`
 const keyChallengeKey = (challenge: string) => `gen2:leaf-key:${challenge}`
 
-const network = () => config.multisig.network
+const network = gen2Network
 
 export async function loadEscrow(escrowId: string) {
   assertGen2Network()
@@ -112,7 +112,7 @@ export async function loadPolicyEscrow(escrowId: string): Promise<LoadedPolicy> 
     if (v2.network !== network()) throw new EscrowError(`Escrow ${escrowId} was built for ${v2.network}, not ${network()}.`)
     // @5 and the ten leaf keys in leaf order; everything else is rebuilt from them and compared, never repaired.
     const [b0, s0, b2, a10, a20, a30, s2, a12, a22, a32] = v2.leafKeys
-    const pub = gen2PublicPolicyV2(v2.network as 'regtest', { buyer: [b0, b2], seller: [s0, s2], arbiters: [[a10, a12], [a20, a22], [a30, a32]] })
+    const pub = gen2PublicPolicyV2(network(), { buyer: [b0, b2], seller: [s0, s2], arbiters: [[a10, a12], [a20, a22], [a30, a32]] })
     if (pub.internalXpub !== v2.internalXpub || pub.outputScript !== v2.outputScript || pub.policyVersion !== v2.policyVersion || pub.descriptor !== v2.descriptor || pub.address !== v2.address) {
       throw new EscrowError(`Escrow ${escrowId}: the recorded output does not match its policy.`)
     }
@@ -122,12 +122,12 @@ export async function loadPolicyEscrow(escrowId: string): Promise<LoadedPolicy> 
   }
   if (row.network !== network()) throw new EscrowError(`Escrow ${escrowId} was built for ${row.network}, not ${network()}.`)
   const policy = { template: row.template, keys: row.keys }
-  const escrow = gen2EscrowFromPolicy(policy, row.network as 'regtest')
+  const escrow = gen2EscrowFromPolicy(policy, network())
   // The recorded derivation must still be what the policy derives; anything else is refused, never repaired.
   if (escrow.outputScript !== row.outputScript || escrow.descriptor.slice(-8) !== row.descriptorChecksum) {
     throw new EscrowError(`Escrow ${escrowId}: the recorded output does not match its policy.`)
   }
-  return { escrow, checksum: row.descriptorChecksum, policy, publicPolicy: gen2PublicPolicy(policy, row.network as 'regtest'), version: 1 }
+  return { escrow, checksum: row.descriptorChecksum, policy, publicPolicy: gen2PublicPolicy(policy, network()), version: 1 }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
