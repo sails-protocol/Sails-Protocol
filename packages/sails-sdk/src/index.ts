@@ -91,6 +91,8 @@ export {
   type PolicyEscrowSpendKind,
   type PolicyEscrowSignerRequest,
   type KeyRound,
+  type PossessionRequest,
+  type DestinationRequest,
   type ChainFields,
   type SignerAnswer,
   type DepositTransaction,

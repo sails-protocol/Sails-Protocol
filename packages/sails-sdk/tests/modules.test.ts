@@ -879,6 +879,10 @@ describe('SailsSettlementModule — RFC-021 settlement gaps', () => {
 
     expect(await gen2.keyRound('escrow-1', 'SELLER')).toEqual(data)
     await gen2.answerKeyRound('escrow-1', round, answer)
+    await gen2.possessionRequest('escrow-1', 'ARBITER_1')
+    await gen2.proveKeyPossession('escrow-1', { role: 'ARBITER_1', challenge: hex('a', 64) }, { psbt: 'cHNidP8C', challenge: hex('9', 64) })
+    await gen2.destinationRequest('escrow-1', { role: 'BUYER', address: 'bcrt1qpayout' })
+    await gen2.authorizeDestination('escrow-1', { role: 'BUYER', address: 'bcrt1qpayout' }, { psbt: 'cHNidP8D', address: 'bcrt1qother' })
     await gen2.policyConfirmationRequest('escrow-1')
     await gen2.confirmPolicy('escrow-1', 'SELLER', { publicDescriptorChecksum: 'abcd1234', role: 'BUYER' })
     await gen2.depositRecordRequest('escrow-1')
@@ -892,6 +896,10 @@ describe('SailsSettlementModule — RFC-021 settlement gaps', () => {
     expect(calls).toEqual([
       ['leaf-key-round', 'POST', { role: 'SELLER' }],
       ['leaf-key-round/answer', 'POST', { ...answer, ...round }],
+      ['possession-challenge', 'POST', { role: 'ARBITER_1' }],
+      ['possession', 'POST', { psbt: 'cHNidP8C', role: 'ARBITER_1', challenge: hex('a', 64) }],
+      ['destination-request', 'POST', { role: 'BUYER', address: 'bcrt1qpayout' }],
+      ['destination', 'POST', { psbt: 'cHNidP8D', role: 'BUYER', address: 'bcrt1qpayout' }],
       ['policy-confirmation-request', 'GET', undefined],
       ['descriptor-confirmation', 'POST', { publicDescriptorChecksum: 'abcd1234', role: 'SELLER' }],
       ['deposit-record-request', 'GET', undefined],

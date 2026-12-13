@@ -1,6 +1,7 @@
 // Gen-2 escrow route wiring: session required, strict bodies, the session participant passed on (never a body identity),
 // and challenge issuance behind its rate limit. The service rules are proved in tests/gen2EscrowService.test.ts.
 import Fastify from 'fastify'
+import * as bitcoin from 'bitcoinjs-lib'
 
 jest.mock('../src/common/middleware/auth', () => ({
   requireAuth: async (req: any, reply: any) => {
@@ -36,7 +37,7 @@ const stepsFns = { gen2StepsFor: jest.fn(async (id: string) => ({ escrowId: id, 
 jest.mock('../src/modules/open-settlement/gen2-steps.service', () => stepsFns)
 
 import { gen2EscrowRoutes } from '../src/modules/open-settlement/gen2-escrow.routes'
-import type { issueGen2LeafKeyRound, submitGen2LeafKeyRound, confirmGen2Descriptor } from '../src/modules/open-settlement/gen2-escrow.service'
+import type { issueGen2LeafKeyRound, submitGen2LeafKeyRound, confirmGen2Descriptor, issueGen2PossessionChallenge, submitGen2Possession, gen2DestinationRequestFor, submitGen2Destination } from '../src/modules/open-settlement/gen2-escrow.service'
 import type { gen2SpendRequestFor, submitGen2SpendSignature } from '../src/modules/open-settlement/gen2-spend.service'
 import type { gen2DepositTxFor, gen2PolicyConfirmationRequestFor, gen2DepositRecordRequestFor } from '../src/modules/open-settlement/gen2-steps.service'
 import type { SailsSettlementGen2Calls } from '../packages/sails-sdk/src/modules/settlement-gen2'
@@ -54,7 +55,11 @@ export const sdkTypesMatch: [
   Served<typeof gen2DepositTxFor> extends Sdk<'depositTransaction'> ? true : false,
   Served<typeof gen2SpendRequestFor> extends Sdk<'spendRequest'> ? true : false,
   Served<typeof submitGen2SpendSignature> extends Sdk<'submitSpend'> ? true : false,
-] = [true, true, true, true, true, true, true, true]
+  Served<typeof issueGen2PossessionChallenge> extends Sdk<'possessionRequest'> ? true : false,
+  Served<typeof submitGen2Possession> extends Sdk<'proveKeyPossession'> ? true : false,
+  Served<typeof gen2DestinationRequestFor> extends Sdk<'destinationRequest'> ? true : false,
+  Served<typeof submitGen2Destination> extends Sdk<'authorizeDestination'> ? true : false,
+] = [true, true, true, true, true, true, true, true, true, true, true, true]
 
 const ID = '123e4567-e89b-12d3-a456-426614174000'
 const XPUB = 'tpub' + 'x'.repeat(107)
@@ -169,6 +174,30 @@ describe("gen-2 escrow routes", () => {
       expect((await post('leaf-key-challenge', body, 'u1')).statusCode).toBeGreaterThanOrEqual(400)
     }
     expect(fns.issueGen2LeafKeyChallenge).not.toHaveBeenCalled()
+  })
+
+  it("a proof arrives as its bare signature or as the signer's signed proof PSBT, never both, and the PSBT carries exactly one signature", async () => {
+    const signed = (sigs: number, sigBytes = 64) => {
+      const psbt = new bitcoin.Psbt()
+      psbt.addInput({ hash: Buffer.alloc(32, 1), index: 0, witnessUtxo: { script: Buffer.concat([Buffer.from([0x51, 0x20]), Buffer.alloc(32, 2)]), value: 1n } })
+      psbt.addOutput({ script: Buffer.from([0x6a]), value: 0n })
+      if (sigs) psbt.updateInput(0, { tapScriptSig: Array.from({ length: sigs }, (_, i) => ({ pubkey: Buffer.alloc(32, 3 + i), leafHash: Buffer.alloc(32, 4), signature: Buffer.alloc(sigBytes, 0xab) })) })
+      return psbt.toBase64()
+    }
+    const { signature: _s, ...possession } = bodies.possession as { signature: string }
+    const { signature: _d, ...destination } = bodies.destination as { signature: string }
+    expect((await post('possession', { ...possession, psbt: signed(1) }, 'u1')).statusCode).toBe(201)
+    expect(fns.submitGen2Possession).toHaveBeenCalledWith(ID, 'ARBITER_3', 'u1', 'a'.repeat(64), 'ab'.repeat(64))
+    expect((await post('destination', { ...destination, psbt: signed(1) }, 'u1')).statusCode).toBe(201)
+    expect(fns.submitGen2Destination).toHaveBeenCalledWith(ID, 'BUYER', 'u1', PAYOUT, 'ab'.repeat(64))
+    fns.submitGen2Possession.mockClear(); fns.submitGen2Destination.mockClear()
+    for (const [path, body] of [
+      ['possession', possession], ['possession', { ...bodies.possession, psbt: signed(1) }], ['possession', { ...possession, psbt: signed(0) }],
+      ['possession', { ...possession, psbt: signed(2) }], ['possession', { ...possession, psbt: signed(1, 65) }], ['possession', { ...possession, psbt: 'not a psbt '.repeat(5) }],
+      ['destination', destination], ['destination', { ...bodies.destination, psbt: signed(1) }], ['destination', { ...destination, psbt: signed(2) }],
+    ] as const) expect((await post(path, body, 'u1')).statusCode).toBeGreaterThanOrEqual(400)
+    expect(fns.submitGen2Possession).not.toHaveBeenCalled()
+    expect(fns.submitGen2Destination).not.toHaveBeenCalled()
   })
 
   it("refuses an identity or unknown field in the body, an unknown role, an operator confirmation or destination, and a bad id", async () => {

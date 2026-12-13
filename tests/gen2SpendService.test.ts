@@ -5,7 +5,9 @@ import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
 import nacl from 'tweetnacl'
 import { Prisma } from '@prisma/client'
-import { buildGen2Policy, gen2DestinationRequest, gen2EscrowFromPolicy, gen2SpendFee, gen2TapleafHash } from '../src/modules/open-settlement/gen2-btc'
+import { buildGen2Policy, gen2DestinationRequest, gen2EscrowFromPolicy, gen2SpendFee, gen2TapleafHash, registerBitcoinEscrowChain } from '../src/modules/open-settlement/gen2-btc'
+import { checkEscrowSigningRequest, verifyEscrowSigningResponse, type EscrowSigningRequest, type EscrowSigningResponse } from '../packages/sails-sdk/src/modules/escrow-signing'
+import { Gen2Signer, gen2AccountPath, type Gen2RegistryStore } from '../packages/sails-sdk/src/modules/gen2-signer'
 import { BroadcastRejected } from '../src/modules/open-settlement/broadcast-outcome'
 import { signAuthorityDecision, type AuthorityDecisionPayload } from '../src/modules/open-settlement/arbitration-authority'
 
@@ -14,7 +16,8 @@ const ESCROW_ID = 'bd8b6483-5a94-494f-8d48-fc5e951c12ea'
 const ROLES = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3'] as const
 const IDS: Record<string, string> = { BUYER: 'buyer-1', SELLER: 'seller-1', ARBITER_1: 'arb-1', ARBITER_2: 'arb-2', ARBITER_3: 'arb-3' }
 const TPUB = { private: 0x04358394, public: 0x043587cf }
-const SOFT = ROLES.map((_, i) => HDKey.fromMasterSeed(new Uint8Array(32).fill(i + 1), TPUB).derive("m/86'/1'/0'"))
+// Each role's account is the one a signer of the same test seed derives for this escrow, so a real signer can sign the requests.
+const SOFT = ROLES.map((role, i) => HDKey.fromMasterSeed(new Uint8Array(32).fill(i + 1), TPUB).derive(gen2AccountPath('regtest', role, ESCROW_ID)))
 const policy = buildGen2Policy({ buyer: SOFT[0].publicExtendedKey, seller: SOFT[1].publicExtendedKey, arbiters: [SOFT[2].publicExtendedKey, SOFT[3].publicExtendedKey, SOFT[4].publicExtendedKey] }, 'regtest')
 const escrow = gen2EscrowFromPolicy(policy, 'regtest')
 const FUNDED = 'ab'.repeat(32)
@@ -185,6 +188,11 @@ describe("gen-2 cooperative spend (both parties)", () => {
     expect(r).toMatchObject({ kind: 'RELEASE', path: 'BILATERAL', destination: { role: 'BUYER', address: BUYER_ADDR, amountSats: (100_000n - fee).toString(), signature: destinations.find((d) => d.role === 'BUYER')!.signature }, feeSats: fee.toString(), maxFeeRateSatPerVb: 25, maxFeeProportionBps: 500, decision: null })
     const tx = bitcoin.Psbt.fromBase64(r.psbt).txOutputs
     expect(tx).toHaveLength(1)
+    // The same spend as a request for the signer page: the recorded PSBT and the payee's signed address, no return address.
+    registerBitcoinEscrowChain()
+    expect(checkEscrowSigningRequest(r.request!)).toEqual({ ok: true })
+    expect(r.request).toMatchObject({ escrowId: ESCROW_ID, operation: 'RELEASE', roundId: r.txid, payload: { psbt: r.psbt, path: 'BILATERAL', payee: { role: 'BUYER', address: BUYER_ADDR, signature: r.destination.signature } } })
+    expect(r.request).not.toHaveProperty('returnTo')
     expect(await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'RELEASE')).toMatchObject({ complete: false, signers: ['BUYER'] })
     expect(broadcasts).toHaveLength(0)
     const done = await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'RELEASE')
@@ -193,6 +201,35 @@ describe("gen-2 cooperative spend (both parties)", () => {
     expect(broadcasts).toHaveLength(1)
     expect(bitcoin.Transaction.fromHex(broadcasts[0]).getId()).toBe(done.txid)
     expect(escrowRow.txReleaseId).toBe(done.txid)
+  })
+
+  it("with real signers: the spend request reaches each party's signer, and an answer counts only for its own operation, network, escrow and round", async () => {
+    const store = (): Gen2RegistryStore => { const m = new Map<string, any>(); return { get: async (id) => m.get(id), put: async (x) => { m.set(x.escrowId, x) }, list: async () => [...m.values()] } }
+    const signerOf = (role: 'BUYER' | 'SELLER') => new Gen2Signer(new Uint8Array(32).fill(ROLES.indexOf(role) + 1), store(), { maxFeeRateSatPerVb: 25 })
+    registerBitcoinEscrowChain()
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')
+    const request = r.request!
+    const swapped = (change: Partial<EscrowSigningRequest>) => ({ ...request, ...change }) as EscrowSigningRequest
+    const answers: EscrowSigningResponse[] = []
+    for (const role of ['BUYER', 'SELLER'] as const) {
+      const signer = signerOf(role)
+      expect(await signer.reviewRequest(request)).toMatchObject({ escrowId: ESCROW_ID, role, path: 'BILATERAL', operation: 'RELEASE', payee: { role: 'BUYER', address: BUYER_ADDR } })
+      const answer = await signer.signRequest(request)
+      expect(verifyEscrowSigningResponse(request, answer)).toEqual({ ok: true })
+      for (const other of [swapped({ escrowId: '0b5f2c1e-7d3a-4c9b-8e21-5a6f0d4c3b2a' }), swapped({ network: 'signet' }), swapped({ roundId: 'cd'.repeat(32) }), swapped({ operation: 'REFUND' })]) {
+        expect(verifyEscrowSigningResponse(other, answer).ok).toBe(false)
+      }
+      await expect(signer.reviewRequest(swapped({ network: 'signet' }) as any)).rejects.toThrow()
+      answers.push(answer)
+    }
+    // The node: an answer to this RELEASE never counts as another spend, then both complete it.
+    const psbtOf = (a: EscrowSigningResponse) => (a.payload as { psbt: string }).psbt
+    await expect(submitGen2SpendSignature(ESCROW_ID, 'buyer-1', psbtOf(answers[0]), 'REFUND')).rejects.toThrow()
+    expect(await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', psbtOf(answers[0]), 'RELEASE')).toMatchObject({ complete: false, signers: ['BUYER'] })
+    expect(broadcasts).toHaveLength(0)
+    expect(await submitGen2SpendSignature(ESCROW_ID, 'seller-1', psbtOf(answers[1]), 'RELEASE')).toMatchObject({ complete: true, status: 'COMPLETED' })
+    expect(broadcasts).toHaveLength(1)
+    expect(bitcoin.Transaction.fromHex(broadcasts[0]).getId()).toBe(r.txid)
   })
 
   it("refuses a PSBT paying another address, a signature for a role the caller does not hold, and a REFUND from PAYMENT_PENDING", async () => {
