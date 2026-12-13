@@ -8,6 +8,7 @@ import { HDKey } from '@scure/bip32'
 import { gen2EscrowFromPolicy, gen2KeyProofRequest, gen2KeyProofSighash, gen2TapleafHash, registerBitcoinEscrowChain, verifyGen2PublicPolicy, type Gen2Role } from '../src/modules/open-settlement/gen2-btc'
 import { checkEscrowSigningRequest, verifyEscrowSigningResponse, type EscrowSigningRequest, type EscrowSigningResponse } from '../packages/sails-sdk/src/modules/escrow-signing'
 import { Gen2Signer, type Gen2RegistryStore } from '../packages/sails-sdk/src/modules/gen2-signer'
+import { gen2ProofSignature } from '../src/modules/open-settlement/gen2-proof-input'
 
 const ESCROW_ID = 'bd8b6483-5a94-494f-8d48-fc5e951c12ea'
 const FIVE = [
@@ -469,7 +470,7 @@ describe("gen-2 policy version 2: each role registers two leaf keys with registr
     return last!
   }
   /** A possession or destination proof on the version-2 escrow's real leaf (the flow after the policy is unchanged). */
-  function signOnPolicy(message: string, role: string, pub: { outputScript: string; leaves: { buyerSeller: string; buyerQuorum: string } }) {
+  function signOnPolicy(message: string, role: string, pub: { outputScript: string; leaves: { buyerSeller: string; buyerQuorum: string } }, note = 'Sails key possession proof - moves no funds') {
     const toSpend = new bitcoin.Transaction()
     toSpend.version = 0
     const tag = createHash('sha256').update('BIP0322-signed-message').digest()
@@ -478,7 +479,7 @@ describe("gen-2 policy version 2: each role registers two leaf keys with registr
     const toSign = new bitcoin.Transaction()
     toSign.version = 2
     toSign.addInput(toSpend.getHash(), 0, 0xfffffffd)
-    toSign.addOutput(bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, Buffer.from('Sails key possession proof - moves no funds')]), 0n)
+    toSign.addOutput(bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, Buffer.from(note)]), 0n)
     const leaf = Buffer.from(role.startsWith('ARBITER') ? pub.leaves.buyerQuorum : pub.leaves.buyerSeller, 'hex')
     const sighash = toSign.hashForWitnessV1(0, [Buffer.from(pub.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(leaf))
     return Buffer.from(ecc.signSchnorr(sighash, leafKey(role, 0).privateKey!)).toString('hex')
@@ -568,6 +569,45 @@ describe("gen-2 policy version 2: each role registers two leaf keys with registr
     expect(d.request).not.toHaveProperty('returnTo')
     await expect(submitGen2Destination(ESCROW_ID, 'SELLER', 'seller-1', payout, signRequest(d.request.payload.psbt, 'BUYER'))).rejects.toThrow(/refused/)
     expect(await submitGen2Destination(ESCROW_ID, 'SELLER', 'seller-1', payout, signRequest(d.request.payload.psbt, 'SELLER'))).toMatchObject({ authorized: true })
+  })
+
+  it("a signed proof PSBT counts only for the challenge and context the node issued: another round, escrow, network, role or operation is refused", async () => {
+    const { policy: pub } = await registerAllLeaves()
+    const OTHER = '0b5f2c1e-7d3a-4c9b-8e21-5a6f0d4c3b2a'
+    const payout = 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk'
+    Object.assign(escrowRow, { status: 'FUNDS_LOCKED', txLockId: 'ab'.repeat(32), txLockVout: 1 })
+    /** A signer's signed proof PSBT carrying `sig` (the node reads it through the same parser as its route). */
+    const asPsbt = (b64: string, sig: string) => {
+      const psbt = bitcoin.Psbt.fromBase64(b64, { network: bitcoin.networks.regtest })
+      psbt.updateInput(0, { tapScriptSig: [{ pubkey: Buffer.alloc(32, 7), leafHash: Buffer.alloc(32, 8), signature: Buffer.from(sig, 'hex') }] })
+      return gen2ProofSignature(psbt.toBase64())
+    }
+    // Key possession (SELLER).
+    const c = await issueGen2PossessionChallenge(ESCROW_ID, 'SELLER', 'seller-1')
+    const otherRound = await issueGen2PossessionChallenge(ESCROW_ID, 'SELLER', 'seller-1')
+    const dest = await gen2DestinationRequestFor(ESCROW_ID, 'SELLER', 'seller-1', payout)
+    const possessionWrong: [string, string][] = [
+      ['round', signOnPolicy(otherRound.message, 'SELLER', pub!)],
+      ['escrow', signOnPolicy(c.message.replace(`escrow: ${ESCROW_ID}`, `escrow: ${OTHER}`), 'SELLER', pub!)],
+      ['network', signOnPolicy(c.message.replace('network: regtest', 'network: signet'), 'SELLER', pub!)],
+      ['role', signOnPolicy(c.message, 'BUYER', pub!)],
+      ['operation', signOnPolicy(dest.message, 'SELLER', pub!, dest.opReturnNote)],
+    ]
+    for (const [, sig] of possessionWrong) await expect(submitGen2Possession(ESCROW_ID, 'SELLER', 'seller-1', c.challenge, asPsbt(c.request.payload.psbt, sig))).rejects.toThrow(/refused/)
+    expect(await submitGen2Possession(ESCROW_ID, 'SELLER', 'seller-1', c.challenge, asPsbt(c.request.payload.psbt, signOnPolicy(c.message, 'SELLER', pub!)))).toMatchObject({ verified: true })
+    // Payout address (SELLER).
+    const other = 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080'
+    const p2 = await issueGen2PossessionChallenge(ESCROW_ID, 'SELLER', 'seller-1')
+    const destinationWrong: [string, string][] = [
+      ['address', signOnPolicy(dest.message.replace(`address: ${payout}`, `address: ${other}`), 'SELLER', pub!, `Sails payout to ${other}`)],
+      ['round', signOnPolicy(dest.message.replace(`funded: ${'ab'.repeat(32)}:1`, `funded: ${'ab'.repeat(32)}:0`), 'SELLER', pub!, dest.opReturnNote)],
+      ['escrow', signOnPolicy(dest.message.replace(`escrow: ${ESCROW_ID}`, `escrow: ${OTHER}`), 'SELLER', pub!, dest.opReturnNote)],
+      ['network', signOnPolicy(dest.message.replace('network: regtest', 'network: signet'), 'SELLER', pub!, dest.opReturnNote)],
+      ['role', signOnPolicy(dest.message, 'BUYER', pub!, dest.opReturnNote)],
+      ['operation', signOnPolicy(p2.message, 'SELLER', pub!)],
+    ]
+    for (const [, sig] of destinationWrong) await expect(submitGen2Destination(ESCROW_ID, 'SELLER', 'seller-1', payout, asPsbt(dest.request.payload.psbt, sig))).rejects.toThrow(/refused/)
+    expect(await submitGen2Destination(ESCROW_ID, 'SELLER', 'seller-1', payout, asPsbt(dest.request.payload.psbt, signOnPolicy(dest.message, 'SELLER', pub!, dest.opReturnNote)))).toMatchObject({ authorized: true })
   })
 
   it("with real signers: each node request reaches the signer, and an answer counts only for its own operation, network, escrow and round", async () => {

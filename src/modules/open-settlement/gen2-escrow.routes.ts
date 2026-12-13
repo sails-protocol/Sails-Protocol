@@ -4,13 +4,13 @@
  */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import * as bitcoin from 'bitcoinjs-lib'
 import { requireAuth } from '../../common/middleware/auth'
 import type { AuthenticatedRequest } from '../../common/middleware/auth'
 import { createSharedRateLimit } from '../../common/middleware/redis-rate-limit'
 import { docsOnlySchema } from '../../common/openapi'
 import { config } from '../../config'
 import { ValidationError } from '../../common/errors'
+import { gen2ProofSignature } from './gen2-proof-input'
 import {
   registerGen2AccountKey, issueGen2LeafKeyChallenge, submitGen2LeafKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer,
   gen2DestinationRequestFor, submitGen2Destination, issueGen2LeafKeyRound, submitGen2LeafKeyRound,
@@ -44,20 +44,6 @@ const spendKind = z.enum(['RELEASE', 'REFUND']).optional()
 const spendRequestSchema = z.object({ kind: spendKind, cooperative: z.boolean().optional() }).strict()
 const spendSignatureSchema = z.object({ kind: spendKind, cooperative: z.boolean().optional(), psbt: z.string().min(40).max(20000) }).strict()
 const destinationSchema = z.object({ role: partyRole, address: z.string().min(14).max(100), signature: z.string().regex(/^[0-9a-f]{128}$/).optional(), psbt: proofPsbt.optional() }).strict()
-/**
- * The signature in a signer's signed proof (possession or payout address): its one script-path signature. Only read
- * here; the proof is then verified exactly as a bare signature is, against the text the node issued.
- */
-function gen2ProofSignature(signedPsbt: string): string {
-  let sigs: { signature: Uint8Array }[] | undefined
-  try {
-    sigs = bitcoin.Psbt.fromBase64(String(signedPsbt)).data.inputs[0]?.tapScriptSig
-  } catch {
-    throw new ValidationError('The signed proof is not a readable PSBT.')
-  }
-  if (sigs?.length !== 1 || sigs[0].signature.length !== 64) throw new ValidationError('A signed proof carries exactly one signature.')
-  return Buffer.from(sigs[0].signature).toString('hex')
-}
 const proofSignature = (b: { signature?: string; psbt?: string }) => {
   if ((b.signature === undefined) === (b.psbt === undefined)) throw new ValidationError('Send exactly one of signature or psbt.')
   return b.signature ?? gen2ProofSignature(b.psbt!)
