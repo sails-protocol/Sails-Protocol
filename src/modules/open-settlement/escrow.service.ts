@@ -201,6 +201,8 @@ function mapDistributionPolicyFreezesShape(escrow: any): any {
 // redeclaring their own copy. See packages/sails-p2p-schemas/src/escrow.ts
 // for the full rationale and scope.
 export type { CreateEscrowInput }
+/** What a create request may carry: the public input, plus the policy escrow type, asked for by name only (see resolveEscrowTypeCandidate). */
+export type CreateEscrowRequest = Omit<CreateEscrowInput, 'type'> & { type?: CreateEscrowInput['type'] | 'MULTISIG_TAPROOT' }
 
 // VERTICAL-SLICE-1 (2026-09-12), generalized by Mission 4 (2026-09-14,
 // docs/ADAPTIVE_EXECUTION_CAPABILITY_ROUTING.md) — the point where
@@ -445,7 +447,7 @@ export class EscrowService {
   // required now — same "buyer or seller of the trade" bar every other
   // trade-mutating method in this file already enforces (see e.g.
   // submitParticipantKey()'s identical check a few lines below).
-  async createEscrow(input: CreateEscrowInput, participantId: string) {
+  async createEscrow(input: CreateEscrowRequest, participantId: string) {
     assertFundingOpen('create escrow')
     // Reads Trade only to validate existence — this is a read, not a write,
     // so it does not violate the module boundary (OpenSettlement may read

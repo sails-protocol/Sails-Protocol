@@ -8,6 +8,8 @@ import { EscrowError } from '../../common/errors'
 import { config } from '../../config'
 
 export const GEN2_RAIL = 'MULTISIG_TAPROOT'
+/** Confirmations of the recorded spend before the escrow closes (pilot); the deposit has its own rule (config.multisig). */
+export const GEN2_SPEND_CONFIRMATIONS = 3
 export const GEN2_OPERATOR_SET_DOMAIN_TAG = 'sails-gen2-operator-set-v1'
 /**
  * The Gen-2 arbitration policy version is this prefix plus the digest of its operator set: each set is its own immutable

@@ -9,7 +9,7 @@ import { prisma } from '../../common/database'
 import { EscrowError, ForbiddenError } from '../../common/errors'
 import { assertActsFor, GEN2_ROLES, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
 import { gen2DepositOutpoint, gen2DepositRecordSigningRequest, gen2PolicyConfirmationSigningRequest, type Gen2Role } from './gen2-btc'
-import { gen2Network } from './gen2-gate'
+import { gen2Network, GEN2_SPEND_CONFIRMATIONS } from './gen2-gate'
 import { fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionExistence, fetchTransactionHex } from './multisig.provider'
 
 export type Gen2NextStep =
@@ -105,6 +105,7 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     }
   })
   // Chain reads for the deposit and the release (read-only). The payment between the parties is not here: it is the trade's.
+  // Two rules: the deposit binds at config.multisig's count; the escrow closes at the spend's own count.
   const required = config.multisig.requiredConfirmations
   let tipRead: Promise<number> | null = null
   const tip = () => (tipRead ??= fetchChainTipHeight())
@@ -114,10 +115,10 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   ])
   const depositChain = funded ? { confirmations: depositConfirmations, required } : null
   const release = {
-    state: !broadcast ? 'not-broadcast' as const : releaseConfirmations !== null && releaseConfirmations >= required ? 'confirmed' as const : 'broadcast' as const,
+    state: !broadcast ? 'not-broadcast' as const : releaseConfirmations !== null && releaseConfirmations >= GEN2_SPEND_CONFIRMATIONS ? 'confirmed' as const : 'broadcast' as const,
     txid: broadcast?.txid ?? null,
     confirmations: releaseConfirmations,
-    required,
+    required: GEN2_SPEND_CONFIRMATIONS,
   }
   return { escrowId, status: escrow.status, policyReady: policy !== null, funded, spend: broadcast ? { txid: broadcast.txid } : null, roles, depositChain, release }
 }

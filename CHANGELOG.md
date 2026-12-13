@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### September 2026 — current development highlights
 
+- Policy escrow steps: `release.required` and the `confirmed` state follow the spend's own rule (3 confirmations, the count at which the escrow closes) instead of the deposit's; `depositChain.required` keeps the deposit rule.
+- Policy escrow creation through the public API: `POST /v1/settlement/escrow` accepts `type: 'MULTISIG_TAPROOT'` asked for by name (the route's own list; the shared schema package does not change). The creation guard still decides: closed, the request is refused and never created as `MULTISIG`. The SDK's `openp2p.getCommitmentTerms(tradeId, rail?)` passes the rail the route already accepts.
 - Added `release-image.yml` (disabled by default): manual, main-only publication of the tested distroless images to private GHCR packages, by digest. Nothing is published yet.
 - Signed offers and payout destinations: consistency checks on the offer and trade screens, and a retry when the signed version cannot be read.
 - Web sign-in: a new browser password needs at least 8 characters and shows an informative strength bar; existing passwords keep working.

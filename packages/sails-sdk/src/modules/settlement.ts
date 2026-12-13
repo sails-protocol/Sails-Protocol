@@ -413,7 +413,7 @@ export class SailsSettlementModule {
    * network call, for an asset with no real SettlementProvider yet, rather
    * than silently sending an unrelated escrow type to the server.
    */
-  async create(input: CreateEscrowInput): Promise<Escrow> {
+  async create(input: Omit<CreateEscrowInput, 'type'> & { type?: CreateEscrowInput['type'] | 'MULTISIG_TAPROOT' }): Promise<Escrow> {
     const type = input.type ?? recommendedEscrowType(input.asset);
     if (!type) {
       throw new Error(

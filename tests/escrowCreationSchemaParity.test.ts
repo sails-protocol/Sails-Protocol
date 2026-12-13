@@ -47,8 +47,8 @@ import {
   ASSET_TYPE_VALUES,
   type CreateEscrowInput as SchemaCreateEscrowInput,
 } from '@satsails/p2p-schemas'
-import { createEscrowSchema } from '../src/modules/open-settlement/settlement.routes'
-import type { CreateEscrowInput as ServerCreateEscrowInput } from '../src/modules/open-settlement/escrow.service'
+import { createEscrowSchema, ROUTE_ESCROW_TYPES } from '../src/modules/open-settlement/settlement.routes'
+import type { CreateEscrowInput as ServerCreateEscrowInput, CreateEscrowRequest } from '../src/modules/open-settlement/escrow.service'
 import type { CreateEscrowInput as SdkCreateEscrowInput } from '../packages/sails-sdk/src/modules/settlement'
 
 // --- Compile-time identity check -------------------------------------------
@@ -61,13 +61,17 @@ type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ?
 type Expect<T extends true> = T
 type _ServerMatchesSchema = Expect<Equal<ServerCreateEscrowInput, SchemaCreateEscrowInput>>
 type _SdkMatchesSchema = Expect<Equal<SdkCreateEscrowInput, SchemaCreateEscrowInput>>
-type _ServerInferredBodyMatchesSchema = Expect<Equal<import('zod').infer<typeof createEscrowSchema>, SchemaCreateEscrowInput>>
+// The route body is the shared input plus the policy escrow type by name, and nothing else (CreateEscrowRequest).
+type _ServerInferredBodyMatchesRequest = Expect<Equal<import('zod').infer<typeof createEscrowSchema>['type'], CreateEscrowRequest['type']>>
+type _RequestTypeIsSchemaPlusPolicyType = Expect<Equal<CreateEscrowRequest['type'], SchemaCreateEscrowInput['type'] | 'MULTISIG_TAPROOT'>>
+type _RestOfBodyMatchesSchema = Expect<Equal<Omit<import('zod').infer<typeof createEscrowSchema>, 'type'>, Omit<SchemaCreateEscrowInput, 'type'>>>
 
 describe('escrow creation schema parity (F5) — against the real server Zod schema only', () => {
   it('the server enum was constructed from the canonical ESCROW_TYPE_VALUES array, not a copy', () => {
     const typeField = createEscrowSchema.shape.type
     const options = (typeField as unknown as { unwrap: () => { options: readonly string[] } }).unwrap().options
-    expect(options).toEqual(ESCROW_TYPE_VALUES)
+    expect(options).toEqual(ROUTE_ESCROW_TYPES)
+    expect(ROUTE_ESCROW_TYPES).toEqual([...ESCROW_TYPE_VALUES, 'MULTISIG_TAPROOT']) // the shared list, plus the policy type only
   })
 
   it('the server enum was constructed from the canonical ASSET_TYPE_VALUES array, not a copy', () => {
@@ -93,6 +97,11 @@ describe('escrow creation schema parity (F5) — against the real server Zod sch
     for (const asset of ASSET_TYPE_VALUES) {
       expect(createEscrowSchema.safeParse({ tradeId: 'trade-1', lockedAmount: '1.5', asset }).success).toBe(true)
     }
+  })
+
+  it("the policy escrow type passes the route as asked, and an omitted type stays omitted (the creation guard decides, never a default)", () => {
+    expect(createEscrowSchema.parse({ ...validBase, type: 'MULTISIG_TAPROOT' }).type).toBe('MULTISIG_TAPROOT')
+    expect('type' in createEscrowSchema.parse({ tradeId: 'trade-1', lockedAmount: '0.001', asset: 'BTC' })).toBe(false)
   })
 
   it('the real server schema rejects an invalid/unknown escrow type', () => {
