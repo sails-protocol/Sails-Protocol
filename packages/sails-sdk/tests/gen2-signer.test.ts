@@ -7,9 +7,10 @@ import {
 import * as bitcoin from 'bitcoinjs-lib'
 import { gen2SpendPsbt } from '../src/modules/gen2-spend'
 import { checkEscrowSigningRequest, verifyEscrowSigningResponse } from '../src/modules/escrow-signing'
-import { gen2SpendSigningRequest, type Gen2NodeSpendRequest, type Gen2ProofPayloadV1 } from '../src/modules/gen2-escrow-verifier'
+import { gen2SpendSigningRequest, type Gen2KeyProofPayloadV2, type Gen2NodeSpendRequest, type Gen2ProofPayloadV1 } from '../src/modules/gen2-escrow-verifier'
 import type { EscrowSigningRequest } from '../src/modules/escrow-signing'
 import { HDKey } from '@scure/bip32'
+import { gen2KeyProofMessage, gen2KeyProofPsbt, gen2PublicPolicyV2, verifyGen2KeyProof, GEN2_KEY_PROOF_NOTE } from '../src/modules/gen2-escrow'
 import * as ecc from '@bitcoinerlab/secp256k1'
 
 const ROLES: Gen2Role[] = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
@@ -329,5 +330,87 @@ describe("gen2 reference signer: proof requests from the Market (key possession,
     await expect(signers[0].reviewProof({ ...r, operation: 'RELEASE' })).rejects.toThrow('this is not a proof request')
     const once = await signers[0].signProof(r)
     await expect(signers[0].signProof({ ...r, payload: { ...r.payload, psbt: once.payload!.psbt } })).rejects.toThrow('already carries a signature')
+  })
+})
+
+describe("gen2 reference signer: registration without an account xpub (version 2)", () => {
+  const ESC = 'esc_v2_1'
+  const registrationRequest = (role: Gen2Role, slot: 0 | 2, key: string, challenge = '3c'.repeat(32)): EscrowSigningRequest<Gen2KeyProofPayloadV2> => {
+    const f = { network: 'regtest' as const, escrowId: ESC, role, slot, key, challenge }
+    return {
+      envelope: 1, chain: 'bitcoin', network: 'regtest', escrowId: ESC, roundId: challenge, operation: 'KEY_POSSESSION', payloadVersion: 2,
+      payload: { psbt: gen2KeyProofPsbt(f, { fingerprint: '00000000', path: 'm' }), role, slot, key, message: gen2KeyProofMessage(f), opReturnNote: GEN2_KEY_PROOF_NOTE, challenge },
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    }
+  }
+  /** Five signers give their two leaf keys, each proved through a registration request; the node's policy is then registered by all. */
+  async function setupV2() {
+    const signers = ROLES.map((_, i) => signer(i))
+    const keys = await Promise.all(signers.map((s, i) => s.leafKeys(ESC, 'regtest', ROLES[i])))
+    for (const [i, s] of signers.entries()) for (const slot of [0, 2] as const) {
+      const req = registrationRequest(ROLES[i], slot, keys[i][slot === 0 ? 0 : 1])
+      const answer = await s.signKeyRegistration(req)
+      expect(verifyEscrowSigningResponse(req, answer)).toEqual({ ok: true })
+    }
+    const pub = gen2PublicPolicyV2('regtest', { buyer: keys[0], seller: keys[1], arbiters: [keys[2], keys[3], keys[4]] })
+    await Promise.all(signers.map((s, i) => s.registerPublic(ESC, 'regtest', ROLES[i], pub)))
+    return { signers, keys, pub }
+  }
+  const depositFor = (outputScript: string) => {
+    const tx = new bitcoin.Transaction()
+    tx.addInput(Buffer.alloc(32, 7), 0)
+    tx.addOutput(Buffer.from(outputScript, 'hex'), 100_000n)
+    return tx
+  }
+
+  it("gives its two leaf keys and answers each key registration request; the node's own check accepts the signature", async () => {
+    const s = signer(1)
+    const [k0, k2] = await s.leafKeys(ESC, 'regtest', 'SELLER')
+    expect(k0).not.toBe(k2)
+    const req = registrationRequest('SELLER', 2, k2)
+    expect(await s.reviewKeyRegistration(req)).toEqual({ escrowId: ESC, network: 'regtest', role: 'SELLER', slot: 2, key: k2 })
+    const answer = await s.signKeyRegistration(req)
+    const sig = bitcoin.Psbt.fromBase64(answer.payload!.psbt).data.inputs[0].tapScriptSig![0]
+    expect(await verifyGen2KeyProof({ network: 'regtest', escrowId: ESC, role: 'SELLER', slot: 2, key: k2, challenge: '3c'.repeat(32) }, Buffer.from(sig.signature).toString('hex'), () => true)).toBe(true)
+  })
+
+  it("refuses another slot's or role's key, someone else's key, a version-1 proof sent as registration, and an escrow already registered", async () => {
+    const s = signer(1)
+    const [k0, k2] = await s.leafKeys(ESC, 'regtest', 'SELLER')
+    await expect(s.reviewKeyRegistration(registrationRequest('SELLER', 0, k2))).rejects.toThrow('your key is not at this role and slot in this escrow')
+    await expect(s.reviewKeyRegistration(registrationRequest('BUYER', 0, k0))).rejects.toThrow('your key is not at this role and slot in this escrow')
+    const [other] = await signer(6).leafKeys(ESC, 'regtest', 'SELLER')
+    await expect(s.reviewKeyRegistration(registrationRequest('SELLER', 0, other))).rejects.toThrow('your key is not at this role and slot in this escrow')
+    await expect(s.reviewKeyRegistration({ ...registrationRequest('SELLER', 0, k0), payloadVersion: 1 })).rejects.toThrow('not a key registration request')
+    const { signers } = await setupV2()
+    await expect(signers[1].reviewKeyRegistration(registrationRequest('SELLER', 0, k0))).rejects.toThrow('already registered')
+  })
+
+  it("registers the version-2 policy only with its own keys at its role, never a version-1 one, never replaced", async () => {
+    const { signers, pub } = await setupV2()
+    expect(await signers[0].registerPublic(ESC, 'regtest', 'BUYER', pub)).toMatchObject({ outputScript: pub.outputScript })
+    await expect(signer(7).registerPublic(ESC, 'regtest', 'BUYER', pub)).rejects.toThrow()
+    const { policy: v1 } = await setup()
+    await expect(signer(8).registerPublic(ESCROW, 'regtest', 'BUYER', gen2PublicPolicy(v1, 'regtest'))).rejects.toThrow('not built from leaf keys')
+  })
+
+  it("the version-3 recovery file restores the same escrow on an empty signer from the seed, the file and the pasted deposit alone, and it spends", async () => {
+    const { signers, pub } = await setupV2()
+    const tx = depositFor(pub.outputScript)
+    const { recoveryFile } = await signers[1].recordDeposit(ESC, tx.toHex())
+    expect(JSON.parse(recoveryFile)).toMatchObject({ version: 3, escrowId: ESC, role: 'SELLER', outputScript: pub.outputScript })
+    await signers[0].recordDeposit(ESC, tx.toHex())
+    // No node, no Market, no xpub: a fresh signer with the same seed and empty storage.
+    const restored = signer(1)
+    const r = await restored.restore(recoveryFile, tx.toHex(), 'regtest')
+    expect(r).toMatchObject({ escrowId: ESC, role: 'SELLER', outputScript: pub.outputScript, address: pub.address })
+    const funded = { txid: tx.getId(), vout: 0, amountSats: 100_000n }
+    const sellerPsbt = await restored.sign({ escrowId: ESC, path: 'BILATERAL', funded, outputs: [{ address: PAYOUT, valueSats: 99_000n }] })
+    const buyerPsbt = await signers[0].sign(await signers[0].decisionFromPsbt(sellerPsbt, ESC))
+    const done = await restored.combine([sellerPsbt, buyerPsbt], ESC)
+    expect(done).toMatchObject({ complete: true, signers: ['BUYER', 'SELLER'] })
+    expect(bitcoin.Transaction.fromHex((done as { txHex: string }).txHex).ins[0].witness).toHaveLength(4)
+    // Another seed cannot open the file: its keys are not at the file's role.
+    await expect(signer(6).restore(recoveryFile, tx.toHex(), 'regtest')).rejects.toThrow('your key is not at your role in this policy')
   })
 })
