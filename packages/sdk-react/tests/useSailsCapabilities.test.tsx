@@ -135,7 +135,20 @@ describe('useSailsCapabilities', () => {
       await result.current.registerFromWallet.mutateAsync(mockWallet)
     })
 
-    expect(client.capabilities.registerFromWallet).toHaveBeenCalledWith(mockWallet)
+    expect(client.capabilities.registerFromWallet).toHaveBeenCalledWith(mockWallet, 'participant-1')
+  })
+
+  it('registerFromWallet passes an undefined participantId through so the SDK can refuse explicitly', async () => {
+    const { result } = renderHook(() => useSailsCapabilities(undefined), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>
+          <SailsProvider client={client}>{children}</SailsProvider>
+        </QueryClientProvider>
+      ),
+    })
+    const mockWallet = {} as any
+    await act(async () => { await result.current.registerFromWallet.mutateAsync(mockWallet) })
+    expect(client.capabilities.registerFromWallet).toHaveBeenCalledWith(mockWallet, undefined)
   })
 
   it('registerFromWallet mutation surfaces an error when the transport rejects', async () => {

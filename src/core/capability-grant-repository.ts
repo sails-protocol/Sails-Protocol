@@ -28,6 +28,7 @@
  */
 import { prisma } from '../common/database'
 import type { CapabilityGrant } from '../common/types/capability'
+import { isCapabilityGrantExpired } from './capability-grant-expiry'
 
 export interface CapabilityGrantRepository {
   create(input: Omit<CapabilityGrant, 'grantId'>): Promise<CapabilityGrant>
@@ -59,8 +60,7 @@ function toCapabilityGrant(record: {
 }
 
 function isPastExpiry(constraints: unknown, now: Date): boolean {
-  const expiresAt = (constraints as Record<string, unknown> | null | undefined)?.expiresAt
-  return typeof expiresAt === 'string' && new Date(expiresAt) <= now
+  return isCapabilityGrantExpired(constraints, now)
 }
 
 // Order-insensitive deep equality for JSON constraints; null/undefined/{} are all "no constraints".

@@ -47,7 +47,7 @@ export function useSailsCapabilities(participantId: string | undefined): UseSail
   })
 
   const registerFromWallet = useMutation({
-    mutationFn: (wallet: WalletAdapter) => client.capabilities.registerFromWallet(wallet),
+    mutationFn: (wallet: WalletAdapter) => client.capabilities.registerFromWallet(wallet, participantId as string), // undefined id: the SDK throws its explicit error, not hidden here
     onSuccess: invalidate,
   })
 

@@ -22,6 +22,7 @@ import { prisma } from '../../common/database'
 import { ForbiddenError, EscrowError } from '../../common/errors'
 import { config } from '../../config'
 import { CAPABILITY_IMPLEMENTATIONS } from '../../core/capability-registry'
+import { isCapabilityGrantExpired } from '../../core/capability-grant-expiry'
 
 type PendingExecutionFacts = {
   id: string
@@ -112,13 +113,7 @@ export async function authorizePendingExecution(pending: PendingExecutionFacts) 
     const now = new Date()
     const grant = grants.find((candidate) => {
       if (!candidate.scope.includes(scope)) return false
-      const expiresAt =
-        candidate.constraints &&
-        typeof candidate.constraints === 'object' &&
-        !Array.isArray(candidate.constraints)
-          ? (candidate.constraints as Record<string, unknown>).expiresAt
-          : undefined
-      if (typeof expiresAt === 'string' && new Date(expiresAt) <= now) return false
+      if (isCapabilityGrantExpired(candidate.constraints, now)) return false
       return true
     })
 

@@ -305,7 +305,7 @@ interface SailsClient {
     // getCapabilities() declaration instead of the caller re-assembling
     // it into a register() call by hand.
     ensureCanonicalGrants(participantId: string): Promise<CapabilityGrant[]>   // Issue #303 - idempotent onboarding
-    registerFromWallet(wallet: WalletAdapter): Promise<CapabilityGrant>   // deprecated, Issue #303
+    registerFromWallet(wallet: WalletAdapter, participantId?: string): Promise<CapabilityGrant>   // deprecated, Issue #303; throws without participantId
   }
 
   // Sails OpenProof (RFC-006, RFC-007) — advanced/direct use; submitProof()

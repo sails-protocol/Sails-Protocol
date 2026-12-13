@@ -39,9 +39,9 @@ export class ReconciliationService {
 
   // sinceMessageCreatedAt is optional and unused by the automatic
   // peer.connected trigger below (the server doesn't know what a client
-  // already cached) — it exists for a future HTTP endpoint
-  // (POST /v1/openp2p/trades/:id/reconcile) where the client supplies its
-  // own last-seen cursor and gets back only the true delta.
+  // already cached) — it is the client-supplied last-seen cursor of
+  // POST /v1/openp2p/trades/:id/reconcile (trade.routes.ts), which returns
+  // only the true delta after it.
   async reconcileTrade(tradeId: string, sinceMessageCreatedAt: Date | null = null): Promise<ReconciliationResult> {
     const trade = await this.tradeRepo.findByIdWithEscrow(tradeId)
     if (!trade) throw new NotFoundError('Trade', tradeId)

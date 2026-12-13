@@ -7,9 +7,27 @@ describe('EvaluationTime — explicit input only, no hidden clock', () => {
     expect(time).not.toBeInstanceOf(Date)
   })
 
-  it('rejects non-finite values', () => {
-    expect(() => createEvaluationTime(Number.NaN)).toThrow()
-    expect(() => createEvaluationTime(Number.POSITIVE_INFINITY)).toThrow()
+  it("rejects non-finite values", () => {
+    expect(() => createEvaluationTime(Number.NaN)).toThrow(/safe integer/)
+    expect(() => createEvaluationTime(Number.POSITIVE_INFINITY)).toThrow(/safe integer/)
+    expect(() => createEvaluationTime(Number.NEGATIVE_INFINITY)).toThrow(/safe integer/)
+  })
+
+  it("rejects a fractional millisecond count instead of rounding it", () => {
+    expect(() => createEvaluationTime(1000.5)).toThrow(/safe integer/)
+    expect(() => createEvaluationTime(0.1)).toThrow(/safe integer/)
+  })
+
+  it("rejects integers beyond Number.MAX_SAFE_INTEGER, where two instants can compare equal", () => {
+    expect(() => createEvaluationTime(Number.MAX_SAFE_INTEGER + 1)).toThrow(/safe integer/)
+    expect(() => createEvaluationTime(-Number.MAX_SAFE_INTEGER - 1)).toThrow(/safe integer/)
+  })
+
+  it("accepts every safe integer, negative (before 1970) and the bounds included", () => {
+    expect(createEvaluationTime(-1)).toBe(-1)
+    expect(createEvaluationTime(0)).toBe(0)
+    expect(createEvaluationTime(Number.MAX_SAFE_INTEGER)).toBe(Number.MAX_SAFE_INTEGER)
+    expect(createEvaluationTime(-Number.MAX_SAFE_INTEGER)).toBe(-Number.MAX_SAFE_INTEGER)
   })
 
   it('isAtOrAfter compares two explicit values with no implicit "now"', () => {

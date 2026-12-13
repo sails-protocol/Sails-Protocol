@@ -19,7 +19,7 @@ import { redis } from '../redis'
 import { atomicCompareAndConsume } from '../redis/atomic-consume'
 import { prisma } from '../database'
 import { config } from '../../config'
-import { AuthError } from '../errors'
+import { AuthError, ForbiddenError } from '../errors'
 
 /**
  * Typed request object for authenticated routes. Every route that uses
@@ -28,6 +28,56 @@ import { AuthError } from '../errors'
  */
 export interface AuthenticatedRequest extends FastifyRequest {
   participantId: string
+}
+
+/**
+ * The Market's web session as a cookie: host-only (`__Host-`), never readable by the page's scripts, sent only by the
+ * Market's own pages to the Market's own host. Partner wallets keep the Bearer session; when both arrive, Bearer wins.
+ */
+export const SESSION_COOKIE = '__Host-sails_session'
+const SAFE = new Set(['GET', 'HEAD'])
+
+function cookieToken(req: FastifyRequest): string | undefined {
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const i = part.indexOf('=')
+    if (i > 0 && part.slice(0, i).trim() === SESSION_COOKIE) return part.slice(i + 1).trim() || undefined
+  }
+  return undefined
+}
+
+/**
+ * A request riding the cookie must come from the Market's own pages. A state-changing one carries the Market's Origin
+ * (missing or other: refused) and is JSON. A read may come without Origin (browsers send none on a same-origin GET),
+ * but one that names another origin is refused. These refusals are 403: the session itself may be fine.
+ * No configured Market origin: no cookie session at all (401).
+ */
+export function assertCookieRequestFromMarket(req: FastifyRequest): void {
+  const market = config.auth.marketOrigin
+  if (!market) throw new AuthError('No cookie sessions on this node')
+  const origin = req.headers.origin
+  const unsafe = !SAFE.has(req.method)
+  if (origin !== market && (unsafe || origin !== undefined)) throw new ForbiddenError('Cookie session refused: not from the Market')
+  if (unsafe && !/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) {
+    throw new ForbiddenError('Cookie session refused: a state-changing request must be JSON')
+  }
+}
+
+export function sessionCookie(token: string): string {
+  return `${SESSION_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${config.auth.sessionTtlSeconds}`
+}
+export const CLEARED_SESSION_COOKIE = `${SESSION_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`
+
+/** Ends a session now: the token stops working on the next request. */
+export async function revokeSession(token: string): Promise<void> {
+  await redis.del(`${SESSION_PREFIX}${token}`)
+}
+
+/** The session token a request carries (Bearer first), or undefined. */
+export function requestSessionToken(req: FastifyRequest): { token: string; via: 'bearer' | 'cookie' } | undefined {
+  const bearer = req.headers['authorization']?.replace(/^Bearer\s+/i, '')
+  if (bearer) return { token: bearer, via: 'bearer' }
+  const cookie = cookieToken(req)
+  return cookie ? { token: cookie, via: 'cookie' } : undefined
 }
 
 const CHALLENGE_PREFIX = 'auth:challenge:'
@@ -293,10 +343,12 @@ export async function issueWsTicket(participantId: string): Promise<{ ticket: st
  * set by this middleware is exactly the RT-002 vulnerability again.
  */
 export async function requireAuth(req: FastifyRequest, _reply: any): Promise<void> {
-  const token = req.headers['authorization']?.replace(/^Bearer\s+/i, '')
-  if (!token) {
+  const session = requestSessionToken(req)
+  if (!session) {
     throw new AuthError('Missing Authorization header')
   }
+  if (session.via === 'cookie') assertCookieRequestFromMarket(req)
+  const token = session.token
 
   const participantId = await redis.get(`${SESSION_PREFIX}${token}`)
   if (!participantId) {

@@ -51,6 +51,8 @@ export interface SailsClientOptions {
   // §15) — passed straight through to SailsTransport; see that class's
   // own SailsTransportOptions.onSessionExpired doc for the full contract.
   onSessionExpired?: (err: SailsAuthError) => void;
+  /** 'token' (default) or 'cookie': see SailsTransportOptions.session. */
+  session?: 'token' | 'cookie';
 }
 
 export class SailsClient {
@@ -132,6 +134,7 @@ export class SailsClient {
       transportOptions.retryDelayMs = options.retryDelayMs;
     if (options.onSessionExpired)
       transportOptions.onSessionExpired = options.onSessionExpired;
+    if (options.session) transportOptions.session = options.session;
     this.transport = new SailsTransport(transportOptions);
 
     this.identity = new SailsIdentityModule(this.transport);
