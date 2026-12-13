@@ -33,9 +33,13 @@ jest.mock('../src/common/database', () => ({ get prisma() { return mockDb } }))
 jest.mock('../src/common/redis', () => ({ redis: {} }))
 jest.mock('../src/common/redis/atomic-consume', () => ({ atomicConsume: async () => null }))
 // The explorer as the steps read sees it: per txid, its block height (null = unconfirmed) and whether the explorer knows it.
-let mockChain: { tip: number; txs: Record<string, { height: number | null; exists: boolean }>; down: boolean }
+let mockChain: { tip: number; txs: Record<string, { height: number | null; exists: boolean }>; down: boolean; utxos: Record<string, { confirmed: boolean }[]> }
 jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
   fetchChainTipHeight: async () => mockChain.tip,
+  fetchAddressUtxos: async (address: string) => {
+    if (mockChain.down) throw new Error('explorer API returned 503')
+    return (mockChain.utxos[address] ?? []).map((u, vout) => ({ txid: FUNDED, vout, value: 100000, status: u }))
+  },
   fetchTransactionConfirmationStatus: async (txid: string) => {
     if (mockChain.down) throw new Error('explorer API returned 503')
     const t = mockChain.txs[txid]
@@ -61,9 +65,64 @@ const nextOf = async (participantId: string, role = participantId.startsWith('bu
 
 beforeEach(() => {
   mockConfig = { features: { gen2TaprootEscrow: true, fundingOpen: true }, multisig: { network: 'regtest', requiredConfirmations: 2 } }
-  mockChain = { tip: 100, txs: {}, down: false }
-  escrowRow = { id: ESCROW_ID, type: 'MULTISIG_TAPROOT', status: 'CREATED', commitmentPairId: 'pair-1', txLockId: null, txLockVout: null, trade: { buyerId: 'buyer-1', sellerId: 'seller-1' } }
+  mockChain = { tip: 100, txs: {}, down: false, utxos: {} }
+  escrowRow = { id: ESCROW_ID, type: 'MULTISIG_TAPROOT', status: 'CREATED', commitmentPairId: 'pair-1', lockedAmount: '0.001', asset: 'BTC', txLockId: null, txLockVout: null, trade: { buyerId: 'buyer-1', sellerId: 'seller-1' } }
   tables = { policies: [], publicPolicies: [], keys: [], leafKeys: [], possessions: [], confirmations: [], destinations: [], plans: [], signatures: [], broadcasts: [] }
+})
+
+const ESCROW_ADDR = 'bcrt1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0'
+const ALL_ROLES = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
+const readyForDeposit = () => {
+  tables.publicPolicies.push({ escrowId: ESCROW_ID, address: ESCROW_ADDR })
+  for (const r of ALL_ROLES) { tables.keys.push(row(r)); tables.possessions.push(row(r)) }
+  tables.confirmations.push(row('BUYER'), row('SELLER'))
+}
+
+describe("gen-2 steps: deposit, binding and the payment mark", () => {
+  it("the deposit address is offered only once every role proved its key and both parties confirmed the descriptor", async () => {
+    tables.publicPolicies.push({ escrowId: ESCROW_ID, address: ESCROW_ADDR })
+    for (const r of ALL_ROLES) tables.keys.push(row(r))
+    for (const r of ALL_ROLES.slice(0, 4)) tables.possessions.push(row(r))
+    tables.confirmations.push(row('BUYER'), row('SELLER'))
+    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).deposit).toBeNull() // one arbiter has not proved its key
+    tables.possessions.push(row('ARBITER_3'))
+    tables.confirmations.pop()
+    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).deposit).toBeNull() // the seller has not confirmed the descriptor
+    tables.confirmations.push(row('SELLER'))
+    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).deposit).toEqual({ address: ESCROW_ADDR, amount: '0.00100000', asset: 'BTC' })
+    expect((await gen2StepsFor(ESCROW_ID, 'arb-1')).deposit).toEqual({ address: ESCROW_ADDR, amount: '0.00100000', asset: 'BTC' })
+  })
+
+  it("the seller is asked to bind once a confirmed output pays the address; unconfirmed, the buyer, or a failing explorer still wait", async () => {
+    readyForDeposit()
+    expect(await nextOf('seller-1')).toBe('wait-for-funding')
+    mockChain.utxos[ESCROW_ADDR] = [{ confirmed: false }]
+    expect(await nextOf('seller-1')).toBe('wait-for-funding') // seen in the mempool only: binding would be refused for depth
+    mockChain.utxos[ESCROW_ADDR] = [{ confirmed: true }]
+    expect(await nextOf('seller-1')).toBe('bind-deposit')
+    expect(await nextOf('buyer-1')).toBe('wait-for-funding') // only the seller locks
+    expect(await nextOf('arb-1')).toBe('wait-for-funding')
+    mockChain.down = true
+    expect(await nextOf('seller-1')).toBe('wait-for-funding') // no reading is not a deposit, and the steps still answer
+    mockChain.down = false
+    Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 0 })
+    expect(await nextOf('seller-1')).toBe('authorize-destination') // bound: the address is no longer read
+  })
+
+  it("after both destinations the buyer marks the payment and the seller waits; a spend asked for comes first", async () => {
+    readyForDeposit()
+    Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 0 })
+    tables.destinations.push(row('BUYER', { address: BUYER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }), row('SELLER', { address: SELLER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }))
+    expect(await nextOf('buyer-1')).toBe('mark-payment')
+    expect(await nextOf('seller-1')).toBe('wait-for-payment')
+    expect(await nextOf('arb-1')).toBe('wait-for-spend')
+    tables.plans.push({ escrowId: ESCROW_ID, kind: 'REFUND', path: 'BILATERAL', txid: 'ab'.repeat(32) })
+    expect(await nextOf('buyer-1')).toBe('sign-spend')
+    tables.plans.pop()
+    escrowRow!.status = 'PAYMENT_PENDING'
+    expect(await nextOf('buyer-1')).toBe('wait-for-spend')
+    expect(await nextOf('seller-1')).toBe('wait-for-spend')
+  })
 })
 
 describe("gen-2 steps: resume the same escrow from recorded facts", () => {
@@ -88,6 +147,8 @@ describe("gen-2 steps: resume the same escrow from recorded facts", () => {
     Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 1 })
     expect(await nextOf('buyer-1')).toBe('authorize-destination')
     tables.destinations.push(row('BUYER', { address: BUYER_ADDR, fundingTxid: FUNDED, fundingVout: 1, signature: 'aa'.repeat(64) }))
+    expect(await nextOf('buyer-1')).toBe('mark-payment')
+    escrowRow!.status = 'PAYMENT_PENDING'
     expect(await nextOf('buyer-1')).toBe('wait-for-spend')
     tables.plans.push({ escrowId: ESCROW_ID, kind: 'RELEASE', path: 'BILATERAL', txid: 'ee'.repeat(32), psbt: 'cHNidP8', address: BUYER_ADDR })
     const asked = await gen2StepsFor(ESCROW_ID, 'buyer-1')
