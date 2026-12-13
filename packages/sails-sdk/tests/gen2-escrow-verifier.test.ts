@@ -4,10 +4,10 @@ import * as ecc from '@bitcoinerlab/secp256k1'
 import {
   buildGen2Policy, gen2PublicPolicy, gen2TapleafHash, gen2EscrowFromPolicy, gen2ProofPsbt, gen2PossessionMessage, gen2DestinationMessage, verifyGen2KeyPossession,
   verifyGen2Destination, GEN2_POSSESSION_NOTE, gen2DestinationRequest, verifyGen2PublicDestination,
-  GEN2_KEY_PROOF_NOTE, gen2KeyProofMessage, gen2KeyProofPsbt, verifyGen2KeyProof, type Gen2KeyProofFields,
+  GEN2_KEY_PROOF_NOTE, gen2KeyProofMessage, gen2KeyProofPsbt, verifyGen2KeyProof, verifyGen2PublicPolicy, type Gen2KeyProofFields,
 } from '../src/modules/gen2-escrow'
 import { gen2SpendPsbt, gen2SpendSummary, type Gen2SpendRequest } from '../src/modules/gen2-spend'
-import { registerBitcoinEscrowChain, gen2SpendRequestSummary, gen2SpendSigningRequest, type Gen2SpendPayloadV1, type Gen2ProofPayloadV1, type Gen2KeyProofPayloadV2 } from '../src/modules/gen2-escrow-verifier'
+import { GEN2_SIGNING_NETWORKS, bitcoinEscrowVerifier, registerBitcoinEscrowChain, gen2SpendRequestSummary, gen2SpendSigningRequest, type Gen2SpendPayloadV1, type Gen2ProofPayloadV1, type Gen2KeyProofPayloadV2 } from '../src/modules/gen2-escrow-verifier'
 import {
   checkEscrowSigningRequest, verifyEscrowSigningResponse, escrowSigningRequestDigest, cancelEscrowSigningRequest, registerEscrowChain,
   type EscrowSigningRequest,
@@ -116,6 +116,22 @@ describe("bitcoin escrow verifier: spend requests", () => {
     expect(checkEscrowSigningRequest(r)).toEqual({ ok: true })
     expect(() => gen2SpendSigningRequest({ ...node, destination: { ...node.destination, signature: null } }, pub, 'regtest', { expiresAt: r0.expiresAt })).toThrow(/has not signed its payout address/)
     expect(verifyGen2PublicDestination({ network: 'regtest', escrowId: 'e-1', role: 'BUYER', funded: { txid: FUNDED.txid, vout: FUNDED.vout }, address: PAYOUT }, BUYER_PAYEE.signature, pub)).toBe(true)
+  })
+
+  it("networks: only the listed ones (regtest), with no fallback; a request whose network diverges from its policy is refused", () => {
+    expect(GEN2_SIGNING_NETWORKS).toEqual(['regtest'])
+    const r0 = request()
+    for (const n of ['testnet', 'mainnet', 'signet', 'Regtest', '', undefined]) {
+      const r = { ...r0, network: n } as unknown as EscrowSigningRequest<Gen2SpendPayloadV1>
+      expect(checkEscrowSigningRequest(r)).toEqual({ ok: false, reason: 'unknown network for this chain' })
+      // The payload check alone refuses it too, when called without the envelope check.
+      expect(bitcoinEscrowVerifier.checkPayload(r)).toEqual({ ok: false, reason: 'unknown network for this chain' })
+    }
+    const node = { escrowId: 'e-1', kind: 'RELEASE' as const, path: 'BILATERAL' as const, txid: gen2SpendRequestSummary(r0).txid, psbt: r0.payload.psbt,
+      funded: { txid: FUNDED.txid, vout: FUNDED.vout, amountSats: '100000' }, destination: { role: 'BUYER' as const, address: PAYOUT, signature: BUYER_PAYEE.signature } }
+    expect(() => gen2SpendSigningRequest(node, pub, 'testnet', { expiresAt: r0.expiresAt })).toThrow('unknown network for this chain')
+    // Divergence: the regtest policy does not verify as another network's, so listing a network never reuses a policy across networks.
+    expect(verifyGen2PublicPolicy(pub, 'testnet').ok).toBe(false)
   })
 
   it("the 'bitcoin' chain is registered once, and by nobody else", () => {
