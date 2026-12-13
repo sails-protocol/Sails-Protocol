@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### September 2026 — current development highlights
 
+- Core time input: `createEvaluationTime` accepts only a safe integer number of milliseconds (`Number.isSafeInteger`), as the semantic profile already defines. A fractional value or one beyond `Number.MAX_SAFE_INTEGER` is refused (never rounded); negative values stay valid. Expiry evaluation fails closed on such a value.
 - Added `release-image.yml` (disabled by default): manual, main-only publication of the tested distroless images to private GHCR packages, by digest. Nothing is published yet.
 - Signed offers and payout destinations: consistency checks on the offer and trade screens, and a retry when the signed version cannot be read.
 - Web sign-in: a new browser password needs at least 8 characters and shows an informative strength bar; existing passwords keep working.

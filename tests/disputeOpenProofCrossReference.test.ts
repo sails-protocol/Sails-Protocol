@@ -41,6 +41,7 @@ jest.mock('../src/common/database', () => ({
     },
     trade: { findUnique: (...args: unknown[]) => mockTradeFindUnique(...args) },
     escrowParticipantKey: { findUnique: (...args: unknown[]) => mockEscrowParticipantKeyFindUnique(...args) },
+    escrow: { findUnique: async () => ({ type: 'MULTISIG', commitmentPairId: null }) },
     $queryRaw: (sql: TemplateStringsArray, ...values: unknown[]) => mockQueryRaw(sql, ...values),
   },
 }))

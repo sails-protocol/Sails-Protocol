@@ -37,6 +37,8 @@ export interface CommitmentFixtureOptions {
   minAmount?: string
   /** Commit to this EXISTING fee policy (e.g. the rail's live one) instead of a fresh fixture policy of its own rail scope. */
   feePolicyVersionId?: string
+  /** Sign this arbitration policy (e.g. a Gen-2 quorum version) instead of the fixture's generic one. */
+  policy?: Record<string, string>
   /** Use EXISTING registered participants (id + 64-byte Ed25519 secret key, hex) instead of seed-derived users: the pair must be signed by the real parties. */
   maker?: { id: string; secretKey: string }
   taker?: { id: string; secretKey: string }
@@ -107,7 +109,7 @@ export async function createCommitmentFixture(prisma: any, opts: CommitmentFixtu
       amount, priceUsd: env.priceUsd, paymentMethod: env.paymentMethod, feePolicyVersionId: fee.id, feePolicyDigest,
       proposedAt: iso(t - 5_000), expiresAt: iso(t + 1_800_000),
     }
-    const policy = { policyVersion: '1', capability: 'FIXED_ARBITER_COMMITMENT', rail, hosting: 'PARTIES_HOLD_COPIES_HOST_CONVENIENCE_FAILOVER_OPEN', mode: 'trusted-list', arbiterSelection: 'fixed', appeal: 'NONE_SCRIPT_FIXED', liveness: 'NONE_UNDER_CURRENT_SCRIPT' }
+    const policy = opts.policy ?? { policyVersion: '1', capability: 'FIXED_ARBITER_COMMITMENT', rail, hosting: 'PARTIES_HOLD_COPIES_HOST_CONVENIENCE_FAILOVER_OPEN', mode: 'trusted-list', arbiterSelection: 'fixed', appeal: 'NONE_SCRIPT_FIXED', liveness: 'NONE_UNDER_CURRENT_SCRIPT' }
     const cd = tc.hashTradeCommitment(commitment)
     const arbitration = {
       commitmentDigest: cd, commitmentDomainTag: 'sails-trade-commitment-v1', anchorRef, makerPublicKey: commitment.makerPublicKey, takerPublicKey: commitment.takerPublicKey, rail,
@@ -207,9 +209,9 @@ export async function commitTradePair(
   tradeId: string,
   seller: { id: string; secretKey: string },
   buyer: { id: string; secretKey: string },
-  opts: { asset?: string; rail?: string; amount?: string; minAmount?: string; feePolicyVersionId?: string } = {}
+  opts: { asset?: string; rail?: string; amount?: string; minAmount?: string; feePolicyVersionId?: string; policy?: Record<string, string> } = {}
 ): Promise<string> {
-  const fx = await createCommitmentFixture(prisma, { asset: opts.asset ?? 'BTC', rail: opts.rail ?? 'MULTISIG', amount: opts.amount ?? '0.00100000', minAmount: opts.minAmount, feePolicyVersionId: opts.feePolicyVersionId, maker: seller, taker: buyer })
+  const fx = await createCommitmentFixture(prisma, { asset: opts.asset ?? 'BTC', rail: opts.rail ?? 'MULTISIG', amount: opts.amount ?? '0.00100000', minAmount: opts.minAmount, feePolicyVersionId: opts.feePolicyVersionId, policy: opts.policy, maker: seller, taker: buyer })
   return fx.commitExistingTrade(tradeId)
 }
 

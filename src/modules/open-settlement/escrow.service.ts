@@ -1,6 +1,7 @@
 import { prisma } from '../../common/database'
 import { NotFoundError, EscrowError, ForbiddenError, ValidationError, SettlementExecutedError, AppError } from '../../common/errors'
 import { assertRailOpen } from '../../common/day0-closed-rails'
+import { assertGen2CreationOpen } from './gen2-gate'
 import { assertFundingOpen } from '../../common/funding-gate'
 import { EscrowType } from '../../common/types/trade'
 import type { AssetType } from '../../common/types'
@@ -319,6 +320,12 @@ function resolveEscrowType(asset: AssetType, explicitType: EscrowType | undefine
 
 function resolveEscrowTypeCandidate(asset: AssetType, explicitType: EscrowType | undefined): EscrowType {
   if (explicitType === 'MOCK') return 'MOCK'
+  // Gen-2 only when asked for by name and creation is open; otherwise refused, never swapped for the legacy type.
+  if (explicitType === 'MULTISIG_TAPROOT') {
+    assertGen2CreationOpen()
+    if (translateLegacyAssetType(asset)?.asset !== 'BTC') throw new EscrowError(`A MULTISIG_TAPROOT escrow holds BTC, not ${asset}.`)
+    return explicitType
+  }
   if (!explicitType && config.features.mockEscrow) return 'MOCK'
 
   const scope = translateLegacyAssetType(asset)
@@ -811,6 +818,10 @@ export class EscrowService {
         throw new EscrowError(
           `Escrow ${escrowId}'s funding evidence became uncertain (reorg or replacement detected) while this request was in flight — refusing to record payment confirmation. Refunding, raising a dispute, or waiting for reconfirmation remain available.`
         )
+      }
+      // A Gen-2 escrow whose complete spend is already recorded cannot change course: PAYMENT_PENDING could not take its refund.
+      if (escrow.type === 'MULTISIG_TAPROOT' && (await tx.gen2SpendBroadcast.findUnique({ where: { escrowId }, select: { id: true } }))) {
+        throw new EscrowError(`Escrow ${escrowId} already has a complete spend recorded: payment can no longer be confirmed.`)
       }
       return this.repo.claimTransition(escrowId, escrow.status, 'PAYMENT_PENDING', tx)
     })

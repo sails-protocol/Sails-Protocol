@@ -89,6 +89,11 @@ describe('P10. Evaluator failure fails closed, never throws past this function\'
     expect(() => evaluateExpiryAuthority('escrow-1', 1000, 2000, ESCROW_TIMELOCK_EXPIRY_RULESET, throwing)).not.toThrow()
     expect(evaluateExpiryAuthority('escrow-1', 1000, 2000, ESCROW_TIMELOCK_EXPIRY_RULESET, throwing)).toEqual({ kind: 'EVALUATION_FAILED' })
   })
+
+  it("a time that is not a safe integer (fraction, beyond MAX_SAFE_INTEGER) fails closed as EVALUATION_FAILED, never rounded into a verdict", () => {
+    expect(evaluateExpiryAuthority('escrow-1', 1000.5, 2000, ESCROW_TIMELOCK_EXPIRY_RULESET)).toEqual({ kind: 'EVALUATION_FAILED' })
+    expect(evaluateExpiryAuthority('escrow-1', 1000, Number.MAX_SAFE_INTEGER + 2, ESCROW_TIMELOCK_EXPIRY_RULESET)).toEqual({ kind: 'EVALUATION_FAILED' })
+  })
 })
 
 describe('P8/P9. UNKNOWN/UNSATISFIABLE fail closed — no invented economic meaning', () => {
