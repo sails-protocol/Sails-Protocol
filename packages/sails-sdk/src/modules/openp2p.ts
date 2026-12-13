@@ -445,7 +445,7 @@ export class SailsOpenP2PModule {
    * pattern rather than extending it.
    */
   chat(tradeId: string, options?: WebSocketChannelOptions): WebSocketChannel {
-    if (!this.transport.getSessionToken()) {
+    if (this.transport.session === 'token' && !this.transport.getSessionToken()) {
       throw new SailsTransportError(
         "openp2p.chat() requires an active session — call identity.authenticate() first.",
       );
