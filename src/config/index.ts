@@ -484,6 +484,9 @@ export const config = {
     // Gen-2 Taproot escrow (MULTISIG_TAPROOT): only the literal "true" lets new ones be created, and only on regtest
     // (gen2-escrow.service.ts assertGen2CreationOpen()). It never affects an escrow that already exists.
     gen2TaprootEscrow: process.env.GEN2_TAPROOT_ESCROW === 'true',
+    // Gen-2 rehearsal on signet only: GEN2_REHEARSAL_NETWORK=signet with MULTISIG_NETWORK=testnet (testnet's address
+    // format) and an explorer on signet, checked by its genesis block before any Gen-2 operation. Unset: regtest only.
+    gen2RehearsalNetwork: process.env.GEN2_REHEARSAL_NETWORK,
     // RFC-014: capability-registry.ts (real since RFC-013) had zero real
     // callers anywhere in the money-moving path — a working permission
     // system nothing ever consults. This flag turns on the two real

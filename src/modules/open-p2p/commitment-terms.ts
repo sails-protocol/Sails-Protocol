@@ -76,12 +76,15 @@ function railEligible(rail: string): boolean {
 }
 
 /**
- * The rails a new pair may use. Only MULTISIG, only on regtest (the rehearsal), only through the existing eligibility
+ * The rails a new pair may use. On regtest MULTISIG (and Gen-2 when open); on the explicit signet rehearsal Gen-2 alone;
+ * nothing elsewhere. Only through the existing eligibility
  * (Day 0 closed rails, deployment eligibility, the rail's proven arbitration capability) and only with a ruling key.
  */
 export function commitmentEnabledRails(): ReadonlySet<string> {
-  if (config.multisig?.network !== 'regtest' || !config.settlement?.arbiterRulingPublicKey) return new Set()
-  return new Set(['MULTISIG', ...(gen2CreationOpen() ? [GEN2_RAIL] : [])].filter(railEligible))
+  if (!config.settlement?.arbiterRulingPublicKey) return new Set()
+  if (config.multisig?.network === 'regtest') return new Set(['MULTISIG', ...(gen2CreationOpen() ? [GEN2_RAIL] : [])].filter(railEligible))
+  // The signet rehearsal (explicit configuration) opens Gen-2 alone; the legacy rail never runs off regtest.
+  return new Set(gen2CreationOpen() ? [GEN2_RAIL].filter(railEligible) : [])
 }
 
 // Built on first use, so importing the routes (src/app.ts) has no side effect.

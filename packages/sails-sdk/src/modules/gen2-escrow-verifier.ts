@@ -14,16 +14,20 @@ import {
   gen2TapleafHash, gen2ProofPsbt, gen2PublicDestinationMessage, gen2PublicPossessionMessage, verifyGen2PublicPolicy, verifyGen2PublicDestination, GEN2_POSSESSION_NOTE, GEN2_KEY_PROOF_NOTE, gen2KeyProofMessage, gen2KeyProofRequest,
   type Gen2PublicPolicy, type Gen2Role,
 } from './gen2-escrow'
-import type { EscrowKeyNetwork } from './escrow-key-derivation'
+import type { Gen2Net } from './gen2-escrow'
 import { gen2PublicSpendSummary, type Gen2PublicSpendSummary, type Gen2SpendPath } from './gen2-spend'
 
 /** Request payload v1: the unsigned PSBT of one decision, the escrow's public policy, the path and the funded outpoint. */
-/** The networks a Bitcoin escrow request may name. Starts with regtest only; another network is added here by a separate decision. */
-export const GEN2_SIGNING_NETWORKS: readonly EscrowKeyNetwork[] = ['regtest']
+/**
+ * The networks a Bitcoin escrow request may name: regtest, and signet for the Gen-2 rehearsal. Naming one acts on
+ * nothing by itself: the node runs a network only with its own configuration, and a signer build answers only requests
+ * for the network fixed in it. testnet and mainnet are never listed here; another network is a separate decision.
+ */
+export const GEN2_SIGNING_NETWORKS: readonly Gen2Net[] = ['regtest', 'signet']
 /** The request's network when listed; absent, unknown or unlisted is refused, with no fallback (also when a payload check is called directly). */
-function listedNetwork(network: unknown): EscrowKeyNetwork {
-  if (!GEN2_SIGNING_NETWORKS.includes(network as EscrowKeyNetwork)) throw new Error('gen2 verifier: unknown network for this chain')
-  return network as EscrowKeyNetwork
+function listedNetwork(network: unknown): Gen2Net {
+  if (!GEN2_SIGNING_NETWORKS.includes(network as Gen2Net)) throw new Error('gen2 verifier: unknown network for this chain')
+  return network as Gen2Net
 }
 
 export interface Gen2SpendPayloadV1 {
@@ -163,7 +167,7 @@ export interface Gen2NodeSpendRequest {
  * Builds the envelope request for a node spend request: the operation is the spend's kind, the round its transaction
  * id. Throws when the payee's destination proof is missing. The request still has to pass checkEscrowSigningRequest.
  */
-export function gen2SpendSigningRequest(spend: Gen2NodeSpendRequest, policy: Gen2PublicPolicy, network: EscrowKeyNetwork, opts: { expiresAt: string; returnTo?: string }): EscrowSigningRequest<Gen2SpendPayloadV1> {
+export function gen2SpendSigningRequest(spend: Gen2NodeSpendRequest, policy: Gen2PublicPolicy, network: Gen2Net, opts: { expiresAt: string; returnTo?: string }): EscrowSigningRequest<Gen2SpendPayloadV1> {
   if (!spend.destination?.signature) throw new Error('the payee has not signed its payout address')
   return {
     envelope: 1, chain: 'bitcoin', network: listedNetwork(network), escrowId: spend.escrowId, roundId: spend.txid, operation: spend.kind, payloadVersion: 1,

@@ -18,7 +18,7 @@ export const T = {
   returnNote: 'Depois de assinar, você volta para a página da negociação. Se cancelar, também volta, e nada é assinado.',
   pendingRequest: 'Há um pedido de assinatura esperando. Desbloqueie para conferir.',
   framed: 'Este assinador não abre dentro de outra página. Abra-o direto, numa janela própria.',
-  regtestOnly: 'Rede de teste (regtest). Não use com bitcoin real.',
+  testNetwork: (n: string) => `Rede de teste (${n}). Não use com bitcoin real.`,
   version: (v: string) => `Versão ${v}. Confira o arquivo SHA256SUMS do pacote antes de abrir uma cópia.`,
 
   // Setup

@@ -14,12 +14,12 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../../common/database'
 import { redis } from '../../common/redis'
 import { atomicConsume } from '../../common/redis/atomic-consume'
-import { assertGen2Network, gen2Network, gen2OperatorsOfPair } from './gen2-gate'
+import { GEN2_SIGNET, assertGen2Network, gen2Network, gen2OperatorsOfPair } from './gen2-gate'
 import { assertFundingOpen } from '../../common/funding-gate'
 import { config } from '../../config'
 import { AppError, EscrowError, ForbiddenError, NotFoundError, ValidationError } from '../../common/errors'
 import { btcDecimalToSats } from './btc-amount'
-import { fetchAddressUtxos, fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionOutput, outpointsClaimedByOtherEscrows } from './multisig.provider'
+import { fetchAddressUtxos, fetchBlockHashAtHeight, fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionOutput, outpointsClaimedByOtherEscrows } from './multisig.provider'
 import {
   buildGen2Policy, gen2AccountKeyId, gen2EscrowFromPolicy, gen2PossessionRequest, gen2PossessionMessage,
   verifyGen2KeyPossession, deviceAddressMatchesGen2Escrow, gen2DestinationMessage, gen2DestinationRequest, verifyGen2Destination,
@@ -36,8 +36,23 @@ const keyChallengeKey = (challenge: string) => `gen2:leaf-key:${challenge}`
 
 const network = gen2Network
 
+/**
+ * On the signet rehearsal, the explorer's genesis is checked against the public signet's before any Gen-2 operation
+ * (keys, proofs, address, destination, spend). The explorer is this node's one chain source; the configuration is not a
+ * second, independent one. Unreachable or another chain: refused, no fallback.
+ */
+export async function assertGen2Chain(): Promise<void> {
+  if (gen2Network() !== 'signet') return
+  let genesis: string
+  try { genesis = await fetchBlockHashAtHeight(0) } catch (e) {
+    throw new EscrowError(`Gen-2 signet rehearsal: the explorer's chain could not be confirmed (${(e as Error).message}); nothing done.`, 'DISABLED')
+  }
+  if (genesis !== GEN2_SIGNET.genesisHash) throw new EscrowError('Gen-2 signet rehearsal: the explorer does not serve the public signet (another genesis block); nothing done.', 'DISABLED')
+}
+
 export async function loadEscrow(escrowId: string) {
   assertGen2Network()
+  await assertGen2Chain()
   const escrow = await prisma.escrow.findUnique({ where: { id: escrowId }, include: { trade: { select: { buyerId: true, sellerId: true } } } })
   if (!escrow) throw new NotFoundError('Escrow', escrowId)
   if (escrow.type !== 'MULTISIG_TAPROOT') throw new EscrowError(`Escrow ${escrowId} is not a Gen-2 Taproot escrow.`)

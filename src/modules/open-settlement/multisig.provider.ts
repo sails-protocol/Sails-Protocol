@@ -465,6 +465,18 @@ export async function broadcastRawTransaction(txHex: string): Promise<void> {
   throw new BroadcastRejected(`MULTISIG provider: broadcast of ${txid} rejected with ${answer} - not visible on this explorer, outcome unknown (another node may have it)`)
 }
 
+/** The hash of the block at a height (lowercase hex), as the explorer serves it. */
+export async function fetchBlockHashAtHeight(height: number): Promise<string> {
+  const res = await boundedFetch(`${config.multisig.explorerApiUrl}/block-height/${height}`, {}, {
+    timeoutMs: config.multisig.explorerRequestTimeoutMs,
+    retry: EXPLORER_READ_RETRY,
+  })
+  if (!res.ok) throw new EscrowError(`MULTISIG provider: explorer API returned ${res.status} fetching the block at height ${height}`)
+  const hash = (await res.text()).trim().toLowerCase()
+  if (!/^[0-9a-f]{64}$/.test(hash)) throw new EscrowError(`MULTISIG provider: explorer API returned a malformed block hash at height ${height}`)
+  return hash
+}
+
 export async function fetchChainTipHeight(): Promise<number> {
   const res = await boundedFetch(`${config.multisig.explorerApiUrl}/blocks/tip/height`, {}, {
     timeoutMs: config.multisig.explorerRequestTimeoutMs,
