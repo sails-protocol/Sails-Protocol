@@ -313,10 +313,12 @@ export { GEN2_SPEND_CONFIRMATIONS }
  * spend could still be replaced. The move records the escrow event the trade and its notifications follow and, for a
  * bilateral agreement during a dispute, closes that dispute without a ruling.
  */
-async function reconcile(escrowId: string, recorded: { txid: string; rawHex: string; plan: { path: string; kind: string } }, triggeredBy: string) {
+type Recorded = { txid: string; rawHex: string; plan: { path: string; kind: string } }
+type OutpointSpend = Awaited<ReturnType<typeof fetchOutpointSpendStatus>>
+
+async function reconcile(escrowId: string, recorded: Recorded, triggeredBy: string) {
   const row = await loadEscrow(escrowId)
   const outpoint = { txid: row.txLockId!, vout: row.txLockVout! }
-  const result = { escrowId, txid: recorded.txid, path: recorded.plan.path as Gen2SpendPath }
   let spend = await fetchOutpointSpendStatus(outpoint.txid, outpoint.vout)
   if (!spend.spent) {
     try {
@@ -327,14 +329,26 @@ async function reconcile(escrowId: string, recorded: { txid: string; rawHex: str
     }
     spend = await fetchOutpointSpendStatus(outpoint.txid, outpoint.vout)
   }
-  if (!spend.spent) return { ...result, complete: false as const, sent: true, status: row.status }
+  return closeIfBuried(row, recorded, triggeredBy, spend, true)
+}
+
+/**
+ * Moves the escrow (once) when the outpoint is spent by exactly its recorded spend, buried GEN2_SPEND_CONFIRMATIONS
+ * deep; otherwise it waits. Reads the explorer and the database only: it never builds, signs or sends a transaction,
+ * which is why the node's own close (closeRecordedGen2Spends) may call it and nothing else. `spend` must be the
+ * explorer's read of this escrow's funding outpoint, made by the caller; `sent` reports whether the caller sent the spend.
+ */
+export async function closeIfBuried(row: { id: string; status: string }, recorded: Recorded, triggeredBy: string, spend: OutpointSpend, sent: boolean) {
+  const escrowId = row.id
+  const result = { escrowId, txid: recorded.txid, path: recorded.plan.path as Gen2SpendPath }
+  if (!spend.spent) return { ...result, complete: false as const, sent, status: row.status }
   if (spend.spendingTxid !== recorded.txid) {
     throw new EscrowError(`Escrow ${escrowId}'s funding outpoint was spent by ${spend.spendingTxid}, not by its recorded spend ${recorded.txid}: nothing moved.`)
   }
   // Pilot rule: the escrow closes only once its spend has GEN2_SPEND_CONFIRMATIONS confirmations; until then it waits.
   const mined = await fetchTransactionConfirmationStatus(recorded.txid)
   const confirmations = mined.confirmed && mined.blockHeight !== null ? Math.max(0, (await fetchChainTipHeight()) - mined.blockHeight + 1) : 0
-  if (confirmations < GEN2_SPEND_CONFIRMATIONS) return { ...result, complete: false as const, sent: true, seen: true, confirmations, status: row.status }
+  if (confirmations < GEN2_SPEND_CONFIRMATIONS) return { ...result, complete: false as const, sent, seen: true, confirmations, status: row.status }
 
   const to = terminalOf(recorded.plan.kind as Gen2SpendKind)
   const event = to === 'COMPLETED' ? 'settlement.escrow.released' : 'settlement.escrow.refunded'
@@ -354,4 +368,67 @@ async function reconcile(escrowId: string, recorded: { txid: string; rawHex: str
   })
   if (moved) await publishEscrowTransition(escrowId, moved.tradeId, moved.from, to, triggeredBy, event, moved.extra, moved.transitionId)
   return { ...result, complete: true as const, status: to }
+}
+
+/** The actor recorded on a transition the node makes on its own (not a participant: no participant id has this form). */
+export const GEN2_CLOSE_ACTOR = 'system:gen2-close-reconciler'
+const GEN2_CLOSE_BATCH = 50
+const GEN2_CLOSE_TICK_BUDGET_MS = 15_000
+let gen2CloseCursor: string | null = null
+
+/** Test-only: restart the bounded close pass from the first escrow. */
+export function resetGen2CloseCursor(): void {
+  gen2CloseCursor = null
+}
+
+export interface Gen2CloseReport {
+  gen2Closed: Array<{ escrowId: string; txid: string; status: string }>
+  requiresManualReview: Array<{ escrowId: string; reason: string }>
+  failed: Array<{ escrowId: string; error: string }>
+}
+
+/**
+ * The node closes a Gen-2 escrow on its own once its recorded spend is buried: no participant has to come back.
+ * Observe-only by construction: it follows the recorded transaction through closeIfBuried() and never calls
+ * reconcile() or broadcastRawTransaction(), so it never signs, builds or sends anything (a spend that left the mempool
+ * stays waiting until a participant's own call re-sends it). Idempotent: the move is made under the escrow's lock and
+ * only from a non-terminal status. Bounded per tick (keyset cursor + time budget) so its explorer reads never delay the
+ * settlement recovery passes that run before it.
+ */
+export async function closeRecordedGen2Spends(report: Gen2CloseReport): Promise<void> {
+  const started = Date.now()
+  const page = await prisma.escrow.findMany({
+    where: {
+      type: 'MULTISIG_TAPROOT',
+      status: { notIn: ['COMPLETED', 'REFUNDED', 'SPLIT'] },
+      gen2SpendBroadcast: { isNot: null },
+      ...(gen2CloseCursor ? { id: { gt: gen2CloseCursor } } : {}),
+    },
+    orderBy: { id: 'asc' },
+    take: GEN2_CLOSE_BATCH,
+    select: { id: true },
+  })
+  gen2CloseCursor = page.length === GEN2_CLOSE_BATCH ? page[page.length - 1].id : null
+  let lastChecked: string | null = null
+  for (const { id } of page) {
+    if (Date.now() - started > GEN2_CLOSE_TICK_BUDGET_MS) {
+      gen2CloseCursor = lastChecked
+      break
+    }
+    lastChecked = id
+    try {
+      const recorded = await recordedSpend(id)
+      if (!recorded) continue
+      const row = await loadEscrow(id)
+      const spend = await fetchOutpointSpendStatus(row.txLockId!, row.txLockVout!)
+      if (spend.spent && spend.spendingTxid !== recorded.txid) {
+        report.requiresManualReview.push({ escrowId: id, reason: `GEN2_FOREIGN_SPEND: funding outpoint ${row.txLockId}:${row.txLockVout} was spent by ${spend.spendingTxid}, not by the recorded spend ${recorded.txid}; nothing moved.` })
+        continue
+      }
+      const closed = await closeIfBuried(row, recorded, GEN2_CLOSE_ACTOR, spend, false)
+      if (closed.complete) report.gen2Closed.push({ escrowId: id, txid: closed.txid, status: closed.status })
+    } catch (err) {
+      report.failed.push({ escrowId: id, error: err instanceof Error ? err.message : String(err) })
+    }
+  }
 }
