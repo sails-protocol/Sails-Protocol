@@ -39,7 +39,8 @@ import { Lock, LockOpen } from 'lucide-react'
 interface Props {
   messages: Message[]
   currentUserId?: string
-  onSend: (content: string) => void
+  /** Returns false when nothing was sent: the draft stays in the box. */
+  onSend: (content: string) => boolean | void
   // Opt-in end-to-end encryption (@satsails/p2p-trading-sdk's encryptChatMessage/
   // decryptChatMessage) — see Trade.tsx's own comment for the full wiring.
   encryptionEnabled: boolean
@@ -79,7 +80,10 @@ export function ChatWindow({
   const handleSend = () => {
     if (!input.trim() || sendingRef.current) return
     sendingRef.current = true
-    onSend(input.trim())
+    if (onSend(input.trim()) === false) {
+      sendingRef.current = false
+      return
+    }
     setInput('')
     queueMicrotask(() => { sendingRef.current = false })
   }
@@ -118,7 +122,7 @@ export function ChatWindow({
               id={switchId}
               checked={encryptionEnabled}
               onCheckedChange={onToggleEncryption}
-              disabled={!encryptionAvailable}
+              disabled={!encryptionAvailable && !encryptionEnabled}
               aria-label={t('trade.chat.encryptionSwitch')}
             />
           </label>

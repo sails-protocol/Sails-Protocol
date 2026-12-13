@@ -13,7 +13,7 @@ import { checkMultisigPending, MultisigSigningIntentError } from '../lib/multisi
 import { assertOwnDestination } from '../lib/signingDestination'
 import { deriveSigningRequest, roundSnapshotChanged, signingActionLabel, unknownSignerLabel, type RoundSnapshot, type SigningVerification } from '../lib/signingRequest'
 import { sailsClient } from '../lib/sailsClient'
-import { toUiMessage, toUiMessageFromEvent } from '../lib/tradeMessages'
+import { chatSendMode, toUiMessage, toUiMessageFromEvent } from '../lib/tradeMessages'
 import { EscrowCountdown } from '../components/trade/EscrowCountdown'
 import { CurrentActionCard } from '../components/trade/CurrentActionCard'
 import { CommitmentStep } from '../components/trade/CommitmentStep'
@@ -916,8 +916,14 @@ function TradeScreen() {
     async () => (await sailsClient.settlement.appealDispute(dispute.id)).dispute,
     () => toast.success(t('trade.toast.appealed')))
 
-  const handleSend = (content: string) => {
-    if (encryptionEnabled && keypair && counterpartyPublicKeyHex) {
+  const handleSend = (content: string): boolean => {
+    const mode = chatSendMode(encryptionEnabled, !!keypair && !!counterpartyPublicKeyHex)
+    // Encryption is on but the other party's key is gone: nothing is sent (never plaintext under an "encrypted" header), the draft stays.
+    if (mode === 'blocked') {
+      toast.error(t('trade.chat.keyMissing'))
+      return false
+    }
+    if (mode === 'encrypted' && keypair && counterpartyPublicKeyHex) {
       const encrypted = encryptChatMessage(content, counterpartyPublicKeyHex, keypair)
       channelRef.current?.send({ content: JSON.stringify(encrypted), msgType: 'ENCRYPTED_TEXT' })
     } else {
@@ -941,6 +947,7 @@ function TradeScreen() {
         ])
       }, 600)
     }
+    return true
   }
 
   if (loading) {

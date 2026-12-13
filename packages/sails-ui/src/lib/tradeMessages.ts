@@ -9,6 +9,12 @@ import { decryptChatMessage } from '@satsails/p2p-trading-sdk'
 import type { Message, MessageType, User } from '../types'
 import { t } from '../i18n'
 
+/** How an outgoing chat message leaves. Encryption that is switched on but cannot be applied never falls back to plaintext: the send is blocked. */
+export type ChatSendMode = 'encrypted' | 'plain' | 'blocked'
+export function chatSendMode(encryptionOn: boolean, hasKeys: boolean): ChatSendMode {
+  return !encryptionOn ? 'plain' : hasKeys ? 'encrypted' : 'blocked'
+}
+
 const isPaymentDestination = (plain: string): boolean => {
   try { return JSON.parse(plain)?.type === 'payment-destination-v1' } catch { return false }
 }
