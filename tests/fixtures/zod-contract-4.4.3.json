@@ -170,7 +170,7 @@
       "messages": {
         "top": "Invalid request data",
         "issues": [
-          "Invalid option: expected one of \"MULTISIG\"|\"LIGHTNING_HODL\"|\"LIQUID_COVENANT\"|\"WDK_USDT_EVM\"|\"SAFE_GUARD_EVM\"|\"MOCK\"",
+          "Invalid option: expected one of \"MULTISIG\"|\"LIGHTNING_HODL\"|\"LIQUID_COVENANT\"|\"WDK_USDT_EVM\"|\"SAFE_GUARD_EVM\"|\"MOCK\"|\"MULTISIG_TAPROOT\"",
           "Invalid option: expected one of \"BTC\"|\"USDT_ERC20\"|\"USDT_TRC20\"|\"USDT_LIQUID\"|\"USDT_LIGHTNING\"|\"LN_BTC\"|\"LIQUID_BTC\"|\"SPARK\"|\"STACKS\"|\"RSK_BTC\""
         ]
       },
@@ -193,7 +193,8 @@
               "LIQUID_COVENANT",
               "WDK_USDT_EVM",
               "SAFE_GUARD_EVM",
-              "MOCK"
+              "MOCK",
+              "MULTISIG_TAPROOT"
             ]
           }
         },
