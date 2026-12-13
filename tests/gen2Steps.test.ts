@@ -18,7 +18,9 @@ const table = (name: string) => ({
 const mockDb: any = {
   escrow: { findUnique: async () => escrowRow },
   gen2EscrowPolicy: table('policies'),
+  gen2EscrowPublicPolicy: table('publicPolicies'),
   gen2EscrowKey: table('keys'),
+  gen2EscrowLeafKey: table('leafKeys'),
   gen2KeyPossession: table('possessions'),
   gen2DescriptorConfirmation: table('confirmations'),
   gen2DestinationAuthorization: table('destinations'),
@@ -45,10 +47,18 @@ const nextOf = async (participantId: string, role = participantId.startsWith('bu
 beforeEach(() => {
   mockConfig = { features: { gen2TaprootEscrow: true, fundingOpen: true }, multisig: { network: 'regtest' } }
   escrowRow = { id: ESCROW_ID, type: 'MULTISIG_TAPROOT', status: 'CREATED', commitmentPairId: 'pair-1', txLockId: null, txLockVout: null, trade: { buyerId: 'buyer-1', sellerId: 'seller-1' } }
-  tables = { policies: [], keys: [], possessions: [], confirmations: [], destinations: [], plans: [], signatures: [], broadcasts: [] }
+  tables = { policies: [], publicPolicies: [], keys: [], leafKeys: [], possessions: [], confirmations: [], destinations: [], plans: [], signatures: [], broadcasts: [] }
 })
 
 describe("gen-2 steps: resume the same escrow from recorded facts", () => {
+  it("a role registered without an account key counts once both its leaf keys are recorded", async () => {
+    tables.leafKeys.push(row('SELLER', { slot: 0 }))
+    expect(await nextOf('seller-1')).toBe('register-key')
+    tables.leafKeys.push(row('SELLER', { slot: 2 }))
+    expect(await nextOf('seller-1')).toBe('wait-for-other-keys')
+    expect((await gen2StepsFor(ESCROW_ID, 'seller-1')).roles[0]).toMatchObject({ role: 'SELLER', keyRegistered: true })
+  })
+
   it("walks a party from its key to the payout, one next step at a time", async () => {
     expect(await nextOf('buyer-1')).toBe('register-key')
     tables.keys.push(row('BUYER'))

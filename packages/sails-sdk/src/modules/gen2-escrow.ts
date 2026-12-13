@@ -279,6 +279,37 @@ export function gen2PublicPolicy(policy: Gen2Policy, network: EscrowKeyNetwork):
   return gen2PublicPolicyFromKeys(netOf(network), policyVersionOf(escrow), policy.keys[5], derivedKeys)
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Public policy version 2: built from the ten x-only leaf keys alone, with no account xpub. @5 is the same point H,
+// with chain code sha256 of the ten keys in leaf order (the template's left-to-right order), so verifier and signer
+// recompute it from the keys. H is unchanged and nobody can spend with any key derived from it. Hardware signers that
+// register a BIP-388 wallet policy still need account xpubs (version 1); this version is for signers that import the
+// concrete descriptor. Escrows and addresses built on version 1 never change.
+
+/** policyVersion of a version-2 public policy: this prefix and the public descriptor's checksum. */
+export const GEN2_PUBLIC_POLICY_V2 = 'pk2-'
+
+/** The ten leaf keys in leaf order: the order @5's version-2 chain code commits to. */
+export function gen2LeafKeysInOrder(d: Gen2PublicPolicy['derivedKeys']): string[] {
+  const A = d.arbiters
+  return [d.buyer[0], d.seller[0], d.buyer[1], A[0][0], A[1][0], A[2][0], d.seller[1], A[0][1], A[1][1], A[2][1]]
+}
+
+/** @5 of a version-2 policy: H, depth 0, chain code sha256 of the ten x-only keys in leaf order. */
+export function gen2InternalXpubV2(network: Gen2PublicPolicy['network'], d: Gen2PublicPolicy['derivedKeys']): string {
+  const keys = gen2LeafKeysInOrder(d)
+  if (keys.some((k) => !XONLY.test(String(k)))) throw new Error('gen2 public policy: ten x-only keys are required')
+  const cc = sha256(Uint8Array.from(keys.flatMap((k) => [...hexToBytes(k)])))
+  return new HDKey({ publicKey: NUMS_H, chainCode: cc, versions: versions(netOf(network)) }).publicExtendedKey
+}
+
+/** Builds a version-2 public policy from the ten leaf keys (all distinct, the party's two keys included). */
+export function gen2PublicPolicyV2(network: Gen2PublicPolicy['network'], d: Gen2PublicPolicy['derivedKeys']): Gen2PublicPolicy {
+  const n = netOf(network)
+  const built = gen2PublicPolicyFromKeys(n, GEN2_PUBLIC_POLICY_V2, gen2InternalXpubV2(n, d), d)
+  return { ...built, policyVersion: GEN2_PUBLIC_POLICY_V2 + built.publicDescriptorChecksum }
+}
+
 const OWN_KEYS: Record<Gen2Role, (d: Gen2PublicPolicy['derivedKeys']) => [string, string]> = {
   BUYER: (d) => d.buyer, SELLER: (d) => d.seller, ARBITER_1: (d) => d.arbiters[0], ARBITER_2: (d) => d.arbiters[1], ARBITER_3: (d) => d.arbiters[2],
 }
@@ -296,6 +327,13 @@ export function verifyGen2PublicPolicy(p: Gen2PublicPolicy, network: EscrowKeyNe
     const n = netOf(network)
     if (p?.network !== n) return { ok: false, reason: 'the policy is for another network' }
     const rebuilt = gen2PublicPolicyFromKeys(n, p.policyVersion, p.internalXpub, p.derivedKeys)
+    // Version 2: @5 and the version follow from the keys; it never passes as version 1, nor version 1 as version 2.
+    if (String(p.policyVersion).startsWith(GEN2_PUBLIC_POLICY_V2)) {
+      if (p.internalXpub !== gen2InternalXpubV2(n, p.derivedKeys)) return { ok: false, reason: 'the internal key is not the version-2 H for these keys' }
+      if (p.policyVersion !== GEN2_PUBLIC_POLICY_V2 + rebuilt.publicDescriptorChecksum) return { ok: false, reason: 'the policy version does not follow from the keys' }
+    } else if (p.internalXpub === gen2InternalXpubV2(n, p.derivedKeys)) {
+      return { ok: false, reason: 'a version-2 policy is not a version-1 policy' }
+    }
     for (const f of ['internalKey', 'outputScript', 'address', 'descriptor', 'publicDescriptorChecksum'] as const) {
       if (rebuilt[f] !== p[f]) return { ok: false, reason: `${f} does not follow from the keys` }
     }
@@ -423,6 +461,107 @@ export function gen2PossessionRequest(f: Gen2PossessionFields, escrow: Gen2Escro
 export async function verifyGen2KeyPossession(f: Gen2PossessionFields, signatureHex: string, escrow: Gen2Escrow, consumeChallenge: ConsumeGen2PossessionChallenge): Promise<boolean> {
   try {
     if (!verifyVirtual(gen2PossessionRequest(f, escrow).toSign, escrow, f.role, signatureHex)) return false
+    return (await consumeChallenge(f)) === true
+  } catch {
+    return false
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Key registration proof (version-2 policies, no account xpub). The ten keys arrive before the policy exists, so each
+// key proves possession on its own one-key leaf: tr(H_c/0/0, {pk(KEY)}), where H_c is the point H with chain code
+// sha256 of a public tag naming network, escrow, role and slot. H_c stays unspendable (public tweak of H), the leaf
+// differs from every real escrow leaf, and the 1-sat prevout is virtual and unique per escrow, role and slot, so the
+// signature verifies on no real leaf and spends nothing. The verifier rebuilds H_c, the leaf and the virtual
+// transaction from the fields alone, never from the request. Hardware signers that only sign registered BIP-388
+// policies cannot sign this leaf; they keep the account-xpub registration.
+
+export const GEN2_KEY_PROOF_NOTE = 'Sails key registration proof - moves no funds'
+const KEY_PROOF_HEADER = 'Sails escrow key registration v1'
+const XONLY_KEY = /^[0-9a-f]{64}$/
+
+export interface Gen2KeyProofFields {
+  network: 'mainnet' | 'testnet' | 'regtest'
+  escrowId: string
+  role: Gen2Role
+  /** The key's branch in its leaves: 0 (bilateral / buyer quorum) or 2 (arbitral / seller quorum). */
+  slot: 0 | 2
+  /** The x-only key being registered. */
+  key: string
+  challenge: string
+}
+
+export type ConsumeGen2KeyProofChallenge = (f: Gen2KeyProofFields) => boolean | Promise<boolean>
+
+function keyProofLeaf(f: Gen2KeyProofFields) {
+  if (!NETWORKS.includes(f.network)) throw new Error('gen2 key proof: unknown network')
+  if (!f.escrowId || /\s/.test(f.escrowId)) throw new Error('gen2 key proof: escrowId required')
+  if (!(f.role in PLACEHOLDER)) throw new Error('gen2 key proof: unknown role')
+  if (f.slot !== 0 && f.slot !== 2) throw new Error('gen2 key proof: slot must be 0 or 2')
+  if (!XONLY_KEY.test(String(f.key))) throw new Error('gen2 key proof: key must be 32-byte x-only hex')
+  if (!CHALLENGE.test(String(f.challenge))) throw new Error('gen2 key proof: challenge must be 32-byte hex')
+  const n = netOf(f.network)
+  const tag = `${KEY_PROOF_HEADER}|${n}|${f.escrowId}|${f.role}|${f.slot}`
+  const hc = new HDKey({ publicKey: NUMS_H, chainCode: sha256(utf8(tag)), versions: versions(n) })
+  const internal = hc.deriveChild(0).deriveChild(0).publicKey!.subarray(1)
+  const leaf = bitcoin.script.compile([hexToBytes(f.key), bitcoin.opcodes.OP_CHECKSIG])
+  const out = bitcoin.payments.p2tr({ internalPubkey: internal, scriptTree: { output: leaf }, network: btcNet(n) })
+  return { internalXpub: hc.publicExtendedKey, internalKey: bytesToHex(internal), leaf, outputScript: bytesToHex(out.output!) }
+}
+
+export function gen2KeyProofMessage(f: Gen2KeyProofFields): string {
+  keyProofLeaf(f)
+  return [KEY_PROOF_HEADER, 'purpose: register this key for this escrow, role and slot only',
+    `network: ${f.network}`, `escrow: ${f.escrowId}`, `role: ${f.role}`, `slot: ${f.slot}`, `key: ${f.key}`, `challenge: ${f.challenge}`].join('\n')
+}
+
+/**
+ * What the key holder signs: the BIP-322-shaped virtual transaction paying 1 sat to the one-key proof output, signed on
+ * its only leaf (script path). `descriptor` is that output as a signer imports it (the holder swaps in its own key).
+ */
+export function gen2KeyProofRequest(f: Gen2KeyProofFields) {
+  const p = keyProofLeaf(f)
+  const req = virtualRequest(gen2KeyProofMessage(f), GEN2_KEY_PROOF_NOTE, p)
+  return {
+    ...req,
+    input: { ...req.input, keypathSuffix: `/${f.slot}/0` },
+    leaf: bytesToHex(p.leaf), outputScript: p.outputScript, internalKey: p.internalKey, internalXpub: p.internalXpub,
+    descriptor: `tr(${p.internalKey},pk(${f.key}))`,
+  }
+}
+
+/** The key registration proof as a ready-to-sign PSBT (one input on the one-key leaf, key origin `<path>/<slot>/0`). */
+export function gen2KeyProofPsbt(f: Gen2KeyProofFields, origin: { fingerprint: string; path: string }): string {
+  const p = keyProofLeaf(f)
+  const fingerprint = hexToBytes(String(origin?.fingerprint))
+  const base = String(origin?.path).replace(/\/$/, '')
+  if (fingerprint.length !== 4 || !/^m(\/\d+['h]?)*$/.test(base)) throw new Error('gen2 key proof: bad key origin')
+  const net = btcNet(netOf(f.network))
+  const redeemed = bitcoin.payments.p2tr({ internalPubkey: hexToBytes(p.internalKey), scriptTree: { output: p.leaf }, redeem: { output: p.leaf, redeemVersion: 0xc0 }, network: net })
+  const { toSign } = virtualRequest(gen2KeyProofMessage(f), GEN2_KEY_PROOF_NOTE, p)
+  const psbt = new bitcoin.Psbt({ network: net })
+  psbt.setVersion(2)
+  psbt.setLocktime(0)
+  psbt.addInput({
+    hash: toSign.ins[0].hash, index: 0, sequence: toSign.ins[0].sequence,
+    witnessUtxo: { script: hexToBytes(p.outputScript), value: PROOF_VALUE },
+    tapInternalKey: hexToBytes(p.internalKey),
+    tapMerkleRoot: redeemed.hash!,
+    tapLeafScript: [{ leafVersion: 0xc0, script: p.leaf, controlBlock: redeemed.witness![redeemed.witness!.length - 1] }],
+    tapBip32Derivation: [{ masterFingerprint: fingerprint, path: `${base}/${f.slot}/0`, pubkey: hexToBytes(f.key), leafHashes: [gen2TapleafHash(p.leaf)] }],
+  })
+  psbt.addOutput({ script: toSign.outs[0].script, value: 0n })
+  return psbt.toBase64()
+}
+
+/** Verifies a key registration proof from its fields alone; the challenge is consumed only after the signature verifies. Never throws. */
+export async function verifyGen2KeyProof(f: Gen2KeyProofFields, signatureHex: string, consumeChallenge: ConsumeGen2KeyProofChallenge): Promise<boolean> {
+  try {
+    if (!/^[0-9a-f]{128}$/.test(String(signatureHex))) return false
+    const p = keyProofLeaf(f)
+    const { toSign } = virtualRequest(gen2KeyProofMessage(f), GEN2_KEY_PROOF_NOTE, p)
+    const sighash = toSign.hashForWitnessV1(0, [hexToBytes(p.outputScript)], [PROOF_VALUE], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(p.leaf))
+    if (!ecc.verifySchnorr(sighash, hexToBytes(f.key), hexToBytes(signatureHex))) return false
     return (await consumeChallenge(f)) === true
   } catch {
     return false

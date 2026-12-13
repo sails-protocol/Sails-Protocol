@@ -4,7 +4,7 @@ import * as ecc from '@bitcoinerlab/secp256k1'
 import {
   buildGen2Policy, gen2EscrowFromPolicy, gen2PossessionMessage, gen2PossessionRequest, gen2TapleafHash, gen2DestinationRequest, gen2DestinationMessage,
   verifyGen2KeyPossession, verifyGen2Destination, gen2PublicPolicy, gen2PublicPolicyFromKeys, verifyGen2PublicPolicy, gen2ProofPsbt,
-  GEN2_POSSESSION_NOTE, type Gen2PublicPolicy, type Gen2PossessionFields,
+  GEN2_POSSESSION_NOTE, GEN2_PUBLIC_POLICY_V2, gen2PublicPolicyV2, gen2InternalXpubV2, gen2LeafKeysInOrder, gen2KeyProofRequest, verifyGen2KeyProof, type Gen2KeyProofFields, type Gen2PublicPolicy, type Gen2PossessionFields,
 } from '../src/modules/gen2-escrow'
 
 const TPUB = { private: 0x04358394, public: 0x043587cf }
@@ -109,5 +109,106 @@ describe("Generation-2 proof PSBT from the public policy", () => {
     expect(() => gen2ProofPsbt({ ...pub, internalKey: pub.derivedKeys.buyer[0] }, 'regtest', 'BUYER', req, origin(0))).toThrow(/internalKey does not follow/)
     expect(() => gen2ProofPsbt(pub, 'regtest', 'BUYER', req, { fingerprint: 'zz', path: "m/86'/1'/0'" })).toThrow()
     expect(() => gen2ProofPsbt(pub, 'regtest', 'BUYER', req, { fingerprint: '00000000', path: 'not a path' })).toThrow(/bad key origin/)
+  })
+})
+
+describe("Generation-2 public policy, version 2: built from the ten leaf keys, no account xpub", () => {
+  const { internal: _i, ...keys } = escrow.derivedKeys
+  void _i
+  const v2 = gen2PublicPolicyV2('regtest', keys)
+
+  it("@5 is H with chain code sha256 of the ten keys in leaf order; the version names the public descriptor", () => {
+    const h = HDKey.fromExtendedKey(v2.internalXpub, TPUB)
+    expect(hex(h.publicKey!)).toBe('0250929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0')
+    expect([h.depth, h.parentFingerprint, h.index]).toEqual([0, 0, 0])
+    const cc = require('crypto').createHash('sha256').update(Buffer.from(gen2LeafKeysInOrder(keys).join(''), 'hex')).digest('hex')
+    expect(hex(h.chainCode!)).toBe(cc)
+    expect(v2.policyVersion).toBe(GEN2_PUBLIC_POLICY_V2 + v2.publicDescriptorChecksum)
+    expect(gen2LeafKeysInOrder(keys)).toEqual([keys.buyer[0], keys.seller[0], keys.buyer[1], keys.arbiters[0][0], keys.arbiters[1][0], keys.arbiters[2][0], keys.seller[1], keys.arbiters[0][1], keys.arbiters[1][1], keys.arbiters[2][1]])
+  })
+
+  it("same leaves as version 1, another internal key and address: existing version-1 escrows never move", () => {
+    expect(v2.leaves).toEqual(pub.leaves)
+    expect(v2.internalKey).not.toBe(pub.internalKey)
+    expect(v2.outputScript).not.toBe(pub.outputScript)
+    expect(verifyGen2PublicPolicy(pub, 'regtest')).toEqual({ ok: true })
+  })
+
+  it("a party accepts it with its own account key at its role; any other key, order, @5 or version is refused", () => {
+    expect(verifyGen2PublicPolicy(v2, 'regtest', { role: 'SELLER', xpub: xpub(1) })).toEqual({ ok: true })
+    expect(verifyGen2PublicPolicy(v2, 'regtest', { role: 'SELLER', xpub: xpub(0) })).toMatchObject({ ok: false })
+    // @5 from a version-1 chain code (or any other) is refused for version 2.
+    expect(verifyGen2PublicPolicy({ ...v2, internalXpub: pub.internalXpub }, 'regtest')).toMatchObject({ ok: false })
+    const swapped = gen2PublicPolicyV2('regtest', { ...keys, buyer: [keys.buyer[1], keys.buyer[0]] })
+    expect(swapped.outputScript).not.toBe(v2.outputScript)
+    expect(verifyGen2PublicPolicy({ ...swapped, internalXpub: v2.internalXpub }, 'regtest')).toMatchObject({ ok: false })
+    // A version-2 policy relabeled as version 1, or version 1 relabeled as version 2: refused.
+    expect(verifyGen2PublicPolicy({ ...v2, policyVersion: pub.policyVersion }, 'regtest')).toEqual({ ok: false, reason: 'a version-2 policy is not a version-1 policy' })
+    expect(verifyGen2PublicPolicy({ ...pub, policyVersion: GEN2_PUBLIC_POLICY_V2 + pub.publicDescriptorChecksum }, 'regtest')).toEqual({ ok: false, reason: 'the internal key is not the version-2 H for these keys' })
+    expect(verifyGen2PublicPolicy({ ...v2, policyVersion: GEN2_PUBLIC_POLICY_V2 + 'aaaaaaaa' }, 'regtest')).toEqual({ ok: false, reason: 'the policy version does not follow from the keys' })
+  })
+
+  it("the ten keys must differ, a party's two keys included", () => {
+    expect(() => gen2PublicPolicyV2('regtest', { ...keys, seller: [keys.seller[0], keys.seller[0]] })).toThrow('the leaf keys must differ')
+    expect(() => gen2PublicPolicyV2('regtest', { ...keys, arbiters: [keys.arbiters[0], keys.arbiters[0], keys.arbiters[2]] })).toThrow('the leaf keys must differ')
+    expect(() => gen2InternalXpubV2('regtest', { ...keys, buyer: ['xx', keys.buyer[1]] })).toThrow('ten x-only keys are required')
+  })
+})
+
+describe("Key registration proof for version-2 policies: one key, one slot, one escrow, before the policy exists", () => {
+  const challenge = 'ab'.repeat(32)
+  const keyOf = (i: number, slot: 0 | 2) => accounts[i].derive(`m/${slot}/0`)
+  const fields = (over: Partial<Gen2KeyProofFields> = {}): Gen2KeyProofFields =>
+    ({ network: 'regtest', escrowId: 'esc_v2', role: 'SELLER', slot: 2, key: hex(keyOf(1, 2).publicKey!.subarray(1)), challenge, ...over })
+  /** Signs the request's virtual input on its one-key leaf with the account's slot key, as the holder's signer does. */
+  const sign = (f: Gen2KeyProofFields, i: number) => {
+    const r = gen2KeyProofRequest(f)
+    const sighash = r.toSign.hashForWitnessV1(0, [Buffer.from(r.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(Buffer.from(r.leaf, 'hex')))
+    return hex(ecc.signSchnorr(sighash, keyOf(i, f.slot).privateKey!))
+  }
+  const once = () => { const used = new Set<string>(); return (f: Gen2KeyProofFields) => !used.has(f.challenge) && !!used.add(f.challenge) }
+
+  it("verifies from the fields alone, and the challenge is single-use", async () => {
+    const f = fields()
+    const sig = sign(f, 1)
+    const consume = once()
+    expect(await verifyGen2KeyProof(f, sig, consume)).toBe(true)
+    expect(await verifyGen2KeyProof(f, sig, consume)).toBe(false)
+    const r = gen2KeyProofRequest(f)
+    expect(r.input.keypathSuffix).toBe('/2/0')
+    expect(r.opReturnNote).toBe('Sails key registration proof - moves no funds')
+    expect(r.descriptor).toBe(`tr(${r.internalKey},pk(${f.key}))`)
+  })
+
+  it("a proof for one slot, role or escrow is refused for any other", async () => {
+    const f = fields()
+    const sig = sign(f, 1)
+    const yes = () => true
+    expect(await verifyGen2KeyProof({ ...f, slot: 0 }, sig, yes)).toBe(false)
+    expect(await verifyGen2KeyProof({ ...f, role: 'BUYER' }, sig, yes)).toBe(false)
+    expect(await verifyGen2KeyProof({ ...f, escrowId: 'esc_other' }, sig, yes)).toBe(false)
+    expect(await verifyGen2KeyProof({ ...f, network: 'testnet' }, sig, yes)).toBe(false)
+    expect(await verifyGen2KeyProof({ ...f, challenge: 'cd'.repeat(32) }, sig, yes)).toBe(false)
+    // Another key's signature, or the right key signing for another slot, is refused.
+    expect(await verifyGen2KeyProof(f, sign({ ...f, key: hex(keyOf(0, 2).publicKey!.subarray(1)) }, 0), yes)).toBe(false)
+    expect(gen2KeyProofRequest({ ...f, slot: 0 }).outputScript).not.toBe(gen2KeyProofRequest(f).outputScript)
+  })
+
+  it("its signature verifies on no real escrow leaf and is no key possession proof", async () => {
+    const f = fields({ slot: 0, key: escrow.derivedKeys.seller[0] })
+    const sig = sign(f, 1)
+    expect(await verifyGen2KeyProof(f, sig, () => true)).toBe(true)
+    const { toSign } = gen2KeyProofRequest(f)
+    for (const leaf of Object.values(escrow.leaves)) {
+      const real = toSign.hashForWitnessV1(0, [Buffer.from(escrow.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(Buffer.from(leaf, 'hex')))
+      expect(ecc.verifySchnorr(real, Buffer.from(f.key, 'hex'), Buffer.from(sig, 'hex'))).toBe(false)
+    }
+    expect(await verifyGen2KeyPossession({ network: 'regtest', escrowId: 'esc_v2', role: 'SELLER', challenge }, sig, escrow, () => true)).toBe(false)
+  })
+
+  it("refuses malformed fields without throwing", async () => {
+    expect(await verifyGen2KeyProof(fields({ key: 'zz' }), 'aa'.repeat(64), () => true)).toBe(false)
+    expect(await verifyGen2KeyProof(fields({ slot: 1 as 0 }), 'aa'.repeat(64), () => true)).toBe(false)
+    expect(() => gen2KeyProofRequest(fields({ role: 'NOBODY' as 'BUYER' }))).toThrow('unknown role')
   })
 })

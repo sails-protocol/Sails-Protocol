@@ -16,7 +16,7 @@ import { HDKey } from '@scure/bip32'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { normalizeBitcoinNetwork } from '@satsails/p2p-schemas'
 import { bytesToHex, hexToBytes } from '../encoding'
-import { deviceAddressMatchesGen2Escrow, gen2EscrowFromPolicy, gen2TapleafHash, verifyGen2Policy, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
+import { GEN2_PUBLIC_POLICY_V2, deviceAddressMatchesGen2Escrow, gen2EscrowFromPolicy, gen2TapleafHash, verifyGen2Policy, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
 import type { EscrowKeyNetwork } from './escrow-key-derivation'
 
 bitcoin.initEccLib(ecc)
@@ -49,7 +49,7 @@ const SEQUENCE = 0xfffffffd
 const ROLES: Gen2Role[] = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
 
 /** Leaf script, and its keys in script order as [role, receive branch]. Fixed by the template. */
-function leafOf(escrow: Gen2Escrow, path: Gen2SpendPath): { script: Uint8Array; keys: [Gen2Role, number][]; depth: number } {
+function leafOf(escrow: Pick<Gen2Escrow, 'leaves'>, path: Gen2SpendPath): { script: Uint8Array; keys: [Gen2Role, number][]; depth: number } {
   if (path === 'BILATERAL') return { script: hexToBytes(escrow.leaves.buyerSeller), keys: [['BUYER', 0], ['SELLER', 0]], depth: 1 }
   if (path === 'BUYER_WITH_QUORUM') return { script: hexToBytes(escrow.leaves.buyerQuorum), keys: [['BUYER', 2], ['ARBITER_1', 0], ['ARBITER_2', 0], ['ARBITER_3', 0]], depth: 2 }
   if (path === 'SELLER_WITH_QUORUM') return { script: hexToBytes(escrow.leaves.sellerQuorum), keys: [['SELLER', 2], ['ARBITER_1', 2], ['ARBITER_2', 2], ['ARBITER_3', 2]], depth: 2 }
@@ -71,10 +71,33 @@ function estimatedVsize(tx: bitcoin.Transaction, leaf: { script: Uint8Array; dep
   return tx.byteLength(false) + Math.ceil(witness / 4)
 }
 
-function build(policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequest) {
+/**
+ * A spend policy: the account-xpub policy (version 1), or a version-2 public policy (ten leaf keys, no xpub). Each
+ * escrow spends only under its own version; a version-1 public policy is not accepted here.
+ */
+export type Gen2SpendPolicy = Gen2Policy | Gen2PublicPolicy
+
+/** The escrow, each leaf key and a fallback key fingerprint, from either version; verifies the policy, throws on refusal. */
+function viewOf(policy: Gen2SpendPolicy, network: EscrowKeyNetwork) {
+  if (typeof (policy as Gen2PublicPolicy)?.policyVersion === 'string') {
+    const p = policy as Gen2PublicPolicy
+    if (!p.policyVersion.startsWith(GEN2_PUBLIC_POLICY_V2)) throw new Error('gen2 spend: a public policy spends here only in version 2')
+    const check = verifyGen2PublicPolicy(p, network)
+    if (!check.ok) throw new Error(`gen2 policy: ${check.reason}`)
+    // No account key: the signer finds its key by the given origin, or by the key itself.
+    return { escrow: { leaves: p.leaves, internalKey: p.internalKey, outputScript: p.outputScript }, key: (role: Gen2Role, branch: number) => hexToBytes(OWN_PAIR[role](p.derivedKeys)[branch === 0 ? 0 : 1]), fingerprint: (_role: Gen2Role) => new Uint8Array(4) }
+  }
+  const escrow = gen2EscrowFromPolicy(policy as Gen2Policy, network)
+  const accounts = (policy as Gen2Policy).keys.slice(0, 5).map((x) => HDKey.fromExtendedKey(x, versions(netOf(network))))
+  const at = (role: Gen2Role) => accounts[ROLES.indexOf(role)]
+  return { escrow, key: (role: Gen2Role, branch: number) => at(role).deriveChild(branch).deriveChild(0).publicKey!.subarray(1), fingerprint: (role: Gen2Role) => u32(at(role).fingerprint) }
+}
+
+function build(policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest) {
   const n = netOf(network)
   const net = btcNet(n)
-  const escrow = gen2EscrowFromPolicy(policy, network) // verifies the policy; throws on refusal
+  const view = viewOf(policy, network)
+  const escrow = view.escrow
   if (!/^[0-9a-f]{64}$/.test(String(req.funded.txid)) || !Number.isInteger(req.funded.vout) || req.funded.vout < 0) throw new Error('gen2 spend: bad funded outpoint')
   if (typeof req.funded.amountSats !== 'bigint' || req.funded.amountSats <= 0n) throw new Error('gen2 spend: bad funded amount')
   if (!Number.isFinite(req.maxFeeRateSatPerVb) || req.maxFeeRateSatPerVb <= 0) throw new Error('gen2 spend: a finite, positive fee-rate cap is required')
@@ -93,7 +116,6 @@ function build(policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequ
   const psbt = new bitcoin.Psbt({ network: net })
   psbt.setVersion(2)
   psbt.setLocktime(0)
-  const accounts = policy.keys.slice(0, 5).map((x) => HDKey.fromExtendedKey(x, versions(n)))
   psbt.addInput({
     hash: req.funded.txid, index: req.funded.vout, sequence: SEQUENCE,
     witnessUtxo: { script: outputScript, value: req.funded.amountSats },
@@ -101,12 +123,11 @@ function build(policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequ
     tapMerkleRoot: redeemed.hash!,
     tapLeafScript: [{ leafVersion: 0xc0, script: leaf.script, controlBlock }],
     tapBip32Derivation: leaf.keys.map(([role, branch]) => {
-      const account = accounts[ROLES.indexOf(role)]
       const o = req.origins?.[role]
-      const fingerprint = o ? hexToBytes(o.fingerprint) : u32(account.fingerprint)
+      const fingerprint = o ? hexToBytes(o.fingerprint) : view.fingerprint(role)
       const base = o ? o.path.replace(/\/$/, '') : 'm'
       if (fingerprint.length !== 4 || !/^m(\/\d+['h]?)*$/.test(base)) throw new Error(`gen2 spend: bad origin for ${role}`)
-      return { masterFingerprint: fingerprint, path: `${base}/${branch}/0`, pubkey: account.deriveChild(branch).deriveChild(0).publicKey!.subarray(1), leafHashes: [leafHash] }
+      return { masterFingerprint: fingerprint, path: `${base}/${branch}/0`, pubkey: view.key(role, branch), leafHashes: [leafHash] }
     }),
   })
   let total = 0n
@@ -122,7 +143,7 @@ function build(policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequ
   const vsize = estimatedVsize(bitcoin.Transaction.fromBuffer(psbt.data.getTransaction()), leaf, req.path)
   if (Number(fee) > req.maxFeeRateSatPerVb * vsize) throw new Error(`gen2 spend: miner fee ${fee} is above the cap of ${req.maxFeeRateSatPerVb} sat/vB`)
   if (req.maxFeeProportionBps !== undefined && fee * 10_000n > req.funded.amountSats * BigInt(req.maxFeeProportionBps)) throw new Error(`gen2 spend: miner fee ${fee} is above ${req.maxFeeProportionBps / 100}% of the escrow amount`)
-  return { psbt, escrow, leaf, leafHash, fee, vsize }
+  return { psbt, escrow, leaf, leafHash, fee, vsize, view }
 }
 
 /** Pilot limits of a Gen-2 spend's miner fee: the smaller of 25 sat/vB and 5% of the escrow amount. */
@@ -135,7 +156,7 @@ export const GEN2_MAX_FEE_PROPORTION_BPS = 500
  * positive or is above the cap, and a fee above the share cap or leaving an output below dust: nothing is proposed,
  * the caller waits and estimates again. The cap is never raised here.
  */
-export function gen2SpendFee(policy: Gen2Policy, network: EscrowKeyNetwork, req: Omit<Gen2SpendRequest, 'outputs'> & { address: string; feeRateSatPerVb: number }): bigint {
+export function gen2SpendFee(policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Omit<Gen2SpendRequest, 'outputs'> & { address: string; feeRateSatPerVb: number }): bigint {
   if (!Number.isFinite(req.feeRateSatPerVb) || req.feeRateSatPerVb <= 0) throw new Error('gen2 spend: no usable fee estimate')
   if (req.feeRateSatPerVb > req.maxFeeRateSatPerVb) throw new Error(`gen2 spend: the estimated fee rate ${req.feeRateSatPerVb} sat/vB is above the cap of ${req.maxFeeRateSatPerVb} sat/vB`)
   const { feeRateSatPerVb, address, ...rest } = req
@@ -153,7 +174,7 @@ export interface Gen2SpendSummary { grossSats: bigint; feeSats: bigint; netSats:
  * receiver gets (net) and where. The PSBT must be the one rebuilt from the same decision, and its fee within the
  * pilot limits whatever the request says; anything else throws and nothing is signed.
  */
-export function gen2SpendSummary(psbtBase64: string, policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequest): Gen2SpendSummary {
+export function gen2SpendSummary(psbtBase64: string, policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest): Gen2SpendSummary {
   const limits = { ...req, maxFeeRateSatPerVb: Math.min(req.maxFeeRateSatPerVb, GEN2_MAX_FEE_RATE_SAT_PER_VB), maxFeeProportionBps: Math.min(req.maxFeeProportionBps ?? GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_PROPORTION_BPS) }
   const built = build(policy, network, limits)
   let given: bitcoin.Psbt
@@ -208,7 +229,7 @@ export function gen2PublicSpendSummary(psbtBase64: string, pub: Gen2PublicPolicy
 const u32 = (v: number) => Uint8Array.from([v >>> 24, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff])
 
 /** The PSBT (base64) for one decision. Throws on any input it refuses. */
-export function gen2SpendPsbt(policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequest): string {
+export function gen2SpendPsbt(policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest): string {
   return build(policy, network, req).psbt.toBase64()
 }
 
@@ -226,9 +247,9 @@ const PATHS: Gen2SpendPath[] = ['BILATERAL', 'BUYER_WITH_QUORUM', 'SELLER_WITH_Q
  * the clean PSBT to pass on or finalize: the rebuilt one plus only the chosen leaf's signatures. `complete` when the
  * leaf can be finalized: both parties (bilateral) or the party plus at least 2 distinct operators. Never throws.
  */
-export function checkGen2SignedPsbt(signedBase64: string, policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequest): Gen2SignedCheck {
+export function checkGen2SignedPsbt(signedBase64: string, policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest): Gen2SignedCheck {
   try {
-    const { psbt: expected, escrow, leaf } = build(policy, network, req)
+    const { psbt: expected, escrow, leaf, view } = build(policy, network, req)
     const signed = bitcoin.Psbt.fromBase64(String(signedBase64), { network: btcNet(netOf(network)) })
     if (bytesToHex(signed.data.getTransaction()) !== bytesToHex(expected.data.getTransaction())) return { ok: false, reason: 'not the transaction of this decision' }
     if (signed.data.inputs.length !== 1) return { ok: false, reason: 'expected exactly one input' }
@@ -241,7 +262,7 @@ export function checkGen2SignedPsbt(signedBase64: string, policy: Gen2Policy, ne
       return [bytesToHex(hash), {
         path: p, hash,
         sighash: tx.hashForWitnessV1(0, [hexToBytes(escrow.outputScript)], [req.funded.amountSats], bitcoin.Transaction.SIGHASH_DEFAULT, hash),
-        keys: l.keys.map(([role, branch]) => ({ role, key: bytesToHex(keyAt(policy, network, role, branch)) })),
+        keys: l.keys.map(([role, branch]) => ({ role, key: bytesToHex(view.key(role, branch)) })),
       }]
     }))
     const signers = new Set<Gen2Role>()
@@ -268,10 +289,6 @@ export function checkGen2SignedPsbt(signedBase64: string, policy: Gen2Policy, ne
   }
 }
 
-function keyAt(policy: Gen2Policy, network: EscrowKeyNetwork, role: Gen2Role, branch: number): Uint8Array {
-  return HDKey.fromExtendedKey(policy.keys[ROLES.indexOf(role)], versions(netOf(network))).deriveChild(branch).deriveChild(0).publicKey!.subarray(1)
-}
-
 function varint(n: number): number[] {
   if (n < 253) return [n]
   return [253, n & 0xff, n >> 8]
@@ -285,15 +302,15 @@ function witnessBytes(items: Uint8Array[]): Uint8Array {
  * consumed first, so signatures go in reverse key order, `sig(P)` last for the quorum leaves, exactly 2 operators and
  * an empty slot for the third (multi_a counts valid signatures with NUMEQUAL).
  */
-export function finalizeGen2Psbt(signedBase64: string, policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequest): string {
+export function finalizeGen2Psbt(signedBase64: string, policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest): string {
   const check = checkGen2SignedPsbt(signedBase64, policy, network, req)
   if (!check.ok) throw new Error(`gen2 finalize: ${check.reason}`)
   if (!check.complete) throw new Error('gen2 finalize: not enough signatures for this leaf')
-  const { leaf } = build(policy, network, req)
+  const { leaf, view } = build(policy, network, req)
   const psbt = bitcoin.Psbt.fromBase64(check.psbt, { network: btcNet(netOf(network)) })
   const input = psbt.data.inputs[0]
   const sigOf = (role: Gen2Role, branch: number) => {
-    const key = bytesToHex(keyAt(policy, network, role, branch))
+    const key = bytesToHex(view.key(role, branch))
     return input.tapScriptSig!.find((s) => bytesToHex(s.pubkey) === key)?.signature
   }
   const slots = leaf.keys.map(([role, branch]) => sigOf(role, branch))
@@ -393,4 +410,87 @@ export async function openGen2RecoveryFile(text: string, env: Gen2RecoveryEnv): 
   } catch (e) {
     return { ok: false, reason: String((e as Error).message).replace(/^gen2 (policy|recovery): /, '') }
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Recovery file version 3: for a version-2 public policy (no account xpub). It carries the public policy whole (its
+// ten concrete keys, @5, leaves and descriptor) and nothing secret; opening it needs no xpub from anyone: the person's
+// own two keys at the file's role come from their own wallet.
+
+export interface Gen2RecoveryContentV3 {
+  format: typeof GEN2_RECOVERY_FORMAT
+  version: 3
+  escrowId: string
+  network: Net
+  publicPolicy: Gen2PublicPolicy
+  role: Gen2Role
+  address: string
+  funded: { txid: string; vout: number; amountSats: string }
+  outputScript: string
+}
+
+/** Writes a version-3 recovery file for a version-2 public policy. Throws on a policy the checks refuse. */
+export function gen2RecoveryFileV3(p: Gen2PublicPolicy, network: EscrowKeyNetwork, role: Gen2Role, funded: Gen2Funded, escrowId: string): string {
+  if (!String(p?.policyVersion).startsWith(GEN2_PUBLIC_POLICY_V2)) throw new Error('gen2 recovery: a version-3 file is for a version-2 policy')
+  const check = verifyGen2PublicPolicy(p, network)
+  if (!check.ok) throw new Error(`gen2 recovery: ${check.reason}`)
+  if (!ROLES.includes(role)) throw new Error('gen2 recovery: unknown role')
+  if (!GEN2_ESCROW_ID.test(String(escrowId))) throw new Error('gen2 recovery: bad escrow id')
+  const content: Gen2RecoveryContentV3 = {
+    format: GEN2_RECOVERY_FORMAT, version: 3, escrowId, network: netOf(network), publicPolicy: JSON.parse(JSON.stringify(p)), role,
+    address: p.address, funded: { txid: funded.txid, vout: funded.vout, amountSats: funded.amountSats.toString() }, outputScript: p.outputScript,
+  }
+  return canonicalJson({ ...content, digest: digestOf(content) }) + '\n'
+}
+
+export interface Gen2RecoveryEnvV3 {
+  network: EscrowKeyNetwork
+  /** The person's own two x-only keys at the file's role ([/0/0, /2/0]), from their own wallet. */
+  ownKeys: [string, string]
+  readOutput: Gen2RecoveryEnv['readOutput']
+}
+
+export type Gen2RecoveryOpenV3 =
+  | { ok: true; escrowId: string; publicPolicy: Gen2PublicPolicy; role: Gen2Role; funded: Gen2Funded }
+  | { ok: false; reason: string }
+
+/**
+ * Opens a version-3 recovery file, with the same order of checks as version 2: format and version (any other version
+ * refused), digest, network on its own, the version-2 public policy rebuilt from its keys, the person's own two keys at
+ * the file's role, the address paying exactly the policy's script under that network, and the funded output from the
+ * person's own source (exists, same script and amount, unspent). Never throws.
+ */
+export async function openGen2RecoveryFileV3(text: string, env: Gen2RecoveryEnvV3): Promise<Gen2RecoveryOpenV3> {
+  try {
+    let parsed: Record<string, unknown>
+    try { parsed = JSON.parse(String(text)) } catch { return { ok: false, reason: 'this is not an escrow recovery file' } }
+    if (!parsed || parsed.format !== GEN2_RECOVERY_FORMAT) return { ok: false, reason: 'this is not an escrow recovery file' }
+    if (parsed.version !== 3) return { ok: false, reason: 'this recovery file version is not supported' }
+    const { digest, ...content } = parsed
+    if (typeof digest !== 'string' || digest !== digestOf(content)) return { ok: false, reason: 'the file is corrupted' }
+    const c = content as unknown as Gen2RecoveryContentV3
+    if (c.network !== netOf(env.network)) return { ok: false, reason: `the file is for ${c.network}, not ${netOf(env.network)}` }
+    if (!ROLES.includes(c.role)) return { ok: false, reason: 'unknown role in the file' }
+    if (!GEN2_ESCROW_ID.test(String(c.escrowId))) return { ok: false, reason: 'bad escrow id in the file' }
+    const p = c.publicPolicy
+    if (!String(p?.policyVersion).startsWith(GEN2_PUBLIC_POLICY_V2)) return { ok: false, reason: 'this recovery file version is not supported' }
+    const check = verifyGen2PublicPolicy(p, env.network)
+    if (!check.ok) return { ok: false, reason: check.reason }
+    const at = OWN_PAIR[c.role](p.derivedKeys)
+    if (at[0] !== String(env.ownKeys?.[0]).toLowerCase() || at[1] !== String(env.ownKeys?.[1]).toLowerCase()) return { ok: false, reason: 'your key is not at your role in this policy' }
+    if (p.outputScript !== c.outputScript) return { ok: false, reason: 'the file does not match its own escrow output' }
+    if (!deviceAddressMatchesGen2Escrow(String(c.address), p, env.network)) return { ok: false, reason: 'the address in the file does not match the policy' }
+    const funded: Gen2Funded = { txid: c.funded.txid, vout: c.funded.vout, amountSats: BigInt(c.funded.amountSats) }
+    const out = await env.readOutput(funded.txid, funded.vout)
+    if (!out) return { ok: false, reason: 'the escrow output was not found' }
+    if (out.scriptHex !== p.outputScript || out.valueSats !== funded.amountSats) return { ok: false, reason: 'the file is for another escrow' }
+    if (out.spent) return { ok: false, reason: 'this escrow was already spent' }
+    return { ok: true, escrowId: c.escrowId, publicPolicy: p, role: c.role, funded }
+  } catch (e) {
+    return { ok: false, reason: String((e as Error).message).replace(/^gen2 (public policy|recovery): /, '') }
+  }
+}
+
+const OWN_PAIR: Record<Gen2Role, (d: Gen2PublicPolicy['derivedKeys']) => [string, string]> = {
+  BUYER: (d) => d.buyer, SELLER: (d) => d.seller, ARBITER_1: (d) => d.arbiters[0], ARBITER_2: (d) => d.arbiters[1], ARBITER_3: (d) => d.arbiters[2],
 }

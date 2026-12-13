@@ -6,9 +6,8 @@
  */
 import { prisma } from '../../common/database'
 import { ForbiddenError } from '../../common/errors'
-import { config } from '../../config'
 import { assertActsFor, GEN2_ROLES, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
-import { gen2PublicPolicy, type Gen2Role } from './gen2-btc'
+import type { Gen2Role } from './gen2-btc'
 
 export type Gen2NextStep =
   | 'register-key' | 'prove-possession' | 'wait-for-other-keys' | 'confirm-descriptor' | 'wait-for-funding'
@@ -37,9 +36,11 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   const mine = await rolesOf(escrow, participantId)
 
   const own = { escrowId, role: { in: mine } }
-  const [policy, keys, possessions, confirmations, destinations, plans, broadcast] = await Promise.all([
+  const [policyV1, policyV2, accountKeys, leafKeys, possessions, confirmations, destinations, plans, broadcast] = await Promise.all([
     prisma.gen2EscrowPolicy.findUnique({ where: { escrowId }, select: { escrowId: true } }),
+    prisma.gen2EscrowPublicPolicy.findUnique({ where: { escrowId }, select: { escrowId: true } }),
     prisma.gen2EscrowKey.findMany({ where: own, select: { role: true } }),
+    prisma.gen2EscrowLeafKey.findMany({ where: own, select: { role: true, slot: true } }),
     prisma.gen2KeyPossession.findMany({ where: own, select: { role: true } }),
     prisma.gen2DescriptorConfirmation.findMany({ where: own, select: { role: true } }),
     prisma.gen2DestinationAuthorization.findMany({ where: own, select: { role: true, address: true, fundingTxid: true, fundingVout: true } }),
@@ -48,7 +49,10 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   ])
   const signatures = await prisma.gen2SpendSignature.findMany({ where: own, select: { role: true, txid: true } })
   const funded = escrow.txLockId && escrow.txLockVout !== null && escrow.txLockVout !== undefined ? { txid: escrow.txLockId, vout: escrow.txLockVout } : null
+  const policy = policyV1 ?? policyV2
   const has = (rows: { role: string }[], role: Gen2Role) => rows.some((r) => r.role === role)
+  // A role's keys are registered by its account key (version 1) or by both its leaf keys (version 2).
+  const keys = [...accountKeys, ...GEN2_ROLES.filter((r) => [0, 2].every((slot) => leafKeys.some((k) => k.role === r && k.slot === slot))).map((role) => ({ role }))]
   const leafRoles = (path: string): Gen2Role[] => path === 'BILATERAL' ? ['BUYER', 'SELLER'] : [path === 'BUYER_WITH_QUORUM' ? 'BUYER' : 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
   // Only the plans the caller can sign: kind, path and transaction id; the plan itself comes from the spend request.
   const myPlans = plans.filter((p) => leafRoles(p.path).some((r) => mine.includes(r)))
@@ -91,6 +95,6 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
  */
 export async function gen2PublicPolicyFor(escrowId: string, participantId: string) {
   await rolesOf(await loadEscrow(escrowId), participantId)
-  const { policy } = await loadPolicyEscrow(escrowId)
-  return { escrowId, ...gen2PublicPolicy(policy, config.multisig.network) }
+  const { publicPolicy } = await loadPolicyEscrow(escrowId)
+  return { escrowId, ...publicPolicy }
 }

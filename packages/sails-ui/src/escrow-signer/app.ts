@@ -4,15 +4,17 @@
  */
 import { Gen2Signer, type Gen2Decision, type Gen2Review } from '../../../sails-sdk/src/modules/gen2-signer'
 import type { EscrowSigningRequest } from '../../../sails-sdk/src/modules/escrow-signing'
-import type { Gen2ProofPayloadV1, Gen2SpendPayloadV1 } from '../../../sails-sdk/src/modules/gen2-escrow-verifier'
+import type { Gen2KeyProofPayloadV2, Gen2ProofPayloadV1, Gen2SpendPayloadV1 } from '../../../sails-sdk/src/modules/gen2-escrow-verifier'
 import { cancelEscrowSigningRequest } from '../../../sails-sdk/src/modules/escrow-signing'
 import { allowedReturn, returnToMarket } from './return'
 
 type SpendRequest = EscrowSigningRequest<Gen2SpendPayloadV1>
 type ProofRequest = EscrowSigningRequest<Gen2ProofPayloadV1>
+/** Payload version 2: registers one key of an escrow that has no policy yet (no account key leaves this page). */
+type KeyRegistrationRequest = EscrowSigningRequest<Gen2KeyProofPayloadV2>
 const PROOFS = ['KEY_POSSESSION', 'PAYOUT_DESTINATION']
 import { gen2EscrowFromPolicy, verifyGen2Policy, type Gen2Role } from '../../../sails-sdk/src/modules/gen2-escrow'
-import { gen2RecoveryFile, type Gen2SpendPath } from '../../../sails-sdk/src/modules/gen2-spend'
+import { gen2RecoveryFile, gen2RecoveryFileV3, type Gen2SpendPath } from '../../../sails-sdk/src/modules/gen2-spend'
 import {
   MIN_PASSWORD_LENGTH, encryptedRegistry, entropyFromPhrase, fingerprintOf, isSealed, loadFeeCap, loadSealed, newEntropy, open,
   phraseCheckPasses, phraseCheckPositions, phraseOf, seal, seedOf, storeFeeCap, storeSealed, type KeyValue, type SealedSecret,
@@ -241,7 +243,9 @@ export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pending
     const redownloadRecovery = async (escrowId: string) => {
       const r = await registry.get(escrowId)
       if (!r?.funded) return
-      download(`${escrowId}-recovery.json`, gen2RecoveryFile(r.policy, r.network, r.role, { txid: r.funded.txid, vout: r.funded.vout, amountSats: BigInt(r.funded.amountSats) }, escrowId), 'application/json')
+      const funded = { txid: r.funded.txid, vout: r.funded.vout, amountSats: BigInt(r.funded.amountSats) }
+      const text = 'policyVersion' in r.policy ? gen2RecoveryFileV3(r.policy, r.network, r.role, funded, escrowId) : gen2RecoveryFile(r.policy, r.network, r.role, funded, escrowId)
+      download(`${escrowId}-recovery.json`, text, 'application/json')
       await registry.markSaved(escrowId, nowText())
       home()
     }
@@ -278,8 +282,11 @@ export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pending
     // A signing request from the Market: the same review and confirmation; opening it never signs (the person confirms).
     // A proof request: what is proved, no funds; the same confirmation, cancellation and return as a release.
     const proofFlow = async (req: ProofRequest, err: HTMLElement) => {
+      const registration = req?.payloadVersion === 2
       let shown: Awaited<ReturnType<Gen2Signer['reviewProof']>>
-      try { shown = await signer.reviewProof(req) } catch (e) { fail(err, e); return }
+      try {
+        shown = registration ? { ...(await signer.reviewKeyRegistration(req as unknown as KeyRegistrationRequest)), operation: 'KEY_POSSESSION' } : await signer.reviewProof(req)
+      } catch (e) { fail(err, e); return }
       const back = allowedReturn(req.returnTo) !== null
       const confirmed = await new Promise<boolean>((resolve) => {
         const ok = button(T.sign, () => resolve(true))
@@ -301,7 +308,7 @@ export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pending
         return
       }
       try {
-        const answer = await signer.signProof(req)
+        const answer = registration ? await signer.signKeyRegistration(req as unknown as KeyRegistrationRequest) : await signer.signProof(req)
         if (returnToMarket(req.returnTo, answer)) return
         const res = JSON.stringify(answer)
         const name = `${shown.escrowId}-${shown.role.toLowerCase()}-prova.json`

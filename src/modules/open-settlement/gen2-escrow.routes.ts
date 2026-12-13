@@ -11,7 +11,7 @@ import { docsOnlySchema } from '../../common/openapi'
 import { config } from '../../config'
 import { ValidationError } from '../../common/errors'
 import {
-  registerGen2AccountKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer,
+  registerGen2AccountKey, issueGen2LeafKeyChallenge, submitGen2LeafKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer,
   gen2DestinationRequestFor, submitGen2Destination,
 } from './gen2-escrow.service'
 import { gen2SpendRequestFor, submitGen2SpendSignature } from './gen2-spend.service'
@@ -25,6 +25,10 @@ const role = z.enum(['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3'])
 const partyRole = z.enum(['BUYER', 'SELLER'])
 const keySchema = z.object({ role, accountXpub: z.string().min(100).max(120) }).strict()
 const challengeSchema = z.object({ role }).strict()
+const xonly = z.string().regex(/^[0-9a-f]{64}$/)
+const slot = z.union([z.literal(0), z.literal(2)])
+const leafKeyChallengeSchema = z.object({ role, slot, key: xonly }).strict()
+const leafKeySchema = z.object({ role, slot, key: xonly, challenge: z.string().regex(/^[0-9a-f]{64}$/), signature: z.string().regex(/^[0-9a-f]{128}$/) }).strict()
 const possessionSchema = z.object({ role, challenge: z.string().regex(/^[0-9a-f]{64}$/), signature: z.string().regex(/^[0-9a-f]{128}$/) }).strict()
 const checksum8 = z.string().regex(/^[0-9a-z]{8}$/)
 // Exactly one: the account-key descriptor's checksum, or the public descriptor's (a party holding no account key).
@@ -57,6 +61,20 @@ export async function gen2EscrowRoutes(app: FastifyInstance): Promise<void> {
     const b = keySchema.parse(request.body)
     const r = await registerGen2AccountKey(id, b.role, participant(request), b.accountXpub)
     return reply.code(201).send({ success: true, data: { escrowId: r.escrowId, role: r.role, policyBuilt: r.policy !== null } })
+  })
+
+  // Policy version 2: a role's two leaf keys (slot 0 and 2), each with a registration proof, no account xpub.
+  app.post('/v1/settlement/gen2/escrows/:id/leaf-key-challenge', { preHandler: [requireAuth, challengeRateLimit], ...docsOnlySchema({ tags, params, body: leafKeyChallengeSchema }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    const b = leafKeyChallengeSchema.parse(request.body)
+    return reply.code(201).send({ success: true, data: await issueGen2LeafKeyChallenge(id, b.role, participant(request), b.slot, b.key) })
+  })
+
+  app.post('/v1/settlement/gen2/escrows/:id/leaf-keys', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: leafKeySchema }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    const b = leafKeySchema.parse(request.body)
+    const r = await submitGen2LeafKey(id, b.role, participant(request), b.slot, b.key, b.challenge, b.signature)
+    return reply.code(201).send({ success: true, data: { escrowId: r.escrowId, role: r.role, slot: r.slot, policyBuilt: r.policy !== null } })
   })
 
   app.post('/v1/settlement/gen2/escrows/:id/possession-challenge', { preHandler: [requireAuth, challengeRateLimit], ...docsOnlySchema({ tags, params, body: challengeSchema }) }, async (request, reply) => {

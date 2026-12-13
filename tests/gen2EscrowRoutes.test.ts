@@ -15,6 +15,8 @@ jest.mock('../src/common/middleware/redis-rate-limit', () => ({
 jest.mock('../src/config', () => ({ config: { rateLimit: { authMax: 5, authWindowMs: 1000 } } }))
 const fns = {
   registerGen2AccountKey: jest.fn(async (id: string, role: string) => ({ escrowId: id, role, policy: null })),
+  issueGen2LeafKeyChallenge: jest.fn(async (..._a: unknown[]) => ({ challenge: 'c' })),
+  submitGen2LeafKey: jest.fn(async (id: string, role: string, _p: string, slot: number) => ({ escrowId: id, role, slot, policy: null })),
   issueGen2PossessionChallenge: jest.fn(async (..._a: unknown[]) => ({ challenge: 'c' })),
   submitGen2Possession: jest.fn(async (..._a: unknown[]) => ({ verified: true })),
   confirmGen2Descriptor: jest.fn(async (..._a: unknown[]) => ({ confirmed: true })),
@@ -42,6 +44,8 @@ const ADDR = 'bcrt1p25x7ljygs76jf4cktln885gpxmnn0mhxhr6duln7ukervgz92xzq9lm7ul'
 const bodies: Record<string, object> = {
   keys: { role: 'ARBITER_2', accountXpub: XPUB },
   'possession-challenge': { role: 'ARBITER_1' },
+  'leaf-key-challenge': { role: 'SELLER', slot: 2, key: 'd'.repeat(64) },
+  'leaf-keys': { role: 'BUYER', slot: 0, key: 'e'.repeat(64), challenge: 'a'.repeat(64), signature: 'b'.repeat(128) },
   possession: { role: 'ARBITER_3', challenge: 'a'.repeat(64), signature: 'b'.repeat(128) },
   'descriptor-confirmation': { role: 'BUYER', descriptorChecksum: 'ayfkaxte' },
   'deposit-offer': { clientAddress: ADDR },
@@ -98,7 +102,16 @@ describe("gen-2 escrow routes", () => {
     expect(spendFns.submitGen2SpendSignature).toHaveBeenCalledWith(ID, 'u1', PSBT, undefined, true)
     expect(fns.confirmGen2Descriptor).toHaveBeenCalledWith(ID, 'BUYER', 'u1', 'ayfkaxte', undefined)
     expect(fns.gen2DepositOffer).toHaveBeenCalledWith(ID, 'u1', ADDR)
-    expect(limited).toEqual([`gen2-challenge:${base}/possession-challenge`])
+    expect(fns.issueGen2LeafKeyChallenge).toHaveBeenCalledWith(ID, 'SELLER', 'u1', 2, 'd'.repeat(64))
+    expect(fns.submitGen2LeafKey).toHaveBeenCalledWith(ID, 'BUYER', 'u1', 0, 'e'.repeat(64), 'a'.repeat(64), 'b'.repeat(128))
+    expect(limited).toEqual([`gen2-challenge:${base}/possession-challenge`, `gen2-challenge:${base}/leaf-key-challenge`])
+  })
+
+  it("leaf keys: only slot 0 or 2, a lower-case x-only key, and no extra field", async () => {
+    for (const body of [{ role: 'SELLER', slot: 1, key: 'd'.repeat(64) }, { role: 'SELLER', slot: '0', key: 'd'.repeat(64) }, { role: 'SELLER', slot: 0, key: 'D'.repeat(64) }, { role: 'SELLER', slot: 0, key: 'd'.repeat(64), accountXpub: XPUB }]) {
+      expect((await post('leaf-key-challenge', body, 'u1')).statusCode).toBeGreaterThanOrEqual(400)
+    }
+    expect(fns.issueGen2LeafKeyChallenge).not.toHaveBeenCalled()
   })
 
   it("refuses an identity or unknown field in the body, an unknown role, an operator confirmation or destination, and a bad id", async () => {

@@ -5,7 +5,7 @@ import { createHash } from 'crypto'
 import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
-import { gen2EscrowFromPolicy, gen2TapleafHash, verifyGen2PublicPolicy, type Gen2Role } from '../src/modules/open-settlement/gen2-btc'
+import { gen2EscrowFromPolicy, gen2KeyProofRequest, gen2TapleafHash, verifyGen2PublicPolicy, type Gen2Role } from '../src/modules/open-settlement/gen2-btc'
 
 const ESCROW_ID = 'bd8b6483-5a94-494f-8d48-fc5e951c12ea'
 const FIVE = [
@@ -25,7 +25,7 @@ jest.mock('../src/common/redis', () => ({ redis: { set: async (k: string, v: str
 jest.mock('../src/common/redis/atomic-consume', () => ({ atomicConsume: async (k: string) => { const v = kv.get(k) ?? null; kv.delete(k); return v } }))
 
 type Row = Record<string, any>
-const tables: Record<string, Row[]> = { keys: [], policies: [], possessions: [], confirmations: [], destinations: [] }
+const tables: Record<string, Row[]> = { keys: [], leafKeys: [], policies: [], publicPolicies: [], possessions: [], confirmations: [], destinations: [] }
 let escrowRow: Row
 const unique = () => new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: 'test' })
 function table(name: string, uniques: string[][]) {
@@ -35,6 +35,7 @@ function table(name: string, uniques: string[][]) {
       tables[name].push({ ...data }); return data
     },
     findMany: async ({ where }: { where: Row }) => tables[name].filter((r) => Object.entries(where).every(([k, v]) => r[k] === v)),
+    count: async ({ where }: { where: Row }) => tables[name].filter((r) => Object.entries(where).every(([k, v]) => r[k] === v)).length,
     findUnique: async ({ where }: { where: Row }) => {
       const w = where.escrowId_role ?? where
       return tables[name].find((r) => Object.entries(w).every(([k, v]) => r[k] === v)) ?? null
@@ -48,7 +49,9 @@ const mockDb: any = {
   commitmentPair: { findUnique: async () => pairRow },
   gen2OperatorSet: { findUnique: async ({ where }: { where: Row }) => operatorSets.find((o) => o.digest === where.digest) ?? null },
   gen2EscrowKey: table('keys', [['escrowId', 'role'], ['keyId']]),
+  gen2EscrowLeafKey: table('leafKeys', [['escrowId', 'role', 'slot'], ['key'], ['challenge']]),
   gen2EscrowPolicy: table('policies', [['escrowId'], ['address']]),
+  gen2EscrowPublicPolicy: table('publicPolicies', [['escrowId'], ['address'], ['outputScript']]),
   gen2KeyPossession: table('possessions', [['escrowId', 'role'], ['challenge']]),
   gen2DescriptorConfirmation: table('confirmations', [['escrowId', 'role']]),
   gen2DestinationAuthorization: table('destinations', [['escrowId', 'role']]),
@@ -72,7 +75,7 @@ jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
 
 import { assertGen2CreationOpen, gen2OperatorSetDigest } from '../src/modules/open-settlement/gen2-gate'
 import {
-  registerGen2AccountKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer, gen2LockFunds, gen2DestinationRequestFor, submitGen2Destination,
+  registerGen2AccountKey, issueGen2LeafKeyChallenge, submitGen2LeafKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer, gen2LockFunds, gen2DestinationRequestFor, submitGen2Destination,
 } from '../src/modules/open-settlement/gen2-escrow.service'
 import { gen2PublicPolicyFor } from '../src/modules/open-settlement/gen2-steps.service'
 
@@ -386,5 +389,104 @@ describe("gen-2 public policy: what a participant's signer imports, with no acco
     await expect(confirmGen2Descriptor(ESCROW_ID, 'BUYER', 'buyer-1', undefined, 'ayfkaxte')).rejects.toThrow(/does not match/) // not the account-key one
     await confirmGen2Descriptor(ESCROW_ID, 'BUYER', 'buyer-1', undefined, publicDescriptorChecksum)
     expect(tables.confirmations).toEqual([expect.objectContaining({ escrowId: ESCROW_ID, role: 'BUYER', descriptorChecksum: 'ayfkaxte' })])
+  })
+})
+
+describe("gen-2 policy version 2: each role registers two leaf keys with registration proofs, no account xpub", () => {
+  const leafKey = (role: string, slot: 0 | 2) => SOFT[ROLES.indexOf(role)].deriveChild(slot).deriveChild(0)
+  const xonly = (role: string, slot: 0 | 2) => Buffer.from(leafKey(role, slot).publicKey!.subarray(1)).toString('hex')
+  /** Signs a key registration request on its one-key leaf with the holder's own slot key. */
+  const signKeyProof = (c: { network: 'regtest'; escrowId: string; role: Gen2Role; slot: 0 | 2; key: string; challenge: string }, signer = c.role as string, signerSlot = c.slot) => {
+    const r = gen2KeyProofRequest(c)
+    const sighash = r.toSign.hashForWitnessV1(0, [Buffer.from(r.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(Buffer.from(r.leaf, 'hex')))
+    return Buffer.from(ecc.signSchnorr(sighash, leafKey(signer, signerSlot).privateKey!)).toString('hex')
+  }
+  /** Registers `key` (by default the role's own slot key), proved by the holder of that key (`owner`). */
+  async function registerLeaf(role: string, slot: 0 | 2, owner: [string, 0 | 2] = [role, slot]) {
+    const key = xonly(...owner)
+    const c = await issueGen2LeafKeyChallenge(ESCROW_ID, role, ROLE_IDS[role], slot, key)
+    return submitGen2LeafKey(ESCROW_ID, role, ROLE_IDS[role], slot, key, c.challenge, signKeyProof(c as any, ...owner))
+  }
+  async function registerAllLeaves() {
+    let last: Awaited<ReturnType<typeof submitGen2LeafKey>> | undefined
+    for (const role of ROLES) for (const slot of [0, 2] as const) last = await registerLeaf(role, slot)
+    return last!
+  }
+  /** A possession or destination proof on the version-2 escrow's real leaf (the flow after the policy is unchanged). */
+  function signOnPolicy(message: string, role: string, pub: { outputScript: string; leaves: { buyerSeller: string; buyerQuorum: string } }) {
+    const toSpend = new bitcoin.Transaction()
+    toSpend.version = 0
+    const tag = createHash('sha256').update('BIP0322-signed-message').digest()
+    toSpend.addInput(Buffer.alloc(32), 0xffffffff, 0, bitcoin.script.compile([bitcoin.opcodes.OP_0, createHash('sha256').update(Buffer.concat([tag, tag, Buffer.from(message)])).digest()]))
+    toSpend.addOutput(Buffer.from(pub.outputScript, 'hex'), 1n)
+    const toSign = new bitcoin.Transaction()
+    toSign.version = 2
+    toSign.addInput(toSpend.getHash(), 0, 0xfffffffd)
+    toSign.addOutput(bitcoin.script.compile([bitcoin.opcodes.OP_RETURN, Buffer.from('Sails key possession proof - moves no funds')]), 0n)
+    const leaf = Buffer.from(role.startsWith('ARBITER') ? pub.leaves.buyerQuorum : pub.leaves.buyerSeller, 'hex')
+    const sighash = toSign.hashForWitnessV1(0, [Buffer.from(pub.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(leaf))
+    return Buffer.from(ecc.signSchnorr(sighash, leafKey(role, 0).privateKey!)).toString('hex')
+  }
+
+  it("builds and records the version-2 policy only with the tenth proved key; no deposit address before", async () => {
+    for (const role of ROLES) for (const slot of [0, 2] as const) {
+      if (role === 'ARBITER_3' && slot === 2) break
+      expect((await registerLeaf(role, slot)).policy).toBeNull()
+    }
+    expect(tables.publicPolicies).toHaveLength(0)
+    await expect(gen2DepositOffer(ESCROW_ID, 'buyer-1', ADDRESS)).rejects.toThrow(/no Gen-2 policy yet/)
+    const r = await registerLeaf('ARBITER_3', 2)
+    expect(r.policy!.policyVersion).toMatch(/^pk2-[0-9a-z]{8}$/)
+    expect(tables.policies).toHaveLength(0)
+    const row = tables.publicPolicies[0]
+    expect(row).toMatchObject({ address: r.policy!.address, outputScript: r.policy!.outputScript, policyVersion: r.policy!.policyVersion, descriptor: r.policy!.descriptor, internalXpub: r.policy!.internalXpub })
+    expect(row.leafKeys).toHaveLength(10)
+    expect(JSON.stringify(tables.leafKeys)).not.toMatch(/tpub|tprv/)
+    const pub = await gen2PublicPolicyFor(ESCROW_ID, 'seller-1')
+    expect(verifyGen2PublicPolicy(pub, 'regtest', { role: 'SELLER', xpub: SOFT[1].publicExtendedKey })).toEqual({ ok: true })
+  })
+
+  it("a proof is refused for another slot, a reused or unknown challenge, another key or another participant", async () => {
+    const key = xonly('BUYER', 0)
+    const c = await issueGen2LeafKeyChallenge(ESCROW_ID, 'BUYER', 'buyer-1', 0, key)
+    expect(JSON.parse(kv.get(`gen2:leaf-key:${c.challenge}`)!)).toEqual({ escrowId: ESCROW_ID, role: 'BUYER', slot: 0, key, network: 'regtest' })
+    const sig = signKeyProof(c as any)
+    await expect(submitGen2LeafKey(ESCROW_ID, 'BUYER', 'buyer-1', 2, key, c.challenge, sig)).rejects.toThrow(/refused/)
+    // The slot-2 proof above failed its signature first: the nonce is still there for the right slot.
+    expect(await submitGen2LeafKey(ESCROW_ID, 'BUYER', 'buyer-1', 0, key, c.challenge, sig)).toMatchObject({ role: 'BUYER', slot: 0, policy: null })
+    await expect(submitGen2LeafKey(ESCROW_ID, 'BUYER', 'buyer-1', 0, key, c.challenge, sig)).rejects.toThrow(/refused/)
+    const c2 = await issueGen2LeafKeyChallenge(ESCROW_ID, 'SELLER', 'seller-1', 0, xonly('SELLER', 0))
+    await expect(submitGen2LeafKey(ESCROW_ID, 'SELLER', 'seller-1', 0, xonly('SELLER', 0), c2.challenge, signKeyProof(c2 as any, 'BUYER', 0))).rejects.toThrow(/refused/)
+    await expect(issueGen2LeafKeyChallenge(ESCROW_ID, 'SELLER', 'buyer-1', 0, xonly('SELLER', 0))).rejects.toThrow(/Not the SELLER/)
+    await expect(issueGen2LeafKeyChallenge(ESCROW_ID, 'SELLER', 'seller-1', 1, xonly('SELLER', 0))).rejects.toThrow(/slot must be 0 or 2/)
+    await expect(issueGen2LeafKeyChallenge(ESCROW_ID, 'SELLER', 'seller-1', 0, 'zz')).rejects.toThrow(/x-only/)
+  })
+
+  it("a key never serves twice (other slot, role or escrow), and one escrow never mixes the two registrations", async () => {
+    await registerLeaf('BUYER', 0)
+    await expect(registerLeaf('BUYER', 2, ['BUYER', 0])).rejects.toThrow(/already registered/)
+    await expect(registerLeaf('SELLER', 2, ['BUYER', 0])).rejects.toThrow(/already registered/)
+    await expect(registerGen2AccountKey(ESCROW_ID, 'SELLER', 'seller-1', SOFT[1].publicExtendedKey)).rejects.toThrow(/one version per escrow/)
+    for (const k of Object.keys(tables)) tables[k] = []
+    await registerGen2AccountKey(ESCROW_ID, 'SELLER', 'seller-1', SOFT[1].publicExtendedKey)
+    await expect(issueGen2LeafKeyChallenge(ESCROW_ID, 'BUYER', 'buyer-1', 0, xonly('BUYER', 0))).rejects.toThrow(/one version per escrow/)
+  })
+
+  it("after the policy, possession, descriptor confirmation and the deposit offer run as before on the version-2 address", async () => {
+    const { policy: pub } = await registerAllLeaves()
+    for (const role of ROLES) {
+      const c = await issueGen2PossessionChallenge(ESCROW_ID, role, ROLE_IDS[role])
+      expect(c.message).toContain(`policy: ${pub!.policyVersion}`)
+      expect(await submitGen2Possession(ESCROW_ID, role, ROLE_IDS[role], c.challenge, signOnPolicy(c.message, role, pub!))).toMatchObject({ verified: true })
+    }
+    await confirmGen2Descriptor(ESCROW_ID, 'BUYER', 'buyer-1', undefined, pub!.publicDescriptorChecksum)
+    await confirmGen2Descriptor(ESCROW_ID, 'SELLER', 'seller-1', undefined, pub!.publicDescriptorChecksum)
+    expect(await gen2DepositOffer(ESCROW_ID, 'buyer-1', pub!.address)).toEqual({ escrowId: ESCROW_ID, address: pub!.address, descriptorChecksum: pub!.publicDescriptorChecksum })
+  })
+
+  it("a recorded version-2 policy that no longer follows from its keys is refused, never repaired", async () => {
+    await registerAllLeaves()
+    tables.publicPolicies[0].leafKeys = [...tables.publicPolicies[0].leafKeys].reverse()
+    await expect(issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).rejects.toThrow(/does not match its policy/)
   })
 })
