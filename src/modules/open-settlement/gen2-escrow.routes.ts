@@ -15,7 +15,7 @@ import {
   gen2DestinationRequestFor, submitGen2Destination, issueGen2LeafKeyRound, submitGen2LeafKeyRound,
 } from './gen2-escrow.service'
 import { gen2SpendRequestFor, submitGen2SpendSignature } from './gen2-spend.service'
-import { gen2DepositTxFor, gen2PublicPolicyFor, gen2StepsFor } from './gen2-steps.service'
+import { gen2DepositRecordRequestFor, gen2DepositTxFor, gen2PolicyConfirmationRequestFor, gen2PublicPolicyFor, gen2StepsFor } from './gen2-steps.service'
 
 // A challenge costs a Redis entry: issuance is limited like the identity challenges.
 const challengeRateLimit = createSharedRateLimit({ max: config.rateLimit.authMax, windowMs: config.rateLimit.authWindowMs, keyPrefix: 'gen2-challenge' })
@@ -62,6 +62,17 @@ export async function gen2EscrowRoutes(app: FastifyInstance): Promise<void> {
   app.get('/v1/settlement/gen2/escrows/:id/deposit-tx', { preHandler: requireAuth, ...docsOnlySchema({ tags, params }) }, async (request, reply) => {
     const { id } = params.parse(request.params)
     return reply.code(200).send({ success: true, data: await gen2DepositTxFor(id, participant(request)) })
+  })
+
+  // Read-only set-up requests for a party's signer (no key, no return address; the Market adds its page).
+  app.get('/v1/settlement/gen2/escrows/:id/policy-confirmation-request', { preHandler: requireAuth, ...docsOnlySchema({ tags, params }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    return reply.code(200).send({ success: true, data: await gen2PolicyConfirmationRequestFor(id, participant(request)) })
+  })
+
+  app.get('/v1/settlement/gen2/escrows/:id/deposit-record-request', { preHandler: requireAuth, ...docsOnlySchema({ tags, params }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    return reply.code(200).send({ success: true, data: await gen2DepositRecordRequestFor(id, participant(request)) })
   })
 
   app.post('/v1/settlement/gen2/escrows/:id/keys', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: keySchema }) }, async (request, reply) => {

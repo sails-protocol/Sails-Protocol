@@ -87,7 +87,7 @@ import { GEN2_SIGNET, assertGen2CreationOpen, gen2CreationOpen, gen2Network, gen
 import {
   registerGen2AccountKey, issueGen2LeafKeyChallenge, submitGen2LeafKey, issueGen2LeafKeyRound, submitGen2LeafKeyRound, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer, gen2LockFunds, gen2DestinationRequestFor, submitGen2Destination,
 } from '../src/modules/open-settlement/gen2-escrow.service'
-import { gen2DepositTxFor, gen2PublicPolicyFor } from '../src/modules/open-settlement/gen2-steps.service'
+import { gen2DepositRecordRequestFor, gen2DepositTxFor, gen2PolicyConfirmationRequestFor, gen2PublicPolicyFor } from '../src/modules/open-settlement/gen2-steps.service'
 
 const ROLE_IDS: Record<string, string> = { BUYER: 'buyer-1', SELLER: 'seller-1', ARBITER_1: 'arb-1', ARBITER_2: 'arb-2', ARBITER_3: 'arb-3' }
 const ROLES = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
@@ -635,5 +635,43 @@ describe("gen-2 policy version 2: each role registers two leaf keys with registr
     await expect(gen2DepositTxFor(ESCROW_ID, 'arb-1')).rejects.toThrow(/Only a party/)
     escrowRow.txLockVout = 0
     await expect(gen2DepositTxFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/not the recorded deposit/)
+  })
+
+  it("set-up requests from the node: a party gets the policy confirmation and deposit record requests, with no key and no return address", async () => {
+    const { policy: pub } = await registerAllLeaves()
+    registerBitcoinEscrowChain()
+    const c = await gen2PolicyConfirmationRequestFor(ESCROW_ID, 'seller-1')
+    expect(c.role).toBe('SELLER')
+    expect(checkEscrowSigningRequest(c.request)).toEqual({ ok: true })
+    expect(c.request).toMatchObject({ network: 'regtest', escrowId: ESCROW_ID, operation: 'POLICY_CONFIRMATION', payloadVersion: 1, roundId: pub!.publicDescriptorChecksum })
+    expect(c.request).not.toHaveProperty('returnTo')
+    expect(Object.keys(c.request.payload).sort()).toEqual(['policy', 'role'])
+    expect(JSON.stringify(c.request)).not.toMatch(/[tx]prv|privateKey|challenge/)
+    expect(Date.parse(c.request.expiresAt) - Date.now()).toBeGreaterThan(590_000)
+    // The signer's answer is the public checksum, which the existing confirmation accepts.
+    tables.possessions.push({ escrowId: ESCROW_ID, role: 'SELLER' }) // the existing order: possession, then confirmation
+    expect(await confirmGen2Descriptor(ESCROW_ID, 'SELLER', 'seller-1', undefined, c.request.payload.policy.publicDescriptorChecksum)).toBeTruthy()
+    await expect(gen2PolicyConfirmationRequestFor(ESCROW_ID, 'arb-1')).rejects.toThrow(/Only a party/)
+    await expect(gen2DepositRecordRequestFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/no recorded deposit/)
+    const tx = new bitcoin.Transaction()
+    tx.addInput(Buffer.alloc(32, 8), 0)
+    tx.addOutput(Buffer.from(pub!.outputScript, 'hex'), 40_000n)
+    Object.assign(escrowRow, { status: 'FUNDS_LOCKED', txLockId: tx.getId(), txLockVout: 0 })
+    mockTxHex[tx.getId()] = tx.toHex()
+    const d = await gen2DepositRecordRequestFor(ESCROW_ID, 'buyer-1')
+    expect(d.role).toBe('BUYER')
+    expect(checkEscrowSigningRequest(d.request)).toEqual({ ok: true })
+    expect(d.request).toMatchObject({ operation: 'DEPOSIT_RECORD', roundId: `${tx.getId()}:0` })
+    expect(d.request).not.toHaveProperty('returnTo')
+    expect(d.request.payload.txHex).toBe(tx.toHex())
+    expect(Object.keys(d.request.payload).sort()).toEqual(['policy', 'role', 'txHex'])
+    await expect(gen2DepositRecordRequestFor(ESCROW_ID, 'arb-2')).rejects.toThrow(/Only a party/)
+    escrowRow.txLockVout = 1
+    await expect(gen2DepositRecordRequestFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/not the recorded deposit/)
+  })
+
+  it("set-up requests exist only for escrows built from leaf keys", async () => {
+    await registerSoft()
+    await expect(gen2PolicyConfirmationRequestFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/registered account keys/)
   })
 })

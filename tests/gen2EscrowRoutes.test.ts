@@ -32,7 +32,7 @@ const spendFns = {
   submitGen2SpendSignature: jest.fn(async (..._a: unknown[]) => ({ complete: false })),
 }
 jest.mock('../src/modules/open-settlement/gen2-spend.service', () => spendFns)
-const stepsFns = { gen2StepsFor: jest.fn(async (id: string) => ({ escrowId: id, roles: [] })), gen2PublicPolicyFor: jest.fn(async (id: string) => ({ escrowId: id })), gen2DepositTxFor: jest.fn(async (id: string) => ({ escrowId: id })) }
+const stepsFns = { gen2StepsFor: jest.fn(async (id: string) => ({ escrowId: id, roles: [] })), gen2PublicPolicyFor: jest.fn(async (id: string) => ({ escrowId: id })), gen2DepositTxFor: jest.fn(async (id: string) => ({ escrowId: id })), gen2PolicyConfirmationRequestFor: jest.fn(async (id: string) => ({ escrowId: id })), gen2DepositRecordRequestFor: jest.fn(async (id: string) => ({ escrowId: id })) }
 jest.mock('../src/modules/open-settlement/gen2-steps.service', () => stepsFns)
 
 import { gen2EscrowRoutes } from '../src/modules/open-settlement/gen2-escrow.routes'
@@ -124,6 +124,16 @@ describe("gen-2 escrow routes", () => {
     ]) expect((await post('leaf-key-round/answer', body, 'u1')).statusCode).toBeGreaterThanOrEqual(400)
     expect(fns.issueGen2LeafKeyRound).not.toHaveBeenCalled()
     expect(fns.submitGen2LeafKeyRound).not.toHaveBeenCalled()
+  })
+
+  it("set-up requests: reads that need a session and pass only the session participant and the path id", async () => {
+    for (const [path, fn] of [['policy-confirmation-request', stepsFns.gen2PolicyConfirmationRequestFor], ['deposit-record-request', stepsFns.gen2DepositRecordRequestFor]] as const) {
+      fn.mockClear()
+      expect((await app.inject({ method: 'GET', url: `${base}/${path}` })).statusCode).toBe(401)
+      expect(fn).not.toHaveBeenCalled()
+      expect((await app.inject({ method: 'GET', url: `${base}/${path}?participantId=u2`, headers: { 'x-participant': 'u1' } })).statusCode).toBe(200)
+      expect(fn).toHaveBeenCalledWith(ID, 'u1')
+    }
   })
 
   it("deposit-tx: a read that needs a session and passes only the session participant and the path id", async () => {

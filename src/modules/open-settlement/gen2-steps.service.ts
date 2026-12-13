@@ -7,7 +7,8 @@
 import { prisma } from '../../common/database'
 import { EscrowError, ForbiddenError } from '../../common/errors'
 import { assertActsFor, GEN2_ROLES, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
-import { gen2DepositOutpoint, type Gen2Role } from './gen2-btc'
+import { gen2DepositOutpoint, gen2DepositRecordSigningRequest, gen2PolicyConfirmationSigningRequest, type Gen2Role } from './gen2-btc'
+import { gen2Network } from './gen2-gate'
 import { fetchTransactionHex } from './multisig.provider'
 
 export type Gen2NextStep =
@@ -100,6 +101,22 @@ export async function gen2PublicPolicyFor(escrowId: string, participantId: strin
   return { escrowId, ...publicPolicy }
 }
 
+/** The caller's party role (buyer or seller); an arbiter or a stranger is refused. */
+async function partyRoleOf(escrow: Awaited<ReturnType<typeof loadEscrow>>, participantId: string, what: string): Promise<'BUYER' | 'SELLER'> {
+  const party = (await rolesOf(escrow, participantId)).find(isParty)
+  if (!party) throw new ForbiddenError(`Only a party of this escrow ${what}.`)
+  return party as 'BUYER' | 'SELLER'
+}
+
+/** The explorer's transaction for the recorded deposit, checked to pay the escrow's script at the recorded output. */
+async function recordedDepositTx(escrow: Awaited<ReturnType<typeof loadEscrow>>, outputScript: string) {
+  if (!escrow.txLockId || escrow.txLockVout === null || escrow.txLockVout === undefined) throw new EscrowError(`Escrow ${escrow.id} has no recorded deposit yet.`)
+  const txHex = await fetchTransactionHex(escrow.txLockId)
+  const out = gen2DepositOutpoint(txHex, outputScript)
+  if (out.txid !== escrow.txLockId || out.vout !== escrow.txLockVout) throw new EscrowError(`Escrow ${escrow.id}: the explorer's transaction is not the recorded deposit.`)
+  return { funded: { txid: out.txid, vout: out.vout }, txHex }
+}
+
 /**
  * The deposit transaction for a party's signer to check and record (its recovery file needs it): the hex the explorer
  * serves for the escrow's recorded deposit, checked to pay the escrow's script at the recorded output. The hex alone
@@ -107,12 +124,42 @@ export async function gen2PublicPolicyFor(escrowId: string, participantId: strin
  */
 export async function gen2DepositTxFor(escrowId: string, participantId: string) {
   const escrow = await loadEscrow(escrowId)
-  const mine = await rolesOf(escrow, participantId)
-  if (!mine.some(isParty)) throw new ForbiddenError('Only a party of this escrow records the deposit.')
+  await partyRoleOf(escrow, participantId, 'records the deposit')
   const { publicPolicy } = await loadPolicyEscrow(escrowId)
-  if (!escrow.txLockId || escrow.txLockVout === null || escrow.txLockVout === undefined) throw new EscrowError(`Escrow ${escrowId} has no recorded deposit yet.`)
-  const txHex = await fetchTransactionHex(escrow.txLockId)
-  const out = gen2DepositOutpoint(txHex, publicPolicy.outputScript)
-  if (out.txid !== escrow.txLockId || out.vout !== escrow.txLockVout) throw new EscrowError(`Escrow ${escrowId}: the explorer's transaction is not the recorded deposit.`)
-  return { escrowId, funded: { txid: out.txid, vout: out.vout }, txHex }
+  return { escrowId, ...(await recordedDepositTx(escrow, publicPolicy.outputScript)) }
+}
+
+// A set-up request is valid for as long as a node challenge; it carries no challenge, the signer checks it on its own.
+const SETUP_REQUEST_TTL_SECONDS = 600
+const setupOptions = () => ({ expiresAt: new Date(Date.now() + SETUP_REQUEST_TTL_SECONDS * 1000).toISOString() })
+
+/** A version-2 escrow's public policy, or a refusal: set-up requests exist only for escrows built from leaf keys. */
+async function leafKeyPolicy(escrowId: string) {
+  const { publicPolicy, version } = await loadPolicyEscrow(escrowId)
+  if (version !== 2) throw new EscrowError(`Escrow ${escrowId} registered account keys: its parties confirm the descriptor checksum directly.`)
+  return publicPolicy
+}
+
+/**
+ * The request a party's signer answers to confirm the escrow address built from its own keys (the answer is the public
+ * checksum, sent to POST …/descriptor-confirmation). Only the public policy travels, no key and no return address:
+ * the Market adds its own page. Read-only.
+ */
+export async function gen2PolicyConfirmationRequestFor(escrowId: string, participantId: string) {
+  const escrow = await loadEscrow(escrowId)
+  const role = await partyRoleOf(escrow, participantId, 'confirms the escrow address')
+  const request = gen2PolicyConfirmationSigningRequest(escrowId, await leafKeyPolicy(escrowId), gen2Network(), role, setupOptions())
+  return { escrowId, role, request }
+}
+
+/**
+ * The request a party's signer answers to record the deposit and write its recovery file, with the deposit transaction
+ * inside (no pasting). The signer checks the transaction itself; it does not show the deposit is confirmed. Read-only.
+ */
+export async function gen2DepositRecordRequestFor(escrowId: string, participantId: string) {
+  const escrow = await loadEscrow(escrowId)
+  const role = await partyRoleOf(escrow, participantId, 'records the deposit')
+  const policy = await leafKeyPolicy(escrowId)
+  const { txHex } = await recordedDepositTx(escrow, policy.outputScript)
+  return { escrowId, role, request: gen2DepositRecordSigningRequest(escrowId, policy, gen2Network(), role, txHex, setupOptions()) }
 }
