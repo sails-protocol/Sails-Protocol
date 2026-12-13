@@ -303,7 +303,7 @@ export default defineArea(
       'shell.onboarding.escrow.title': 'Les fonds restent dans l’escrow pendant le trade',
       'shell.onboarding.escrow.description': 'Le vendeur dépose les fonds dans l’escrow. L’acheteur paie et marque le paiement comme envoyé ; le vendeur vérifie et libère. En cas de problème, le trade peut passer en litige. Chaque trade indique qui tranche le litige et ce qui se passe à la fin du délai.',
       'shell.onboarding.chat.title': 'Chat du trade, via le nœud Sails, avec chiffrement facultatif',
-      'shell.onboarding.chat.description': 'Convenez des détails du paiement dans le chat du trade. Les messages passent par le nœud Sails et y sont conservés. Vous pouvez activer le chiffrement de bout en bout à tout moment depuis l’en-tête du chat ; les messages envoyés ensuite sont conservés chiffrés.',
+      'shell.onboarding.chat.description': 'Convenez des détails du paiement dans le chat du trade. Les messages passent par le nœud Sails et y sont conservés. Vous pouvez activer le chiffrement de bout en bout à tout moment depuis l’en-tête du chat ; les messages envoyés ensuite sont conservés chiffrés.',
       'shell.onboarding.key.title': 'Votre clé est votre identité',
       'shell.onboarding.key.description': 'La clé utilisée pour vous connecter signe chacune de vos actions et vous identifie comme participant dans Sails. La clé privée reste chiffrée dans ce navigateur et n’est pas envoyée au nœud Sails.',
       'shell.onboarding.skip': 'Passer',
