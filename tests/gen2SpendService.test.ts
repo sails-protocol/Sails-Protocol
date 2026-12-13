@@ -122,6 +122,7 @@ jest.mock('../src/modules/open-settlement/escrow-lifecycle', () => ({
 }))
 
 import { gen2SpendRequestFor, submitGen2SpendSignature } from '../src/modules/open-settlement/gen2-spend.service'
+import { GEN2_NETWORKS } from '../src/modules/open-settlement/gen2-gate'
 
 const BRANCH: Record<string, Record<string, number>> = {
   BILATERAL: { BUYER: 0, SELLER: 0 },
@@ -206,6 +207,18 @@ describe("gen-2 cooperative spend (both parties)", () => {
     await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')).rejects.toThrow(/BUYER has not authorized a payout destination/)
     destinations.push({ role: 'BUYER', fundingTxid: FUNDED, fundingVout: 0, address: BUYER_ADDR }) // for another outpoint
     await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')).rejects.toThrow(/BUYER has not authorized a payout destination/)
+  })
+})
+
+describe("gen-2 spend networks: only the listed ones, no fallback", () => {
+  it("a node on another, unknown or unset network prepares and signs nothing; regtest is the only listed network", async () => {
+    expect(GEN2_NETWORKS).toEqual(['regtest'])
+    for (const n of ['testnet', 'mainnet', 'signet', 'Regtest', '', undefined]) {
+      mockConfig.multisig.network = n
+      await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')).rejects.toThrow(/do not run on|regtest-only/)
+      await expect(submitGen2SpendSignature(ESCROW_ID, 'buyer-1', 'cHNidP8=', 'RELEASE')).rejects.toThrow(/do not run on|regtest-only/)
+    }
+    expect(broadcasts).toHaveLength(0)
   })
 })
 

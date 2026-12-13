@@ -39,6 +39,17 @@ export function assertGen2CreationOpen(): void {
   }
 }
 
+export type Gen2Network = 'mainnet' | 'testnet' | 'regtest'
+/** The networks Gen-2 runs on. Starts with regtest only; another network is added here by a separate decision, never by config. */
+export const GEN2_NETWORKS: readonly Gen2Network[] = ['regtest']
+
+/** This node's network when Gen-2 runs on it; absent, unknown or not listed is refused, with no fallback. */
+export function gen2Network(): Gen2Network {
+  const n = config.multisig?.network as Gen2Network | undefined
+  if (!n || !GEN2_NETWORKS.includes(n)) throw new EscrowError(`Gen-2 Taproot escrows do not run on ${n ?? 'an unset network'} on this node.`, 'DISABLED')
+  return n
+}
+
 export interface Gen2OperatorSet { digest: string; operatorIds: string[]; operatorPublicKeys: string[] }
 
 /** The digest a Gen-2 policy version names: the three operators, in order, with their identity keys. */

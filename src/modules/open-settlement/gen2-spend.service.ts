@@ -25,6 +25,7 @@ import { BroadcastRejected } from './broadcast-outcome'
 import { broadcastRawTransaction, fetchChainTipHeight, fetchFeeRateSatsPerVByte, fetchOutpointSpendStatus, fetchTransactionConfirmationStatus } from './multisig.provider'
 import { assertActsFor, gen2FundingDepth, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
 import { checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFee, gen2SpendPsbt, verifyGen2Destination, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2Role, type Gen2SpendPath, type Gen2SpendRequest } from './gen2-btc'
+import { gen2Network } from './gen2-gate'
 
 export type Gen2SpendKind = 'RELEASE' | 'REFUND'
 type Payee = 'BUYER' | 'SELLER'
@@ -45,7 +46,7 @@ interface Plan {
   policy: PolicyEscrow
 }
 
-const network = () => config.multisig.network
+const network = gen2Network
 const terminalOf = (kind: Gen2SpendKind) => (kind === 'RELEASE' ? 'COMPLETED' : 'REFUNDED')
 
 /**
@@ -76,7 +77,7 @@ async function verifiedRuling(escrowId: string, row: { commitmentPairId: string 
 /** Which spend is asked for now, from recorded facts only; refused when anything is missing or inconsistent. */
 async function facts(escrowId: string, kindInput: string | undefined, cooperative: boolean | undefined) {
   const row = await loadEscrow(escrowId)
-  if (network() !== 'regtest') throw new EscrowError('Gen-2 spends run on regtest only in this candidate.')
+  network() // refuses a node whose network Gen-2 does not run on, before anything is read or built
   if (!row.txLockId || row.txLockVout === null || row.txLockVout === undefined || !row.fundedAmount) {
     throw new EscrowError(`Escrow ${escrowId} has no bound funding: nothing to spend.`)
   }
@@ -126,7 +127,7 @@ const txidOf = (psbtB64: string) => bitcoin.Transaction.fromBuffer(bitcoin.Psbt.
 async function planFor(escrowId: string, kindInput: string | undefined, cooperative: boolean | undefined): Promise<Plan> {
   const f = await facts(escrowId, kindInput, cooperative)
   const policy = await loadPolicyEscrow(escrowId)
-  const net = network() as 'regtest'
+  const net = network()
   const key = { escrowId_path_kind: { escrowId, path: f.path, kind: f.kind } }
   let stored = await prisma.gen2SpendPlan.findUnique({ where: key })
   if (!stored) {
@@ -208,7 +209,7 @@ export async function submitGen2SpendSignature(escrowId: string, participantId: 
   const f = await facts(escrowId, kind, cooperative)
   const mine = await rolesOf(escrowId, participantId, f.path)
   const p = await planFor(escrowId, kind, cooperative)
-  const net = network() as 'regtest'
+  const net = network()
   const check = checkGen2SignedPsbt(String(signedPsbt), p.policy.policy, net, p.request)
   if (!check.ok) throw new ValidationError(`Signature refused: ${check.reason}.`)
   const foreign = check.signers.filter((r) => !mine.includes(r))
@@ -254,7 +255,7 @@ async function assertSpendAuthorized(p: Plan, signers: Gen2Role[]): Promise<void
     if (signers.filter((r) => r.startsWith('ARBITER_')).length < 2) throw new EscrowError(`Escrow ${p.escrowId}'s ${p.path} spend needs two operators' signatures: nothing finalized or broadcast.`)
   }
   const out = p.request.outputs[0]
-  const fields = { network: 'regtest' as const, escrowId: p.escrowId, role: p.payee, funded: { txid: p.request.funded.txid, vout: p.request.funded.vout }, address: out.address }
+  const fields = { network: network(), escrowId: p.escrowId, role: p.payee, funded: { txid: p.request.funded.txid, vout: p.request.funded.vout }, address: out.address }
   const dest = await prisma.gen2DestinationAuthorization.findUnique({ where: { escrowId_role: { escrowId: p.escrowId, role: p.payee } } })
   if (!dest || dest.address !== out.address || dest.fundingTxid !== fields.funded.txid || dest.fundingVout !== fields.funded.vout || !verifyGen2Destination(fields, String(dest.signature), p.policy.escrow)) {
     throw new EscrowError(`Escrow ${p.escrowId}'s ${p.path} spend does not pay the ${p.payee}'s signed destination for this funding outpoint: nothing finalized or broadcast.`)
@@ -262,7 +263,7 @@ async function assertSpendAuthorized(p: Plan, signers: Gen2Role[]): Promise<void
 }
 
 async function completeIfReady(p: Plan, triggeredBy: string) {
-  const net = network() as 'regtest'
+  const net = network()
   const rows = await prisma.gen2SpendSignature.findMany({ where: { escrowId: p.escrowId, txid: p.txid } })
   const psbt = bitcoin.Psbt.fromBase64(p.psbt)
   const leaf = psbt.data.inputs[0].tapBip32Derivation![0].leafHashes[0] // the chosen leaf, as the plan offered it
