@@ -252,6 +252,48 @@ export interface EscrowDeposits {
   }>;
 }
 
+/** A participant's next action on a two-of-three-plus-arbiters escrow, as GET …/steps reports it. */
+export type EscrowNextStep =
+  | "register-key" | "prove-possession" | "wait-for-other-keys" | "confirm-descriptor" | "wait-for-funding"
+  | "authorize-destination" | "sign-spend" | "wait-for-spend" | "wait-for-confirmations" | "done";
+
+/** One spend plan the caller's role signs: its kind, the path it takes and its transaction id. */
+export interface EscrowStepPlan {
+  kind: string;
+  path: string;
+  txid: string;
+}
+
+/** Where each of the caller's roles stands (read-only; parties and arbiters see only their own roles). */
+export interface EscrowStepsView {
+  escrowId: string;
+  status: string;
+  policyReady: boolean;
+  funded: { txid: string; vout: number } | null;
+  spend: { txid: string } | null;
+  roles: Array<{
+    role: string;
+    keyRegistered: boolean;
+    possessionVerified: boolean;
+    /** Parties only. */
+    descriptorConfirmed?: boolean;
+    /** Parties only. */
+    destination?: { address: string; funded: { txid: string; vout: number } } | null;
+    signed: EscrowStepPlan[];
+    pending: EscrowStepPlan[];
+    next: EscrowNextStep;
+  }>;
+  /** The deposit's confirmations as the explorer sees them now; null = no deposit recorded. A null count = no reading. */
+  depositChain: { confirmations: number | null; required: number } | null;
+  /** The single release field. 'confirmed' = at least `required` confirmations. A null count = no reading; a reorg can lower it. */
+  release: {
+    state: "not-broadcast" | "broadcast" | "confirmed";
+    txid: string | null;
+    confirmations: number | null;
+    required: number;
+  };
+}
+
 export interface ReleaseApproval {
   id: string;
   escrowId: string;
@@ -409,6 +451,18 @@ export class SailsSettlementModule {
   async getDeposits(escrowId: string): Promise<EscrowDeposits> {
     return this.transport.get<EscrowDeposits>(
       `/v1/settlement/escrow/${escrowId}/deposits`,
+      undefined,
+      true,
+    );
+  }
+
+  /**
+   * Where each of the caller's roles stands on a policy escrow, what it does next, and the deposit and release
+   * confirmations read from the chain (read-only; needs a session). The payment between the parties is not here.
+   */
+  async getSteps(escrowId: string): Promise<EscrowStepsView> {
+    return this.transport.get<EscrowStepsView>(
+      `/v1/settlement/gen2/escrows/${escrowId}/steps`,
       undefined,
       true,
     );

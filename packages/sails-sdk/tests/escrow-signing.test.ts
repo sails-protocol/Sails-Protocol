@@ -3,7 +3,7 @@ import * as os from 'os'
 import * as path from 'path'
 import {
   cancelEscrowSigningRequest, checkEscrowSigningRequest, escrowSigningRequestDigest, registerEscrowChain, registerReservedEscrowChain,
-  verifyEscrowSigningResponse, checkEscrowSigningReturn, ESCROW_OPERATIONS, ESCROW_SPEND_OPERATIONS, ESCROW_PROOF_OPERATIONS, type EscrowSigningRequest, type EscrowSigningReturnExpectation,
+  verifyEscrowSigningResponse, checkEscrowSigningReturn, ESCROW_OPERATIONS, ESCROW_SPEND_OPERATIONS, ESCROW_SETUP_OPERATIONS, ESCROW_PROOF_OPERATIONS, type EscrowSigningRequest, type EscrowSigningReturnExpectation,
 } from '../src/modules/escrow-signing'
 import { escrowSigningFragment, readEscrowSigningFragment, EscrowSigningRounds } from '../src/modules/escrow-signing-transport'
 
@@ -163,10 +163,11 @@ describe("escrow signing envelope: a new chain plugs in without the Bitcoin modu
     expect(() => reloaded.open({ ...request, chain: 'nochain' })).toThrow('unknown chain')
   })
 
-  it("the three spend operations still work; the two proofs are separate kinds that move no funds", () => {
+  it("the three spend operations still work; the two proofs and the two setup records are separate kinds that move no funds", () => {
     expect([...ESCROW_SPEND_OPERATIONS]).toEqual(['RELEASE', 'REFUND', 'SPLIT'])
     expect([...ESCROW_PROOF_OPERATIONS]).toEqual(['KEY_POSSESSION', 'PAYOUT_DESTINATION'])
-    expect([...ESCROW_OPERATIONS]).toEqual([...ESCROW_SPEND_OPERATIONS, ...ESCROW_PROOF_OPERATIONS])
+    expect([...ESCROW_SETUP_OPERATIONS]).toEqual(['POLICY_CONFIRMATION', 'DEPOSIT_RECORD'])
+    expect([...ESCROW_OPERATIONS]).toEqual([...ESCROW_SPEND_OPERATIONS, ...ESCROW_PROOF_OPERATIONS, ...ESCROW_SETUP_OPERATIONS])
     for (const operation of ESCROW_OPERATIONS) {
       const r = { ...request, operation }
       expect(checkEscrowSigningRequest(r)).toEqual({ ok: true })

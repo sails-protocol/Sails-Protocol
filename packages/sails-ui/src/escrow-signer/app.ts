@@ -3,8 +3,10 @@
  * or pasted text. DOM built with textContent only. Imports nothing from the Market.
  */
 import { Gen2Signer, type Gen2Decision, type Gen2Review } from '../../../sails-sdk/src/modules/gen2-signer'
-import type { EscrowSigningRequest } from '../../../sails-sdk/src/modules/escrow-signing'
-import type { Gen2KeyProofPayloadV2, Gen2ProofPayloadV1, Gen2SpendPayloadV1 } from '../../../sails-sdk/src/modules/gen2-escrow-verifier'
+import type { EscrowSigningRequest, EscrowSigningResponse } from '../../../sails-sdk/src/modules/escrow-signing'
+import type {
+  Gen2DepositRecordPayloadV1, Gen2KeyProofPayloadV2, Gen2KeyRoundPayloadV3, Gen2PolicyConfirmationPayloadV1, Gen2ProofPayloadV1, Gen2SpendPayloadV1,
+} from '../../../sails-sdk/src/modules/gen2-escrow-verifier'
 import { cancelEscrowSigningRequest } from '../../../sails-sdk/src/modules/escrow-signing'
 import { allowedReturn, returnToMarket } from './return'
 
@@ -13,6 +15,9 @@ type ProofRequest = EscrowSigningRequest<Gen2ProofPayloadV1>
 /** Payload version 2: registers one key of an escrow that has no policy yet (no account key leaves this page). */
 type KeyRegistrationRequest = EscrowSigningRequest<Gen2KeyProofPayloadV2>
 const PROOFS = ['KEY_POSSESSION', 'PAYOUT_DESTINATION']
+/** Requests that set an escrow up (no funds): a key round (payload version 3), the policy confirmation and the deposit record. */
+const isSetup = (req: { operation?: unknown; payloadVersion?: unknown }) =>
+  (req?.operation === 'KEY_POSSESSION' && req?.payloadVersion === 3) || req?.operation === 'POLICY_CONFIRMATION' || req?.operation === 'DEPOSIT_RECORD'
 import { gen2EscrowFromPolicy, verifyGen2Policy, type Gen2Role } from '../../../sails-sdk/src/modules/gen2-escrow'
 import { gen2RecoveryFile, gen2RecoveryFileV3, type Gen2SpendPath } from '../../../sails-sdk/src/modules/gen2-spend'
 import {
@@ -333,9 +338,69 @@ export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pending
       }
     }
 
+    // A setup request: checked here first (own keys, the policy, the deposit's exact output), then one confirmation.
+    const setupFlow = async (req: EscrowSigningRequest, err: HTMLElement) => {
+      let title: string, text: string, rows: Child[]
+      try {
+        if (req.operation === 'KEY_POSSESSION') {
+          await signer.reviewKeyRound(req as EscrowSigningRequest<Gen2KeyRoundPayloadV3>)
+          title = T.keyRoundTitle; text = T.keyRoundText; rows = []
+        } else if (req.operation === 'POLICY_CONFIRMATION') {
+          const s = await signer.reviewPolicyConfirmation(req as EscrowSigningRequest<Gen2PolicyConfirmationPayloadV1>)
+          title = T.policyTitle; text = T.policyText
+          rows = [h('dt', {}, T.address), h('dd', { class: 'long' }, s.address), h('dt', {}, T.checksum), h('dd', {}, s.checksum)]
+        } else {
+          const s = await signer.reviewDepositRecord(req as EscrowSigningRequest<Gen2DepositRecordPayloadV1>)
+          title = T.depositTitle; text = T.depositRecordText
+          rows = [h('dt', {}, T.address), h('dd', { class: 'long' }, s.address), h('dt', {}, T.deposit), h('dd', {}, btc(s.funded.amountSats)), h('dt', {}, T.forDeposit), h('dd', { class: 'long' }, `${s.funded.txid}:${s.funded.vout}`)]
+        }
+      } catch (e) { fail(err, e); return }
+      const role = (req.payload as { role: Gen2Role }).role
+      const back = allowedReturn(req.returnTo) !== null
+      const confirmed = await new Promise<boolean>((resolve) => {
+        const ok = button(T.confirm, () => resolve(true))
+        armAfterDelay(ok)
+        show(h('h1', { tabindex: '-1' }, title), h('p', {}, text),
+          h('dl', {}, h('dt', {}, T.escrow), h('dd', {}, req.escrowId), h('dt', {}, T.role), h('dd', {}, ROLE[role]), h('dt', {}, T.network), h('dd', {}, NETWORK), ...rows),
+          back ? h('p', { class: 'note' }, T.returnNote) : null, ok, button(T.cancel, () => resolve(false), 'secondary'), h('p', { class: 'note' }, T.cancelText))
+      })
+      if (!confirmed) {
+        let gone = false
+        try { gone = back && returnToMarket(req.returnTo, cancelEscrowSigningRequest(req)) } catch { /* fall through */ }
+        if (!gone) home()
+        return
+      }
+      try {
+        let answer: EscrowSigningResponse
+        if (req.operation === 'KEY_POSSESSION') answer = await signer.signKeyRound(req as EscrowSigningRequest<Gen2KeyRoundPayloadV3>)
+        else if (req.operation === 'POLICY_CONFIRMATION') answer = await signer.signPolicyConfirmation(req as EscrowSigningRequest<Gen2PolicyConfirmationPayloadV1>)
+        else {
+          const { response, recoveryFile } = await signer.signDepositRecord(req as EscrowSigningRequest<Gen2DepositRecordPayloadV1>)
+          download(`${req.escrowId}-recovery.json`, recoveryFile, 'application/json')
+          await registry.markSaved(req.escrowId, nowText())
+          answer = response
+        }
+        const res = JSON.stringify(answer)
+        const name = `${req.escrowId}-${role.toLowerCase()}-resposta.json`
+        // The recovery file is saved before leaving: the return waits for the person's click.
+        if (req.operation !== 'DEPOSIT_RECORD' && returnToMarket(req.returnTo, answer)) return
+        if (req.operation === 'DEPOSIT_RECORD' && back) {
+          show(h('h1', { tabindex: '-1' }, T.recoverySaved), button(T.returnToTrade, () => { if (!returnToMarket(req.returnTo, answer)) home() }))
+          return
+        }
+        download(name, res, 'application/json')
+        show(h('h1', { tabindex: '-1' }, T.signedRequest), button(T.downloadResponse, () => download(name, res, 'application/json')), button(T.back, home, 'secondary'))
+      } catch (e) {
+        const line = errorLine()
+        fail(line, e)
+        show(h('h1', { tabindex: '-1' }, T.notSigned), line, button(T.back, home, 'secondary'))
+      }
+    }
+
     const requestFlow = async (req: SpendRequest, err: HTMLElement) => {
       // Only requests for the network this build fixed; the request's own claim never changes it.
       if (!requestMatchesBuild(req, NETWORK)) { fail(err, new Error('unknown network for this chain')); return }
+      if (isSetup(req)) { await setupFlow(req as unknown as EscrowSigningRequest, err); return }
       if (PROOFS.includes(String(req?.operation))) { await proofFlow(req as unknown as ProofRequest, err); return }
       let review: Gen2Review
       try { review = await signer.reviewRequest(req) } catch (e) { fail(err, e); return }

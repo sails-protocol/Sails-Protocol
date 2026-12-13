@@ -27,7 +27,7 @@ export type AssetType =
 export type TradeSide = 'BUY' | 'SELL'
 export type OfferStatus = 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'CANCELLED'
 export type TradeStatus = 'PENDING' | 'ACTIVE' | 'COMPLETED' | 'DISPUTED' | 'CANCELLED'
-export type EscrowType = 'MULTISIG' | 'LIGHTNING_HODL' | 'LIQUID_COVENANT' | 'WDK_USDT_EVM' | 'SAFE_GUARD_EVM' | 'MOCK'
+export type EscrowType = 'MULTISIG' | 'MULTISIG_TAPROOT' | 'LIGHTNING_HODL' | 'LIQUID_COVENANT' | 'WDK_USDT_EVM' | 'SAFE_GUARD_EVM' | 'MOCK'
 // Missão 11 Fase 7.3.3 §B — EXPIRED added: a real, non-terminal status a
 // signature-collection escrow (MULTISIG) reaches from FUNDS_LOCKED once
 // its timelock passes with no cooperative resolution (server observes

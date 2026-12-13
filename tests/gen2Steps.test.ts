@@ -32,20 +32,36 @@ jest.mock('../src/config', () => ({ get config() { return mockConfig } }))
 jest.mock('../src/common/database', () => ({ get prisma() { return mockDb } }))
 jest.mock('../src/common/redis', () => ({ redis: {} }))
 jest.mock('../src/common/redis/atomic-consume', () => ({ atomicConsume: async () => null }))
-jest.mock('../src/modules/open-settlement/multisig.provider', () => ({}))
+// The explorer as the steps read sees it: per txid, its block height (null = unconfirmed) and whether the explorer knows it.
+let mockChain: { tip: number; txs: Record<string, { height: number | null; exists: boolean }>; down: boolean }
+jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
+  fetchChainTipHeight: async () => mockChain.tip,
+  fetchTransactionConfirmationStatus: async (txid: string) => {
+    if (mockChain.down) throw new Error('explorer API returned 503')
+    const t = mockChain.txs[txid]
+    return { confirmed: t?.height != null, blockHeight: t?.height ?? null } // an unknown txid reads "unconfirmed", like the real explorer
+  },
+  fetchTransactionExistence: async (txid: string) => ({ exists: !!mockChain.txs[txid]?.exists, confirmed: mockChain.txs[txid]?.height != null }),
+}))
 jest.mock('../src/modules/open-settlement/gen2-gate', () => ({
   ...jest.requireActual('../src/modules/open-settlement/gen2-gate'),
   gen2OperatorsOfPair: async () => ['arb-1', 'arb-2', 'arb-3'],
 }))
 
 import { gen2StepsFor } from '../src/modules/open-settlement/gen2-steps.service'
+import type { EscrowStepsView } from '../packages/sails-sdk/src/modules/settlement'
+
+// The SDK's public type for GET …/steps is the service's real result: a change on either side fails type checking.
+type StepsResult = Awaited<ReturnType<typeof gen2StepsFor>>
+export const stepsTypeMatches: [StepsResult extends EscrowStepsView ? true : false, EscrowStepsView['roles'][number]['next'] extends StepsResult['roles'][number]['next'] ? true : false, EscrowStepsView['release']['state'] extends StepsResult['release']['state'] ? true : false] = [true, true, true]
 
 const row = (role: string, extra: Row = {}) => ({ escrowId: ESCROW_ID, role, ...extra })
 const nextOf = async (participantId: string, role = participantId.startsWith('buyer') ? 'BUYER' : participantId.startsWith('seller') ? 'SELLER' : 'ARBITER_1') =>
   (await gen2StepsFor(ESCROW_ID, participantId)).roles.find((r: Row) => r.role === role)!.next
 
 beforeEach(() => {
-  mockConfig = { features: { gen2TaprootEscrow: true, fundingOpen: true }, multisig: { network: 'regtest' } }
+  mockConfig = { features: { gen2TaprootEscrow: true, fundingOpen: true }, multisig: { network: 'regtest', requiredConfirmations: 2 } }
+  mockChain = { tip: 100, txs: {}, down: false }
   escrowRow = { id: ESCROW_ID, type: 'MULTISIG_TAPROOT', status: 'CREATED', commitmentPairId: 'pair-1', txLockId: null, txLockVout: null, trade: { buyerId: 'buyer-1', sellerId: 'seller-1' } }
   tables = { policies: [], publicPolicies: [], keys: [], leafKeys: [], possessions: [], confirmations: [], destinations: [], plans: [], signatures: [], broadcasts: [] }
 })
@@ -83,6 +99,45 @@ describe("gen-2 steps: resume the same escrow from recorded facts", () => {
     expect(await gen2StepsFor(ESCROW_ID, 'buyer-1')).toMatchObject({ spend: { txid: 'ee'.repeat(32) }, roles: [{ next: 'wait-for-confirmations' }] })
     escrowRow!.status = 'COMPLETED'
     expect(await nextOf('buyer-1')).toBe('done')
+  })
+
+  it("deposit and release confirmations are read from the chain, apart from the payment between the parties", async () => {
+    tables.policies.push({ escrowId: ESCROW_ID })
+    let s = await gen2StepsFor(ESCROW_ID, 'buyer-1')
+    expect(s.depositChain).toBeNull()
+    expect(s.release).toEqual({ state: 'not-broadcast', txid: null, confirmations: 0, required: 2 })
+    expect(JSON.stringify(s)).not.toMatch(/payment|fiat|paid/i)
+    Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 1 })
+    mockChain.txs[FUNDED] = { height: null, exists: true }
+    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).depositChain).toEqual({ confirmations: 0, required: 2 })
+    mockChain.txs[FUNDED] = { height: 99, exists: true }
+    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).depositChain).toEqual({ confirmations: 2, required: 2 })
+    const spend = 'ee'.repeat(32)
+    tables.broadcasts.push({ escrowId: ESCROW_ID, txid: spend, rawHex: '00' })
+    mockChain.txs[spend] = { height: null, exists: true }
+    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).release).toEqual({ state: 'broadcast', txid: spend, confirmations: 0, required: 2 })
+    mockChain.txs[spend] = { height: 100, exists: true }
+    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).release).toMatchObject({ state: 'broadcast', confirmations: 1 })
+    mockChain.tip = 101
+    s = await gen2StepsFor(ESCROW_ID, 'buyer-1')
+    expect(s.release).toMatchObject({ state: 'confirmed', confirmations: 2 })
+    expect(s.depositChain).toEqual({ confirmations: 3, required: 2 })
+    mockChain.txs[spend] = { height: null, exists: true } // a reorg takes the spend out of its block: the count goes down
+    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).release).toMatchObject({ state: 'broadcast', confirmations: 0 })
+  })
+
+  it("a transaction the explorer does not know, or an explorer that fails, gives no count instead of 0, and the steps still answer", async () => {
+    tables.policies.push({ escrowId: ESCROW_ID })
+    Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 1 })
+    tables.broadcasts.push({ escrowId: ESCROW_ID, txid: 'ee'.repeat(32), rawHex: '00' })
+    let s = await gen2StepsFor(ESCROW_ID, 'buyer-1')
+    expect(s.depositChain).toEqual({ confirmations: null, required: 2 })
+    expect(s.release).toEqual({ state: 'broadcast', txid: 'ee'.repeat(32), confirmations: null, required: 2 })
+    mockChain.down = true
+    mockChain.txs[FUNDED] = { height: 50, exists: true }
+    s = await gen2StepsFor(ESCROW_ID, 'buyer-1')
+    expect(s.depositChain).toEqual({ confirmations: null, required: 2 })
+    expect(s.roles[0]!.next).toBe('wait-for-confirmations')
   })
 
   it("an operator sees its own steps and only the spends it can sign", async () => {
