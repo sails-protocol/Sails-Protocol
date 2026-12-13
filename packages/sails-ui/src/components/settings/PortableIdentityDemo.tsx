@@ -450,7 +450,7 @@ export function PortableIdentityRows() {
       <SettingsRow
         icon={LOOSE_WIRES.portableIdentity.icon}
         label={t('identity.status.label')}
-        description={t('identity.status.description')}
+        description={demo ? t('identity.status.description') : undefined}
         value={demo ? t('identity.status.demo') : t('identity.status.real')}
       />
       {demo ? (
