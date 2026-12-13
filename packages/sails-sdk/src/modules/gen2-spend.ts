@@ -14,10 +14,8 @@ import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { normalizeBitcoinNetwork } from '@satsails/p2p-schemas'
 import { bytesToHex, hexToBytes } from '../encoding'
-import { GEN2_PUBLIC_POLICY_V2, deviceAddressMatchesGen2Escrow, gen2EscrowFromPolicy, gen2TapleafHash, verifyGen2Policy, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
-import type { EscrowKeyNetwork } from './escrow-key-derivation'
+import { GEN2_PUBLIC_POLICY_V2, deviceAddressMatchesGen2Escrow, gen2BtcNetwork, gen2KeyVersions, gen2NetOf, type Gen2Net, gen2EscrowFromPolicy, gen2TapleafHash, verifyGen2Policy, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
 
 bitcoin.initEccLib(ecc)
 
@@ -40,10 +38,10 @@ export interface Gen2SpendRequest {
   origins?: Partial<Record<Gen2Role, Gen2KeyOrigin>>
 }
 
-type Net = 'mainnet' | 'testnet' | 'regtest'
-const netOf = (network: EscrowKeyNetwork): Net => normalizeBitcoinNetwork(network) as Net
-const btcNet = (n: Net) => (n === 'mainnet' ? bitcoin.networks.bitcoin : n === 'regtest' ? bitcoin.networks.regtest : bitcoin.networks.testnet)
-const versions = (n: Net) => (n === 'mainnet' ? { private: 0x0488ade4, public: 0x0488b21e } : { private: 0x04358394, public: 0x043587cf })
+type Net = ReturnType<typeof gen2NetOf>
+const netOf = gen2NetOf
+const btcNet = gen2BtcNetwork
+const versions = gen2KeyVersions
 
 const SEQUENCE = 0xfffffffd
 const ROLES: Gen2Role[] = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
@@ -78,7 +76,7 @@ function estimatedVsize(tx: bitcoin.Transaction, leaf: { script: Uint8Array; dep
 export type Gen2SpendPolicy = Gen2Policy | Gen2PublicPolicy
 
 /** The escrow, each leaf key and a fallback key fingerprint, from either version; verifies the policy, throws on refusal. */
-function viewOf(policy: Gen2SpendPolicy, network: EscrowKeyNetwork) {
+function viewOf(policy: Gen2SpendPolicy, network: Gen2Net) {
   if (typeof (policy as Gen2PublicPolicy)?.policyVersion === 'string') {
     const p = policy as Gen2PublicPolicy
     if (!p.policyVersion.startsWith(GEN2_PUBLIC_POLICY_V2)) throw new Error('gen2 spend: a public policy spends here only in version 2')
@@ -93,7 +91,7 @@ function viewOf(policy: Gen2SpendPolicy, network: EscrowKeyNetwork) {
   return { escrow, key: (role: Gen2Role, branch: number) => at(role).deriveChild(branch).deriveChild(0).publicKey!.subarray(1), fingerprint: (role: Gen2Role) => u32(at(role).fingerprint) }
 }
 
-function build(policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest) {
+function build(policy: Gen2SpendPolicy, network: Gen2Net, req: Gen2SpendRequest) {
   const n = netOf(network)
   const net = btcNet(n)
   const view = viewOf(policy, network)
@@ -156,7 +154,7 @@ export const GEN2_MAX_FEE_PROPORTION_BPS = 500
  * positive or is above the cap, and a fee above the share cap or leaving an output below dust: nothing is proposed,
  * the caller waits and estimates again. The cap is never raised here.
  */
-export function gen2SpendFee(policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Omit<Gen2SpendRequest, 'outputs'> & { address: string; feeRateSatPerVb: number }): bigint {
+export function gen2SpendFee(policy: Gen2SpendPolicy, network: Gen2Net, req: Omit<Gen2SpendRequest, 'outputs'> & { address: string; feeRateSatPerVb: number }): bigint {
   if (!Number.isFinite(req.feeRateSatPerVb) || req.feeRateSatPerVb <= 0) throw new Error('gen2 spend: no usable fee estimate')
   if (req.feeRateSatPerVb > req.maxFeeRateSatPerVb) throw new Error(`gen2 spend: the estimated fee rate ${req.feeRateSatPerVb} sat/vB is above the cap of ${req.maxFeeRateSatPerVb} sat/vB`)
   const { feeRateSatPerVb, address, ...rest } = req
@@ -174,7 +172,7 @@ export interface Gen2SpendSummary { grossSats: bigint; feeSats: bigint; netSats:
  * receiver gets (net) and where. The PSBT must be the one rebuilt from the same decision, and its fee within the
  * pilot limits whatever the request says; anything else throws and nothing is signed.
  */
-export function gen2SpendSummary(psbtBase64: string, policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest): Gen2SpendSummary {
+export function gen2SpendSummary(psbtBase64: string, policy: Gen2SpendPolicy, network: Gen2Net, req: Gen2SpendRequest): Gen2SpendSummary {
   const limits = { ...req, maxFeeRateSatPerVb: Math.min(req.maxFeeRateSatPerVb, GEN2_MAX_FEE_RATE_SAT_PER_VB), maxFeeProportionBps: Math.min(req.maxFeeProportionBps ?? GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_PROPORTION_BPS) }
   const built = build(policy, network, limits)
   let given: bitcoin.Psbt
@@ -197,7 +195,7 @@ export interface Gen2PublicSpendSummary { grossSats: bigint; feeSats: bigint; ne
  * nothing else, with a miner fee within the pilot limits. `committed` is the escrow output the party already holds.
  * Throws on anything else; nothing is to be signed then.
  */
-export function gen2PublicSpendSummary(psbtBase64: string, pub: Gen2PublicPolicy, network: EscrowKeyNetwork, path: Gen2SpendPath, funded: Gen2Funded, committed?: { outputScript: string }): Gen2PublicSpendSummary {
+export function gen2PublicSpendSummary(psbtBase64: string, pub: Gen2PublicPolicy, network: Gen2Net, path: Gen2SpendPath, funded: Gen2Funded, committed?: { outputScript: string }): Gen2PublicSpendSummary {
   const check = verifyGen2PublicPolicy(pub, network, undefined, committed)
   if (!check.ok) throw new Error(`gen2 spend: ${check.reason}`)
   const net = btcNet(netOf(network))
@@ -229,7 +227,7 @@ export function gen2PublicSpendSummary(psbtBase64: string, pub: Gen2PublicPolicy
 const u32 = (v: number) => Uint8Array.from([v >>> 24, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff])
 
 /** The PSBT (base64) for one decision. Throws on any input it refuses. */
-export function gen2SpendPsbt(policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest): string {
+export function gen2SpendPsbt(policy: Gen2SpendPolicy, network: Gen2Net, req: Gen2SpendRequest): string {
   return build(policy, network, req).psbt.toBase64()
 }
 
@@ -247,7 +245,7 @@ const PATHS: Gen2SpendPath[] = ['BILATERAL', 'BUYER_WITH_QUORUM', 'SELLER_WITH_Q
  * the clean PSBT to pass on or finalize: the rebuilt one plus only the chosen leaf's signatures. `complete` when the
  * leaf can be finalized: both parties (bilateral) or the party plus at least 2 distinct operators. Never throws.
  */
-export function checkGen2SignedPsbt(signedBase64: string, policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest): Gen2SignedCheck {
+export function checkGen2SignedPsbt(signedBase64: string, policy: Gen2SpendPolicy, network: Gen2Net, req: Gen2SpendRequest): Gen2SignedCheck {
   try {
     const { psbt: expected, escrow, leaf, view } = build(policy, network, req)
     const signed = bitcoin.Psbt.fromBase64(String(signedBase64), { network: btcNet(netOf(network)) })
@@ -302,7 +300,7 @@ function witnessBytes(items: Uint8Array[]): Uint8Array {
  * consumed first, so signatures go in reverse key order, `sig(P)` last for the quorum leaves, exactly 2 operators and
  * an empty slot for the third (multi_a counts valid signatures with NUMEQUAL).
  */
-export function finalizeGen2Psbt(signedBase64: string, policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest): string {
+export function finalizeGen2Psbt(signedBase64: string, policy: Gen2SpendPolicy, network: Gen2Net, req: Gen2SpendRequest): string {
   const check = checkGen2SignedPsbt(signedBase64, policy, network, req)
   if (!check.ok) throw new Error(`gen2 finalize: ${check.reason}`)
   if (!check.complete) throw new Error('gen2 finalize: not enough signatures for this leaf')
@@ -352,7 +350,7 @@ export function canonicalJson(v: unknown): string {
 const digestOf = (content: object) => bytesToHex(sha256(new TextEncoder().encode(canonicalJson(content))))
 
 /** Writes the recovery file text (canonical JSON with its digest). Throws on a policy the checks refuse. */
-export function gen2RecoveryFile(policy: Gen2Policy, network: EscrowKeyNetwork, role: Gen2Role, funded: Gen2Funded, escrowId: string): string {
+export function gen2RecoveryFile(policy: Gen2Policy, network: Gen2Net, role: Gen2Role, funded: Gen2Funded, escrowId: string): string {
   const escrow = gen2EscrowFromPolicy(policy, network)
   if (!ROLES.includes(role)) throw new Error('gen2 recovery: unknown role')
   if (!GEN2_ESCROW_ID.test(String(escrowId))) throw new Error('gen2 recovery: bad escrow id')
@@ -364,7 +362,7 @@ export function gen2RecoveryFile(policy: Gen2Policy, network: EscrowKeyNetwork, 
 }
 
 export interface Gen2RecoveryEnv {
-  network: EscrowKeyNetwork
+  network: Gen2Net
   /** The person's own per-escrow account xpub (from the restored wallet), checked at the file's role. */
   ownXpub: string
   /** Reads the funded output from the person's own node or explorer; null when it does not exist. */
@@ -430,7 +428,7 @@ export interface Gen2RecoveryContentV3 {
 }
 
 /** Writes a version-3 recovery file for a version-2 public policy. Throws on a policy the checks refuse. */
-export function gen2RecoveryFileV3(p: Gen2PublicPolicy, network: EscrowKeyNetwork, role: Gen2Role, funded: Gen2Funded, escrowId: string): string {
+export function gen2RecoveryFileV3(p: Gen2PublicPolicy, network: Gen2Net, role: Gen2Role, funded: Gen2Funded, escrowId: string): string {
   if (!String(p?.policyVersion).startsWith(GEN2_PUBLIC_POLICY_V2)) throw new Error('gen2 recovery: a version-3 file is for a version-2 policy')
   const check = verifyGen2PublicPolicy(p, network)
   if (!check.ok) throw new Error(`gen2 recovery: ${check.reason}`)
@@ -444,7 +442,7 @@ export function gen2RecoveryFileV3(p: Gen2PublicPolicy, network: EscrowKeyNetwor
 }
 
 export interface Gen2RecoveryEnvV3 {
-  network: EscrowKeyNetwork
+  network: Gen2Net
   /** The person's own two x-only keys at the file's role ([/0/0, /2/0]), from their own wallet. */
   ownKeys: [string, string]
   readOutput: Gen2RecoveryEnv['readOutput']

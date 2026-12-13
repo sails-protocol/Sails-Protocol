@@ -71,9 +71,15 @@ jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
   fetchTransactionConfirmationStatus: async () => ({ confirmed: mockChain.height !== null, blockHeight: mockChain.height }),
   fetchChainTipHeight: async () => mockChain.tip,
   outpointsClaimedByOtherEscrows: async () => new Set(mockChain.claimed ?? []),
+  fetchBlockHashAtHeight: async (h: number) => {
+    if (mockGenesis instanceof Error) throw mockGenesis
+    if (h !== 0) throw new Error('only the genesis is read')
+    return mockGenesis
+  },
 }))
+let mockGenesis: string | Error = ''
 
-import { assertGen2CreationOpen, gen2CreationOpen, gen2OperatorSetDigest } from '../src/modules/open-settlement/gen2-gate'
+import { GEN2_SIGNET, assertGen2CreationOpen, gen2CreationOpen, gen2Network, gen2OperatorSetDigest } from '../src/modules/open-settlement/gen2-gate'
 import {
   registerGen2AccountKey, issueGen2LeafKeyChallenge, submitGen2LeafKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer, gen2LockFunds, gen2DestinationRequestFor, submitGen2Destination,
 } from '../src/modules/open-settlement/gen2-escrow.service'
@@ -138,6 +144,48 @@ describe("gen-2 creation gate", () => {
       expect(() => assertGen2CreationOpen()).toThrow(/do not run on/)
       expect(gen2CreationOpen()).toBe(false)
     }
+  })
+})
+
+describe("gen-2 signet rehearsal: explicit configuration only, the explorer's genesis checked", () => {
+  const SIGNET_GENESIS = '00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6'
+  const TESTNET3_GENESIS = '000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943'
+  const errorOf = (p: Promise<unknown>) => p.then(() => '', (e: Error) => String(e.message))
+  const signet = () => { mockConfig.features.gen2RehearsalNetwork = 'signet'; mockConfig.multisig.network = 'testnet' }
+
+  it("runs on signet only with GEN2_REHEARSAL_NETWORK=signet over a testnet node; testnet itself is never the escrow's network", () => {
+    expect(GEN2_SIGNET.genesisHash).toBe(SIGNET_GENESIS)
+    signet()
+    expect(gen2Network()).toBe('signet')
+    expect(gen2CreationOpen()).toBe(true)
+    for (const node of ['regtest', 'mainnet', 'signet', '', undefined]) {
+      mockConfig.multisig.network = node
+      expect(() => gen2Network()).toThrow(/do not run on/)
+    }
+    mockConfig.multisig.network = 'testnet'
+    for (const rehearsal of ['testnet', 'mainnet', 'regtest', 'Signet', '']) {
+      mockConfig.features.gen2RehearsalNetwork = rehearsal
+      expect(() => gen2Network()).toThrow(/do not run on/)
+      expect(gen2CreationOpen()).toBe(false)
+    }
+    delete mockConfig.features.gen2RehearsalNetwork
+    expect(() => gen2Network()).toThrow(/do not run on testnet/)
+  })
+
+  it("before any operation the explorer's genesis must be the public signet's: another chain or no answer refuses, with no fallback", async () => {
+    signet()
+    const op = () => issueGen2LeafKeyChallenge(ESCROW_ID, 'BUYER', 'buyer-1', 0, '11'.repeat(32))
+    mockGenesis = TESTNET3_GENESIS
+    expect(await errorOf(op())).toMatch(/does not serve the public signet/)
+    mockGenesis = new Error('explorer down')
+    expect(await errorOf(op())).toMatch(/could not be confirmed/)
+    mockGenesis = SIGNET_GENESIS
+    expect(await errorOf(op())).not.toMatch(/signet rehearsal/)
+    // On regtest the genesis is never read.
+    delete mockConfig.features.gen2RehearsalNetwork
+    mockConfig.multisig.network = 'regtest'
+    mockGenesis = new Error('must not be called')
+    expect(await errorOf(op())).not.toMatch(/signet rehearsal/)
   })
 })
 

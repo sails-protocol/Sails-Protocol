@@ -66,10 +66,21 @@ export interface Gen2Escrow {
   derivedKeys: { buyer: [string, string]; seller: [string, string]; arbiters: [[string, string], [string, string], [string, string]]; internal: string }
 }
 
-type Net = 'mainnet' | 'testnet' | 'regtest'
-const netOf = (network: EscrowKeyNetwork): Net => normalizeBitcoinNetwork(network) as Net
-const btcNet = (n: Net) => (n === 'mainnet' ? bitcoin.networks.bitcoin : n === 'regtest' ? bitcoin.networks.regtest : bitcoin.networks.testnet)
-const versions = (n: Net) => (n === 'mainnet' ? { private: 0x0488ade4, public: 0x0488b21e } : { private: 0x04358394, public: 0x043587cf })
+/**
+ * The networks a Gen-2 escrow may name: the public ones, plus signet, Gen-2's own rehearsal network. Signet shares
+ * testnet's address format (tb1) and coin type, so an address never proves it: the name 'signet' is carried explicitly
+ * in every proof, destination and recovery file. The public BitcoinNetwork type does not change.
+ */
+export type Gen2Net = EscrowKeyNetwork | 'signet'
+type Net = 'mainnet' | 'testnet' | 'regtest' | 'signet'
+/** Canonical Gen-2 network name; throws on anything unknown, never falls back. */
+export const gen2NetOf = (network: Gen2Net): Net => (network === 'signet' ? 'signet' : (normalizeBitcoinNetwork(network) as Net))
+/** The address and key format of a network: signet uses testnet's. */
+export const gen2BtcNetwork = (n: Net) => (n === 'mainnet' ? bitcoin.networks.bitcoin : n === 'regtest' ? bitcoin.networks.regtest : bitcoin.networks.testnet)
+export const gen2KeyVersions = (n: Net) => (n === 'mainnet' ? { private: 0x0488ade4, public: 0x0488b21e } : { private: 0x04358394, public: 0x043587cf })
+const netOf = gen2NetOf
+const btcNet = gen2BtcNetwork
+const versions = gen2KeyVersions
 
 /** Leaf key occurrences, left to right: [placeholder, receive-branch index]. Fixed by the template. */
 const LEAF_KEYS: [number, number][] = [[0, 0], [1, 0], [0, 2], [2, 0], [3, 0], [4, 0], [1, 2], [2, 2], [3, 2], [4, 2]]
@@ -93,13 +104,13 @@ function internalXpub(keys: HDKey[], n: Net): HDKey {
  * whatever origin metadata they carry. A node keeps it unique so one key never serves two escrows or roles. Throws on a
  * malformed or private key.
  */
-export function gen2AccountKeyId(xpub: string, network: EscrowKeyNetwork): string {
+export function gen2AccountKeyId(xpub: string, network: Gen2Net): string {
   const k = parseXpub(xpub, netOf(network))
   return bytesToHex(k.publicKey!) + bytesToHex(k.chainCode!)
 }
 
 /** Builds the policy from the five per-escrow account xpubs; @5 is computed here. Throws on bad input. */
-export function buildGen2Policy(keys: Gen2PolicyKeys, network: EscrowKeyNetwork): Gen2Policy {
+export function buildGen2Policy(keys: Gen2PolicyKeys, network: Gen2Net): Gen2Policy {
   if (!Array.isArray(keys.arbiters) || keys.arbiters.length !== 3) throw new Error('gen2 policy: exactly three arbiter keys')
   const n = netOf(network)
   const five = [keys.buyer, keys.seller, ...keys.arbiters]
@@ -118,7 +129,7 @@ export type Gen2PolicyCheck = { ok: true } | { ok: false; reason: string }
  * own and never trusting the node: the exact template, six distinct well-formed keys, @5 = H with the convention
  * above, and, when `own` is given, its own per-escrow xpub at the placeholder of its own role. Never throws.
  */
-export function verifyGen2Policy(policy: Gen2Policy, network: EscrowKeyNetwork, own?: { role: Gen2Role; xpub: string }): Gen2PolicyCheck {
+export function verifyGen2Policy(policy: Gen2Policy, network: Gen2Net, own?: { role: Gen2Role; xpub: string }): Gen2PolicyCheck {
   try {
     const n = netOf(network)
     if (policy.template !== GEN2_POLICY_TEMPLATE) return { ok: false, reason: 'the policy is not the Gen-2 template' }
@@ -152,7 +163,7 @@ function partyAndQuorum(p: Uint8Array, quorum: Uint8Array[]): Uint8Array {
 }
 
 /** Rebuilds the escrow output from a verified policy (index 0). Throws when verifyGen2Policy() refuses it. */
-export function gen2EscrowFromPolicy(policy: Gen2Policy, network: EscrowKeyNetwork): Gen2Escrow {
+export function gen2EscrowFromPolicy(policy: Gen2Policy, network: Gen2Net): Gen2Escrow {
   const check = verifyGen2Policy(policy, network)
   if (!check.ok) throw new Error(`gen2 policy: ${check.reason}`)
   const n = netOf(network)
@@ -188,11 +199,11 @@ export function gen2EscrowFromPolicy(policy: Gen2Policy, network: EscrowKeyNetwo
  * mainnet only bc1; testnet only tb1; regtest bcrt1 or tb1 (hardware signers register policies on BTC/TBTC only, so a
  * device shows a regtest escrow as tb1p…). Same script, no fallback. Never throws.
  */
-export function deviceAddressMatchesGen2Escrow(address: string, escrow: Pick<Gen2Escrow, 'outputScript'>, network: EscrowKeyNetwork): boolean {
+export function deviceAddressMatchesGen2Escrow(address: string, escrow: Pick<Gen2Escrow, 'outputScript'>, network: Gen2Net): boolean {
   try {
-    // mainnet only bc1; testnet only tb1; regtest bcrt1, or tb1 as a hardware signer shows it.
+    // mainnet only bc1; testnet and signet only tb1; regtest bcrt1, or tb1 as a hardware signer shows it.
     const n = netOf(network)
-    const nets = n === 'mainnet' ? [bitcoin.networks.bitcoin] : n === 'testnet' ? [bitcoin.networks.testnet] : [bitcoin.networks.testnet, bitcoin.networks.regtest]
+    const nets = n === 'regtest' ? [bitcoin.networks.testnet, bitcoin.networks.regtest] : [btcNet(n)]
     for (const net of nets) {
       try {
         return bytesToHex(bitcoin.address.toOutputScript(address, net)) === escrow.outputScript
@@ -216,7 +227,7 @@ const XONLY = /^[0-9a-f]{64}$/
  * and keeps it whole in its recovery file with its own account key, so recovery never needs the node.
  */
 export interface Gen2PublicPolicy {
-  network: 'mainnet' | 'testnet' | 'regtest'
+  network: Net
   /** Checksum of the account-key descriptor: the policy id every proof message carries. A party cannot recompute it. */
   policyVersion: string
   /** @5: the BIP-341 point H with a chain code, depth 0. Nobody can spend with any key derived from it. */
@@ -273,7 +284,7 @@ export function gen2PublicPolicyFromKeys(network: Gen2PublicPolicy['network'], p
 }
 
 /** The node's side: the public policy of a registered (verified) policy. Throws when verifyGen2Policy() refuses it. */
-export function gen2PublicPolicy(policy: Gen2Policy, network: EscrowKeyNetwork): Gen2PublicPolicy {
+export function gen2PublicPolicy(policy: Gen2Policy, network: Gen2Net): Gen2PublicPolicy {
   const escrow = gen2EscrowFromPolicy(policy, network)
   const { internal: _internal, ...derivedKeys } = escrow.derivedKeys
   return gen2PublicPolicyFromKeys(netOf(network), policyVersionOf(escrow), policy.keys[5], derivedKeys)
@@ -322,7 +333,7 @@ const OWN_KEYS: Record<Gen2Role, (d: Gen2PublicPolicy['derivedKeys']) => [string
  * refused, so a changed @5 chain code can never move an existing escrow. The other roles' keys are taken as relayed,
  * as with the account keys today. Never throws.
  */
-export function verifyGen2PublicPolicy(p: Gen2PublicPolicy, network: EscrowKeyNetwork, own?: { role: Gen2Role; xpub: string }, committed?: { outputScript: string }): Gen2PolicyCheck {
+export function verifyGen2PublicPolicy(p: Gen2PublicPolicy, network: Gen2Net, own?: { role: Gen2Role; xpub: string }, committed?: { outputScript: string }): Gen2PolicyCheck {
   try {
     const n = netOf(network)
     if (p?.network !== n) return { ok: false, reason: 'the policy is for another network' }
@@ -370,10 +381,10 @@ const DESTINATION_HEADER = 'Sails escrow payout destination v1'
 const PROOF_VALUE = 1n
 const CHALLENGE = /^[0-9a-f]{64}$/
 const TXID = /^[0-9a-f]{64}$/
-const NETWORKS = ['mainnet', 'testnet', 'regtest']
+const NETWORKS = ['mainnet', 'testnet', 'regtest', 'signet']
 
 export interface Gen2PossessionFields {
-  network: 'mainnet' | 'testnet' | 'regtest'
+  network: Net
   escrowId: string
   role: Gen2Role
   /** The node's single-use nonce for this escrow, policy version, role and key. */
@@ -481,7 +492,7 @@ const KEY_PROOF_HEADER = 'Sails escrow key registration v1'
 const XONLY_KEY = /^[0-9a-f]{64}$/
 
 export interface Gen2KeyProofFields {
-  network: 'mainnet' | 'testnet' | 'regtest'
+  network: Net
   escrowId: string
   role: Gen2Role
   /** The key's branch in its leaves: 0 (bilateral / buyer quorum) or 2 (arbitral / seller quorum). */
@@ -574,7 +585,7 @@ export async function verifyGen2KeyProof(f: Gen2KeyProofFields, signatureHex: st
  * not be changed: an authorized address is final for that outpoint.
  */
 export interface Gen2DestinationFields {
-  network: 'mainnet' | 'testnet' | 'regtest'
+  network: Net
   escrowId: string
   role: 'BUYER' | 'SELLER'
   funded: { txid: string; vout: number }
@@ -644,7 +655,7 @@ export function descriptorChecksum(descriptor: string): string {
  * challenge or destination route returned (message and OP_RETURN note); the transaction is the one the node verifies.
  * The proof key is the role's …/0/0 in the bilateral leaf (parties) or the buyer's quorum leaf (arbiters).
  */
-export function gen2ProofPsbt(p: Gen2PublicPolicy, network: EscrowKeyNetwork, role: Gen2Role, request: { message: string; opReturnNote: string }, origin: { fingerprint: string; path: string }): string {
+export function gen2ProofPsbt(p: Gen2PublicPolicy, network: Gen2Net, role: Gen2Role, request: { message: string; opReturnNote: string }, origin: { fingerprint: string; path: string }): string {
   const check = verifyGen2PublicPolicy(p, network)
   if (!check.ok) throw new Error(`gen2 public policy: ${check.reason}`)
   const pick = OWN_KEYS[role]

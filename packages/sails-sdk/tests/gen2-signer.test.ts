@@ -414,3 +414,35 @@ describe("gen2 reference signer: registration without an account xpub (version 2
     await expect(signer(6).restore(recoveryFile, tx.toHex(), 'regtest')).rejects.toThrow('your key is not at your role in this policy')
   })
 })
+
+describe("gen2 reference signer: the signet rehearsal names its network explicitly (tb1 never proves it)", () => {
+  const ESC = 'esc_signet_1'
+  it("signet keys, proofs and the recovery file are bound to 'signet': never the testnet escrow, never opened as testnet", async () => {
+    const s = signer(1)
+    const [s0, s2] = await s.leafKeys(ESC, 'signet', 'SELLER')
+    const [t0] = await signer(1).leafKeys(ESC, 'testnet', 'SELLER')
+    expect(s0).not.toBe(t0) // the account depends on the network name
+    // A key registration proof for signet does not verify as testnet.
+    const f = { network: 'signet' as const, escrowId: ESC, role: 'SELLER' as const, slot: 2 as const, key: s2, challenge: '5e'.repeat(32) }
+    const req: EscrowSigningRequest<Gen2KeyProofPayloadV2> = {
+      envelope: 1, chain: 'bitcoin', network: 'signet', escrowId: ESC, roundId: f.challenge, operation: 'KEY_POSSESSION', payloadVersion: 2,
+      payload: { psbt: gen2KeyProofPsbt(f, { fingerprint: '00000000', path: 'm' }), role: 'SELLER', slot: 2, key: s2, message: gen2KeyProofMessage(f), opReturnNote: GEN2_KEY_PROOF_NOTE, challenge: f.challenge },
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    }
+    const answer = await s.signKeyRegistration(req)
+    const sig = Buffer.from(bitcoin.Psbt.fromBase64(answer.payload!.psbt).data.inputs[0].tapScriptSig![0].signature).toString('hex')
+    expect(await verifyGen2KeyProof(f, sig, () => true)).toBe(true)
+    expect(await verifyGen2KeyProof({ ...f, network: 'testnet' }, sig, () => true)).toBe(false)
+    // The version-3 recovery file says 'signet' and is refused as testnet.
+    const signers = ROLES.map((_, i) => signer(i))
+    const keys = await Promise.all(signers.map((x, i) => x.leafKeys(ESC, 'signet', ROLES[i])))
+    const pub = gen2PublicPolicyV2('signet', { buyer: keys[0], seller: keys[1], arbiters: [keys[2], keys[3], keys[4]] })
+    expect(pub.address.startsWith('tb1p')).toBe(true)
+    await signers[1].registerPublic(ESC, 'signet', 'SELLER', pub)
+    const tx = new bitcoin.Transaction(); tx.addInput(Buffer.alloc(32, 3), 0); tx.addOutput(Buffer.from(pub.outputScript, 'hex'), 100_000n)
+    const { recoveryFile } = await signers[1].recordDeposit(ESC, tx.toHex())
+    expect(JSON.parse(recoveryFile)).toMatchObject({ version: 3, network: 'signet' })
+    await expect(signer(1).restore(recoveryFile, tx.toHex(), 'testnet')).rejects.toThrow('the file is for signet, not testnet')
+    await expect(signer(1).restore(recoveryFile, tx.toHex(), 'signet')).resolves.toMatchObject({ escrowId: ESC, network: 'signet' })
+  })
+})

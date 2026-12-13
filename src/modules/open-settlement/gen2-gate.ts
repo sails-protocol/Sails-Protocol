@@ -15,18 +15,31 @@ export const GEN2_OPERATOR_SET_DOMAIN_TAG = 'sails-gen2-operator-set-v1'
  */
 export const GEN2_POLICY_VERSION_PREFIX = 'sails-arbitration-gen2-quorum-v1/'
 
-export type Gen2Network = 'mainnet' | 'testnet' | 'regtest'
-/** The networks Gen-2 runs on. Starts with regtest only; another network is added here by a separate decision, never by config. */
+export type Gen2Network = 'mainnet' | 'testnet' | 'regtest' | 'signet'
+/** The networks Gen-2 runs on by default. Starts with regtest only; another network is added here by a separate decision, never by config. */
 export const GEN2_NETWORKS: readonly Gen2Network[] = ['regtest']
+/**
+ * The one rehearsal network, only with GEN2_REHEARSAL_NETWORK=signet: the node runs MULTISIG_NETWORK=testnet for the
+ * address format, never as the escrow's network, and its explorer must serve the public signet (checked by its genesis).
+ */
+export const GEN2_SIGNET = { nodeNetwork: 'testnet', genesisHash: '00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6' } as const
 
-/** This node's network when Gen-2 runs on it; absent, unknown or not listed is refused, with no fallback. */
+/** This node's Gen-2 network; absent, unknown, unlisted or an inconsistent rehearsal setting is refused, with no fallback. */
 export function gen2Network(): Gen2Network {
   const n = config.multisig?.network as Gen2Network | undefined
-  if (!n || !GEN2_NETWORKS.includes(n)) throw new EscrowError(`Gen-2 Taproot escrows do not run on ${n ?? 'an unset network'} on this node.`, 'DISABLED')
-  return n
+  const rehearsal = config.features?.gen2RehearsalNetwork
+  if (rehearsal === undefined) {
+    if (n && GEN2_NETWORKS.includes(n)) return n
+  } else if (rehearsal === 'signet' && n === GEN2_SIGNET.nodeNetwork) {
+    return 'signet'
+  }
+  const what = rehearsal === undefined ? (n ?? 'an unset network') : `rehearsal network ${rehearsal || '(empty)'} with node network ${n ?? '(unset)'}`
+  throw new EscrowError(`Gen-2 Taproot escrows do not run on ${what} on this node.`, 'DISABLED')
 }
 
-const listed = (): boolean => GEN2_NETWORKS.includes(config.multisig?.network as Gen2Network)
+const listed = (): boolean => {
+  try { gen2Network(); return true } catch { return false }
+}
 
 /** Open only with GEN2_TAPROOT_ESCROW=true on a listed network. Existing escrows never pass through here. */
 export function gen2CreationOpen(): boolean {

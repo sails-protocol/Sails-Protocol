@@ -6,9 +6,10 @@ import {
   encryptedRegistry, entropyFromPhrase, fingerprintOf, loadSealed, open, phraseCheckPasses, phraseCheckPositions, phraseOf, seal, seedOf, storeSealed,
   type KeyValue,
 } from '../src/escrow-signer/vault'
-import { armAfterDelay, buildNetwork, CONFIRM_DELAY_MS } from '../src/escrow-signer/app'
+import { armAfterDelay, buildNetwork, CONFIRM_DELAY_MS, requestMatchesBuild } from '../src/escrow-signer/app'
 import { ESCROW_SIGNER_ENVIRONMENTS, escrowSignerEnvironment } from '../src/escrow-signer/environments'
 import { refusal } from '../src/escrow-signer/reasons'
+import { T } from '../src/escrow-signer/texts'
 
 const kv = (): KeyValue & { raw: Map<string, string> } => {
   const raw = new Map<string, string>()
@@ -151,14 +152,16 @@ describe("escrow signer builds per environment", () => {
   it("an absent or unknown environment fails the build; the local build fixes regtest and returns only to the local Market", () => {
     for (const name of [undefined, '', 'prod', 'Local', 'toString', '__proto__']) expect(() => escrowSignerEnvironment(name)).toThrow(/unknown build environment/)
     expect(escrowSignerEnvironment('local')).toEqual({ name: 'local', network: 'regtest', returnTo: ['http://localhost:5240/trade', 'http://127.0.0.1:5240/trade'], localhost: true })
-    expect(Object.keys(ESCROW_SIGNER_ENVIRONMENTS)).toEqual(['local'])
+    expect(Object.keys(ESCROW_SIGNER_ENVIRONMENTS)).toEqual(['local', 'local-signet'])
+    expect(escrowSignerEnvironment('local-signet')).toMatchObject({ network: 'signet', localhost: true })
+    expect(T.testNetwork('signet')).toContain('(signet)')
   })
 
   it("refuses an unlisted network, localhost outside the local build, plain http, and a return address that is not an exact origin and path", () => {
     const one = (env: object, name = 'staging') => () => escrowSignerEnvironment(name, { [name]: { network: 'regtest', returnTo: [], localhost: false, ...env } as never })
     expect(one({ network: 'testnet' })).toThrow(/not listed/)
     expect(one({ network: 'mainnet' })).toThrow(/not listed/)
-    expect(one({ localhost: true, returnTo: ['http://localhost:5240/trade'] })).toThrow(/only the local build/)
+    expect(one({ localhost: true, returnTo: ['http://localhost:5240/trade'] })).toThrow(/only a local build/)
     expect(one({ returnTo: ['http://localhost:5240/trade'] })).toThrow(/not https/)
     expect(one({ returnTo: ['http://market.example/trade'] })).toThrow(/not https/)
     for (const bad of ['https://market.example/trade?x=1', 'https://market.example/trade#a', 'https://u@market.example/trade', 'https://market.example', 'not a url']) expect(one({ returnTo: [bad] })).toThrow(/exact origin and path|bad return address/)
@@ -167,7 +170,13 @@ describe("escrow signer builds per environment", () => {
 
   it("the page starts only with a listed network fixed by its build", () => {
     expect(buildNetwork('regtest')).toBe('regtest')
+    expect(buildNetwork('signet')).toBe('signet')
     for (const n of [undefined, '', 'testnet', 'mainnet', 'Regtest', 1]) expect(() => buildNetwork(n)).toThrow(/names no listed network/)
+    // A request is answered only for the build's own network: testnet never stands in for signet, nor regtest for it.
+    expect(requestMatchesBuild({ network: 'signet' }, 'signet')).toBe(true)
+    for (const [req, net] of [[{ network: 'testnet' }, 'signet'], [{ network: 'regtest' }, 'signet'], [{ network: 'signet' }, 'regtest'], [{}, 'regtest'], [null, 'regtest']] as const) {
+      expect(requestMatchesBuild(req, net)).toBe(false)
+    }
   })
 })
 

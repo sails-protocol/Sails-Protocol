@@ -60,7 +60,10 @@ npx ts-node --transpile-only scripts/resolve-held-settlement-provenance.ts --eff
 
 ## Known limits
 
-- Network and flag: every Gen-2 operation on an escrow is refused off regtest. `GEN2_TAPROOT_ESCROW` gates creation
+- Network and flag: every Gen-2 operation on an escrow runs on regtest only, or on signet only when the node sets
+  `GEN2_REHEARSAL_NETWORK=signet` with `MULTISIG_NETWORK=testnet` (testnet's address format, never the escrow's network).
+  On signet, the explorer's genesis block must be the public signet's before any operation; otherwise nothing is done.
+  An address never tells signet from testnet: proofs, destinations and recovery files name the network. `GEN2_TAPROOT_ESCROW` gates creation
   only: with it off, escrows already created keep their whole lifecycle (keys, proofs, deposit, destination, spend,
   reconciliation) under the same authorizations.
 - The escrow moves after 3 confirmations of the spend. A reorganization before that leaves it open ("waiting for

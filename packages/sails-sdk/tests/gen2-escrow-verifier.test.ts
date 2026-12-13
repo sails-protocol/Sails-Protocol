@@ -118,10 +118,10 @@ describe("bitcoin escrow verifier: spend requests", () => {
     expect(verifyGen2PublicDestination({ network: 'regtest', escrowId: 'e-1', role: 'BUYER', funded: { txid: FUNDED.txid, vout: FUNDED.vout }, address: PAYOUT }, BUYER_PAYEE.signature, pub)).toBe(true)
   })
 
-  it("networks: only the listed ones (regtest), with no fallback; a request whose network diverges from its policy is refused", () => {
-    expect(GEN2_SIGNING_NETWORKS).toEqual(['regtest'])
+  it("networks: only the listed ones (regtest, and signet for the rehearsal), with no fallback; a request whose network diverges from its policy is refused", () => {
+    expect(GEN2_SIGNING_NETWORKS).toEqual(['regtest', 'signet'])
     const r0 = request()
-    for (const n of ['testnet', 'mainnet', 'signet', 'Regtest', '', undefined]) {
+    for (const n of ['testnet', 'mainnet', 'Signet', 'Regtest', '', undefined]) {
       const r = { ...r0, network: n } as unknown as EscrowSigningRequest<Gen2SpendPayloadV1>
       expect(checkEscrowSigningRequest(r)).toEqual({ ok: false, reason: 'unknown network for this chain' })
       // The payload check alone refuses it too, when called without the envelope check.

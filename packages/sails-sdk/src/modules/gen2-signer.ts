@@ -17,20 +17,18 @@ import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { normalizeBitcoinNetwork } from '@satsails/p2p-schemas'
 import { bytesToHex, hexToBytes } from '../encoding'
-import { GEN2_PUBLIC_POLICY_V2, gen2EscrowFromPolicy, gen2KeyProofRequest, gen2TapleafHash, verifyGen2Policy, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
+import { GEN2_PUBLIC_POLICY_V2, gen2BtcNetwork, gen2EscrowFromPolicy, gen2KeyVersions, gen2NetOf, type Gen2Net, gen2KeyProofRequest, gen2TapleafHash, verifyGen2Policy, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
 import { GEN2_ESCROW_ID, checkGen2SignedPsbt, finalizeGen2Psbt, gen2RecoveryFile, gen2RecoveryFileV3, gen2SpendPsbt, openGen2RecoveryFile, openGen2RecoveryFileV3, type Gen2Funded, type Gen2SpendPath, type Gen2SpendPolicy } from './gen2-spend'
-import type { EscrowKeyNetwork } from './escrow-key-derivation'
 import { checkEscrowSigningRequest, escrowSigningRequestDigest, type EscrowSigningRequest, type EscrowSigningResponse } from './escrow-signing'
 import { gen2SpendRequestSummary, registerBitcoinEscrowChain, type Gen2KeyProofPayloadV2, type Gen2ProofPayloadV1, type Gen2SignedPayloadV1, type Gen2SpendPayloadV1 } from './gen2-escrow-verifier'
 
 bitcoin.initEccLib(ecc)
 
-type Net = 'mainnet' | 'testnet' | 'regtest'
-const netOf = (network: EscrowKeyNetwork): Net => normalizeBitcoinNetwork(network) as Net
-const btcNet = (n: Net) => (n === 'mainnet' ? bitcoin.networks.bitcoin : n === 'regtest' ? bitcoin.networks.regtest : bitcoin.networks.testnet)
-const versions = (n: Net) => (n === 'mainnet' ? { private: 0x0488ade4, public: 0x0488b21e } : { private: 0x04358394, public: 0x043587cf })
+type Net = ReturnType<typeof gen2NetOf>
+const netOf = gen2NetOf
+const btcNet = gen2BtcNetwork
+const versions = gen2KeyVersions
 const ROLES: Gen2Role[] = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
 const ESCROW_ID = GEN2_ESCROW_ID
 const utf8 = (s: string) => new TextEncoder().encode(s)
@@ -38,7 +36,7 @@ const utf8 = (s: string) => new TextEncoder().encode(s)
 export const GEN2_ACCOUNT_TAG = 'sails-gen2-account'
 
 /** 31-bit hardened account index for (network, role, escrow). Fields are length-prefixed so no two inputs collide by concatenation. */
-export function gen2AccountIndex(network: EscrowKeyNetwork, role: Gen2Role, escrowId: string): number {
+export function gen2AccountIndex(network: Gen2Net, role: Gen2Role, escrowId: string): number {
   if (!ROLES.includes(role)) throw new Error('gen2 signer: unknown role')
   if (!ESCROW_ID.test(String(escrowId))) throw new Error('gen2 signer: bad escrow id')
   const parts = [GEN2_ACCOUNT_TAG, netOf(network), role, escrowId].map(utf8)
@@ -47,7 +45,7 @@ export function gen2AccountIndex(network: EscrowKeyNetwork, role: Gen2Role, escr
 }
 
 /** m/48'/coin'/acct'/3' (the per-escrow account shape the hardware-signer rehearsal registered). */
-export function gen2AccountPath(network: EscrowKeyNetwork, role: Gen2Role, escrowId: string): string {
+export function gen2AccountPath(network: Gen2Net, role: Gen2Role, escrowId: string): string {
   return `m/48'/${netOf(network) === 'mainnet' ? 0 : 1}'/${gen2AccountIndex(network, role, escrowId)}'/3'`
 }
 
@@ -135,14 +133,14 @@ export class Gen2Signer {
     return this.master.fingerprint.toString(16).padStart(8, '0')
   }
 
-  private account(network: EscrowKeyNetwork, role: Gen2Role, escrowId: string): HDKey {
+  private account(network: Gen2Net, role: Gen2Role, escrowId: string): HDKey {
     const n = netOf(network)
     const k = this.master.derive(gen2AccountPath(network, role, escrowId))
     return new HDKey({ privateKey: k.privateKey!, chainCode: k.chainCode!, versions: versions(n) })
   }
 
   /** Step (a): only the per-escrow account xpub. Refuses an escrow already registered and an account collision. */
-  async accountXpub(escrowId: string, network: EscrowKeyNetwork, role: Gen2Role): Promise<string> {
+  async accountXpub(escrowId: string, network: Gen2Net, role: Gen2Role): Promise<string> {
     const path = gen2AccountPath(network, role, escrowId)
     if (await this.store.get(escrowId)) throw new Error('gen2 signer: this escrow is already registered')
     const clash = (await this.store.list()).find((r) => r.accountPath === path && r.network === netOf(network))
@@ -154,7 +152,7 @@ export class Gen2Signer {
    * Version 2, step (a): this role's two leaf keys for the escrow ([slot 0, slot 2], x-only), with no account xpub. Same
    * refusals as accountXpub(). Each key is then proved on its own with a key registration request.
    */
-  async leafKeys(escrowId: string, network: EscrowKeyNetwork, role: Gen2Role): Promise<[string, string]> {
+  async leafKeys(escrowId: string, network: Gen2Net, role: Gen2Role): Promise<[string, string]> {
     await this.accountXpub(escrowId, network, role)
     const a = this.account(network, role, escrowId)
     return [0, 2].map((b) => bytesToHex(a.deriveChild(b).deriveChild(0).publicKey!.subarray(1))) as [string, string]
@@ -164,7 +162,7 @@ export class Gen2Signer {
    * Version 2, step (b): the public policy the node built from the ten keys, checked on its own with this signer's own
    * keys at its role (the account key never leaves this signer), then registered as register() does.
    */
-  async registerPublic(escrowId: string, network: EscrowKeyNetwork, role: Gen2Role, policy: Gen2PublicPolicy): Promise<Gen2Registration> {
+  async registerPublic(escrowId: string, network: Gen2Net, role: Gen2Role, policy: Gen2PublicPolicy): Promise<Gen2Registration> {
     if (!String(policy?.policyVersion).startsWith(GEN2_PUBLIC_POLICY_V2)) throw new Error('gen2 signer: this policy is not built from leaf keys')
     const check = verifyGen2PublicPolicy(policy, network, { role, xpub: this.account(network, role, escrowId).publicExtendedKey })
     if (!check.ok) throw new Error(`gen2 signer: ${check.reason}`)
@@ -184,7 +182,7 @@ export class Gen2Signer {
    * Step (b): the full policy, checked on its own with this signer's xpub at its role (exact template, internal key),
    * rebuilt to its address. Registering the same policy again is a no-op; a different one for the same escrow is refused.
    */
-  async register(escrowId: string, network: EscrowKeyNetwork, role: Gen2Role, policy: Gen2Policy): Promise<Gen2Registration> {
+  async register(escrowId: string, network: Gen2Net, role: Gen2Role, policy: Gen2Policy): Promise<Gen2Registration> {
     const own = this.account(network, role, escrowId).publicExtendedKey
     const check = verifyGen2Policy(policy, network, { role, xpub: own })
     if (!check.ok) throw new Error(`gen2 signer: ${check.reason}`)
@@ -272,7 +270,7 @@ export class Gen2Signer {
   }
 
   /** Restores an escrow from its recovery file and the pasted deposit transaction (the seed alone gives the keys). */
-  async restore(text: string, depositTxHex: string, network: EscrowKeyNetwork): Promise<Gen2Registration> {
+  async restore(text: string, depositTxHex: string, network: Gen2Net): Promise<Gen2Registration> {
     const open = await this.openRecovery(text, depositTxHex, network)
     if (!open.ok) throw new Error(`gen2 signer: ${open.reason}`)
     const existing = await this.store.get(open.escrowId)
@@ -383,7 +381,7 @@ export class Gen2Signer {
     const check = checkEscrowSigningRequest(request)
     if (!check.ok) throw new Error(`gen2 signer: ${check.reason}`)
     if (!ESCROW_ID.test(request.escrowId)) throw new Error('gen2 signer: bad escrow id')
-    const net = netOf(request.network as EscrowKeyNetwork)
+    const net = netOf(request.network as Gen2Net)
     const { role, slot, key } = request.payload
     if (!ROLES.includes(role) || bytesToHex(this.account(net, role, request.escrowId).deriveChild(slot).deriveChild(0).publicKey!.subarray(1)) !== key) {
       throw new Error('gen2 signer: your key is not at this role and slot in this escrow')
@@ -414,7 +412,7 @@ export class Gen2Signer {
     const check = checkEscrowSigningRequest(request)
     if (!check.ok) throw new Error(`gen2 signer: ${check.reason}`)
     if (!ESCROW_ID.test(request.escrowId)) throw new Error('gen2 signer: bad escrow id')
-    const net = netOf(request.network as EscrowKeyNetwork)
+    const net = netOf(request.network as Gen2Net)
     const role = request.payload.role
     if (!ROLES.includes(role) || !verifyGen2PublicPolicy(request.payload.policy, net, { role, xpub: this.account(net, role, request.escrowId).publicExtendedKey }).ok) throw new Error('gen2 signer: your key is not at this role in this escrow')
     const registered = await this.store.get(request.escrowId)
@@ -430,7 +428,7 @@ export class Gen2Signer {
     if (!check.ok) throw new Error(`gen2 signer: ${check.reason}`)
     if (request.operation !== 'RELEASE' || request.payload.path !== 'BILATERAL') throw new Error('gen2 signer: this version signs a cooperative release only')
     if (!ESCROW_ID.test(request.escrowId)) throw new Error('gen2 signer: bad escrow id')
-    const net = netOf(request.network as EscrowKeyNetwork)
+    const net = netOf(request.network as Gen2Net)
     const role = (['BUYER', 'SELLER'] as const).find((r) => verifyGen2PublicPolicy(request.payload.policy, net, { role: r, xpub: this.account(net, r, request.escrowId).publicExtendedKey }).ok)
     if (!role) throw new Error('gen2 signer: your key is not a party in this escrow')
     const registered = await this.store.get(request.escrowId)
@@ -469,7 +467,7 @@ export class Gen2Signer {
    * Opens a recovery file with this signer's own key at the file's role. The escrow id and role come from the file alone
    * (they only pick which account to derive; the policy check then requires that account's key at that role).
    */
-  async openRecovery(text: string, depositTxHex: string, network: EscrowKeyNetwork): Promise<Gen2SignerRecoveryOpen> {
+  async openRecovery(text: string, depositTxHex: string, network: Gen2Net): Promise<Gen2SignerRecoveryOpen> {
     let role: Gen2Role, escrowId: string, version: unknown
     try { ({ role, escrowId, version } = JSON.parse(String(text))) } catch { return { ok: false, reason: 'this is not an escrow recovery file' } }
     if (!ROLES.includes(role)) return { ok: false, reason: 'unknown role in the file' }

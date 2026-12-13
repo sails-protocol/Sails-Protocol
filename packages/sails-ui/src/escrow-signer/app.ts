@@ -90,11 +90,16 @@ export function idbStore(name = 'sails-escrow-signer'): KeyValue {
   }
 }
 
+/** A request is answered only for the network fixed in this build (signet is never read as testnet, or the reverse). */
+export function requestMatchesBuild(req: unknown, network: EscrowSignerNetwork): boolean {
+  return (req as { network?: unknown } | null)?.network === network
+}
+
 export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pendingRequest: unknown = null): Promise<void> {
   const NETWORK = buildNetwork()
   let pending = pendingRequest
   const show = (...children: Child[]) => {
-    root.replaceChildren(h('header', {}, h('strong', {}, T.brand), h('p', {}, T.header), h('p', { class: 'warning' }, T.regtestOnly), h('p', { class: 'note' }, T.version(VERSION))), h('main', {}, ...children))
+    root.replaceChildren(h('header', {}, h('strong', {}, T.brand), h('p', {}, T.header), h('p', { class: 'warning' }, T.testNetwork(NETWORK)), h('p', { class: 'note' }, T.version(VERSION))), h('main', {}, ...children))
     root.querySelector<HTMLElement>('h1')?.focus()
   }
   // Never inside another page (the host also sends frame-ancestors 'none'; this covers a missing header or a local file).
@@ -329,6 +334,8 @@ export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pending
     }
 
     const requestFlow = async (req: SpendRequest, err: HTMLElement) => {
+      // Only requests for the network this build fixed; the request's own claim never changes it.
+      if (!requestMatchesBuild(req, NETWORK)) { fail(err, new Error('unknown network for this chain')); return }
       if (PROOFS.includes(String(req?.operation))) { await proofFlow(req as unknown as ProofRequest, err); return }
       let review: Gen2Review
       try { review = await signer.reviewRequest(req) } catch (e) { fail(err, e); return }
