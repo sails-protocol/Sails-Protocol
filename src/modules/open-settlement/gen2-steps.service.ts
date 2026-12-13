@@ -8,14 +8,14 @@ import { Prisma } from '@prisma/client'
 import { config } from '../../config'
 import { prisma } from '../../common/database'
 import { EscrowError, ForbiddenError } from '../../common/errors'
-import { assertActsFor, GEN2_ROLES, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
+import { assertActsFor, gen2DepositAddress, GEN2_ROLES, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
 import { gen2DepositOutpoint, gen2DepositRecordSigningRequest, gen2PolicyConfirmationSigningRequest, type Gen2Role } from './gen2-btc'
 import { gen2Network, GEN2_SPEND_CONFIRMATIONS } from './gen2-gate'
 import { fetchAddressUtxos, fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionExistence, fetchTransactionHex } from './multisig.provider'
 
 export type Gen2NextStep =
   | 'register-key' | 'prove-possession' | 'wait-for-other-keys' | 'confirm-descriptor' | 'wait-for-funding' | 'bind-deposit'
-  | 'authorize-destination' | 'mark-payment' | 'wait-for-payment' | 'sign-spend' | 'wait-for-spend' | 'wait-for-confirmations' | 'done'
+  | 'authorize-destination' | 'wait-for-other-destination' | 'mark-payment' | 'wait-for-payment' | 'sign-spend' | 'wait-for-spend' | 'wait-for-confirmations' | 'done'
 
 /**
  * A transaction's confirmation count from the explorer, or null when it cannot be stated: the explorer failed, or it
@@ -65,9 +65,9 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   const mine = await rolesOf(escrow, participantId)
 
   const own = { escrowId, role: { in: mine } }
-  const [policyV1, policyV2, accountKeys, leafKeys, possessions, confirmations, destinations, plans, broadcast, allPossessions, allConfirmations] = await Promise.all([
-    prisma.gen2EscrowPolicy.findUnique({ where: { escrowId }, select: { escrowId: true, address: true } }),
-    prisma.gen2EscrowPublicPolicy.findUnique({ where: { escrowId }, select: { escrowId: true, address: true } }),
+  const [policyV1, policyV2, accountKeys, leafKeys, possessions, confirmations, destinations, plans, broadcast, partyDestinations] = await Promise.all([
+    prisma.gen2EscrowPolicy.findUnique({ where: { escrowId }, select: { escrowId: true } }),
+    prisma.gen2EscrowPublicPolicy.findUnique({ where: { escrowId }, select: { escrowId: true } }),
     prisma.gen2EscrowKey.findMany({ where: own, select: { role: true } }),
     prisma.gen2EscrowLeafKey.findMany({ where: own, select: { role: true, slot: true } }),
     prisma.gen2KeyPossession.findMany({ where: own, select: { role: true } }),
@@ -75,9 +75,8 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     prisma.gen2DestinationAuthorization.findMany({ where: own, select: { role: true, address: true, fundingTxid: true, fundingVout: true } }),
     prisma.gen2SpendPlan.findMany({ where: { escrowId }, select: { kind: true, path: true, txid: true } }),
     prisma.gen2SpendBroadcast.findUnique({ where: { escrowId }, select: { txid: true } }),
-    // Every role's proofs, as roles only: the deposit address is offered once all five proved possession and both parties confirmed.
-    prisma.gen2KeyPossession.findMany({ where: { escrowId }, select: { role: true } }),
-    prisma.gen2DescriptorConfirmation.findMany({ where: { escrowId }, select: { role: true } }),
+    // Which parties authorized a payout address, as roles only (never another party's address).
+    prisma.gen2DestinationAuthorization.findMany({ where: { escrowId }, select: { role: true } }),
   ])
   const signatures = await prisma.gen2SpendSignature.findMany({ where: own, select: { role: true, txid: true } })
   const funded = escrow.txLockId && escrow.txLockVout !== null && escrow.txLockVout !== undefined ? { txid: escrow.txLockId, vout: escrow.txLockVout } : null
@@ -88,9 +87,11 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   const leafRoles = (path: string): Gen2Role[] => path === 'BILATERAL' ? ['BUYER', 'SELLER'] : [path === 'BUYER_WITH_QUORUM' ? 'BUYER' : 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
   // Only the plans the caller can sign: kind, path and transaction id; the plan itself comes from the spend request.
   const myPlans = plans.filter((p) => leafRoles(p.path).some((r) => mine.includes(r)))
-  // The same rule as the deposit check (a confirmation row is written only for the policy's own checksum).
-  const depositReady = policy !== null && GEN2_ROLES.every((r) => has(allPossessions, r)) && ['BUYER', 'SELLER'].every((r) => has(allConfirmations, r as Gen2Role))
-  const deposit = depositReady ? { address: policy.address, amount: new Prisma.Decimal(String(escrow.lockedAmount)).toFixed(8), asset: String(escrow.asset) } : null
+  // The deposit check itself (every possession, both parties' confirmation of the policy's checksum), read without throwing.
+  const depositAddress = policy !== null ? await gen2DepositAddress(escrowId) : null
+  const deposit = depositAddress ? { address: depositAddress, amount: new Prisma.Decimal(String(escrow.lockedAmount)).toFixed(8), asset: String(escrow.asset) } : null
+  // Both spend paths can be signed before the payment outside the escrow: both parties' payout addresses come first.
+  const bothDestinations = has(partyDestinations, 'BUYER') && has(partyDestinations, 'SELLER')
   // Seen = a confirmed output at the address; binding it (the seller's lock) still checks the exact amount, script and depth.
   const depositSeen = deposit !== null && !funded && mine.includes('SELLER') ? await confirmedDepositSeen(deposit.address) : false
 
@@ -109,7 +110,7 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     else if (isParty(role) && !destination) next = 'authorize-destination'
     else if (pending.length) next = 'sign-spend'
     // The payment between the parties happens outside the escrow; the buyer marks it, which moves the escrow to PAYMENT_PENDING.
-    else if (isParty(role) && escrow.status === 'FUNDS_LOCKED') next = role === 'BUYER' ? 'mark-payment' : 'wait-for-payment'
+    else if (isParty(role) && escrow.status === 'FUNDS_LOCKED') next = !bothDestinations ? 'wait-for-other-destination' : role === 'BUYER' ? 'mark-payment' : 'wait-for-payment'
     else next = 'wait-for-spend'
     return {
       role,

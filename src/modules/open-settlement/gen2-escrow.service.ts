@@ -352,6 +352,16 @@ async function assertDepositReady(escrowId: string) {
   return policy
 }
 
+/** The deposit address once assertDepositReady passes (the same rule, read without throwing); null before. */
+export async function gen2DepositAddress(escrowId: string): Promise<string | null> {
+  try {
+    return (await assertDepositReady(escrowId)).escrow.address
+  } catch (e) {
+    if (e instanceof EscrowError) return null
+    throw e
+  }
+}
+
 /**
  * D1: the escrow's funding is one exact outpoint. Exactly one confirmed, unclaimed UTXO at the policy's address pays the
  * trade amount (the fee is zero on this rail), its transaction output is checked for the policy's script and that

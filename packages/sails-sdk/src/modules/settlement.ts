@@ -256,7 +256,7 @@ export interface EscrowDeposits {
 /** A participant's next action on a two-of-three-plus-arbiters escrow, as GET …/steps reports it. */
 export type EscrowNextStep =
   | "register-key" | "prove-possession" | "wait-for-other-keys" | "confirm-descriptor" | "wait-for-funding" | "bind-deposit"
-  | "authorize-destination" | "mark-payment" | "wait-for-payment" | "sign-spend" | "wait-for-spend" | "wait-for-confirmations" | "done";
+  | "authorize-destination" | "wait-for-other-destination" | "mark-payment" | "wait-for-payment" | "sign-spend" | "wait-for-spend" | "wait-for-confirmations" | "done";
 
 /** One spend plan the caller's role signs: its kind, the path it takes and its transaction id. */
 export interface EscrowStepPlan {

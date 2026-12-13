@@ -53,6 +53,7 @@ jest.mock('../src/modules/open-settlement/gen2-gate', () => ({
 }))
 
 import { gen2StepsFor } from '../src/modules/open-settlement/gen2-steps.service'
+import { buildGen2Policy, gen2EscrowFromPolicy } from '../src/modules/open-settlement/gen2-btc'
 import type { EscrowStepsView } from '../packages/sails-sdk/src/modules/settlement'
 
 // The SDK's public type for GET …/steps is the service's real result: a change on either side fails type checking.
@@ -70,25 +71,40 @@ beforeEach(() => {
   tables = { policies: [], publicPolicies: [], keys: [], leafKeys: [], possessions: [], confirmations: [], destinations: [], plans: [], signatures: [], broadcasts: [] }
 })
 
-const ESCROW_ADDR = 'bcrt1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0'
+// A real recorded policy (five test account keys), so the deposit rule itself runs: the node rebuilds it and compares checksums.
+const FIVE = [
+  'tpubDE1nChiZPpv5nFyAfJrQ81Hf98A8P4AvG4JDiJeWgtuwRchEQ9MZQ8yEhCxAVSyET56NqrdfFpMD1PfATccffxJXPqnhqj5oi8udne296H1',
+  'tpubDF3e1f7CuDY6DSgFWWWVrsobRR6sEavEAe5uxZAJwNb1Aqfakvq9nGENTvFKn1PyLCGuypt7FhBxKZ5ftXxFUiFQF4oS2Yucvw3NXPGQDH9',
+  'tpubDDvEMFzrnV4SS8acCUbCNske7eKbqER2DXm6Vu1wme4zer8D1kyMeF3zC76KaDDUkRWrsDjg2nwkNMPbneb8FRd5TDdVLHgxRBaaQYHEuHd',
+  'tpubDEpNs2qGFD7Xur9XNo6DhkcMCr31FQbjoxrk27j8hQEdnmMP61gpaJaBtWZYmj4UAitCyT43QHnGqeP3gpHZfx2PBWG99ei41VMjJHhz1CQ',
+  'tpubDFUyVnrY5CGR7aRtQMrEmqwyZRSS2AtQHetEtZatT7M884KaF6yjDzcrb98iQHqPD7oKxu9KkNsJ7aPSnjkQAnZjKHDSBUDDC8JAmPw4uc7',
+]
+const POLICY = buildGen2Policy({ buyer: FIVE[0], seller: FIVE[1], arbiters: [FIVE[2], FIVE[3], FIVE[4]] }, 'regtest')
+const OUT = gen2EscrowFromPolicy(POLICY, 'regtest')
+const ESCROW_ADDR = OUT.address
+const CHECKSUM = OUT.descriptor.slice(-8)
+const policyRow = () => ({ escrowId: ESCROW_ID, network: 'regtest', template: POLICY.template, keys: POLICY.keys, descriptorChecksum: CHECKSUM, address: OUT.address, outputScript: OUT.outputScript })
 const ALL_ROLES = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
 const readyForDeposit = () => {
-  tables.publicPolicies.push({ escrowId: ESCROW_ID, address: ESCROW_ADDR })
+  tables.policies.push(policyRow())
   for (const r of ALL_ROLES) { tables.keys.push(row(r)); tables.possessions.push(row(r)) }
-  tables.confirmations.push(row('BUYER'), row('SELLER'))
+  tables.confirmations.push(row('BUYER', { descriptorChecksum: CHECKSUM }), row('SELLER', { descriptorChecksum: CHECKSUM }))
 }
 
 describe("gen-2 steps: deposit, binding and the payment mark", () => {
-  it("the deposit address is offered only once every role proved its key and both parties confirmed the descriptor", async () => {
-    tables.publicPolicies.push({ escrowId: ESCROW_ID, address: ESCROW_ADDR })
+  it("the deposit address is offered only by the deposit rule itself: every role proved its key and both parties confirmed this policy's checksum", async () => {
+    tables.policies.push(policyRow())
     for (const r of ALL_ROLES) tables.keys.push(row(r))
     for (const r of ALL_ROLES.slice(0, 4)) tables.possessions.push(row(r))
-    tables.confirmations.push(row('BUYER'), row('SELLER'))
+    tables.confirmations.push(row('BUYER', { descriptorChecksum: CHECKSUM }), row('SELLER', { descriptorChecksum: CHECKSUM }))
     expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).deposit).toBeNull() // one arbiter has not proved its key
     tables.possessions.push(row('ARBITER_3'))
     tables.confirmations.pop()
     expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).deposit).toBeNull() // the seller has not confirmed the descriptor
-    tables.confirmations.push(row('SELLER'))
+    tables.confirmations.push(row('SELLER', { descriptorChecksum: 'qqqqqqqq' }))
+    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).deposit).toBeNull() // a confirmation of another checksum does not count
+    tables.confirmations.pop()
+    tables.confirmations.push(row('SELLER', { descriptorChecksum: CHECKSUM }))
     expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).deposit).toEqual({ address: ESCROW_ADDR, amount: '0.00100000', asset: 'BTC' })
     expect((await gen2StepsFor(ESCROW_ID, 'arb-1')).deposit).toEqual({ address: ESCROW_ADDR, amount: '0.00100000', asset: 'BTC' })
   })
@@ -112,6 +128,10 @@ describe("gen-2 steps: deposit, binding and the payment mark", () => {
   it("after both destinations the buyer marks the payment and the seller waits; a spend asked for comes first", async () => {
     readyForDeposit()
     Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 0 })
+    tables.destinations.push(row('BUYER', { address: BUYER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }))
+    expect(await nextOf('buyer-1')).toBe('wait-for-other-destination') // the seller's payout address is still missing: no payment yet
+    expect(await nextOf('seller-1')).toBe('authorize-destination')
+    tables.destinations.pop()
     tables.destinations.push(row('BUYER', { address: BUYER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }), row('SELLER', { address: SELLER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }))
     expect(await nextOf('buyer-1')).toBe('mark-payment')
     expect(await nextOf('seller-1')).toBe('wait-for-payment')
@@ -147,6 +167,8 @@ describe("gen-2 steps: resume the same escrow from recorded facts", () => {
     Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 1 })
     expect(await nextOf('buyer-1')).toBe('authorize-destination')
     tables.destinations.push(row('BUYER', { address: BUYER_ADDR, fundingTxid: FUNDED, fundingVout: 1, signature: 'aa'.repeat(64) }))
+    expect(await nextOf('buyer-1')).toBe('wait-for-other-destination')
+    tables.destinations.push(row('SELLER', { address: SELLER_ADDR, fundingTxid: FUNDED, fundingVout: 1, signature: 'bb'.repeat(64) }))
     expect(await nextOf('buyer-1')).toBe('mark-payment')
     escrowRow!.status = 'PAYMENT_PENDING'
     expect(await nextOf('buyer-1')).toBe('wait-for-spend')
