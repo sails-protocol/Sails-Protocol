@@ -74,6 +74,17 @@ describe('createEscrow() A1: bound to the COMMITTED pair of the trade\'s own Int
     expect(repoCreate.mock.calls[1][0].commitmentPairId).toBeUndefined()
   })
 
+  it('the escrow period is the node-configured one: a caller-supplied timelockHours is ignored', async () => {
+    mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
+    mockLock.mockResolvedValue({ row: pair('pair-7', 'MULTISIG'), readiness: { ok: true }, t: new Date() })
+    await service.createEscrow({ ...input('MULTISIG'), timelockHours: 9999 }, 'buyer-1')
+    await service.createEscrow({ ...input('MULTISIG'), timelockHours: 1 }, 'buyer-1')
+    const { config } = jest.requireMock('../src/config')
+    expect(config.trade.defaultTimelockHours).toBeGreaterThan(0)
+    expect(repoCreate.mock.calls[0][0].timelockHours).toBe(config.trade.defaultTimelockHours)
+    expect(repoCreate.mock.calls[1][0].timelockHours).toBe(config.trade.defaultTimelockHours)
+  })
+
   it('a trade the caller is not a party to is refused BEFORE any pair lock (no lock without authorization)', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
     await expect(service.createEscrow(input('MULTISIG'), 'stranger')).rejects.toThrow(/not a counterparty/)
