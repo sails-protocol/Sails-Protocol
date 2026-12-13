@@ -39,6 +39,11 @@ jest.mock('../src/modules/open-settlement/gen2-gate', () => ({
 }))
 
 import { gen2StepsFor } from '../src/modules/open-settlement/gen2-steps.service'
+import type { EscrowStepsView } from '../packages/sails-sdk/src/modules/settlement'
+
+// The SDK's public type for GET …/steps is the service's real result: a change on either side fails type checking.
+type StepsResult = Awaited<ReturnType<typeof gen2StepsFor>>
+export const stepsTypeMatches: [StepsResult extends EscrowStepsView ? true : false, EscrowStepsView['roles'][number]['next'] extends StepsResult['roles'][number]['next'] ? true : false] = [true, true]
 
 const row = (role: string, extra: Row = {}) => ({ escrowId: ESCROW_ID, role, ...extra })
 const nextOf = async (participantId: string, role = participantId.startsWith('buyer') ? 'BUYER' : participantId.startsWith('seller') ? 'SELLER' : 'ARBITER_1') =>

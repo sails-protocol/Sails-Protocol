@@ -857,6 +857,17 @@ describe('SailsSettlementModule — RFC-021 settlement gaps', () => {
     expect(init.headers.authorization).toBe('Bearer session-abc')
   })
 
+  it("getSteps() hits GET /v1/settlement/gen2/escrows/:id/steps WITH auth and returns the server's view as is", async () => {
+    const view = { escrowId: 'escrow-1', status: 'CREATED', policyReady: false, funded: null, spend: null, roles: [{ role: 'BUYER', keyRegistered: false, possessionVerified: false, descriptorConfirmed: false, destination: null, signed: [], pending: [], next: 'register-key' }] }
+    const fetchImpl = fakeFetch(200, { success: true, data: view })
+    const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
+
+    expect(await settlement.getSteps('escrow-1')).toEqual(view)
+    const [url, init] = fetchImpl.mock.calls[0]
+    expect(url).toBe('http://localhost:3000/v1/settlement/gen2/escrows/escrow-1/steps')
+    expect(init.headers.authorization).toBe('Bearer session-abc')
+  })
+
   it('getFeeStatement() hits GET /v1/settlement/fee-statement WITH auth and the requested page', async () => {
     const data = { state: 'NO_RECIPIENT', entries: null, limit: 10, offset: 20 }
     const fetchImpl = fakeFetch(200, { success: true, data })
