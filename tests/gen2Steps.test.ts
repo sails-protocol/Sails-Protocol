@@ -105,7 +105,7 @@ describe("gen-2 steps: resume the same escrow from recorded facts", () => {
     tables.policies.push({ escrowId: ESCROW_ID })
     let s = await gen2StepsFor(ESCROW_ID, 'buyer-1')
     expect(s.depositChain).toBeNull()
-    expect(s.release).toEqual({ state: 'not-broadcast', txid: null, confirmations: 0, required: 2 })
+    expect(s.release).toEqual({ state: 'not-broadcast', txid: null, confirmations: 0, required: 3 }) // the spend's own rule, not the deposit's
     expect(JSON.stringify(s)).not.toMatch(/payment|fiat|paid/i)
     Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 1 })
     mockChain.txs[FUNDED] = { height: null, exists: true }
@@ -115,13 +115,16 @@ describe("gen-2 steps: resume the same escrow from recorded facts", () => {
     const spend = 'ee'.repeat(32)
     tables.broadcasts.push({ escrowId: ESCROW_ID, txid: spend, rawHex: '00' })
     mockChain.txs[spend] = { height: null, exists: true }
-    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).release).toEqual({ state: 'broadcast', txid: spend, confirmations: 0, required: 2 })
+    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).release).toEqual({ state: 'broadcast', txid: spend, confirmations: 0, required: 3 })
     mockChain.txs[spend] = { height: 100, exists: true }
     expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).release).toMatchObject({ state: 'broadcast', confirmations: 1 })
     mockChain.tip = 101
     s = await gen2StepsFor(ESCROW_ID, 'buyer-1')
-    expect(s.release).toMatchObject({ state: 'confirmed', confirmations: 2 })
+    expect(s.release).toMatchObject({ state: 'broadcast', confirmations: 2 }) // the deposit's 2 is not enough for the spend
     expect(s.depositChain).toEqual({ confirmations: 3, required: 2 })
+    mockChain.tip = 102
+    s = await gen2StepsFor(ESCROW_ID, 'buyer-1')
+    expect(s.release).toMatchObject({ state: 'confirmed', confirmations: 3, required: 3 })
     mockChain.txs[spend] = { height: null, exists: true } // a reorg takes the spend out of its block: the count goes down
     expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).release).toMatchObject({ state: 'broadcast', confirmations: 0 })
   })
@@ -132,7 +135,7 @@ describe("gen-2 steps: resume the same escrow from recorded facts", () => {
     tables.broadcasts.push({ escrowId: ESCROW_ID, txid: 'ee'.repeat(32), rawHex: '00' })
     let s = await gen2StepsFor(ESCROW_ID, 'buyer-1')
     expect(s.depositChain).toEqual({ confirmations: null, required: 2 })
-    expect(s.release).toEqual({ state: 'broadcast', txid: 'ee'.repeat(32), confirmations: null, required: 2 })
+    expect(s.release).toEqual({ state: 'broadcast', txid: 'ee'.repeat(32), confirmations: null, required: 3 })
     mockChain.down = true
     mockChain.txs[FUNDED] = { height: 50, exists: true }
     s = await gen2StepsFor(ESCROW_ID, 'buyer-1')

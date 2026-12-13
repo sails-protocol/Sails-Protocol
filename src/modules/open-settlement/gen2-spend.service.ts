@@ -25,7 +25,7 @@ import { BroadcastRejected } from './broadcast-outcome'
 import { broadcastRawTransaction, fetchChainTipHeight, fetchFeeRateSatsPerVByte, fetchOutpointSpendStatus, fetchTransactionConfirmationStatus } from './multisig.provider'
 import { assertActsFor, gen2FundingDepth, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
 import { checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFee, gen2SpendSigningRequest, gen2SpendPsbt, verifyGen2Destination, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2Role, type Gen2SpendPath, type Gen2SpendRequest } from './gen2-btc'
-import { gen2Network } from './gen2-gate'
+import { gen2Network, GEN2_SPEND_CONFIRMATIONS } from './gen2-gate'
 
 export type Gen2SpendKind = 'RELEASE' | 'REFUND'
 type Payee = 'BUYER' | 'SELLER'
@@ -305,8 +305,7 @@ async function completeIfReady(p: Plan, triggeredBy: string) {
   return { ...(await reconcile(p.escrowId, recorded, triggeredBy)), signers: check.signers }
 }
 
-/** Confirmations of the recorded spend before the escrow closes (pilot). */
-export const GEN2_SPEND_CONFIRMATIONS = 3
+export { GEN2_SPEND_CONFIRMATIONS }
 
 /**
  * Brings the escrow in line with its recorded spend: sends it while the funding outpoint is unspent, and moves the
