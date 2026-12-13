@@ -539,6 +539,36 @@ describe("gen-2 policy version 2: each role registers two leaf keys with registr
     expect(await gen2DepositOffer(ESCROW_ID, 'buyer-1', pub!.address)).toEqual({ escrowId: ESCROW_ID, address: pub!.address, descriptorChecksum: pub!.publicDescriptorChecksum })
   })
 
+  it("the node's possession and payout address requests, signed as the signer page signs them, pass the node's own checks", async () => {
+    const { policy: pub } = await registerAllLeaves()
+    registerBitcoinEscrowChain()
+    /** What the signer page does with a proof request: one signature with the role's slot-0 key on the request's own leaf. */
+    const signRequest = (b64: string, role: string) => {
+      const psbt = bitcoin.Psbt.fromBase64(b64, { network: bitcoin.networks.regtest })
+      const leafHash = gen2TapleafHash(psbt.data.inputs[0].tapLeafScript![0].script)
+      const tx = bitcoin.Transaction.fromBuffer(psbt.data.getTransaction())
+      const sighash = tx.hashForWitnessV1(0, [Buffer.from(pub!.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, leafHash)
+      return Buffer.from(ecc.signSchnorr(sighash, leafKey(role, 0).privateKey!)).toString('hex')
+    }
+    for (const role of ROLES) {
+      const c = await issueGen2PossessionChallenge(ESCROW_ID, role, ROLE_IDS[role])
+      expect(checkEscrowSigningRequest(c.request)).toEqual({ ok: true })
+      expect(c.request).toMatchObject({ escrowId: ESCROW_ID, operation: 'KEY_POSSESSION', payloadVersion: 1, roundId: c.challenge, payload: { role, challenge: c.challenge, message: c.message } })
+      expect(c.request).not.toHaveProperty('returnTo')
+      expect(JSON.stringify(c.request)).not.toMatch(/[tx]prv|privateKey/)
+      if (role === 'BUYER') await expect(submitGen2Possession(ESCROW_ID, role, ROLE_IDS[role], c.challenge, signRequest(c.request.payload.psbt, 'SELLER'))).rejects.toThrow(/refused/)
+      else expect(await submitGen2Possession(ESCROW_ID, role, ROLE_IDS[role], c.challenge, signRequest(c.request.payload.psbt, role))).toMatchObject({ verified: true })
+    }
+    const payout = 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk'
+    Object.assign(escrowRow, { status: 'FUNDS_LOCKED', txLockId: 'ab'.repeat(32), txLockVout: 1 })
+    const d = await gen2DestinationRequestFor(ESCROW_ID, 'SELLER', 'seller-1', payout)
+    expect(checkEscrowSigningRequest(d.request)).toEqual({ ok: true })
+    expect(d.request).toMatchObject({ operation: 'PAYOUT_DESTINATION', roundId: `${'ab'.repeat(32)}:1`, payload: { role: 'SELLER', address: payout, funded: { txid: 'ab'.repeat(32), vout: 1 }, message: d.message } })
+    expect(d.request).not.toHaveProperty('returnTo')
+    await expect(submitGen2Destination(ESCROW_ID, 'SELLER', 'seller-1', payout, signRequest(d.request.payload.psbt, 'BUYER'))).rejects.toThrow(/refused/)
+    expect(await submitGen2Destination(ESCROW_ID, 'SELLER', 'seller-1', payout, signRequest(d.request.payload.psbt, 'SELLER'))).toMatchObject({ authorized: true })
+  })
+
   it("a recorded version-2 policy that no longer follows from its keys is refused, never repaired", async () => {
     await registerAllLeaves()
     tables.publicPolicies[0].leafKeys = [...tables.publicPolicies[0].leafKeys].reverse()

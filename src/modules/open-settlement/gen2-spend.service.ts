@@ -24,7 +24,7 @@ import { claimEscrowTransition, publishEscrowTransition, recordEscrowTransition,
 import { BroadcastRejected } from './broadcast-outcome'
 import { broadcastRawTransaction, fetchChainTipHeight, fetchFeeRateSatsPerVByte, fetchOutpointSpendStatus, fetchTransactionConfirmationStatus } from './multisig.provider'
 import { assertActsFor, gen2FundingDepth, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
-import { checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFee, gen2SpendPsbt, verifyGen2Destination, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2Role, type Gen2SpendPath, type Gen2SpendRequest } from './gen2-btc'
+import { checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFee, gen2SpendSigningRequest, gen2SpendPsbt, verifyGen2Destination, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2Role, type Gen2SpendPath, type Gen2SpendRequest } from './gen2-btc'
 import { gen2Network } from './gen2-gate'
 
 export type Gen2SpendKind = 'RELEASE' | 'REFUND'
@@ -184,14 +184,22 @@ export async function gen2SpendRequestFor(escrowId: string, participantId: strin
   const out = p.request.outputs[0]
   // The payee's signed destination travels with the request: a signer checks who the spend pays without trusting the node.
   const authorized = await prisma.gen2DestinationAuthorization.findUnique({ where: { escrowId_role: { escrowId, role: p.payee } }, select: { signature: true } })
-  return {
+  const spend = {
     escrowId, kind: p.kind, path: p.path, txid: p.txid, psbt: p.psbt,
     funded: { txid: p.request.funded.txid, vout: p.request.funded.vout, amountSats: p.request.funded.amountSats.toString() },
     destination: { role: p.payee, address: out.address, amountSats: out.valueSats.toString(), signature: authorized?.signature ?? null },
     feeSats: p.feeSats.toString(), maxFeeRateSatPerVb: p.request.maxFeeRateSatPerVb, maxFeeProportionBps: p.request.maxFeeProportionBps,
     decision: p.decision,
   }
+  // The same spend as a request for the participant's signer (no return address: the Market adds its page). Without
+  // the payee's signed address there is none: a signer checks who the spend pays without trusting the node.
+  const { publicPolicy } = await loadPolicyEscrow(escrowId)
+  const expiresAt = new Date(Date.now() + SPEND_REQUEST_TTL_SECONDS * 1000).toISOString()
+  return { ...spend, request: spend.destination.signature ? gen2SpendSigningRequest(spend, publicPolicy, gen2Network(), { expiresAt }) : null }
 }
+
+// As long as a set-up request: the signer refuses it after this.
+const SPEND_REQUEST_TTL_SECONDS = 600
 
 /**
  * Records the caller's own checked signatures for the recorded plan; when the leaf is complete, re-reads the funding

@@ -24,7 +24,7 @@ import {
   buildGen2Policy, gen2AccountKeyId, gen2EscrowFromPolicy, gen2PossessionRequest, gen2PossessionMessage,
   verifyGen2KeyPossession, deviceAddressMatchesGen2Escrow, gen2DestinationMessage, gen2DestinationRequest, verifyGen2Destination,
   gen2PublicPolicy, gen2PublicPolicyV2, gen2LeafKeysInOrder, gen2KeyProofRequest, verifyGen2KeyProof, gen2KeyProofSignatureValid, gen2KeyRoundSigningRequest,
-  gen2DepositOutpoint,
+  gen2DepositOutpoint, gen2PossessionSigningRequest, gen2DestinationSigningRequest,
   type Gen2Escrow, type Gen2Role, type Gen2PublicPolicy, type Gen2KeyProofFields,
 } from './gen2-btc'
 
@@ -278,12 +278,14 @@ export async function submitGen2LeafKeyRound(escrowId: string, roleInput: string
 export async function issueGen2PossessionChallenge(escrowId: string, roleInput: string, participantId: string) {
   const role = asRole(roleInput, GEN2_ROLES)
   await assertActsFor(await loadEscrow(escrowId), role, participantId)
-  const { escrow, checksum } = await loadPolicyEscrow(escrowId)
+  const { escrow, checksum, publicPolicy } = await loadPolicyEscrow(escrowId)
   const challenge = randomBytes(32).toString('hex')
   const fields = { network: network(), escrowId, role, challenge }
   await redis.set(challengeKey(challenge), JSON.stringify({ escrowId, role, network: network(), policy: checksum }), 'EX', CHALLENGE_TTL_SECONDS)
   const { input, opReturnNote } = gen2PossessionRequest(fields, escrow)
-  return { ...fields, message: gen2PossessionMessage(fields, escrow), input, opReturnNote, expiresInSeconds: CHALLENGE_TTL_SECONDS }
+  // The same proof as a request for the participant's signer (public policy only, no return address: the Market adds its page).
+  const request = gen2PossessionSigningRequest(fields, publicPolicy, { expiresAt: new Date(Date.now() + CHALLENGE_TTL_SECONDS * 1000).toISOString() })
+  return { ...fields, message: gen2PossessionMessage(fields, escrow), input, opReturnNote, expiresInSeconds: CHALLENGE_TTL_SECONDS, request }
 }
 
 /** Verifies and records a role's possession proof; the nonce is consumed only by a valid signature. */
@@ -422,13 +424,13 @@ async function destinationFields(escrowId: string, roleInput: string, participan
   const row = await loadEscrow(escrowId)
   await assertActsFor(row, role, participantId)
   if (!row.txLockId || row.txLockVout === null || row.txLockVout === undefined) throw new EscrowError(`Escrow ${escrowId} has no bound funding yet: a destination is authorized for the funded outpoint only.`)
-  const { escrow } = await loadPolicyEscrow(escrowId)
-  return { escrow, fields: { network: network(), escrowId, role, funded: { txid: row.txLockId, vout: row.txLockVout }, address: String(address) } }
+  const { escrow, publicPolicy } = await loadPolicyEscrow(escrowId)
+  return { escrow, publicPolicy, fields: { network: network(), escrowId, role, funded: { txid: row.txLockId, vout: row.txLockVout }, address: String(address) } }
 }
 
 /** D3: what the party's device signs for this address. The address cannot be changed once authorized. */
 export async function gen2DestinationRequestFor(escrowId: string, roleInput: string, participantId: string, address: string) {
-  const { escrow, fields } = await destinationFields(escrowId, roleInput, participantId, address)
+  const { escrow, publicPolicy, fields } = await destinationFields(escrowId, roleInput, participantId, address)
   let message: string
   try {
     message = gen2DestinationMessage(fields, escrow)
@@ -436,7 +438,8 @@ export async function gen2DestinationRequestFor(escrowId: string, roleInput: str
     throw new ValidationError(String((e as Error).message).replace(/^gen2 destination: /, ''))
   }
   const { input, opReturnNote } = gen2DestinationRequest(fields, escrow)
-  return { ...fields, message, input, opReturnNote, final: true }
+  const request = gen2DestinationSigningRequest(fields, publicPolicy, { expiresAt: new Date(Date.now() + CHALLENGE_TTL_SECONDS * 1000).toISOString() })
+  return { ...fields, message, input, opReturnNote, final: true, request }
 }
 
 /** D3: verifies and records a party's destination authorization. Write-once: a second one is refused, never replaced. */

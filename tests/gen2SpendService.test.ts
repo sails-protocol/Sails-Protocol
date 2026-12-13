@@ -5,7 +5,8 @@ import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
 import nacl from 'tweetnacl'
 import { Prisma } from '@prisma/client'
-import { buildGen2Policy, gen2DestinationRequest, gen2EscrowFromPolicy, gen2SpendFee, gen2TapleafHash } from '../src/modules/open-settlement/gen2-btc'
+import { buildGen2Policy, gen2DestinationRequest, gen2EscrowFromPolicy, gen2SpendFee, gen2TapleafHash, registerBitcoinEscrowChain } from '../src/modules/open-settlement/gen2-btc'
+import { checkEscrowSigningRequest } from '../packages/sails-sdk/src/modules/escrow-signing'
 import { BroadcastRejected } from '../src/modules/open-settlement/broadcast-outcome'
 import { signAuthorityDecision, type AuthorityDecisionPayload } from '../src/modules/open-settlement/arbitration-authority'
 
@@ -185,6 +186,11 @@ describe("gen-2 cooperative spend (both parties)", () => {
     expect(r).toMatchObject({ kind: 'RELEASE', path: 'BILATERAL', destination: { role: 'BUYER', address: BUYER_ADDR, amountSats: (100_000n - fee).toString(), signature: destinations.find((d) => d.role === 'BUYER')!.signature }, feeSats: fee.toString(), maxFeeRateSatPerVb: 25, maxFeeProportionBps: 500, decision: null })
     const tx = bitcoin.Psbt.fromBase64(r.psbt).txOutputs
     expect(tx).toHaveLength(1)
+    // The same spend as a request for the signer page: the recorded PSBT and the payee's signed address, no return address.
+    registerBitcoinEscrowChain()
+    expect(checkEscrowSigningRequest(r.request!)).toEqual({ ok: true })
+    expect(r.request).toMatchObject({ escrowId: ESCROW_ID, operation: 'RELEASE', roundId: r.txid, payload: { psbt: r.psbt, path: 'BILATERAL', payee: { role: 'BUYER', address: BUYER_ADDR, signature: r.destination.signature } } })
+    expect(r.request).not.toHaveProperty('returnTo')
     expect(await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'RELEASE')).toMatchObject({ complete: false, signers: ['BUYER'] })
     expect(broadcasts).toHaveLength(0)
     const done = await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'RELEASE')

@@ -24,7 +24,7 @@ const FORBIDDEN = new Set([
   ...exportedNames(read('modules/escrow-signing-transport.ts')), // the #req/#res return by navigation
 ])
 
-const GEN2_CALLS = ['keyRound', 'answerKeyRound', 'policyConfirmationRequest', 'confirmPolicy', 'depositRecordRequest', 'depositTransaction', 'spendRequest', 'submitSpend']
+const GEN2_CALLS = ['keyRound', 'answerKeyRound', 'possessionRequest', 'proveKeyPossession', 'destinationRequest', 'authorizeDestination', 'policyConfirmationRequest', 'confirmPolicy', 'depositRecordRequest', 'depositTransaction', 'spendRequest', 'submitSpend']
 
 function methodNames(o: object): string[] {
   const names: string[] = []

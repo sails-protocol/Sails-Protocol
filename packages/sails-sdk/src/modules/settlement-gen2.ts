@@ -35,6 +35,19 @@ export interface KeyRound extends PolicyEscrowSignerRequest {
   expiresInSeconds: number;
 }
 
+export interface PossessionRequest extends PolicyEscrowSignerRequest {
+  challenge: string;
+  expiresInSeconds: number;
+}
+
+/** The payout address request for the funded deposit; the deposit's own fields are chain fields. */
+export interface DestinationRequest extends ChainFields {
+  escrowId: string;
+  role: PolicyEscrowPartyRole;
+  address: string;
+  request: EscrowSigningRequest;
+}
+
 export interface DepositTransaction extends ChainFields {
   escrowId: string;
 }
@@ -48,6 +61,8 @@ export interface SpendRequest extends ChainFields {
   escrowId: string;
   kind: PolicyEscrowSpendKind;
   decision: { payload: AuthorityDecisionInput; signature: string; arbiterRef: string } | null;
+  /** The same spend as a request for the caller's signer; null until the payee has signed its payout address. */
+  request: EscrowSigningRequest | null;
 }
 
 /** Where the spend stands after a signature: still collecting, sent, seen by the explorer, or the escrow moved. */
@@ -76,6 +91,26 @@ export class SailsSettlementGen2Calls {
   /** Sends the signer's answer to the round it was given (the round's role and challenges travel with it). */
   async answerKeyRound(escrowId: string, round: Pick<KeyRound, "role" | "challenges">, answer: SignerAnswer): Promise<{ escrowId: string; role: PolicyEscrowRole; policyBuilt: boolean }> {
     return this.transport.post(stepPath(escrowId, "leaf-key-round/answer"), { ...answer, role: round.role, challenges: round.challenges }, true);
+  }
+
+  /** Opens a key possession proof for a role on the built escrow (single use). */
+  async possessionRequest(escrowId: string, role: PolicyEscrowRole): Promise<PossessionRequest> {
+    return this.transport.post<PossessionRequest>(stepPath(escrowId, "possession-challenge"), { role }, true);
+  }
+
+  /** Sends the signer's possession proof for the challenge it was issued. */
+  async proveKeyPossession(escrowId: string, proof: { role: PolicyEscrowRole; challenge: string }, answer: SignerAnswer): Promise<{ escrowId: string; role: PolicyEscrowRole; verified: boolean }> {
+    return this.transport.post(stepPath(escrowId, "possession"), { ...answer, role: proof.role, challenge: proof.challenge }, true);
+  }
+
+  /** The request the caller's signer answers to authorize its payout address for the funded deposit. */
+  async destinationRequest(escrowId: string, destination: { role: PolicyEscrowPartyRole; address: string }): Promise<DestinationRequest> {
+    return this.transport.post<DestinationRequest>(stepPath(escrowId, "destination-request"), destination, true);
+  }
+
+  /** Sends the signer's payout address authorization; once recorded it cannot be changed. */
+  async authorizeDestination(escrowId: string, destination: { role: PolicyEscrowPartyRole; address: string }, answer: SignerAnswer): Promise<ChainFields & { escrowId: string; role: PolicyEscrowPartyRole; address: string; authorized: boolean }> {
+    return this.transport.post(stepPath(escrowId, "destination"), { ...answer, role: destination.role, address: destination.address }, true);
   }
 
   /** The request the caller's signer answers to confirm the escrow address built from its keys. */
