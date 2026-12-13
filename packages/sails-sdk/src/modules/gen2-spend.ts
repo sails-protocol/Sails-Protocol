@@ -14,10 +14,8 @@ import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { normalizeBitcoinNetwork } from '@satsails/p2p-schemas'
 import { bytesToHex, hexToBytes } from '../encoding'
 import { GEN2_PUBLIC_POLICY_V2, deviceAddressMatchesGen2Escrow, gen2BtcNetwork, gen2KeyVersions, gen2NetOf, type Gen2Net, gen2EscrowFromPolicy, gen2TapleafHash, verifyGen2Policy, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
-import type { EscrowKeyNetwork } from './escrow-key-derivation'
 
 bitcoin.initEccLib(ecc)
 

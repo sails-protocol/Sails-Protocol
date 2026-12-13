@@ -17,11 +17,9 @@ import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { normalizeBitcoinNetwork } from '@satsails/p2p-schemas'
 import { bytesToHex, hexToBytes } from '../encoding'
 import { GEN2_PUBLIC_POLICY_V2, gen2BtcNetwork, gen2EscrowFromPolicy, gen2KeyVersions, gen2NetOf, type Gen2Net, gen2KeyProofRequest, gen2KeyProofSighash, gen2TapleafHash, verifyGen2Policy, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
 import { GEN2_ESCROW_ID, checkGen2SignedPsbt, finalizeGen2Psbt, gen2RecoveryFile, gen2RecoveryFileV3, gen2SpendPsbt, openGen2RecoveryFile, openGen2RecoveryFileV3, type Gen2Funded, type Gen2SpendPath, type Gen2SpendPolicy } from './gen2-spend'
-import type { EscrowKeyNetwork } from './escrow-key-derivation'
 import { checkEscrowSigningRequest, escrowSigningRequestDigest, type EscrowSigningRequest, type EscrowSigningResponse } from './escrow-signing'
 import {
   gen2DepositOutpoint, gen2SpendRequestSummary, registerBitcoinEscrowChain,
