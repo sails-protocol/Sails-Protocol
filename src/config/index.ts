@@ -324,6 +324,9 @@ export const config = {
     // lived: a ticket that leaks into a log is worthless within seconds
     // and can never be replayed a second time even before it expires.
     wsTicketTtlSeconds: requiredInt('AUTH_WS_TICKET_TTL', 30),
+    // The Market's own origin, the only one a cookie session is accepted from (the Market reaches the node through its
+    // own host). Unset: no cookie sessions at all; Bearer sessions are unaffected.
+    marketOrigin: process.env.MARKET_ORIGIN?.trim() || undefined,
   },
 
   pear: {

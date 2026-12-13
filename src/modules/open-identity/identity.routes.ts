@@ -10,7 +10,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { identityService } from './identity.service'
-import { issueChallenge, verifySignedChallenge, requireAuth, issueWsTicket, issueRegistrationChallenge } from '../../common/middleware/auth'
+import { issueChallenge, verifySignedChallenge, requireAuth, issueWsTicket, issueRegistrationChallenge, assertCookieRequestFromMarket, sessionCookie, CLEARED_SESSION_COOKIE, revokeSession, requestSessionToken } from '../../common/middleware/auth'
 import type { AuthenticatedRequest } from '../../common/middleware/auth'
 import { createSharedRateLimit } from '../../common/middleware/redis-rate-limit'
 import { config } from '../../config'
@@ -121,10 +121,19 @@ export async function identityRoutes(app: FastifyInstance): Promise<void> {
     preHandler: authRateLimit,
     ...docsOnlySchema({ tags: ['open-identity'], body: authenticateSchema }),
   }, async (request, reply) => {
+    // The Market asks for its session as a cookie; everyone else keeps the Bearer token in the body.
+    const asCookie = request.headers['x-sails-session'] === 'cookie'
+    if (asCookie) assertCookieRequestFromMarket(request)
     const body = authenticateSchema.parse(request.body)
     const result = await verifySignedChallenge(body.publicKey, body.signature)
     if (!result.verified) {
       return reply.code(401).send({ success: false, error: 'AUTH_ERROR', message: result.reason ?? 'Verification failed', details: [] })
+    }
+    if (asCookie) {
+      const previous = requestSessionToken(request)
+      if (previous?.via === 'cookie') await revokeSession(previous.token) // a new login ends the session it replaces
+      reply.header('set-cookie', sessionCookie(result.sessionToken!))
+      return reply.code(200).send({ success: true, data: { participantId: result.participantId } })
     }
     return reply.code(200).send({
       success: true,
@@ -143,6 +152,17 @@ export async function identityRoutes(app: FastifyInstance): Promise<void> {
   }, async (request, reply) => {
     const participant = await identityService.getParticipant((request as AuthenticatedRequest).participantId)
     return reply.code(200).send({ success: true, data: participant })
+  })
+
+  // Ends the caller's session now (Bearer or cookie): the next request with it is refused.
+  app.post('/v1/identity/logout', {
+    preHandler: requireAuth,
+    schema: { tags: ['open-identity'] },
+  }, async (request, reply) => {
+    const session = requestSessionToken(request)!
+    await revokeSession(session.token)
+    if (session.via === 'cookie') reply.header('set-cookie', CLEARED_SESSION_COOKIE)
+    return reply.code(200).send({ success: true, data: { loggedOut: true } })
   })
 
   // Security review finding, 2026-08-15 (P1) — see auth.ts's issueWsTicket()
