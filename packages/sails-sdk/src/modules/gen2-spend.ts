@@ -13,9 +13,10 @@
 import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
+import { sha256 } from '@noble/hashes/sha2.js'
 import { normalizeBitcoinNetwork } from '@satsails/p2p-schemas'
 import { bytesToHex, hexToBytes } from '../encoding'
-import { gen2EscrowFromPolicy, gen2TapleafHash, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
+import { deviceAddressMatchesGen2Escrow, gen2EscrowFromPolicy, gen2TapleafHash, verifyGen2Policy, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
 import type { EscrowKeyNetwork } from './escrow-key-derivation'
 
 bitcoin.initEccLib(ecc)
@@ -305,4 +306,91 @@ export function finalizeGen2Psbt(signedBase64: string, policy: Gen2Policy, netwo
   psbt.updateInput(0, { finalScriptWitness: witnessBytes([...stack, leaf.script, control]) })
   for (const k of ['tapScriptSig', 'tapLeafScript', 'tapBip32Derivation', 'tapInternalKey', 'tapMerkleRoot'] as const) delete (psbt.data.inputs[0] as Record<string, unknown>)[k]
   return psbt.extractTransaction(true).toHex()
+}
+
+export const GEN2_RECOVERY_FORMAT = 'sails-escrow-recovery'
+/** Escrow ids a recovery file may carry (the reference signer derives the escrow's account from it). */
+export const GEN2_ESCROW_ID = /^[A-Za-z0-9_-]{1,128}$/
+
+export interface Gen2RecoveryContent {
+  format: typeof GEN2_RECOVERY_FORMAT
+  version: 2
+  escrowId: string
+  network: Net
+  policy: Gen2Policy
+  role: Gen2Role
+  /** The escrow's address, to check by eye; opening compares its script, never its text, and checks the network apart. */
+  address: string
+  funded: { txid: string; vout: number; amountSats: string }
+  outputScript: string
+}
+
+/** Canonical JSON: keys sorted at every level, no whitespace, UTF-8. */
+export function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`
+  if (v && typeof v === 'object') return `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson((v as Record<string, unknown>)[k])}`).join(',')}}`
+  return JSON.stringify(v)
+}
+
+const digestOf = (content: object) => bytesToHex(sha256(new TextEncoder().encode(canonicalJson(content))))
+
+/** Writes the recovery file text (canonical JSON with its digest). Throws on a policy the checks refuse. */
+export function gen2RecoveryFile(policy: Gen2Policy, network: EscrowKeyNetwork, role: Gen2Role, funded: Gen2Funded, escrowId: string): string {
+  const escrow = gen2EscrowFromPolicy(policy, network)
+  if (!ROLES.includes(role)) throw new Error('gen2 recovery: unknown role')
+  if (!GEN2_ESCROW_ID.test(String(escrowId))) throw new Error('gen2 recovery: bad escrow id')
+  const content: Gen2RecoveryContent = {
+    format: GEN2_RECOVERY_FORMAT, version: 2, escrowId, network: netOf(network), policy: { template: policy.template, keys: [...policy.keys] }, role,
+    address: escrow.address, funded: { txid: funded.txid, vout: funded.vout, amountSats: funded.amountSats.toString() }, outputScript: escrow.outputScript,
+  }
+  return canonicalJson({ ...content, digest: digestOf(content) }) + '\n'
+}
+
+export interface Gen2RecoveryEnv {
+  network: EscrowKeyNetwork
+  /** The person's own per-escrow account xpub (from the restored wallet), checked at the file's role. */
+  ownXpub: string
+  /** Reads the funded output from the person's own node or explorer; null when it does not exist. */
+  readOutput: (txid: string, vout: number) => Promise<{ scriptHex: string; valueSats: bigint; spent: boolean } | null>
+}
+
+export type Gen2RecoveryOpen =
+  | { ok: true; escrowId: string; policy: Gen2Policy; escrow: Gen2Escrow; role: Gen2Role; funded: Gen2Funded }
+  | { ok: false; reason: string }
+
+/**
+ * Opens a recovery file (version 2 only; a version 1 file is refused, never read as 2). In order, nothing shown before
+ * all pass: format and version; digest (it detects a change, it replaces none of the checks below); network, on its own;
+ * the policy checks with the person's own key at the file's role; the rebuilt output script, and the file's address
+ * decoded under that network paying exactly that script (two addresses with one script do not prove the network,
+ * hence the separate network check); the funded output, read
+ * from the person's own source, exists with that script and amount and is unspent (a file of another escrow fails
+ * here, whatever its digest). Never throws.
+ */
+export async function openGen2RecoveryFile(text: string, env: Gen2RecoveryEnv): Promise<Gen2RecoveryOpen> {
+  try {
+    let parsed: Record<string, unknown>
+    try { parsed = JSON.parse(String(text)) } catch { return { ok: false, reason: 'this is not an escrow recovery file' } }
+    if (!parsed || parsed.format !== GEN2_RECOVERY_FORMAT) return { ok: false, reason: 'this is not an escrow recovery file' }
+    if (parsed.version !== 2) return { ok: false, reason: 'this recovery file version is not supported' }
+    const { digest, ...content } = parsed
+    if (typeof digest !== 'string' || digest !== digestOf(content)) return { ok: false, reason: 'the file is corrupted' }
+    const c = content as unknown as Gen2RecoveryContent
+    if (c.network !== netOf(env.network)) return { ok: false, reason: `the file is for ${c.network}, not ${netOf(env.network)}` }
+    if (!ROLES.includes(c.role)) return { ok: false, reason: 'unknown role in the file' }
+    if (!GEN2_ESCROW_ID.test(String(c.escrowId))) return { ok: false, reason: 'bad escrow id in the file' }
+    const check = verifyGen2Policy(c.policy, env.network, { role: c.role, xpub: env.ownXpub })
+    if (!check.ok) return { ok: false, reason: check.reason }
+    const escrow = gen2EscrowFromPolicy(c.policy, env.network)
+    if (escrow.outputScript !== c.outputScript) return { ok: false, reason: 'the file does not match its own escrow output' }
+    if (!deviceAddressMatchesGen2Escrow(String(c.address), escrow, env.network)) return { ok: false, reason: 'the address in the file does not match the policy' }
+    const funded: Gen2Funded = { txid: c.funded.txid, vout: c.funded.vout, amountSats: BigInt(c.funded.amountSats) }
+    const out = await env.readOutput(funded.txid, funded.vout)
+    if (!out) return { ok: false, reason: 'the escrow output was not found' }
+    if (out.scriptHex !== escrow.outputScript || out.valueSats !== funded.amountSats) return { ok: false, reason: 'the file is for another escrow' }
+    if (out.spent) return { ok: false, reason: 'this escrow was already spent' }
+    return { ok: true, escrowId: c.escrowId, policy: c.policy, escrow, role: c.role, funded }
+  } catch (e) {
+    return { ok: false, reason: String((e as Error).message).replace(/^gen2 (policy|recovery): /, '') }
+  }
 }
