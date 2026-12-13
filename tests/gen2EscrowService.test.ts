@@ -73,7 +73,7 @@ jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
   outpointsClaimedByOtherEscrows: async () => new Set(mockChain.claimed ?? []),
 }))
 
-import { assertGen2CreationOpen, gen2OperatorSetDigest } from '../src/modules/open-settlement/gen2-gate'
+import { assertGen2CreationOpen, gen2CreationOpen, gen2OperatorSetDigest } from '../src/modules/open-settlement/gen2-gate'
 import {
   registerGen2AccountKey, issueGen2LeafKeyChallenge, submitGen2LeafKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer, gen2LockFunds, gen2DestinationRequestFor, submitGen2Destination,
 } from '../src/modules/open-settlement/gen2-escrow.service'
@@ -133,9 +133,10 @@ describe("gen-2 creation gate", () => {
     mockConfig.features.gen2TaprootEscrow = undefined
     expect(() => assertGen2CreationOpen()).toThrow(/turned off/)
     mockConfig.features.gen2TaprootEscrow = true
-    for (const n of ['testnet', 'mainnet']) {
+    for (const n of ['testnet', 'mainnet', 'signet', 'Regtest', '', undefined]) {
       mockConfig.multisig.network = n
-      expect(() => assertGen2CreationOpen()).toThrow(/regtest-only/)
+      expect(() => assertGen2CreationOpen()).toThrow(/do not run on/)
+      expect(gen2CreationOpen()).toBe(false)
     }
   })
 })
@@ -264,7 +265,7 @@ describe("gen-2 possession, descriptor confirmation and deposit offer", () => {
     await expect(issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).rejects.toThrow(/does not match its policy/)
     tables.policies[0].outputScript = undefined
     mockConfig.multisig.network = 'testnet'
-    await expect(issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).rejects.toThrow(/regtest-only/)
+    await expect(issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).rejects.toThrow(/do not run on/)
   })
 
   it("off regtest every operation on an existing Gen-2 escrow is refused, before anything is read or written", async () => {
@@ -272,11 +273,11 @@ describe("gen-2 possession, descriptor confirmation and deposit offer", () => {
     const before = JSON.stringify(tables)
     for (const n of ['testnet', 'mainnet']) {
       mockConfig.multisig.network = n
-      await expect(registerGen2AccountKey(ESCROW_ID, 'BUYER', 'buyer-1', 'x'.repeat(111))).rejects.toThrow(/regtest-only/)
-      await expect(issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).rejects.toThrow(/regtest-only/)
-      await expect(confirmGen2Descriptor(ESCROW_ID, 'BUYER', 'buyer-1', 'ayfkaxte')).rejects.toThrow(/regtest-only/)
-      await expect(gen2DepositOffer(ESCROW_ID, 'seller-1', ADDRESS)).rejects.toThrow(/regtest-only/)
-      await expect(gen2DestinationRequestFor(ESCROW_ID, 'BUYER', 'buyer-1', ADDRESS)).rejects.toThrow(/regtest-only/)
+      await expect(registerGen2AccountKey(ESCROW_ID, 'BUYER', 'buyer-1', 'x'.repeat(111))).rejects.toThrow(/do not run on/)
+      await expect(issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).rejects.toThrow(/do not run on/)
+      await expect(confirmGen2Descriptor(ESCROW_ID, 'BUYER', 'buyer-1', 'ayfkaxte')).rejects.toThrow(/do not run on/)
+      await expect(gen2DepositOffer(ESCROW_ID, 'seller-1', ADDRESS)).rejects.toThrow(/do not run on/)
+      await expect(gen2DestinationRequestFor(ESCROW_ID, 'BUYER', 'buyer-1', ADDRESS)).rejects.toThrow(/do not run on/)
     }
     expect(JSON.stringify(tables)).toBe(before)
   })
@@ -377,7 +378,7 @@ describe("gen-2 public policy: what a participant's signer imports, with no acco
   it("is refused off regtest", async () => {
     await registerAll()
     mockConfig.multisig.network = 'testnet'
-    await expect(gen2PublicPolicyFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/regtest-only/)
+    await expect(gen2PublicPolicyFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/do not run on/)
   })
 
   it("a party confirms with the public descriptor's checksum, recorded as the same policy", async () => {

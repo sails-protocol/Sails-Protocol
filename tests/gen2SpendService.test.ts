@@ -215,8 +215,8 @@ describe("gen-2 spend networks: only the listed ones, no fallback", () => {
     expect(GEN2_NETWORKS).toEqual(['regtest'])
     for (const n of ['testnet', 'mainnet', 'signet', 'Regtest', '', undefined]) {
       mockConfig.multisig.network = n
-      await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')).rejects.toThrow(/do not run on|regtest-only/)
-      await expect(submitGen2SpendSignature(ESCROW_ID, 'buyer-1', 'cHNidP8=', 'RELEASE')).rejects.toThrow(/do not run on|regtest-only/)
+      await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')).rejects.toThrow(/do not run on/)
+      await expect(submitGen2SpendSignature(ESCROW_ID, 'buyer-1', 'cHNidP8=', 'RELEASE')).rejects.toThrow(/do not run on/)
     }
     expect(broadcasts).toHaveLength(0)
   })

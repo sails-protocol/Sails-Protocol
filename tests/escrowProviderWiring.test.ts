@@ -1948,7 +1948,7 @@ describe("MULTISIG_TAPROOT — explicit, gated, never swapped, moves nothing", (
     await expect(create('trade-tr-1', 'MULTISIG_TAPROOT')).rejects.toThrow(/turned off/)
     gen2Flag = true
     gen2Network = 'testnet'
-    await expect(create('trade-tr-1', 'MULTISIG_TAPROOT')).rejects.toThrow(/regtest-only/)
+    await expect(create('trade-tr-1', 'MULTISIG_TAPROOT')).rejects.toThrow(/do not run on/)
     expect(mockEscrowCreate).not.toHaveBeenCalled()
   })
 
