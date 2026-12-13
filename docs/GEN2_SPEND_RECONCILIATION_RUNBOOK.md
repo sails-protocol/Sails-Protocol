@@ -62,6 +62,8 @@ npx ts-node --transpile-only scripts/resolve-held-settlement-provenance.ts --eff
 
 - Network and flag: every Gen-2 operation on an escrow runs on regtest only, or on signet only when the node sets
   `GEN2_REHEARSAL_NETWORK=signet` with `MULTISIG_NETWORK=testnet` (testnet's address format, never the escrow's network).
+  The node refuses to boot with `GEN2_REHEARSAL_NETWORK` set unless it is `signet`, with `MULTISIG_NETWORK=testnet` and
+  `MOCK_ESCROW=false`.
   On signet, the explorer's genesis block must be the public signet's before any operation; otherwise nothing is done.
   An address never tells signet from testnet: proofs, destinations and recovery files name the network. `GEN2_TAPROOT_ESCROW` gates creation
   only: with it off, escrows already created keep their whole lifecycle (keys, proofs, deposit, destination, spend,
