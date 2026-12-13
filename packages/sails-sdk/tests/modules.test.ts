@@ -873,30 +873,32 @@ describe('SailsSettlementModule — RFC-021 settlement gaps', () => {
     const fetchImpl = fakeFetch(200, { success: true, data })
     const { gen2 } = new SailsSettlementModule(authedTransport(fetchImpl))
     const hex = (c: string, n: number) => c.repeat(n)
-    const answer = { role: 'SELLER' as const, challenges: [hex('a', 64), hex('b', 64)] as [string, string], keys: [hex('c', 64), hex('d', 64)] as [string, string], signatures: [hex('e', 128), hex('f', 128)] as [string, string] }
+    const round = { role: 'SELLER' as const, challenges: [hex('a', 64), hex('b', 64)] as [string, string] }
+    // Each signer answer is forwarded unread; the round's own role and challenges win over anything inside it.
+    const answer = { keys: [hex('c', 64), hex('d', 64)], signatures: [hex('e', 128), hex('f', 128)], role: 'BUYER' }
 
     expect(await gen2.keyRound('escrow-1', 'SELLER')).toEqual(data)
-    await gen2.answerKeyRound('escrow-1', answer)
+    await gen2.answerKeyRound('escrow-1', round, answer)
     await gen2.policyConfirmationRequest('escrow-1')
-    await gen2.confirmPolicy('escrow-1', { role: 'SELLER', publicDescriptorChecksum: 'abcd1234' })
+    await gen2.confirmPolicy('escrow-1', 'SELLER', { publicDescriptorChecksum: 'abcd1234', role: 'BUYER' })
     await gen2.depositRecordRequest('escrow-1')
     await gen2.depositTransaction('escrow-1')
     await gen2.spendRequest('escrow-1')
     await gen2.spendRequest('escrow-1', { kind: 'REFUND', cooperative: true })
-    await gen2.submitSpend('escrow-1', 'cHNidP8B', { kind: 'RELEASE' })
+    await gen2.submitSpend('escrow-1', { psbt: 'cHNidP8B' }, { kind: 'RELEASE' })
 
     const base = 'http://localhost:3000/v1/settlement/gen2/escrows/escrow-1/'
     const calls = fetchImpl.mock.calls.map(([url, init]) => [String(url).slice(base.length), init.method ?? 'GET', init.body === undefined ? undefined : JSON.parse(init.body)])
     expect(calls).toEqual([
       ['leaf-key-round', 'POST', { role: 'SELLER' }],
-      ['leaf-key-round/answer', 'POST', answer],
+      ['leaf-key-round/answer', 'POST', { ...answer, ...round }],
       ['policy-confirmation-request', 'GET', undefined],
-      ['descriptor-confirmation', 'POST', { role: 'SELLER', publicDescriptorChecksum: 'abcd1234' }],
+      ['descriptor-confirmation', 'POST', { publicDescriptorChecksum: 'abcd1234', role: 'SELLER' }],
       ['deposit-record-request', 'GET', undefined],
       ['deposit-tx', 'GET', undefined],
       ['spend-request', 'POST', {}],
       ['spend-request', 'POST', { kind: 'REFUND', cooperative: true }],
-      ['spend-signature', 'POST', { kind: 'RELEASE', psbt: 'cHNidP8B' }],
+      ['spend-signature', 'POST', { psbt: 'cHNidP8B', kind: 'RELEASE' }],
     ])
     for (const [url, init] of fetchImpl.mock.calls) {
       expect(String(url).startsWith(base)).toBe(true)

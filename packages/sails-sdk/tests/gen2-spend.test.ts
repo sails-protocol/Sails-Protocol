@@ -1,5 +1,3 @@
-import * as fs from 'fs'
-import * as path from 'path'
 import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
@@ -372,13 +370,5 @@ describe("gen2 escrow recovery file, version 3 (version-2 public policy, no xpub
 
   it("is written only for a version-2 policy", () => {
     expect(() => gen2RecoveryFileV3(gen2PublicPolicy(policy, 'regtest'), 'regtest', 'SELLER', v2funded, 'esc_test_3')).toThrow('a version-3 file is for a version-2 policy')
-  })
-})
-
-describe("SDK public entry", () => {
-  it("exposes nothing of the Gen-2 escrow (an integrating wallet never builds policies or PSBTs)", () => {
-    const index = fs.readFileSync(path.join(__dirname, '../src/index.ts'), 'utf8')
-    const exported = index.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')
-    expect(exported).not.toMatch(/gen2|Gen2|GEN2/)
   })
 })

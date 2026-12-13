@@ -11,6 +11,17 @@ export type PolicyEscrowRole = "BUYER" | "SELLER" | "ARBITER_1" | "ARBITER_2" | 
 export type PolicyEscrowPartyRole = "BUYER" | "SELLER";
 export type PolicyEscrowSpendKind = "RELEASE" | "REFUND";
 
+/**
+ * Chain fields the node sends with a step (transaction, outputs, amounts, fees): the chain's own module and the
+ * participant's signer read them; the common flow carries them as they are.
+ */
+export interface ChainFields {
+  readonly [field: string]: unknown;
+}
+
+/** What the participant's signer returned (the signing response's payload), sent on to the node unread. */
+export type SignerAnswer = ChainFields;
+
 /** A request for the participant's signer, and who it is for. */
 export interface PolicyEscrowSignerRequest {
   escrowId: string;
@@ -24,17 +35,8 @@ export interface KeyRound extends PolicyEscrowSignerRequest {
   expiresInSeconds: number;
 }
 
-export interface KeyRoundAnswer {
-  role: PolicyEscrowRole;
-  challenges: [string, string];
-  keys: [string, string];
-  signatures: [string, string];
-}
-
-export interface DepositTransaction {
+export interface DepositTransaction extends ChainFields {
   escrowId: string;
-  funded: { txid: string; vout: number };
-  txHex: string;
 }
 
 export interface SpendSelection {
@@ -42,17 +44,9 @@ export interface SpendSelection {
   cooperative?: boolean;
 }
 
-export interface SpendRequest {
+export interface SpendRequest extends ChainFields {
   escrowId: string;
   kind: PolicyEscrowSpendKind;
-  path: string;
-  txid: string;
-  psbt: string;
-  funded: { txid: string; vout: number; amountSats: string };
-  destination: { role: PolicyEscrowPartyRole; address: string; amountSats: string; signature: string | null };
-  feeSats: string;
-  maxFeeRateSatPerVb: number;
-  maxFeeProportionBps?: number;
   decision: { payload: AuthorityDecisionInput; signature: string; arbiterRef: string } | null;
 }
 
@@ -69,49 +63,48 @@ export interface SpendSubmission {
   status?: string;
 }
 
+const stepPath = (escrowId: string, step: string): string => `/v1/settlement/gen2/escrows/${escrowId}/${step}`;
+
 export class SailsSettlementGen2Calls {
   constructor(private readonly transport: SailsTransport) {}
 
-  private path(escrowId: string, step: string): string {
-    return `/v1/settlement/gen2/escrows/${escrowId}/${step}`;
-  }
-
   /** Opens a key registration round for a role: the signer answers with its own two leaf keys and their proofs. */
   async keyRound(escrowId: string, role: PolicyEscrowRole): Promise<KeyRound> {
-    return this.transport.post<KeyRound>(this.path(escrowId, "leaf-key-round"), { role }, true);
+    return this.transport.post<KeyRound>(stepPath(escrowId, "leaf-key-round"), { role }, true);
   }
 
-  async answerKeyRound(escrowId: string, answer: KeyRoundAnswer): Promise<{ escrowId: string; role: PolicyEscrowRole; policyBuilt: boolean }> {
-    return this.transport.post(this.path(escrowId, "leaf-key-round/answer"), answer, true);
+  /** Sends the signer's answer to the round it was given (the round's role and challenges travel with it). */
+  async answerKeyRound(escrowId: string, round: Pick<KeyRound, "role" | "challenges">, answer: SignerAnswer): Promise<{ escrowId: string; role: PolicyEscrowRole; policyBuilt: boolean }> {
+    return this.transport.post(stepPath(escrowId, "leaf-key-round/answer"), { ...answer, role: round.role, challenges: round.challenges }, true);
   }
 
   /** The request the caller's signer answers to confirm the escrow address built from its keys. */
   async policyConfirmationRequest(escrowId: string): Promise<PolicyEscrowSignerRequest> {
-    return this.transport.get<PolicyEscrowSignerRequest>(this.path(escrowId, "policy-confirmation-request"), undefined, true);
+    return this.transport.get<PolicyEscrowSignerRequest>(stepPath(escrowId, "policy-confirmation-request"), undefined, true);
   }
 
   /** Sends the public checksum the caller's signer returned for the escrow address. */
-  async confirmPolicy(escrowId: string, answer: { role: PolicyEscrowPartyRole; publicDescriptorChecksum: string }): Promise<{ escrowId: string; role: PolicyEscrowPartyRole; confirmed: boolean }> {
-    return this.transport.post(this.path(escrowId, "descriptor-confirmation"), answer, true);
+  async confirmPolicy(escrowId: string, role: PolicyEscrowPartyRole, answer: SignerAnswer): Promise<{ escrowId: string; role: PolicyEscrowPartyRole; confirmed: boolean }> {
+    return this.transport.post(stepPath(escrowId, "descriptor-confirmation"), { ...answer, role }, true);
   }
 
   /** The request the caller's signer answers to record the deposit and write its recovery file. */
   async depositRecordRequest(escrowId: string): Promise<PolicyEscrowSignerRequest> {
-    return this.transport.get<PolicyEscrowSignerRequest>(this.path(escrowId, "deposit-record-request"), undefined, true);
+    return this.transport.get<PolicyEscrowSignerRequest>(stepPath(escrowId, "deposit-record-request"), undefined, true);
   }
 
   /** The recorded deposit's transaction (not a proof that it is confirmed). */
   async depositTransaction(escrowId: string): Promise<DepositTransaction> {
-    return this.transport.get<DepositTransaction>(this.path(escrowId, "deposit-tx"), undefined, true);
+    return this.transport.get<DepositTransaction>(stepPath(escrowId, "deposit-tx"), undefined, true);
   }
 
   /** The recorded unsigned spend the caller's signer signs, with what it must check. */
   async spendRequest(escrowId: string, selection: SpendSelection = {}): Promise<SpendRequest> {
-    return this.transport.post<SpendRequest>(this.path(escrowId, "spend-request"), selection, true);
+    return this.transport.post<SpendRequest>(stepPath(escrowId, "spend-request"), selection, true);
   }
 
   /** Sends the caller's signed spend; the node sends the transaction once enough signatures are in. */
-  async submitSpend(escrowId: string, psbt: string, selection: SpendSelection = {}): Promise<SpendSubmission> {
-    return this.transport.post<SpendSubmission>(this.path(escrowId, "spend-signature"), { ...selection, psbt }, true);
+  async submitSpend(escrowId: string, answer: SignerAnswer, selection: SpendSelection = {}): Promise<SpendSubmission> {
+    return this.transport.post<SpendSubmission>(stepPath(escrowId, "spend-signature"), { ...answer, ...selection }, true);
   }
 }
