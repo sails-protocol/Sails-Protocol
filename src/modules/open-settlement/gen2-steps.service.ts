@@ -4,16 +4,33 @@
  * only the caller's own roles, never another participant's keys, proofs, signatures or destination. Refused off
  * regtest like every Gen-2 route (loadEscrow); the creation flag does not apply to an escrow that already exists.
  */
+import { config } from '../../config'
 import { prisma } from '../../common/database'
 import { EscrowError, ForbiddenError } from '../../common/errors'
 import { assertActsFor, GEN2_ROLES, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
 import { gen2DepositOutpoint, gen2DepositRecordSigningRequest, gen2PolicyConfirmationSigningRequest, type Gen2Role } from './gen2-btc'
 import { gen2Network } from './gen2-gate'
-import { fetchTransactionHex } from './multisig.provider'
+import { fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionExistence, fetchTransactionHex } from './multisig.provider'
 
 export type Gen2NextStep =
   | 'register-key' | 'prove-possession' | 'wait-for-other-keys' | 'confirm-descriptor' | 'wait-for-funding'
   | 'authorize-destination' | 'sign-spend' | 'wait-for-spend' | 'wait-for-confirmations' | 'done'
+
+/**
+ * A transaction's confirmation count from the explorer, or null when it cannot be stated: the explorer failed, or it
+ * does not know the transaction (its status read answers "unconfirmed" for an unknown txid, so existence is checked
+ * before saying 0). A reorg can lower the count; it only reflects the explorer's view now.
+ */
+async function confirmationsOf(txid: string, tip: () => Promise<number>): Promise<number | null> {
+  try {
+    const status = await fetchTransactionConfirmationStatus(txid)
+    if (status.confirmed && status.blockHeight !== null) return Math.max(0, (await tip()) - status.blockHeight + 1)
+    if (status.confirmed) return null
+    return (await fetchTransactionExistence(txid)).exists ? 0 : null
+  } catch {
+    return null // the steps read never fails because the explorer does
+  }
+}
 
 const isParty = (role: Gen2Role) => role === 'BUYER' || role === 'SELLER'
 const TERMINAL = ['COMPLETED', 'REFUNDED', 'SPLIT']
@@ -87,7 +104,22 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
       next,
     }
   })
-  return { escrowId, status: escrow.status, policyReady: policy !== null, funded, spend: broadcast ? { txid: broadcast.txid } : null, roles }
+  // Chain reads for the deposit and the release (read-only). The payment between the parties is not here: it is the trade's.
+  const required = config.multisig.requiredConfirmations
+  let tipRead: Promise<number> | null = null
+  const tip = () => (tipRead ??= fetchChainTipHeight())
+  const [depositConfirmations, releaseConfirmations] = await Promise.all([
+    funded ? confirmationsOf(funded.txid, tip) : null,
+    broadcast ? confirmationsOf(broadcast.txid, tip) : 0,
+  ])
+  const depositChain = funded ? { confirmations: depositConfirmations, required } : null
+  const release = {
+    state: !broadcast ? 'not-broadcast' as const : releaseConfirmations !== null && releaseConfirmations >= required ? 'confirmed' as const : 'broadcast' as const,
+    txid: broadcast?.txid ?? null,
+    confirmations: releaseConfirmations,
+    required,
+  }
+  return { escrowId, status: escrow.status, policyReady: policy !== null, funded, spend: broadcast ? { txid: broadcast.txid } : null, roles, depositChain, release }
 }
 
 /**

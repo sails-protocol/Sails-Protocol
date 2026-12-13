@@ -858,7 +858,7 @@ describe('SailsSettlementModule — RFC-021 settlement gaps', () => {
   })
 
   it("getSteps() hits GET /v1/settlement/gen2/escrows/:id/steps WITH auth and returns the server's view as is", async () => {
-    const view = { escrowId: 'escrow-1', status: 'CREATED', policyReady: false, funded: null, spend: null, roles: [{ role: 'BUYER', keyRegistered: false, possessionVerified: false, descriptorConfirmed: false, destination: null, signed: [], pending: [], next: 'register-key' }] }
+    const view = { escrowId: 'escrow-1', status: 'CREATED', policyReady: false, funded: null, spend: null, roles: [{ role: 'BUYER', keyRegistered: false, possessionVerified: false, descriptorConfirmed: false, destination: null, signed: [], pending: [], next: 'register-key' }], depositChain: null, release: { state: 'not-broadcast', txid: null, confirmations: 0, required: 2 } }
     const fetchImpl = fakeFetch(200, { success: true, data: view })
     const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
 

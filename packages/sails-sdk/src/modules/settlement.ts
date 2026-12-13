@@ -283,6 +283,15 @@ export interface EscrowStepsView {
     pending: EscrowStepPlan[];
     next: EscrowNextStep;
   }>;
+  /** The deposit's confirmations as the explorer sees them now; null = no deposit recorded. A null count = no reading. */
+  depositChain: { confirmations: number | null; required: number } | null;
+  /** The single release field. 'confirmed' = at least `required` confirmations. A null count = no reading; a reorg can lower it. */
+  release: {
+    state: "not-broadcast" | "broadcast" | "confirmed";
+    txid: string | null;
+    confirmations: number | null;
+    required: number;
+  };
 }
 
 export interface ReleaseApproval {
@@ -447,7 +456,10 @@ export class SailsSettlementModule {
     );
   }
 
-  /** Where each of the caller's roles stands on a policy escrow and what it does next (read-only; needs a session). */
+  /**
+   * Where each of the caller's roles stands on a policy escrow, what it does next, and the deposit and release
+   * confirmations read from the chain (read-only; needs a session). The payment between the parties is not here.
+   */
   async getSteps(escrowId: string): Promise<EscrowStepsView> {
     return this.transport.get<EscrowStepsView>(
       `/v1/settlement/gen2/escrows/${escrowId}/steps`,
