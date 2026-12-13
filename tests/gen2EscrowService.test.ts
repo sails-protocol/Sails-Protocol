@@ -6,7 +6,8 @@ import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
 import { gen2EscrowFromPolicy, gen2KeyProofRequest, gen2KeyProofSighash, gen2TapleafHash, registerBitcoinEscrowChain, verifyGen2PublicPolicy, type Gen2Role } from '../src/modules/open-settlement/gen2-btc'
-import { checkEscrowSigningRequest } from '../packages/sails-sdk/src/modules/escrow-signing'
+import { checkEscrowSigningRequest, verifyEscrowSigningResponse, type EscrowSigningRequest, type EscrowSigningResponse } from '../packages/sails-sdk/src/modules/escrow-signing'
+import { Gen2Signer, type Gen2RegistryStore } from '../packages/sails-sdk/src/modules/gen2-signer'
 
 const ESCROW_ID = 'bd8b6483-5a94-494f-8d48-fc5e951c12ea'
 const FIVE = [
@@ -567,6 +568,64 @@ describe("gen-2 policy version 2: each role registers two leaf keys with registr
     expect(d.request).not.toHaveProperty('returnTo')
     await expect(submitGen2Destination(ESCROW_ID, 'SELLER', 'seller-1', payout, signRequest(d.request.payload.psbt, 'BUYER'))).rejects.toThrow(/refused/)
     expect(await submitGen2Destination(ESCROW_ID, 'SELLER', 'seller-1', payout, signRequest(d.request.payload.psbt, 'SELLER'))).toMatchObject({ authorized: true })
+  })
+
+  it("with real signers: each node request reaches the signer, and an answer counts only for its own operation, network, escrow and round", async () => {
+    const store = (): Gen2RegistryStore => { const m = new Map<string, any>(); return { get: async (id) => m.get(id), put: async (r) => { m.set(r.escrowId, r) }, list: async () => [...m.values()] } }
+    const signers = Object.fromEntries(ROLES.map((role, i) => [role, new Gen2Signer(new Uint8Array(32).fill(i + 11), store(), { maxFeeRateSatPerVb: 10 })]))
+    registerBitcoinEscrowChain()
+    // The keys come from the signers themselves, through the node's key round.
+    let built: Awaited<ReturnType<typeof submitGen2LeafKeyRound>> | undefined
+    for (const role of ROLES) {
+      const round = await issueGen2LeafKeyRound(ESCROW_ID, role, ROLE_IDS[role])
+      await signers[role].reviewKeyRound(round.request)
+      const a = (await signers[role].signKeyRound(round.request)).payload!
+      built = await submitGen2LeafKeyRound(ESCROW_ID, role, ROLE_IDS[role], round.challenges, a.keys, a.signatures)
+    }
+    expect(built!.policyBuilt).toBe(true)
+    /** What the Market does with an answer: check it against its own request, then send the signed proof's one signature. */
+    const signatureOf = (response: EscrowSigningResponse) => Buffer.from(bitcoin.Psbt.fromBase64((response.payload as { psbt: string }).psbt).data.inputs[0].tapScriptSig![0].signature).toString('hex')
+    const swapped = (r: EscrowSigningRequest, change: Partial<EscrowSigningRequest>) => ({ ...r, ...change }) as EscrowSigningRequest
+    const OTHER_ESCROW = '0b5f2c1e-7d3a-4c9b-8e21-5a6f0d4c3b2a'
+
+    // Key possession, every role.
+    for (const role of ROLES) {
+      const a = await issueGen2PossessionChallenge(ESCROW_ID, role, ROLE_IDS[role])
+      const b = await issueGen2PossessionChallenge(ESCROW_ID, role, ROLE_IDS[role])
+      expect(await signers[role].reviewProof(a.request)).toMatchObject({ escrowId: ESCROW_ID, role, operation: 'KEY_POSSESSION' })
+      const answer = await signers[role].signProof(a.request)
+      expect(verifyEscrowSigningResponse(a.request, answer)).toEqual({ ok: true })
+      for (const other of [b.request, swapped(a.request, { escrowId: OTHER_ESCROW }), swapped(a.request, { network: 'signet' }), swapped(a.request, { roundId: b.challenge }), swapped(a.request, { operation: 'PAYOUT_DESTINATION' })]) {
+        expect(verifyEscrowSigningResponse(other, answer).ok).toBe(false)
+      }
+      await expect(signers[role].reviewProof(swapped(a.request, { network: 'signet' }) as any)).rejects.toThrow()
+      // The node: the answer to round a never counts for round b, and counts once for round a.
+      await expect(submitGen2Possession(ESCROW_ID, role, ROLE_IDS[role], b.challenge, signatureOf(answer))).rejects.toThrow(/refused/)
+      expect(await submitGen2Possession(ESCROW_ID, role, ROLE_IDS[role], a.challenge, signatureOf(answer))).toMatchObject({ verified: true })
+      if (role === 'SELLER') {
+        Object.assign(escrowRow, { status: 'FUNDS_LOCKED', txLockId: 'ab'.repeat(32), txLockVout: 1 })
+        // Another operation: a possession answer never authorizes a payout address.
+        await expect(submitGen2Destination(ESCROW_ID, 'SELLER', 'seller-1', 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk', signatureOf(answer))).rejects.toThrow(/refused/)
+        Object.assign(escrowRow, { status: 'CREATED', txLockId: undefined, txLockVout: undefined })
+      }
+    }
+
+    // Payout address, both parties.
+    Object.assign(escrowRow, { status: 'FUNDS_LOCKED', txLockId: 'ab'.repeat(32), txLockVout: 1 })
+    const payout = { BUYER: 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080', SELLER: 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk' } as const
+    for (const role of ['BUYER', 'SELLER'] as const) {
+      const d = await gen2DestinationRequestFor(ESCROW_ID, role, ROLE_IDS[role], payout[role])
+      expect(await signers[role].reviewProof(d.request)).toMatchObject({ operation: 'PAYOUT_DESTINATION', address: payout[role], funded: { txid: 'ab'.repeat(32), vout: 1 } })
+      const answer = await signers[role].signProof(d.request)
+      expect(verifyEscrowSigningResponse(d.request, answer)).toEqual({ ok: true })
+      for (const other of [swapped(d.request, { escrowId: OTHER_ESCROW }), swapped(d.request, { network: 'signet' }), swapped(d.request, { roundId: `${'ab'.repeat(32)}:0` }), swapped(d.request, { operation: 'KEY_POSSESSION' })]) {
+        expect(verifyEscrowSigningResponse(other, answer).ok).toBe(false)
+      }
+      // The node: the answer authorizes this address only (another address is another round of the same proof).
+      const other = role === 'BUYER' ? payout.SELLER : payout.BUYER
+      await expect(submitGen2Destination(ESCROW_ID, role, ROLE_IDS[role], other, signatureOf(answer))).rejects.toThrow(/refused/)
+      expect(await submitGen2Destination(ESCROW_ID, role, ROLE_IDS[role], payout[role], signatureOf(answer))).toMatchObject({ authorized: true })
+    }
   })
 
   it("a recorded version-2 policy that no longer follows from its keys is refused, never repaired", async () => {
