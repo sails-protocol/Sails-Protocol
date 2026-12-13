@@ -102,6 +102,15 @@ describe('SailsSettlementModule', () => {
     expect(JSON.parse(init.body).type).toBe('MOCK')
   })
 
+  it("create() sends the policy escrow type when asked for by name (the node's creation guard decides)", async () => {
+    const fetchImpl = fakeFetch(201, { success: true, data: { id: 'escrow-1', type: 'MULTISIG_TAPROOT' } })
+    const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
+
+    await settlement.create({ tradeId: 'trade-1', lockedAmount: '0.001', asset: 'BTC', type: 'MULTISIG_TAPROOT' })
+
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body).type).toBe('MULTISIG_TAPROOT')
+  })
+
   it('create() throws client-side, before any network call, for an asset with no real SettlementProvider yet', async () => {
     const fetchImpl = fakeFetch(201, { success: true, data: {} })
     const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
@@ -341,6 +350,18 @@ describe('SailsOpenP2PModule', () => {
     await openp2p.trade('offer-1', '0.1', 'key-1', 'env-1')
 
     expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({ offerId: 'offer-1', amount: '0.1', idempotencyKey: 'key-1', acceptedEnvelopeId: 'env-1' })
+  })
+
+  it("getCommitmentTerms() asks for a rail by name when given, and for the asset's default otherwise", async () => {
+    const fetchImpl = fakeFetch(200, { success: true, data: {} })
+    const openp2p = new SailsOpenP2PModule(authedTransport(fetchImpl))
+
+    await openp2p.getCommitmentTerms('trade-1', 'MULTISIG_TAPROOT')
+    await openp2p.getCommitmentTerms('trade-1')
+
+    expect(fetchImpl.mock.calls[0][0]).toBe('http://localhost:3000/v1/openp2p/trades/trade-1/commitment-terms?rail=MULTISIG_TAPROOT')
+    expect(fetchImpl.mock.calls[0][1].headers.authorization).toBe('Bearer session-abc')
+    expect(fetchImpl.mock.calls[1][0]).toBe('http://localhost:3000/v1/openp2p/trades/trade-1/commitment-terms')
   })
 
   it('chat() throws if called before authenticate() (no session token)', () => {

@@ -323,9 +323,9 @@ export class SailsOpenP2PModule {
     return this.transport.get(`/v1/openp2p/arbitration-policies/${encodeURIComponent(rail)}`);
   }
 
-  /** E25/E26: canonical terms for a new commitment pair of this trade (its parties only). Complete them with `prepareCommitmentPair()`. */
-  async getCommitmentTerms(tradeId: string): Promise<CommitmentTerms> {
-    return this.transport.get<CommitmentTerms>(`/v1/openp2p/trades/${tradeId}/commitment-terms`, undefined, true);
+  /** E25/E26: canonical terms for a new commitment pair of this trade (its parties only). Complete them with `prepareCommitmentPair()`. `rail`: one asked for by name; omitted, the asset's default. A rail that is not open is refused, never swapped. */
+  async getCommitmentTerms(tradeId: string, rail?: string): Promise<CommitmentTerms> {
+    return this.transport.get<CommitmentTerms>(`/v1/openp2p/trades/${tradeId}/commitment-terms`, rail === undefined ? undefined : { rail }, true);
   }
 
   /** E25/E26, taker: propose the pair with its own signatures over both digests. */
