@@ -15,8 +15,8 @@ import { escrowSignerEnvironment } from './src/escrow-signer/environments'
 const posix = (p: string) => p.replace(/\\/g, '/')
 const SIGNER_SRC = posix(path.resolve(__dirname, 'src/escrow-signer')) + '/'
 const SDK_SRC = posix(path.resolve(__dirname, '../sails-sdk/src')) + '/'
-/** Only the Gen-2 modules of the SDK and the two helpers they import. */
-const SDK_ALLOWED = /^(modules\/gen2-(escrow|spend|signer)\.ts|modules\/escrow-key-derivation\.ts|modules\/(bitcoin-)?escrow-signing\.ts|encoding\.ts)$/
+/** Only the Gen-2 modules of the SDK (escrow, spend, signer, the signing-request verifier and its link transport) and the helpers they import. */
+const SDK_ALLOWED = /^(modules\/gen2-(escrow|spend|signer|escrow-verifier)\.ts|modules\/escrow-signing-transport\.ts|modules\/escrow-key-derivation\.ts|modules\/(bitcoin-)?escrow-signing\.ts|encoding\.ts)$/
 const SIGNER_HTML = posix(path.resolve(__dirname, 'escrow-signer.html'))
 /** npm packages allowed in the bundle: Bitcoin transactions, keys and the BIP-39 phrase. */
 const ALLOWED_PACKAGES = /\/node_modules\/(@noble\/[^/]+|@scure\/[^/]+|@bitcoinerlab\/secp256k1|bitcoinjs-lib|bech32|bip174|bs58check|bs58|base-x|uint8array-tools|valibot|varuint-bitcoin)\//
