@@ -103,6 +103,7 @@ const FIXED: Record<string, string> = {
   'challenge must be 32-byte hex': 'Este pedido de cadastro de chave está malformado. Não assine e avise quem enviou o pedido.',
   'bad key origin': 'A origem da chave neste pedido está malformada. Não assine e avise quem enviou o pedido.',
   'payload version 2 is for key registration only': 'Este pedido usa um formato que só vale para cadastrar chaves. Não assine e avise quem enviou o pedido.',
+  'a public policy spends here only in version 2': 'Esta política não serve para montar este gasto. Não assine e avise quem enviou o pedido.',
   'a version-3 file is for a version-2 policy': 'Este arquivo de recuperação não é do tipo certo para este escrow. Use o arquivo baixado para ele.',
   'the internal key is not the unspendable H': 'A chave interna do escrow neste pedido não é a que ninguém consegue gastar. Não assine e avise quem enviou o pedido.',
   'ten x-only keys are required': 'A política do escrow neste pedido está incompleta. Não assine; peça o pedido de novo.',

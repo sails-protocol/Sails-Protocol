@@ -5,7 +5,7 @@ import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
 import { buildGen2Policy, deviceAddressMatchesGen2Escrow, gen2DestinationRequest, gen2EscrowFromPolicy, gen2PossessionRequest, gen2PublicPolicy, gen2PublicPolicyV2, gen2TapleafHash, type Gen2Role } from '../src/modules/gen2-escrow'
 import {
-  canonicalJson, gen2RecoveryFile, openGen2RecoveryFile, gen2RecoveryFileV3, openGen2RecoveryFileV3, checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFee, gen2SpendPsbt, gen2SpendSummary, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2SpendRequest,
+  canonicalJson, gen2PublicSpendSummary, gen2RecoveryFile, openGen2RecoveryFile, gen2RecoveryFileV3, openGen2RecoveryFileV3, checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFee, gen2SpendPsbt, gen2SpendSummary, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2SpendRequest,
 } from '../src/modules/gen2-spend'
 
 bitcoin.initEccLib(ecc)
@@ -295,6 +295,47 @@ describe("gen2 escrow recovery file", () => {
     // A hardware signer shows a regtest escrow as tb1: same script, accepted for regtest only.
     const tb1 = rewrite((c) => { c.address = bitcoin.address.fromOutputScript(Buffer.from(escrow.outputScript, 'hex'), bitcoin.networks.testnet) })
     expect(await openGen2RecoveryFile(tb1, env)).toMatchObject({ ok: true })
+  })
+})
+
+describe("gen2 spend under a version-2 public policy (ten leaf keys, no xpub)", () => {
+  const { internal: _i, ...keys } = escrow.derivedKeys
+  void _i
+  const v2 = gen2PublicPolicyV2('regtest', keys)
+  const signV2 = (b64: string, r: Gen2SpendRequest, roles: Gen2Role[]) => {
+    const psbt = bitcoin.Psbt.fromBase64(b64, { network: bitcoin.networks.regtest })
+    const tx = bitcoin.Transaction.fromBuffer(psbt.data.getTransaction())
+    const leafHash = gen2TapleafHash(leafScript(r))
+    const sighash = tx.hashForWitnessV1(0, [Buffer.from(v2.outputScript, 'hex')], [r.funded.amountSats], bitcoin.Transaction.SIGHASH_DEFAULT, leafHash)
+    psbt.updateInput(0, { tapScriptSig: roles.map((role) => {
+      const k = accounts[ROLES.indexOf(role)].deriveChild(branchOf(role, r)).deriveChild(0)
+      return { pubkey: k.publicKey!.subarray(1), leafHash, signature: ecc.signSchnorr(sighash, k.privateKey!) }
+    }) })
+    return psbt.toBase64()
+  }
+
+  it("builds, checks and finalizes a cooperative release and a quorum spend on the version-2 output", () => {
+    for (const r of [req(), req({ path: 'BUYER_WITH_QUORUM' })]) {
+      const b64 = gen2SpendPsbt(v2, 'regtest', r)
+      const input = bitcoin.Psbt.fromBase64(b64).data.inputs[0]
+      expect(Buffer.from(input.witnessUtxo!.script).toString('hex')).toBe(v2.outputScript)
+      expect(input.tapBip32Derivation!.every((d) => Buffer.from(d.masterFingerprint).toString('hex') === '00000000')).toBe(true)
+      const roles: Gen2Role[] = r.path === 'BILATERAL' ? ['BUYER', 'SELLER'] : ['BUYER', 'ARBITER_1', 'ARBITER_3']
+      const signed = signV2(b64, r, roles)
+      expect(checkGen2SignedPsbt(signed, v2, 'regtest', r)).toMatchObject({ ok: true, complete: true, signers: roles })
+      const tx = bitcoin.Transaction.fromHex(finalizeGen2Psbt(signed, v2, 'regtest', r))
+      expect(tx.ins[0].witness.length).toBeGreaterThan(2)
+      expect(gen2PublicSpendSummary(b64, v2, 'regtest', r.path, funded).txid).toBe(tx.getId())
+    }
+    expect(gen2SpendFee(v2, 'regtest', { funded, path: 'BILATERAL', maxFeeRateSatPerVb: 10, address: PAYOUT, feeRateSatPerVb: 2 })).toBeGreaterThan(0n)
+  })
+
+  it("a signature made for the version-1 output of the same keys is refused; a version-1 public policy does not spend here", () => {
+    const r = req()
+    const b64 = gen2SpendPsbt(v2, 'regtest', r)
+    expect(checkGen2SignedPsbt(sign(b64, r, ['BUYER']), v2, 'regtest', r)).toEqual({ ok: false, reason: 'an invalid signature' })
+    expect(() => gen2SpendPsbt(gen2PublicPolicy(policy, 'regtest'), 'regtest', r)).toThrow('a public policy spends here only in version 2')
+    expect(() => gen2SpendPsbt({ ...v2, internalXpub: gen2PublicPolicy(policy, 'regtest').internalXpub }, 'regtest', r)).toThrow('the internal key is not the version-2 H')
   })
 })
 

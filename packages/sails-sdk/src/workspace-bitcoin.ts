@@ -36,6 +36,7 @@ export {
   type ConsumeGen2PossessionChallenge,
   GEN2_PUBLIC_POLICY_V2,
   gen2PublicPolicyV2,
+  gen2LeafKeysInOrder,
   gen2KeyProofRequest,
   gen2KeyProofPsbt,
   verifyGen2KeyProof,

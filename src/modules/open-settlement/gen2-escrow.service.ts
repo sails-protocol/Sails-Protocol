@@ -23,7 +23,8 @@ import { fetchAddressUtxos, fetchChainTipHeight, fetchTransactionConfirmationSta
 import {
   buildGen2Policy, gen2AccountKeyId, gen2EscrowFromPolicy, gen2PossessionRequest, gen2PossessionMessage,
   verifyGen2KeyPossession, deviceAddressMatchesGen2Escrow, gen2DestinationMessage, gen2DestinationRequest, verifyGen2Destination,
-  gen2PublicPolicy, type Gen2Escrow, type Gen2Role,
+  gen2PublicPolicy, gen2PublicPolicyV2, gen2LeafKeysInOrder, gen2KeyProofRequest, verifyGen2KeyProof,
+  type Gen2Escrow, type Gen2Role, type Gen2PublicPolicy, type Gen2KeyProofFields,
 } from './gen2-btc'
 
 export const GEN2_ROLES: readonly Gen2Role[] = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
@@ -31,6 +32,7 @@ const PARTY_ROLES = ['BUYER', 'SELLER'] as const
 type PartyRole = (typeof PARTY_ROLES)[number]
 const CHALLENGE_TTL_SECONDS = 600
 const challengeKey = (challenge: string) => `gen2:possession:${challenge}`
+const keyChallengeKey = (challenge: string) => `gen2:leaf-key:${challenge}`
 
 const network = () => config.multisig.network
 
@@ -65,6 +67,8 @@ const isUniqueViolation = (e: unknown) => e instanceof Prisma.PrismaClientKnownR
 export async function registerGen2AccountKey(escrowId: string, roleInput: string, participantId: string, accountXpub: string) {
   const role = asRole(roleInput, GEN2_ROLES)
   const escrow = await loadEscrow(escrowId)
+  // The account-xpub registration (policy version 1) stays a regtest path; version 2 needs no account xpub.
+  if (network() !== 'regtest') throw new EscrowError('The account-key registration is for regtest only.')
   await assertActsFor(escrow, role, participantId)
   if (escrow.status !== 'CREATED') throw new EscrowError(`Escrow ${escrowId} no longer accepts keys (status ${escrow.status}).`)
   let keyId: string
@@ -78,6 +82,7 @@ export async function registerGen2AccountKey(escrowId: string, roleInput: string
       // One registration per escrow at a time: two concurrent last keys would each see four and the policy would never
       // be built (keys are write-once). The row lock serializes them; the second sees five and builds it.
       await tx.$queryRaw`SELECT "id" FROM "escrows" WHERE "id" = ${escrowId} FOR UPDATE`
+      if (await tx.gen2EscrowLeafKey.count({ where: { escrowId } })) throw new EscrowError(`Escrow ${escrowId} registers its keys without account keys: one version per escrow.`)
       await tx.gen2EscrowKey.create({ data: { escrowId, role, participantId, accountXpub, keyId } })
       const keys = await tx.gen2EscrowKey.findMany({ where: { escrowId } })
       if (keys.length < GEN2_ROLES.length) return { escrowId, role, policy: null }
@@ -96,10 +101,25 @@ export async function registerGen2AccountKey(escrowId: string, roleInput: string
   }
 }
 
-export async function loadPolicyEscrow(escrowId: string): Promise<{ escrow: Gen2Escrow; checksum: string; policy: { template: string; keys: string[] } }> {
+type LoadedPolicy = { escrow: Gen2Escrow; checksum: string; policy: { template: string; keys: string[] } | Gen2PublicPolicy; publicPolicy: Gen2PublicPolicy; version: 1 | 2 }
+
+export async function loadPolicyEscrow(escrowId: string): Promise<LoadedPolicy> {
   assertGen2Network()
   const row = await prisma.gen2EscrowPolicy.findUnique({ where: { escrowId } })
-  if (!row) throw new EscrowError(`Escrow ${escrowId} has no Gen-2 policy yet: all five keys must be registered first.`)
+  if (!row) {
+    const v2 = await prisma.gen2EscrowPublicPolicy.findUnique({ where: { escrowId } })
+    if (!v2) throw new EscrowError(`Escrow ${escrowId} has no Gen-2 policy yet: every key must be registered first.`)
+    if (v2.network !== network()) throw new EscrowError(`Escrow ${escrowId} was built for ${v2.network}, not ${network()}.`)
+    // @5 and the ten leaf keys in leaf order; everything else is rebuilt from them and compared, never repaired.
+    const [b0, s0, b2, a10, a20, a30, s2, a12, a22, a32] = v2.leafKeys
+    const pub = gen2PublicPolicyV2(v2.network as 'regtest', { buyer: [b0, b2], seller: [s0, s2], arbiters: [[a10, a12], [a20, a22], [a30, a32]] })
+    if (pub.internalXpub !== v2.internalXpub || pub.outputScript !== v2.outputScript || pub.policyVersion !== v2.policyVersion || pub.descriptor !== v2.descriptor || pub.address !== v2.address) {
+      throw new EscrowError(`Escrow ${escrowId}: the recorded output does not match its policy.`)
+    }
+    // The proof messages read the leaf keys, leaves, output and the policy id (after '#').
+    const escrow: Gen2Escrow = { descriptor: `#${pub.policyVersion}`, address: pub.address, outputScript: pub.outputScript, internalKey: pub.internalKey, leaves: pub.leaves, derivedKeys: { ...pub.derivedKeys, internal: pub.internalKey } }
+    return { escrow, checksum: pub.publicDescriptorChecksum, policy: pub, publicPolicy: pub, version: 2 }
+  }
   if (row.network !== network()) throw new EscrowError(`Escrow ${escrowId} was built for ${row.network}, not ${network()}.`)
   const policy = { template: row.template, keys: row.keys }
   const escrow = gen2EscrowFromPolicy(policy, row.network as 'regtest')
@@ -107,7 +127,81 @@ export async function loadPolicyEscrow(escrowId: string): Promise<{ escrow: Gen2
   if (escrow.outputScript !== row.outputScript || escrow.descriptor.slice(-8) !== row.descriptorChecksum) {
     throw new EscrowError(`Escrow ${escrowId}: the recorded output does not match its policy.`)
   }
-  return { escrow, checksum: row.descriptorChecksum, policy }
+  return { escrow, checksum: row.descriptorChecksum, policy, publicPolicy: gen2PublicPolicy(policy, row.network as 'regtest'), version: 1 }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Policy version 2: each role registers its two x-only leaf keys (slot 0 and slot 2), each with a registration proof
+// on its own one-key leaf, before the policy exists. No account xpub. The tenth key builds the policy.
+
+const slotOf = (slot: unknown): 0 | 2 => {
+  if (slot !== 0 && slot !== 2) throw new ValidationError('slot must be 0 or 2')
+  return slot
+}
+
+/** Issues a single-use challenge for one leaf key, and the proof its holder signs. */
+export async function issueGen2LeafKeyChallenge(escrowId: string, roleInput: string, participantId: string, slotInput: unknown, key: string) {
+  const role = asRole(roleInput, GEN2_ROLES)
+  const slot = slotOf(slotInput)
+  const escrow = await loadEscrow(escrowId)
+  await assertActsFor(escrow, role, participantId)
+  if (escrow.status !== 'CREATED') throw new EscrowError(`Escrow ${escrowId} no longer accepts keys (status ${escrow.status}).`)
+  if (await prisma.gen2EscrowKey.count({ where: { escrowId } })) throw new EscrowError(`Escrow ${escrowId} registers its keys with account keys: one version per escrow.`)
+  const challenge = randomBytes(32).toString('hex')
+  const fields: Gen2KeyProofFields = { network: network(), escrowId, role, slot, key: String(key).toLowerCase(), challenge }
+  let request: ReturnType<typeof gen2KeyProofRequest>
+  try {
+    request = gen2KeyProofRequest(fields)
+  } catch (e) {
+    throw new ValidationError(String((e as Error).message).replace(/^gen2 key proof: /, ''))
+  }
+  await redis.set(keyChallengeKey(challenge), JSON.stringify({ escrowId, role, slot, key: fields.key, network: network() }), 'EX', CHALLENGE_TTL_SECONDS)
+  const { toSign: _t, ...shown } = request
+  void _t
+  return { ...fields, ...shown, expiresInSeconds: CHALLENGE_TTL_SECONDS }
+}
+
+/**
+ * Verifies and records one leaf key with its registration proof; the challenge is consumed only by a valid signature.
+ * When the tenth key arrives the node builds the version-2 policy (the ten keys must differ) and records it.
+ */
+export async function submitGen2LeafKey(escrowId: string, roleInput: string, participantId: string, slotInput: unknown, key: string, challenge: string, signatureHex: string) {
+  const role = asRole(roleInput, GEN2_ROLES)
+  const slot = slotOf(slotInput)
+  const escrow = await loadEscrow(escrowId)
+  await assertActsFor(escrow, role, participantId)
+  if (escrow.status !== 'CREATED') throw new EscrowError(`Escrow ${escrowId} no longer accepts keys (status ${escrow.status}).`)
+  const fields: Gen2KeyProofFields = { network: network(), escrowId, role, slot, key: String(key).toLowerCase(), challenge: String(challenge) }
+  const consume = async () => {
+    const raw = await atomicConsume(keyChallengeKey(fields.challenge))
+    if (!raw) return false
+    const c = JSON.parse(raw) as { escrowId: string; role: string; slot: number; key: string; network: string }
+    return c.escrowId === escrowId && c.role === role && c.slot === slot && c.key === fields.key && c.network === fields.network
+  }
+  if (!(await verifyGen2KeyProof(fields, String(signatureHex), consume))) {
+    throw new ValidationError('Key registration proof refused: wrong signature, or an unknown, used or expired challenge.')
+  }
+  try {
+    return await prisma.$transaction(async (tx) => {
+      // Same serialization as the account-key registration: the tenth key sees all ten and builds the policy once.
+      await tx.$queryRaw`SELECT "id" FROM "escrows" WHERE "id" = ${escrowId} FOR UPDATE`
+      if (await tx.gen2EscrowKey.count({ where: { escrowId } })) throw new EscrowError(`Escrow ${escrowId} registers its keys with account keys: one version per escrow.`)
+      await tx.gen2EscrowLeafKey.create({ data: { escrowId, role, slot, participantId, key: fields.key, challenge: fields.challenge, signature: String(signatureHex) } })
+      const keys = await tx.gen2EscrowLeafKey.findMany({ where: { escrowId } })
+      if (keys.length < GEN2_ROLES.length * 2) return { escrowId, role, slot, policy: null }
+      const at = (r: Gen2Role, s: 0 | 2) => keys.find((k) => k.role === r && k.slot === s)!.key
+      const pair = (r: Gen2Role): [string, string] => [at(r, 0), at(r, 2)]
+      const pub = gen2PublicPolicyV2(network(), { buyer: pair('BUYER'), seller: pair('SELLER'), arbiters: [pair('ARBITER_1'), pair('ARBITER_2'), pair('ARBITER_3')] })
+      await tx.gen2EscrowPublicPolicy.create({
+        data: { escrowId, network: network(), internalXpub: pub.internalXpub, leafKeys: gen2LeafKeysInOrder(pub.derivedKeys), descriptor: pub.descriptor, policyVersion: pub.policyVersion, address: pub.address, outputScript: pub.outputScript },
+      })
+      return { escrowId, role, slot, policy: pub }
+    })
+  } catch (e) {
+    if (isUniqueViolation(e)) throw new EscrowError('This key is already registered: one per role and slot, and a key never serves twice.')
+    if (e instanceof Error && /^gen2 public policy: /.test(e.message)) throw new ValidationError(e.message)
+    throw e
+  }
 }
 
 /** Issues a single-use possession nonce for a role (party or operator), and what its device must sign. */
@@ -154,12 +248,12 @@ export async function submitGen2Possession(escrowId: string, roleInput: string, 
 export async function confirmGen2Descriptor(escrowId: string, roleInput: string, participantId: string, descriptorChecksum: string | undefined, publicDescriptorChecksum?: string) {
   const role = asRole(roleInput, PARTY_ROLES) as PartyRole
   await assertActsFor(await loadEscrow(escrowId), role, participantId)
-  const { checksum, policy } = await loadPolicyEscrow(escrowId)
+  const { checksum, publicPolicy } = await loadPolicyEscrow(escrowId)
   if (!(await prisma.gen2KeyPossession.findUnique({ where: { escrowId_role: { escrowId, role } } }))) {
     throw new EscrowError(`The ${role} must prove key possession before confirming the descriptor.`)
   }
   const matches = publicDescriptorChecksum !== undefined
-    ? String(publicDescriptorChecksum) === gen2PublicPolicy(policy, network()).publicDescriptorChecksum
+    ? String(publicDescriptorChecksum) === publicPolicy.publicDescriptorChecksum
     : String(descriptorChecksum) === checksum
   if (!matches) throw new ValidationError('The descriptor checksum does not match this escrow: the saved file is not this escrow\'s.')
   try {

@@ -49,7 +49,7 @@ const SEQUENCE = 0xfffffffd
 const ROLES: Gen2Role[] = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
 
 /** Leaf script, and its keys in script order as [role, receive branch]. Fixed by the template. */
-function leafOf(escrow: Gen2Escrow, path: Gen2SpendPath): { script: Uint8Array; keys: [Gen2Role, number][]; depth: number } {
+function leafOf(escrow: Pick<Gen2Escrow, 'leaves'>, path: Gen2SpendPath): { script: Uint8Array; keys: [Gen2Role, number][]; depth: number } {
   if (path === 'BILATERAL') return { script: hexToBytes(escrow.leaves.buyerSeller), keys: [['BUYER', 0], ['SELLER', 0]], depth: 1 }
   if (path === 'BUYER_WITH_QUORUM') return { script: hexToBytes(escrow.leaves.buyerQuorum), keys: [['BUYER', 2], ['ARBITER_1', 0], ['ARBITER_2', 0], ['ARBITER_3', 0]], depth: 2 }
   if (path === 'SELLER_WITH_QUORUM') return { script: hexToBytes(escrow.leaves.sellerQuorum), keys: [['SELLER', 2], ['ARBITER_1', 2], ['ARBITER_2', 2], ['ARBITER_3', 2]], depth: 2 }
@@ -71,10 +71,33 @@ function estimatedVsize(tx: bitcoin.Transaction, leaf: { script: Uint8Array; dep
   return tx.byteLength(false) + Math.ceil(witness / 4)
 }
 
-function build(policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequest) {
+/**
+ * A spend policy: the account-xpub policy (version 1), or a version-2 public policy (ten leaf keys, no xpub). Each
+ * escrow spends only under its own version; a version-1 public policy is not accepted here.
+ */
+export type Gen2SpendPolicy = Gen2Policy | Gen2PublicPolicy
+
+/** The escrow, each leaf key and a fallback key fingerprint, from either version; verifies the policy, throws on refusal. */
+function viewOf(policy: Gen2SpendPolicy, network: EscrowKeyNetwork) {
+  if (typeof (policy as Gen2PublicPolicy)?.policyVersion === 'string') {
+    const p = policy as Gen2PublicPolicy
+    if (!p.policyVersion.startsWith(GEN2_PUBLIC_POLICY_V2)) throw new Error('gen2 spend: a public policy spends here only in version 2')
+    const check = verifyGen2PublicPolicy(p, network)
+    if (!check.ok) throw new Error(`gen2 policy: ${check.reason}`)
+    // No account key: the signer finds its key by the given origin, or by the key itself.
+    return { escrow: { leaves: p.leaves, internalKey: p.internalKey, outputScript: p.outputScript }, key: (role: Gen2Role, branch: number) => hexToBytes(OWN_PAIR[role](p.derivedKeys)[branch === 0 ? 0 : 1]), fingerprint: (_role: Gen2Role) => new Uint8Array(4) }
+  }
+  const escrow = gen2EscrowFromPolicy(policy as Gen2Policy, network)
+  const accounts = (policy as Gen2Policy).keys.slice(0, 5).map((x) => HDKey.fromExtendedKey(x, versions(netOf(network))))
+  const at = (role: Gen2Role) => accounts[ROLES.indexOf(role)]
+  return { escrow, key: (role: Gen2Role, branch: number) => at(role).deriveChild(branch).deriveChild(0).publicKey!.subarray(1), fingerprint: (role: Gen2Role) => u32(at(role).fingerprint) }
+}
+
+function build(policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest) {
   const n = netOf(network)
   const net = btcNet(n)
-  const escrow = gen2EscrowFromPolicy(policy, network) // verifies the policy; throws on refusal
+  const view = viewOf(policy, network)
+  const escrow = view.escrow
   if (!/^[0-9a-f]{64}$/.test(String(req.funded.txid)) || !Number.isInteger(req.funded.vout) || req.funded.vout < 0) throw new Error('gen2 spend: bad funded outpoint')
   if (typeof req.funded.amountSats !== 'bigint' || req.funded.amountSats <= 0n) throw new Error('gen2 spend: bad funded amount')
   if (!Number.isFinite(req.maxFeeRateSatPerVb) || req.maxFeeRateSatPerVb <= 0) throw new Error('gen2 spend: a finite, positive fee-rate cap is required')
@@ -93,7 +116,6 @@ function build(policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequ
   const psbt = new bitcoin.Psbt({ network: net })
   psbt.setVersion(2)
   psbt.setLocktime(0)
-  const accounts = policy.keys.slice(0, 5).map((x) => HDKey.fromExtendedKey(x, versions(n)))
   psbt.addInput({
     hash: req.funded.txid, index: req.funded.vout, sequence: SEQUENCE,
     witnessUtxo: { script: outputScript, value: req.funded.amountSats },
@@ -101,12 +123,11 @@ function build(policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequ
     tapMerkleRoot: redeemed.hash!,
     tapLeafScript: [{ leafVersion: 0xc0, script: leaf.script, controlBlock }],
     tapBip32Derivation: leaf.keys.map(([role, branch]) => {
-      const account = accounts[ROLES.indexOf(role)]
       const o = req.origins?.[role]
-      const fingerprint = o ? hexToBytes(o.fingerprint) : u32(account.fingerprint)
+      const fingerprint = o ? hexToBytes(o.fingerprint) : view.fingerprint(role)
       const base = o ? o.path.replace(/\/$/, '') : 'm'
       if (fingerprint.length !== 4 || !/^m(\/\d+['h]?)*$/.test(base)) throw new Error(`gen2 spend: bad origin for ${role}`)
-      return { masterFingerprint: fingerprint, path: `${base}/${branch}/0`, pubkey: account.deriveChild(branch).deriveChild(0).publicKey!.subarray(1), leafHashes: [leafHash] }
+      return { masterFingerprint: fingerprint, path: `${base}/${branch}/0`, pubkey: view.key(role, branch), leafHashes: [leafHash] }
     }),
   })
   let total = 0n
@@ -122,7 +143,7 @@ function build(policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequ
   const vsize = estimatedVsize(bitcoin.Transaction.fromBuffer(psbt.data.getTransaction()), leaf, req.path)
   if (Number(fee) > req.maxFeeRateSatPerVb * vsize) throw new Error(`gen2 spend: miner fee ${fee} is above the cap of ${req.maxFeeRateSatPerVb} sat/vB`)
   if (req.maxFeeProportionBps !== undefined && fee * 10_000n > req.funded.amountSats * BigInt(req.maxFeeProportionBps)) throw new Error(`gen2 spend: miner fee ${fee} is above ${req.maxFeeProportionBps / 100}% of the escrow amount`)
-  return { psbt, escrow, leaf, leafHash, fee, vsize }
+  return { psbt, escrow, leaf, leafHash, fee, vsize, view }
 }
 
 /** Pilot limits of a Gen-2 spend's miner fee: the smaller of 25 sat/vB and 5% of the escrow amount. */
@@ -135,7 +156,7 @@ export const GEN2_MAX_FEE_PROPORTION_BPS = 500
  * positive or is above the cap, and a fee above the share cap or leaving an output below dust: nothing is proposed,
  * the caller waits and estimates again. The cap is never raised here.
  */
-export function gen2SpendFee(policy: Gen2Policy, network: EscrowKeyNetwork, req: Omit<Gen2SpendRequest, 'outputs'> & { address: string; feeRateSatPerVb: number }): bigint {
+export function gen2SpendFee(policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Omit<Gen2SpendRequest, 'outputs'> & { address: string; feeRateSatPerVb: number }): bigint {
   if (!Number.isFinite(req.feeRateSatPerVb) || req.feeRateSatPerVb <= 0) throw new Error('gen2 spend: no usable fee estimate')
   if (req.feeRateSatPerVb > req.maxFeeRateSatPerVb) throw new Error(`gen2 spend: the estimated fee rate ${req.feeRateSatPerVb} sat/vB is above the cap of ${req.maxFeeRateSatPerVb} sat/vB`)
   const { feeRateSatPerVb, address, ...rest } = req
@@ -153,7 +174,7 @@ export interface Gen2SpendSummary { grossSats: bigint; feeSats: bigint; netSats:
  * receiver gets (net) and where. The PSBT must be the one rebuilt from the same decision, and its fee within the
  * pilot limits whatever the request says; anything else throws and nothing is signed.
  */
-export function gen2SpendSummary(psbtBase64: string, policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequest): Gen2SpendSummary {
+export function gen2SpendSummary(psbtBase64: string, policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest): Gen2SpendSummary {
   const limits = { ...req, maxFeeRateSatPerVb: Math.min(req.maxFeeRateSatPerVb, GEN2_MAX_FEE_RATE_SAT_PER_VB), maxFeeProportionBps: Math.min(req.maxFeeProportionBps ?? GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_PROPORTION_BPS) }
   const built = build(policy, network, limits)
   let given: bitcoin.Psbt
@@ -208,7 +229,7 @@ export function gen2PublicSpendSummary(psbtBase64: string, pub: Gen2PublicPolicy
 const u32 = (v: number) => Uint8Array.from([v >>> 24, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff])
 
 /** The PSBT (base64) for one decision. Throws on any input it refuses. */
-export function gen2SpendPsbt(policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequest): string {
+export function gen2SpendPsbt(policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest): string {
   return build(policy, network, req).psbt.toBase64()
 }
 
@@ -226,9 +247,9 @@ const PATHS: Gen2SpendPath[] = ['BILATERAL', 'BUYER_WITH_QUORUM', 'SELLER_WITH_Q
  * the clean PSBT to pass on or finalize: the rebuilt one plus only the chosen leaf's signatures. `complete` when the
  * leaf can be finalized: both parties (bilateral) or the party plus at least 2 distinct operators. Never throws.
  */
-export function checkGen2SignedPsbt(signedBase64: string, policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequest): Gen2SignedCheck {
+export function checkGen2SignedPsbt(signedBase64: string, policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest): Gen2SignedCheck {
   try {
-    const { psbt: expected, escrow, leaf } = build(policy, network, req)
+    const { psbt: expected, escrow, leaf, view } = build(policy, network, req)
     const signed = bitcoin.Psbt.fromBase64(String(signedBase64), { network: btcNet(netOf(network)) })
     if (bytesToHex(signed.data.getTransaction()) !== bytesToHex(expected.data.getTransaction())) return { ok: false, reason: 'not the transaction of this decision' }
     if (signed.data.inputs.length !== 1) return { ok: false, reason: 'expected exactly one input' }
@@ -241,7 +262,7 @@ export function checkGen2SignedPsbt(signedBase64: string, policy: Gen2Policy, ne
       return [bytesToHex(hash), {
         path: p, hash,
         sighash: tx.hashForWitnessV1(0, [hexToBytes(escrow.outputScript)], [req.funded.amountSats], bitcoin.Transaction.SIGHASH_DEFAULT, hash),
-        keys: l.keys.map(([role, branch]) => ({ role, key: bytesToHex(keyAt(policy, network, role, branch)) })),
+        keys: l.keys.map(([role, branch]) => ({ role, key: bytesToHex(view.key(role, branch)) })),
       }]
     }))
     const signers = new Set<Gen2Role>()
@@ -268,10 +289,6 @@ export function checkGen2SignedPsbt(signedBase64: string, policy: Gen2Policy, ne
   }
 }
 
-function keyAt(policy: Gen2Policy, network: EscrowKeyNetwork, role: Gen2Role, branch: number): Uint8Array {
-  return HDKey.fromExtendedKey(policy.keys[ROLES.indexOf(role)], versions(netOf(network))).deriveChild(branch).deriveChild(0).publicKey!.subarray(1)
-}
-
 function varint(n: number): number[] {
   if (n < 253) return [n]
   return [253, n & 0xff, n >> 8]
@@ -285,15 +302,15 @@ function witnessBytes(items: Uint8Array[]): Uint8Array {
  * consumed first, so signatures go in reverse key order, `sig(P)` last for the quorum leaves, exactly 2 operators and
  * an empty slot for the third (multi_a counts valid signatures with NUMEQUAL).
  */
-export function finalizeGen2Psbt(signedBase64: string, policy: Gen2Policy, network: EscrowKeyNetwork, req: Gen2SpendRequest): string {
+export function finalizeGen2Psbt(signedBase64: string, policy: Gen2SpendPolicy, network: EscrowKeyNetwork, req: Gen2SpendRequest): string {
   const check = checkGen2SignedPsbt(signedBase64, policy, network, req)
   if (!check.ok) throw new Error(`gen2 finalize: ${check.reason}`)
   if (!check.complete) throw new Error('gen2 finalize: not enough signatures for this leaf')
-  const { leaf } = build(policy, network, req)
+  const { leaf, view } = build(policy, network, req)
   const psbt = bitcoin.Psbt.fromBase64(check.psbt, { network: btcNet(netOf(network)) })
   const input = psbt.data.inputs[0]
   const sigOf = (role: Gen2Role, branch: number) => {
-    const key = bytesToHex(keyAt(policy, network, role, branch))
+    const key = bytesToHex(view.key(role, branch))
     return input.tapScriptSig!.find((s) => bytesToHex(s.pubkey) === key)?.signature
   }
   const slots = leaf.keys.map(([role, branch]) => sigOf(role, branch))

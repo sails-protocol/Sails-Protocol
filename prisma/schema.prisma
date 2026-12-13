@@ -541,6 +541,8 @@ model Escrow {
   payoutDestinations EscrowPayoutDestination[]
   gen2Keys           Gen2EscrowKey[]
   gen2Policy         Gen2EscrowPolicy?
+  gen2LeafKeys       Gen2EscrowLeafKey[]
+  gen2PublicPolicy   Gen2EscrowPublicPolicy?
   gen2Possessions    Gen2KeyPossession[]
   gen2Destinations   Gen2DestinationAuthorization[]
   gen2SpendSignatures Gen2SpendSignature[]
@@ -2952,6 +2954,41 @@ model Gen2EscrowPolicy {
   createdAt          DateTime @default(now())
 
   @@map("gen2_escrow_policies")
+}
+
+// Policy version 2: one x-only leaf key per (escrow, role, slot 0|2), recorded only with its verified registration
+// proof. A key never serves two escrows, roles or slots.
+model Gen2EscrowLeafKey {
+  id            String   @id @default(uuid())
+  escrowId      String
+  escrow        Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role          String
+  slot          Int
+  participantId String
+  key           String   @unique
+  challenge     String   @unique
+  signature     String
+  createdAt     DateTime @default(now())
+
+  @@unique([escrowId, role, slot])
+  @@map("gen2_escrow_leaf_keys")
+}
+
+// The version-2 policy the node built from the ten leaf keys (@5 computed from them), and what it derives. An escrow has
+// this or a Gen2EscrowPolicy (version 1), never both.
+model Gen2EscrowPublicPolicy {
+  escrowId      String   @id
+  escrow        Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  network       String
+  internalXpub  String
+  leafKeys      String[]
+  descriptor    String
+  policyVersion String
+  address       String   @unique
+  outputScript  String   @unique
+  createdAt     DateTime @default(now())
+
+  @@map("gen2_escrow_public_policies")
 }
 
 // A party's verified key possession proof (BUYER, SELLER), against the escrow's policy.
