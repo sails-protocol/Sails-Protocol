@@ -23,6 +23,8 @@ const fns = {
   gen2DepositOffer: jest.fn(async (..._a: unknown[]) => ({ address: 'a' })),
   gen2DestinationRequestFor: jest.fn(async (..._a: unknown[]) => ({ message: 'm' })),
   submitGen2Destination: jest.fn(async (..._a: unknown[]) => ({ authorized: true })),
+  issueGen2LeafKeyRound: jest.fn(async (..._a: unknown[]) => ({ challenges: ['c', 'd'] })),
+  submitGen2LeafKeyRound: jest.fn(async (..._a: unknown[]) => ({ policyBuilt: false })),
 }
 jest.mock('../src/modules/open-settlement/gen2-escrow.service', () => fns)
 const spendFns = {
@@ -30,7 +32,7 @@ const spendFns = {
   submitGen2SpendSignature: jest.fn(async (..._a: unknown[]) => ({ complete: false })),
 }
 jest.mock('../src/modules/open-settlement/gen2-spend.service', () => spendFns)
-const stepsFns = { gen2StepsFor: jest.fn(async (id: string) => ({ escrowId: id, roles: [] })), gen2PublicPolicyFor: jest.fn(async (id: string) => ({ escrowId: id })) }
+const stepsFns = { gen2StepsFor: jest.fn(async (id: string) => ({ escrowId: id, roles: [] })), gen2PublicPolicyFor: jest.fn(async (id: string) => ({ escrowId: id })), gen2DepositTxFor: jest.fn(async (id: string) => ({ escrowId: id })) }
 jest.mock('../src/modules/open-settlement/gen2-steps.service', () => stepsFns)
 
 import { gen2EscrowRoutes } from '../src/modules/open-settlement/gen2-escrow.routes'
@@ -46,6 +48,8 @@ const bodies: Record<string, object> = {
   'possession-challenge': { role: 'ARBITER_1' },
   'leaf-key-challenge': { role: 'SELLER', slot: 2, key: 'd'.repeat(64) },
   'leaf-keys': { role: 'BUYER', slot: 0, key: 'e'.repeat(64), challenge: 'a'.repeat(64), signature: 'b'.repeat(128) },
+  'leaf-key-round': { role: 'ARBITER_2' },
+  'leaf-key-round/answer': { role: 'SELLER', challenges: ['a'.repeat(64), 'f'.repeat(64)], keys: ['d'.repeat(64), 'e'.repeat(64)], signatures: ['b'.repeat(128), 'c'.repeat(128)] },
   possession: { role: 'ARBITER_3', challenge: 'a'.repeat(64), signature: 'b'.repeat(128) },
   'descriptor-confirmation': { role: 'BUYER', descriptorChecksum: 'ayfkaxte' },
   'deposit-offer': { clientAddress: ADDR },
@@ -104,7 +108,31 @@ describe("gen-2 escrow routes", () => {
     expect(fns.gen2DepositOffer).toHaveBeenCalledWith(ID, 'u1', ADDR)
     expect(fns.issueGen2LeafKeyChallenge).toHaveBeenCalledWith(ID, 'SELLER', 'u1', 2, 'd'.repeat(64))
     expect(fns.submitGen2LeafKey).toHaveBeenCalledWith(ID, 'BUYER', 'u1', 0, 'e'.repeat(64), 'a'.repeat(64), 'b'.repeat(128))
-    expect(limited).toEqual([`gen2-challenge:${base}/possession-challenge`, `gen2-challenge:${base}/leaf-key-challenge`])
+    expect(fns.issueGen2LeafKeyRound).toHaveBeenCalledWith(ID, 'ARBITER_2', 'u1')
+    expect(fns.submitGen2LeafKeyRound).toHaveBeenCalledWith(ID, 'SELLER', 'u1', ['a'.repeat(64), 'f'.repeat(64)], ['d'.repeat(64), 'e'.repeat(64)], ['b'.repeat(128), 'c'.repeat(128)])
+    expect(limited).toEqual([`gen2-challenge:${base}/possession-challenge`, `gen2-challenge:${base}/leaf-key-challenge`, `gen2-challenge:${base}/leaf-key-round`])
+  })
+
+  it("key round: the Market never sends a key to open a round; an answer is exactly two challenges, two keys and two proofs", async () => {
+    for (const body of [{ role: 'SELLER', key: 'd'.repeat(64) }, { role: 'SELLER', keys: ['d'.repeat(64)] }, { role: 'SELLER', slot: 0 }, { role: 'SELLER', accountXpub: XPUB }, {}]) {
+      expect((await post('leaf-key-round', body, 'u1')).statusCode).toBeGreaterThanOrEqual(400)
+    }
+    const ok = bodies['leaf-key-round/answer'] as Record<string, unknown>
+    for (const body of [
+      { ...ok, keys: ['d'.repeat(64)] }, { ...ok, signatures: ['b'.repeat(128)] }, { ...ok, challenges: ['a'.repeat(64)] }, { ...ok, keys: ['D'.repeat(64), 'e'.repeat(64)] },
+      { ...ok, accountXpub: XPUB }, { ...ok, slot: 0 }, { ...ok, role: 'OPERATOR' },
+    ]) expect((await post('leaf-key-round/answer', body, 'u1')).statusCode).toBeGreaterThanOrEqual(400)
+    expect(fns.issueGen2LeafKeyRound).not.toHaveBeenCalled()
+    expect(fns.submitGen2LeafKeyRound).not.toHaveBeenCalled()
+  })
+
+  it("deposit-tx: a read that needs a session and passes only the session participant and the path id", async () => {
+    stepsFns.gen2DepositTxFor.mockClear()
+    expect((await app.inject({ method: 'GET', url: `${base}/deposit-tx` })).statusCode).toBe(401)
+    expect(stepsFns.gen2DepositTxFor).not.toHaveBeenCalled()
+    const r = await app.inject({ method: 'GET', url: `${base}/deposit-tx?participantId=u2`, headers: { 'x-participant': 'u1' } })
+    expect(r.statusCode).toBe(200)
+    expect(stepsFns.gen2DepositTxFor).toHaveBeenCalledWith(ID, 'u1')
   })
 
   it("leaf keys: only slot 0 or 2, a lower-case x-only key, and no extra field", async () => {

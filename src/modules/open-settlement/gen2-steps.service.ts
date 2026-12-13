@@ -5,9 +5,10 @@
  * regtest like every Gen-2 route (loadEscrow); the creation flag does not apply to an escrow that already exists.
  */
 import { prisma } from '../../common/database'
-import { ForbiddenError } from '../../common/errors'
+import { EscrowError, ForbiddenError } from '../../common/errors'
 import { assertActsFor, GEN2_ROLES, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
-import type { Gen2Role } from './gen2-btc'
+import { gen2DepositOutpoint, type Gen2Role } from './gen2-btc'
+import { fetchTransactionHex } from './multisig.provider'
 
 export type Gen2NextStep =
   | 'register-key' | 'prove-possession' | 'wait-for-other-keys' | 'confirm-descriptor' | 'wait-for-funding'
@@ -97,4 +98,21 @@ export async function gen2PublicPolicyFor(escrowId: string, participantId: strin
   await rolesOf(await loadEscrow(escrowId), participantId)
   const { publicPolicy } = await loadPolicyEscrow(escrowId)
   return { escrowId, ...publicPolicy }
+}
+
+/**
+ * The deposit transaction for a party's signer to check and record (its recovery file needs it): the hex the explorer
+ * serves for the escrow's recorded deposit, checked to pay the escrow's script at the recorded output. The hex alone
+ * is not a proof that the deposit is confirmed; confirmations are read separately. Refused to anyone but a party.
+ */
+export async function gen2DepositTxFor(escrowId: string, participantId: string) {
+  const escrow = await loadEscrow(escrowId)
+  const mine = await rolesOf(escrow, participantId)
+  if (!mine.some(isParty)) throw new ForbiddenError('Only a party of this escrow records the deposit.')
+  const { publicPolicy } = await loadPolicyEscrow(escrowId)
+  if (!escrow.txLockId || escrow.txLockVout === null || escrow.txLockVout === undefined) throw new EscrowError(`Escrow ${escrowId} has no recorded deposit yet.`)
+  const txHex = await fetchTransactionHex(escrow.txLockId)
+  const out = gen2DepositOutpoint(txHex, publicPolicy.outputScript)
+  if (out.txid !== escrow.txLockId || out.vout !== escrow.txLockVout) throw new EscrowError(`Escrow ${escrowId}: the explorer's transaction is not the recorded deposit.`)
+  return { escrowId, funded: { txid: out.txid, vout: out.vout }, txHex }
 }

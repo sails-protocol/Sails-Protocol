@@ -7,10 +7,10 @@ import {
 import * as bitcoin from 'bitcoinjs-lib'
 import { gen2SpendPsbt } from '../src/modules/gen2-spend'
 import { checkEscrowSigningRequest, verifyEscrowSigningResponse } from '../src/modules/escrow-signing'
-import { gen2SpendSigningRequest, type Gen2KeyProofPayloadV2, type Gen2NodeSpendRequest, type Gen2ProofPayloadV1 } from '../src/modules/gen2-escrow-verifier'
+import { gen2DepositRecordSigningRequest, gen2KeyRoundSigningRequest, gen2PolicyConfirmationSigningRequest, gen2SpendSigningRequest, type Gen2KeyProofPayloadV2, type Gen2NodeSpendRequest, type Gen2ProofPayloadV1 } from '../src/modules/gen2-escrow-verifier'
 import type { EscrowSigningRequest } from '../src/modules/escrow-signing'
 import { HDKey } from '@scure/bip32'
-import { gen2KeyProofMessage, gen2KeyProofPsbt, gen2PublicPolicyV2, verifyGen2KeyProof, GEN2_KEY_PROOF_NOTE } from '../src/modules/gen2-escrow'
+import { gen2KeyProofMessage, gen2KeyProofPsbt, gen2KeyProofSignatureValid, gen2PublicPolicyV2, verifyGen2KeyProof, GEN2_KEY_PROOF_NOTE } from '../src/modules/gen2-escrow'
 import * as ecc from '@bitcoinerlab/secp256k1'
 
 const ROLES: Gen2Role[] = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
@@ -444,5 +444,91 @@ describe("gen2 reference signer: the signet rehearsal names its network explicit
     expect(JSON.parse(recoveryFile)).toMatchObject({ version: 3, network: 'signet' })
     await expect(signer(1).restore(recoveryFile, tx.toHex(), 'testnet')).rejects.toThrow('the file is for signet, not testnet')
     await expect(signer(1).restore(recoveryFile, tx.toHex(), 'signet')).resolves.toMatchObject({ escrowId: ESC, network: 'signet' })
+  })
+})
+
+describe("gen2 reference signer: the Market round trip (key round, policy confirmation, deposit record)", () => {
+  const ESC = 'esc_rt_1'
+  const opts = () => ({ expiresAt: new Date(Date.now() + 600_000).toISOString(), returnTo: 'http://localhost:5240/trade' })
+  const round = (role: Gen2Role, n = 1) => gen2KeyRoundSigningRequest({ network: 'regtest', escrowId: ESC, role, challenges: [String(n).padStart(2, '0').repeat(32), String(n + 50).padStart(2, '0').repeat(32)] }, opts())
+  /** Five signers answer their key rounds; the node builds the policy from the ten answered keys. */
+  async function roundTrip() {
+    const signers = ROLES.map((_, i) => signer(i))
+    const keys: [string, string][] = []
+    for (const [i, s] of signers.entries()) {
+      const req = round(ROLES[i], i + 1)
+      const answer = await s.signKeyRound(req)
+      expect(verifyEscrowSigningResponse(req, answer)).toEqual({ ok: true })
+      keys.push(answer.payload!.keys)
+    }
+    const pub = gen2PublicPolicyV2('regtest', { buyer: keys[0], seller: keys[1], arbiters: [keys[2], keys[3], keys[4]] })
+    return { signers, pub }
+  }
+  const depositFor = (outputScript: string, times = 1) => {
+    const tx = new bitcoin.Transaction()
+    tx.addInput(Buffer.alloc(32, 9), 0)
+    tx.addOutput(Buffer.from('0014' + '22'.repeat(20), 'hex'), 500n)
+    for (let i = 0; i < times; i++) tx.addOutput(Buffer.from(outputScript, 'hex'), 100_000n)
+    return tx
+  }
+
+  it("a key round answer is only the role's two public leaf keys and a proof for each, after review; no xpub, no other key", async () => {
+    const s = signer(1)
+    const req = round('SELLER')
+    expect(await s.reviewKeyRound(req)).toEqual({ escrowId: ESC, network: 'regtest', role: 'SELLER' })
+    const answer = await s.signKeyRound(req)
+    expect(Object.keys(answer.payload!).sort()).toEqual(['keys', 'signatures'])
+    expect(answer.payload!.keys).toEqual(await s.leafKeys(ESC, 'regtest', 'SELLER'))
+    expect(JSON.stringify(answer)).not.toMatch(/[tx]pub|[tx]prv/)
+    for (const [i, slot] of ([0, 2] as const).entries()) {
+      expect(gen2KeyProofSignatureValid({ network: 'regtest', escrowId: ESC, role: 'SELLER', slot, key: answer.payload!.keys[i], challenge: req.payload.challenges[i] }, answer.payload!.signatures[i])).toBe(true)
+    }
+    // The answer counts for its own round only: another round, role or escrow refuses it.
+    expect(verifyEscrowSigningResponse(round('SELLER', 2), answer).ok).toBe(false)
+    expect(verifyEscrowSigningResponse(round('BUYER'), answer).ok).toBe(false)
+    expect(verifyEscrowSigningResponse({ ...req, escrowId: 'esc_rt_2' }, answer).ok).toBe(false)
+  })
+
+  it("a round that carries a key, or a round for an escrow already registered here, is refused", async () => {
+    const s = signer(1)
+    const withKey = { ...round('SELLER'), payload: { ...round('SELLER').payload, key: '11'.repeat(32) } } as unknown as ReturnType<typeof round>
+    await expect(s.reviewKeyRound(withKey)).rejects.toThrow('never a key')
+    const { signers, pub } = await roundTrip()
+    await signers[1].signPolicyConfirmation(gen2PolicyConfirmationSigningRequest(ESC, pub, 'regtest', 'SELLER', opts()))
+    await expect(signers[1].reviewKeyRound(round('SELLER'))).rejects.toThrow('already registered')
+  })
+
+  it("policy confirmation: checked against the signer's own keys at its role, then registered; the answer is the checksum the node compares", async () => {
+    const { signers, pub } = await roundTrip()
+    const req = gen2PolicyConfirmationSigningRequest(ESC, pub, 'regtest', 'BUYER', opts())
+    expect(checkEscrowSigningRequest(req)).toEqual({ ok: true })
+    expect(await signers[0].reviewPolicyConfirmation(req)).toEqual({ escrowId: ESC, network: 'regtest', role: 'BUYER', address: pub.address, checksum: pub.publicDescriptorChecksum })
+    const answer = await signers[0].signPolicyConfirmation(req)
+    expect(answer.payload).toEqual({ publicDescriptorChecksum: pub.publicDescriptorChecksum })
+    expect(verifyEscrowSigningResponse(req, answer)).toEqual({ ok: true })
+    await expect(signer(7).reviewPolicyConfirmation(req)).rejects.toThrow()
+    await expect(signers[1].reviewPolicyConfirmation(req)).rejects.toThrow() // the seller's keys are not at the buyer's role
+    expect(checkEscrowSigningRequest({ ...req, payload: { ...req.payload, role: 'ARBITER_1' as never } }).ok).toBe(false)
+  })
+
+  it("deposit record: the signer checks the policy it registered with its own keys and the exact output itself, then writes the version-3 file", async () => {
+    const { signers, pub } = await roundTrip()
+    const tx = depositFor(pub.outputScript)
+    const req = gen2DepositRecordSigningRequest(ESC, pub, 'regtest', 'SELLER', tx.toHex(), opts())
+    expect(req.roundId).toBe(`${tx.getId()}:1`)
+    await expect(signers[1].reviewDepositRecord(req)).rejects.toThrow('not registered here')
+    await signers[1].signPolicyConfirmation(gen2PolicyConfirmationSigningRequest(ESC, pub, 'regtest', 'SELLER', opts()))
+    expect(await signers[1].reviewDepositRecord(req)).toMatchObject({ role: 'SELLER', address: pub.address, funded: { txid: tx.getId(), vout: 1, amountSats: 100_000n } })
+    const { response, recoveryFile } = await signers[1].signDepositRecord(req)
+    expect(response.payload).toEqual({ txid: tx.getId(), vout: 1 })
+    expect(verifyEscrowSigningResponse(req, response)).toEqual({ ok: true })
+    expect(JSON.parse(recoveryFile)).toMatchObject({ version: 3, escrowId: ESC, role: 'SELLER', outputScript: pub.outputScript })
+    // Paying the escrow twice, or not at all, is refused before any request exists; a tampered request is refused by the signer.
+    expect(() => gen2DepositRecordSigningRequest(ESC, pub, 'regtest', 'SELLER', depositFor(pub.outputScript, 2).toHex(), opts())).toThrow('more than once')
+    expect(() => gen2DepositRecordSigningRequest(ESC, pub, 'regtest', 'SELLER', depositFor('5120' + '33'.repeat(32)).toHex(), opts())).toThrow('does not pay this escrow')
+    const other = depositFor(pub.outputScript)
+    other.addOutput(Buffer.from('0014' + '44'.repeat(20), 'hex'), 1n)
+    await expect(signers[1].reviewDepositRecord({ ...req, payload: { ...req.payload, txHex: other.toHex() } })).rejects.toThrow()
+    await expect(signers[1].reviewDepositRecord(gen2DepositRecordSigningRequest(ESC, pub, 'regtest', 'SELLER', other.toHex(), opts()))).rejects.toThrow('another deposit is already recorded')
   })
 })

@@ -19,11 +19,15 @@ import { HDKey } from '@scure/bip32'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { normalizeBitcoinNetwork } from '@satsails/p2p-schemas'
 import { bytesToHex, hexToBytes } from '../encoding'
-import { GEN2_PUBLIC_POLICY_V2, gen2BtcNetwork, gen2EscrowFromPolicy, gen2KeyVersions, gen2NetOf, type Gen2Net, gen2KeyProofRequest, gen2TapleafHash, verifyGen2Policy, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
+import { GEN2_PUBLIC_POLICY_V2, gen2BtcNetwork, gen2EscrowFromPolicy, gen2KeyVersions, gen2NetOf, type Gen2Net, gen2KeyProofRequest, gen2KeyProofSighash, gen2TapleafHash, verifyGen2Policy, verifyGen2PublicPolicy, type Gen2Escrow, type Gen2Policy, type Gen2PublicPolicy, type Gen2Role } from './gen2-escrow'
 import { GEN2_ESCROW_ID, checkGen2SignedPsbt, finalizeGen2Psbt, gen2RecoveryFile, gen2RecoveryFileV3, gen2SpendPsbt, openGen2RecoveryFile, openGen2RecoveryFileV3, type Gen2Funded, type Gen2SpendPath, type Gen2SpendPolicy } from './gen2-spend'
 import type { EscrowKeyNetwork } from './escrow-key-derivation'
 import { checkEscrowSigningRequest, escrowSigningRequestDigest, type EscrowSigningRequest, type EscrowSigningResponse } from './escrow-signing'
-import { gen2SpendRequestSummary, registerBitcoinEscrowChain, type Gen2KeyProofPayloadV2, type Gen2ProofPayloadV1, type Gen2SignedPayloadV1, type Gen2SpendPayloadV1 } from './gen2-escrow-verifier'
+import {
+  gen2DepositOutpoint, gen2SpendRequestSummary, registerBitcoinEscrowChain,
+  type Gen2DepositRecordAnswerV1, type Gen2DepositRecordPayloadV1, type Gen2KeyProofPayloadV2, type Gen2KeyRoundAnswerV3, type Gen2KeyRoundPayloadV3,
+  type Gen2PolicyConfirmationAnswerV1, type Gen2PolicyConfirmationPayloadV1, type Gen2ProofPayloadV1, type Gen2SignedPayloadV1, type Gen2SpendPayloadV1,
+} from './gen2-escrow-verifier'
 
 bitcoin.initEccLib(ecc)
 
@@ -405,6 +409,82 @@ export class Gen2Signer {
     const sighash = tx.hashForWitnessV1(0, [hexToBytes(rebuilt.outputScript)], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, leafHash)
     psbt.updateInput(0, { tapScriptSig: [{ pubkey: k.publicKey!.subarray(1), leafHash, signature: ecc.signSchnorr(sighash, k.privateKey!) }] })
     return { envelope: 1, escrowId: request.escrowId, requestDigest: escrowSigningRequestDigest(request), status: 'signed', payload: { psbt: psbt.toBase64() } }
+  }
+
+  /** The envelope and payload checks of a setup request of one kind; returns the request's network. */
+  private checkedSetup(request: EscrowSigningRequest, operation: string, payloadVersion: number): Net {
+    if (request?.chain !== 'bitcoin') throw new Error('gen2 signer: this request is not for a Bitcoin escrow')
+    if (request.operation !== operation || request.payloadVersion !== payloadVersion) throw new Error('gen2 signer: this is not the request asked for')
+    registerBitcoinEscrowChain()
+    const check = checkEscrowSigningRequest(request)
+    if (!check.ok) throw new Error(`gen2 signer: ${check.reason}`)
+    if (!ESCROW_ID.test(request.escrowId)) throw new Error('gen2 signer: bad escrow id')
+    return netOf(request.network as Gen2Net)
+  }
+
+  /**
+   * A key registration round (KEY_POSSESSION, payload version 3): what to show. The request names a role and its
+   * challenges, never a key; refused once a policy is registered here for this escrow. Moves no funds.
+   */
+  async reviewKeyRound(request: EscrowSigningRequest<Gen2KeyRoundPayloadV3>): Promise<{ escrowId: string; network: Net; role: Gen2Role }> {
+    const network = this.checkedSetup(request, 'KEY_POSSESSION', 3)
+    if (await this.store.get(request.escrowId)) throw new Error('gen2 signer: this escrow is already registered')
+    return { escrowId: request.escrowId, network, role: request.payload.role }
+  }
+
+  /** Answers a reviewed round with this signer's own two leaf keys of that role and one registration proof each; nothing else leaves it. */
+  async signKeyRound(request: EscrowSigningRequest<Gen2KeyRoundPayloadV3>): Promise<EscrowSigningResponse<Gen2KeyRoundAnswerV3>> {
+    const { network, role } = await this.reviewKeyRound(request)
+    const keys = await this.leafKeys(request.escrowId, network, role)
+    const a = this.account(network, role, request.escrowId)
+    const signatures = ([0, 2] as const).map((slot, i) => {
+      const sighash = gen2KeyProofSighash({ network, escrowId: request.escrowId, role, slot, key: keys[i], challenge: request.payload.challenges[i] })
+      return bytesToHex(ecc.signSchnorr(sighash, a.deriveChild(slot).deriveChild(0).privateKey!))
+    }) as [string, string]
+    return { envelope: 1, escrowId: request.escrowId, requestDigest: escrowSigningRequestDigest(request), status: 'signed', payload: { keys, signatures } }
+  }
+
+  /** A policy confirmation: the built policy checked with this signer's own keys at the party's role; what to show. */
+  async reviewPolicyConfirmation(request: EscrowSigningRequest<Gen2PolicyConfirmationPayloadV1>): Promise<{ escrowId: string; network: Net; role: 'BUYER' | 'SELLER'; address: string; checksum: string }> {
+    const network = this.checkedSetup(request, 'POLICY_CONFIRMATION', 1)
+    const { role, policy } = request.payload
+    const check = verifyGen2PublicPolicy(policy, network, { role, xpub: this.account(network, role, request.escrowId).publicExtendedKey })
+    if (!check.ok) throw new Error(`gen2 signer: ${check.reason}`)
+    const existing = await this.store.get(request.escrowId)
+    if (existing && (existing.outputScript !== policy.outputScript || existing.role !== role || existing.network !== network)) throw new Error('gen2 signer: another policy is already registered for this escrow; it is never replaced')
+    return { escrowId: request.escrowId, network, role, address: policy.address, checksum: policy.publicDescriptorChecksum }
+  }
+
+  /** Registers a reviewed policy (as registerPublic does) and answers with its public descriptor checksum. */
+  async signPolicyConfirmation(request: EscrowSigningRequest<Gen2PolicyConfirmationPayloadV1>): Promise<EscrowSigningResponse<Gen2PolicyConfirmationAnswerV1>> {
+    const { network, role, checksum } = await this.reviewPolicyConfirmation(request)
+    await this.registerPublic(request.escrowId, network, role, request.payload.policy)
+    return { envelope: 1, escrowId: request.escrowId, requestDigest: escrowSigningRequestDigest(request), status: 'signed', payload: { publicDescriptorChecksum: checksum } }
+  }
+
+  /**
+   * A deposit record: the policy must be the one registered here, re-checked with this signer's own keys, and the
+   * transaction must pay that escrow's script exactly once (checked here, not taken from the node). The transaction
+   * alone does not show a confirmation.
+   */
+  async reviewDepositRecord(request: EscrowSigningRequest<Gen2DepositRecordPayloadV1>): Promise<{ escrowId: string; network: Net; role: 'BUYER' | 'SELLER'; address: string; funded: Gen2Funded }> {
+    const network = this.checkedSetup(request, 'DEPOSIT_RECORD', 1)
+    const { role, policy, txHex } = request.payload
+    const { r } = await this.registered(request.escrowId)
+    if (r.outputScript !== policy.outputScript || r.role !== role || r.network !== network) throw new Error('gen2 signer: this request is for another escrow than the one registered here')
+    const check = verifyGen2PublicPolicy(policy, network, { role, xpub: this.account(network, role, request.escrowId).publicExtendedKey })
+    if (!check.ok) throw new Error(`gen2 signer: ${check.reason}`)
+    let funded: Gen2Funded
+    try { funded = gen2DepositOutpoint(txHex, r.outputScript) } catch (e) { throw new Error(`gen2 signer: ${(e as Error).message}`) }
+    if (r.funded && (r.funded.txid !== funded.txid || r.funded.vout !== funded.vout)) throw new Error('gen2 signer: another deposit is already recorded for this escrow')
+    return { escrowId: request.escrowId, network, role, address: policy.address, funded }
+  }
+
+  /** Records a reviewed deposit and returns the answer (the outpoint) with the recovery file to save. */
+  async signDepositRecord(request: EscrowSigningRequest<Gen2DepositRecordPayloadV1>): Promise<{ response: EscrowSigningResponse<Gen2DepositRecordAnswerV1>; recoveryFile: string }> {
+    await this.reviewDepositRecord(request)
+    const { funded, recoveryFile } = await this.recordDeposit(request.escrowId, request.payload.txHex)
+    return { response: { envelope: 1, escrowId: request.escrowId, requestDigest: escrowSigningRequestDigest(request), status: 'signed', payload: { txid: funded.txid, vout: funded.vout } }, recoveryFile }
   }
 
   private async checkedProof(request: EscrowSigningRequest<Gen2ProofPayloadV1>): Promise<{ net: Net }> {

@@ -565,14 +565,27 @@ export function gen2KeyProofPsbt(f: Gen2KeyProofFields, origin: { fingerprint: s
   return psbt.toBase64()
 }
 
+/** The digest a key registration proof signs (script path, its one-key leaf), rebuilt from the fields alone. Throws on bad fields. */
+export function gen2KeyProofSighash(f: Gen2KeyProofFields): Uint8Array {
+  const p = keyProofLeaf(f)
+  const { toSign } = virtualRequest(gen2KeyProofMessage(f), GEN2_KEY_PROOF_NOTE, p)
+  return toSign.hashForWitnessV1(0, [hexToBytes(p.outputScript)], [PROOF_VALUE], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(p.leaf))
+}
+
+/** Whether `signatureHex` is the key's proof for these fields; checks the signature only (no challenge). Never throws. */
+export function gen2KeyProofSignatureValid(f: Gen2KeyProofFields, signatureHex: string): boolean {
+  try {
+    if (!/^[0-9a-f]{128}$/.test(String(signatureHex))) return false
+    return ecc.verifySchnorr(gen2KeyProofSighash(f), hexToBytes(f.key), hexToBytes(signatureHex))
+  } catch {
+    return false
+  }
+}
+
 /** Verifies a key registration proof from its fields alone; the challenge is consumed only after the signature verifies. Never throws. */
 export async function verifyGen2KeyProof(f: Gen2KeyProofFields, signatureHex: string, consumeChallenge: ConsumeGen2KeyProofChallenge): Promise<boolean> {
   try {
-    if (!/^[0-9a-f]{128}$/.test(String(signatureHex))) return false
-    const p = keyProofLeaf(f)
-    const { toSign } = virtualRequest(gen2KeyProofMessage(f), GEN2_KEY_PROOF_NOTE, p)
-    const sighash = toSign.hashForWitnessV1(0, [hexToBytes(p.outputScript)], [PROOF_VALUE], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(p.leaf))
-    if (!ecc.verifySchnorr(sighash, hexToBytes(f.key), hexToBytes(signatureHex))) return false
+    if (!gen2KeyProofSignatureValid(f, signatureHex)) return false
     return (await consumeChallenge(f)) === true
   } catch {
     return false

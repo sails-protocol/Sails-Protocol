@@ -1,7 +1,7 @@
 /**
  * The 'bitcoin' chain verifier for the escrow signing envelope (Gen-2 escrow, regtest candidate, workspace-internal).
- * Spends (RELEASE, REFUND) and the two setup proofs (KEY_POSSESSION, PAYOUT_DESTINATION), each checked as its own kind:
- * a proof never stands for the other proof or for a spend. A convenience check on the Market side: the node
+ * Spends (RELEASE, REFUND), the two setup proofs (KEY_POSSESSION, PAYOUT_DESTINATION) and the two setup records
+ * (POLICY_CONFIRMATION, DEPOSIT_RECORD), each checked as its own kind: none stands for another or for a spend. A convenience check on the Market side: the node
  * re-verifies everything, and a signer computes its own summary with gen2PublicSpendSummary() and its own committed
  * escrow output.
  */
@@ -12,6 +12,7 @@ import { bytesToHex, hexToBytes } from '../encoding'
 import { registerReservedEscrowChain, type EscrowChainVerifier, type EscrowSigningRequest, type EscrowSigningResponse, type ExternalSigningCheck } from './escrow-signing'
 import {
   gen2TapleafHash, gen2ProofPsbt, gen2PublicDestinationMessage, gen2PublicPossessionMessage, verifyGen2PublicPolicy, verifyGen2PublicDestination, GEN2_POSSESSION_NOTE, GEN2_KEY_PROOF_NOTE, gen2KeyProofMessage, gen2KeyProofRequest,
+  gen2KeyProofSignatureValid, GEN2_PUBLIC_POLICY_V2,
   type Gen2PublicPolicy, type Gen2Role,
 } from './gen2-escrow'
 import type { Gen2Net } from './gen2-escrow'
@@ -180,14 +181,196 @@ export function gen2SpendSigningRequest(spend: Gen2NodeSpendRequest, policy: Gen
   }
 }
 
+
+/**
+ * Key registration round, payload v3 (KEY_POSSESSION, version-2 policies): the node's single-use round for one role,
+ * with one challenge per slot [slot 0, slot 2]. No key travels to the signer: it answers with its own two leaf keys
+ * and one registration proof for each, after the person confirms. The round is the slot-0 challenge.
+ */
+export interface Gen2KeyRoundPayloadV3 {
+  role: Gen2Role
+  challenges: [string, string]
+}
+
+/** The answer to a round: the role's two leaf keys [slot 0, slot 2] and each key's registration proof (Schnorr, hex). */
+export interface Gen2KeyRoundAnswerV3 {
+  keys: [string, string]
+  signatures: [string, string]
+}
+
+/**
+ * Policy confirmation, payload v1 (POLICY_CONFIRMATION, version-2 policies): the public policy the node built, for a
+ * party's signer to check against its own keys at its role. The answer is the public descriptor checksum, which the
+ * node compares again. The round is that checksum.
+ */
+export interface Gen2PolicyConfirmationPayloadV1 {
+  role: 'BUYER' | 'SELLER'
+  policy: Gen2PublicPolicy
+}
+
+export interface Gen2PolicyConfirmationAnswerV1 {
+  publicDescriptorChecksum: string
+}
+
+/**
+ * Deposit record, payload v1 (DEPOSIT_RECORD): the deposit transaction as the node's explorer serves it, for a party's
+ * signer to check on its own (the one output paying the escrow's script) before it writes the recovery file. The
+ * transaction alone never shows that it is confirmed: confirmations stay the node's own check. The round is the
+ * funded outpoint "txid:vout".
+ */
+export interface Gen2DepositRecordPayloadV1 {
+  role: 'BUYER' | 'SELLER'
+  policy: Gen2PublicPolicy
+  txHex: string
+}
+
+export interface Gen2DepositRecordAnswerV1 {
+  txid: string
+  vout: number
+}
+
+const ALL_ROLES: readonly Gen2Role[] = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
+const SETUP_OPERATIONS = ['POLICY_CONFIRMATION', 'DEPOSIT_RECORD']
+const HEX32 = /^[0-9a-f]{64}$/
+const exactFields = (o: unknown, fields: string[]) => o !== null && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).sort().join() === [...fields].sort().join()
+const isParty = (role: unknown): role is 'BUYER' | 'SELLER' => role === 'BUYER' || role === 'SELLER'
+
+/** The one output of `txHex` paying `outputScript`; throws when it is not a transaction or pays it zero or several times. */
+export function gen2DepositOutpoint(txHex: string, outputScript: string): { txid: string; vout: number; amountSats: bigint } {
+  let tx: bitcoin.Transaction
+  try { tx = bitcoin.Transaction.fromHex(String(txHex).trim()) } catch { throw new Error('this is not a transaction') }
+  const outs = tx.outs.map((o, vout) => ({ vout, o })).filter(({ o }) => bytesToHex(o.script) === outputScript)
+  if (outs.length !== 1) throw new Error(outs.length ? 'the transaction pays this escrow more than once' : 'the transaction does not pay this escrow')
+  return { txid: tx.getId(), vout: outs[0].vout, amountSats: BigInt(outs[0].o.value) }
+}
+
+function keyRoundOf(request: EscrowSigningRequest): Gen2KeyRoundPayloadV3 & { network: Gen2Net } {
+  if (request.operation !== 'KEY_POSSESSION') throw new Error('payload version 3 is for a key registration round only')
+  const p = request.payload as Gen2KeyRoundPayloadV3
+  if (!exactFields(p, ['role', 'challenges'])) throw new Error('a key registration round carries the role and its challenges only, never a key')
+  const network = listedNetwork(request.network)
+  if (!ALL_ROLES.includes(p.role)) throw new Error('unknown role')
+  const c = p.challenges
+  if (!Array.isArray(c) || c.length !== 2 || !c.every((x) => HEX32.test(String(x))) || c[0] === c[1]) throw new Error('a round has two different 32-byte hex challenges')
+  if (request.roundId !== c[0]) throw new Error('the round is not this proof\'s')
+  return { role: p.role, challenges: [c[0], c[1]], network }
+}
+
+function verifyKeyRoundAnswer(request: EscrowSigningRequest, response: EscrowSigningResponse): ExternalSigningCheck {
+  try {
+    const r = keyRoundOf(request)
+    const a = response.payload as Gen2KeyRoundAnswerV3
+    if (!exactFields(a, ['keys', 'signatures']) || !Array.isArray(a.keys) || a.keys.length !== 2 || !Array.isArray(a.signatures) || a.signatures.length !== 2) return fail('malformed signed payload')
+    if (!a.keys.every((k) => HEX32.test(String(k))) || a.keys[0] === a.keys[1]) return fail('the answer needs two different 32-byte x-only keys')
+    for (const [i, slot] of ([0, 2] as const).entries()) {
+      const f = { network: r.network, escrowId: request.escrowId, role: r.role, slot, key: a.keys[i], challenge: r.challenges[i] }
+      if (!gen2KeyProofSignatureValid(f, String(a.signatures[i]))) return fail(`the slot ${slot} key registration proof does not verify`)
+    }
+    return { ok: true }
+  } catch {
+    return fail('malformed signed payload')
+  }
+}
+
+function policyConfirmationOf(request: EscrowSigningRequest): Gen2PolicyConfirmationPayloadV1 & { network: Gen2Net } {
+  const p = request.payload as Gen2PolicyConfirmationPayloadV1
+  if (!exactFields(p, ['role', 'policy'])) throw new Error('a policy confirmation carries the role and the policy only')
+  const network = listedNetwork(request.network)
+  if (!isParty(p.role)) throw new Error('only a party confirms the policy')
+  if (!String(p.policy?.policyVersion).startsWith(GEN2_PUBLIC_POLICY_V2)) throw new Error('this policy is not built from leaf keys')
+  const check = verifyGen2PublicPolicy(p.policy, network)
+  if (!check.ok) throw new Error(String(check.reason))
+  if (request.roundId !== p.policy.publicDescriptorChecksum) throw new Error('the round is not for this policy')
+  return { role: p.role, policy: p.policy, network }
+}
+
+function depositRecordOf(request: EscrowSigningRequest): Gen2DepositRecordPayloadV1 & { network: Gen2Net; funded: { txid: string; vout: number; amountSats: bigint } } {
+  const p = request.payload as Gen2DepositRecordPayloadV1
+  if (!exactFields(p, ['role', 'policy', 'txHex'])) throw new Error('a deposit record carries the role, the policy and the transaction only')
+  const network = listedNetwork(request.network)
+  if (!isParty(p.role)) throw new Error('only a party records the deposit')
+  const check = verifyGen2PublicPolicy(p.policy, network)
+  if (!check.ok) throw new Error(String(check.reason))
+  const funded = gen2DepositOutpoint(p.txHex, p.policy.outputScript)
+  if (request.roundId !== `${funded.txid}:${funded.vout}`) throw new Error('the round is not for this deposit')
+  return { role: p.role, policy: p.policy, txHex: p.txHex, network, funded }
+}
+
+function setupOf(request: EscrowSigningRequest) {
+  if (request.payloadVersion !== 1) throw new Error('a setup record is payload version 1')
+  return request.operation === 'POLICY_CONFIRMATION' ? policyConfirmationOf(request) : depositRecordOf(request)
+}
+
+function verifySetupAnswer(request: EscrowSigningRequest, response: EscrowSigningResponse): ExternalSigningCheck {
+  try {
+    if (request.operation === 'POLICY_CONFIRMATION') {
+      const p = policyConfirmationOf(request)
+      const a = response.payload as Gen2PolicyConfirmationAnswerV1
+      if (!exactFields(a, ['publicDescriptorChecksum'])) return fail('malformed signed payload')
+      return a.publicDescriptorChecksum === p.policy.publicDescriptorChecksum ? { ok: true } : fail('the confirmed checksum is not this policy\'s')
+    }
+    const d = depositRecordOf(request)
+    const a = response.payload as Gen2DepositRecordAnswerV1
+    if (!exactFields(a, ['txid', 'vout'])) return fail('malformed signed payload')
+    return a.txid === d.funded.txid && a.vout === d.funded.vout ? { ok: true } : fail('the recorded deposit is not this one')
+  } catch {
+    return fail('malformed signed payload')
+  }
+}
+
+type SetupOptions = { expiresAt: string; returnTo?: string }
+const envelope = <P>(network: Gen2Net, escrowId: string, roundId: string, operation: EscrowSigningRequest['operation'], payloadVersion: number, payload: P, opts: SetupOptions): EscrowSigningRequest<P> => ({
+  envelope: 1, chain: 'bitcoin', network: listedNetwork(network), escrowId, roundId, operation, payloadVersion, payload,
+  ...(opts.returnTo !== undefined ? { returnTo: opts.returnTo } : {}),
+  expiresAt: opts.expiresAt,
+})
+
+/** The request for a node's key registration round (POST …/leaf-key-round): the role and its two challenges, never a key. */
+export function gen2KeyRoundSigningRequest(round: { network: Gen2Net; escrowId: string; role: Gen2Role; challenges: [string, string] }, opts: SetupOptions): EscrowSigningRequest<Gen2KeyRoundPayloadV3> {
+  return envelope(round.network, round.escrowId, round.challenges[0], 'KEY_POSSESSION', 3, { role: round.role, challenges: [round.challenges[0], round.challenges[1]] }, opts)
+}
+
+/** The request for a role's possession proof on the built policy (POST …/possession-challenge gives the challenge). */
+export function gen2PossessionSigningRequest(c: { network: Gen2Net; escrowId: string; role: Gen2Role; challenge: string }, policy: Gen2PublicPolicy, opts: SetupOptions): EscrowSigningRequest<Gen2ProofPayloadV1> {
+  const network = listedNetwork(c.network)
+  const message = gen2PublicPossessionMessage({ network, escrowId: c.escrowId, role: c.role, challenge: c.challenge }, policy)
+  const psbt = gen2ProofPsbt(policy, network, c.role, { message, opReturnNote: GEN2_POSSESSION_NOTE }, { fingerprint: '00000000', path: 'm' })
+  return envelope(network, c.escrowId, c.challenge, 'KEY_POSSESSION', 1, { psbt, policy, role: c.role, message, opReturnNote: GEN2_POSSESSION_NOTE, challenge: c.challenge }, opts)
+}
+
+/** The request for a party's payout address authorization for the funded outpoint (POST …/destination-request). */
+export function gen2DestinationSigningRequest(d: { network: Gen2Net; escrowId: string; role: 'BUYER' | 'SELLER'; funded: { txid: string; vout: number }; address: string }, policy: Gen2PublicPolicy, opts: SetupOptions): EscrowSigningRequest<Gen2ProofPayloadV1> {
+  const network = listedNetwork(d.network)
+  const funded = { txid: d.funded.txid, vout: d.funded.vout }
+  const message = gen2PublicDestinationMessage({ network, escrowId: d.escrowId, role: d.role, funded, address: d.address }, policy)
+  const note = `Sails payout to ${d.address}`
+  const psbt = gen2ProofPsbt(policy, network, d.role, { message, opReturnNote: note }, { fingerprint: '00000000', path: 'm' })
+  return envelope(network, d.escrowId, `${funded.txid}:${funded.vout}`, 'PAYOUT_DESTINATION', 1, { psbt, policy, role: d.role, message, opReturnNote: note, funded, address: d.address }, opts)
+}
+
+/** The request for a party's signer to check the built policy against its own keys (GET …/policy gives it). */
+export function gen2PolicyConfirmationSigningRequest(escrowId: string, policy: Gen2PublicPolicy, network: Gen2Net, role: 'BUYER' | 'SELLER', opts: SetupOptions): EscrowSigningRequest<Gen2PolicyConfirmationPayloadV1> {
+  return envelope(network, escrowId, policy.publicDescriptorChecksum, 'POLICY_CONFIRMATION', 1, { role, policy }, opts)
+}
+
+/** The request for a party's signer to record the deposit and write its recovery file (GET …/deposit-tx gives the transaction). */
+export function gen2DepositRecordSigningRequest(escrowId: string, policy: Gen2PublicPolicy, network: Gen2Net, role: 'BUYER' | 'SELLER', txHex: string, opts: SetupOptions): EscrowSigningRequest<Gen2DepositRecordPayloadV1> {
+  const funded = gen2DepositOutpoint(txHex, policy.outputScript)
+  return envelope(network, escrowId, `${funded.txid}:${funded.vout}`, 'DEPOSIT_RECORD', 1, { role, policy, txHex: String(txHex).trim() }, opts)
+}
+
 export const bitcoinEscrowVerifier: EscrowChainVerifier = {
   networks: GEN2_SIGNING_NETWORKS,
-  payloadVersions: [1, 2],
+  payloadVersions: [1, 2, 3],
   checkPayload(request) {
     const proof = PROOF_OPERATIONS.includes(request.operation)
-    if (!proof && !SPEND_OPERATIONS.includes(request.operation)) return fail('the bitcoin escrow signs RELEASE, REFUND, KEY_POSSESSION or PAYOUT_DESTINATION only')
+    const setup = SETUP_OPERATIONS.includes(request.operation)
+    if (!proof && !setup && !SPEND_OPERATIONS.includes(request.operation)) return fail('the bitcoin escrow signs RELEASE, REFUND, KEY_POSSESSION, PAYOUT_DESTINATION, POLICY_CONFIRMATION or DEPOSIT_RECORD only')
     try {
+      if (setup) { setupOf(request); return { ok: true } }
+      if (request.payloadVersion === 3) { keyRoundOf(request); return { ok: true } }
       if (request.payloadVersion === 2 && request.operation !== 'KEY_POSSESSION') return fail('payload version 2 is for key registration only')
+      if (!proof && request.payloadVersion !== 1) return fail('a spend is payload version 1')
       if (proof) proofOf(request)
       else gen2SpendRequestSummary(request as EscrowSigningRequest<Gen2SpendPayloadV1>)
       return { ok: true }
@@ -196,6 +379,20 @@ export const bitcoinEscrowVerifier: EscrowChainVerifier = {
     }
   },
   payloadDigest(request) {
+    const digest = (v: unknown[]) => bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(v))))
+    if (SETUP_OPERATIONS.includes(request.operation)) {
+      if (request.payloadVersion !== 1) throw new Error('a setup record is payload version 1')
+      if (request.operation === 'DEPOSIT_RECORD') {
+        const d = depositRecordOf(request)
+        return digest([request.operation, d.role, d.funded.txid, d.funded.vout, String(d.funded.amountSats), d.policy.outputScript])
+      }
+      const c = policyConfirmationOf(request)
+      return digest([request.operation, c.role, c.policy.publicDescriptorChecksum, c.policy.outputScript])
+    }
+    if (request.payloadVersion === 3) {
+      const r = keyRoundOf(request)
+      return digest([request.operation, 3, r.role, r.challenges[0], r.challenges[1]])
+    }
     if (PROOF_OPERATIONS.includes(request.operation)) {
       const pr = proofOf(request)
       const p = request.payload as Gen2ProofPayloadV1
@@ -208,6 +405,8 @@ export const bitcoinEscrowVerifier: EscrowChainVerifier = {
     return bytesToHex(sha256(new TextEncoder().encode(canonical)))
   },
   verifySigned(request: EscrowSigningRequest, response: EscrowSigningResponse): ExternalSigningCheck {
+    if (SETUP_OPERATIONS.includes(request.operation)) return verifySetupAnswer(request, response)
+    if (request.payloadVersion === 3) return verifyKeyRoundAnswer(request, response)
     if (PROOF_OPERATIONS.includes(request.operation)) return verifySignedProof(request, response)
     try {
       const p = request.payload as Gen2SpendPayloadV1

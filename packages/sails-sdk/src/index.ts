@@ -281,6 +281,7 @@ export {
   ESCROW_OPERATIONS,
   ESCROW_SPEND_OPERATIONS,
   ESCROW_PROOF_OPERATIONS,
+  ESCROW_SETUP_OPERATIONS,
   registerEscrowChain,
   checkEscrowSigningRequest,
   escrowSigningRequestDigest,

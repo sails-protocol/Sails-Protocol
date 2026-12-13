@@ -18,7 +18,12 @@ export const ESCROW_SPEND_OPERATIONS = ['RELEASE', 'REFUND', 'SPLIT'] as const
  * Neither moves funds, neither stands for the other, and neither authorizes a spend.
  */
 export const ESCROW_PROOF_OPERATIONS = ['KEY_POSSESSION', 'PAYOUT_DESTINATION'] as const
-export const ESCROW_OPERATIONS = [...ESCROW_SPEND_OPERATIONS, ...ESCROW_PROOF_OPERATIONS] as const
+/**
+ * Setup steps a party's own signer records after checking them: the escrow's policy (against its own keys) and the
+ * deposit (against that policy). Neither proves a key, authorizes a payout or moves funds; the node checks both again.
+ */
+export const ESCROW_SETUP_OPERATIONS = ['POLICY_CONFIRMATION', 'DEPOSIT_RECORD'] as const
+export const ESCROW_OPERATIONS = [...ESCROW_SPEND_OPERATIONS, ...ESCROW_PROOF_OPERATIONS, ...ESCROW_SETUP_OPERATIONS] as const
 export type EscrowOperation = (typeof ESCROW_OPERATIONS)[number]
 
 export interface EscrowSigningRequest<P = unknown> {

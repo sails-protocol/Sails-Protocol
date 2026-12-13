@@ -5,7 +5,8 @@ import { createHash } from 'crypto'
 import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
-import { gen2EscrowFromPolicy, gen2KeyProofRequest, gen2TapleafHash, verifyGen2PublicPolicy, type Gen2Role } from '../src/modules/open-settlement/gen2-btc'
+import { gen2EscrowFromPolicy, gen2KeyProofRequest, gen2KeyProofSighash, gen2TapleafHash, registerBitcoinEscrowChain, verifyGen2PublicPolicy, type Gen2Role } from '../src/modules/open-settlement/gen2-btc'
+import { checkEscrowSigningRequest } from '../packages/sails-sdk/src/modules/escrow-signing'
 
 const ESCROW_ID = 'bd8b6483-5a94-494f-8d48-fc5e951c12ea'
 const FIVE = [
@@ -21,7 +22,8 @@ let mockConfig: any
 jest.mock('../src/config', () => ({ get config() { return mockConfig } }))
 
 const kv = new Map<string, string>()
-jest.mock('../src/common/redis', () => ({ redis: { set: async (k: string, v: string) => { kv.set(k, v); return 'OK' } } }))
+const ttls = new Map<string, unknown[]>()
+jest.mock('../src/common/redis', () => ({ redis: { set: async (k: string, v: string, ...ttl: unknown[]) => { kv.set(k, v); ttls.set(k, ttl); return 'OK' } } }))
 jest.mock('../src/common/redis/atomic-consume', () => ({ atomicConsume: async (k: string) => { const v = kv.get(k) ?? null; kv.delete(k); return v } }))
 
 type Row = Record<string, any>
@@ -70,6 +72,7 @@ jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
   fetchTransactionOutput: async (txid: string, vout: number) => mockChain.outputs[`${txid}:${vout}`] ?? null,
   fetchTransactionConfirmationStatus: async () => ({ confirmed: mockChain.height !== null, blockHeight: mockChain.height }),
   fetchChainTipHeight: async () => mockChain.tip,
+  fetchTransactionHex: async (txid: string) => { const hex = mockTxHex[txid]; if (!hex) throw new Error('not found'); return hex },
   outpointsClaimedByOtherEscrows: async () => new Set(mockChain.claimed ?? []),
   fetchBlockHashAtHeight: async (h: number) => {
     if (mockGenesis instanceof Error) throw mockGenesis
@@ -78,12 +81,13 @@ jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
   },
 }))
 let mockGenesis: string | Error = ''
+let mockTxHex: Record<string, string> = {}
 
 import { GEN2_SIGNET, assertGen2CreationOpen, gen2CreationOpen, gen2Network, gen2OperatorSetDigest } from '../src/modules/open-settlement/gen2-gate'
 import {
-  registerGen2AccountKey, issueGen2LeafKeyChallenge, submitGen2LeafKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer, gen2LockFunds, gen2DestinationRequestFor, submitGen2Destination,
+  registerGen2AccountKey, issueGen2LeafKeyChallenge, submitGen2LeafKey, issueGen2LeafKeyRound, submitGen2LeafKeyRound, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer, gen2LockFunds, gen2DestinationRequestFor, submitGen2Destination,
 } from '../src/modules/open-settlement/gen2-escrow.service'
-import { gen2PublicPolicyFor } from '../src/modules/open-settlement/gen2-steps.service'
+import { gen2DepositTxFor, gen2PublicPolicyFor } from '../src/modules/open-settlement/gen2-steps.service'
 
 const ROLE_IDS: Record<string, string> = { BUYER: 'buyer-1', SELLER: 'seller-1', ARBITER_1: 'arb-1', ARBITER_2: 'arb-2', ARBITER_3: 'arb-3' }
 const ROLES = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
@@ -92,6 +96,8 @@ beforeEach(() => {
   mockConfig = { features: { gen2TaprootEscrow: true, fundingOpen: true }, multisig: { network: 'regtest' }, settlement: { trustedArbitrators: ['arb-1', 'arb-2', 'arb-3'] } }
   for (const k of Object.keys(tables)) tables[k] = []
   kv.clear()
+  ttls.clear()
+  mockTxHex = {}
   escrowRow = { id: ESCROW_ID, type: 'MULTISIG_TAPROOT', status: 'CREATED', commitmentPairId: 'pair-1', trade: { buyerId: 'buyer-1', sellerId: 'seller-1' } }
   const ids = ['arb-1', 'arb-2', 'arb-3'], keys = ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64)]
   const digest = gen2OperatorSetDigest(ids, keys)
@@ -537,5 +543,97 @@ describe("gen-2 policy version 2: each role registers two leaf keys with registr
     await registerAllLeaves()
     tables.publicPolicies[0].leafKeys = [...tables.publicPolicies[0].leafKeys].reverse()
     await expect(issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')).rejects.toThrow(/does not match its policy/)
+  })
+
+  // Key registration round: the Market never sends a key; the role's signer answers with its own two keys.
+  type Round = Awaited<ReturnType<typeof issueGen2LeafKeyRound>>
+  /** The answer a signer gives: its own slot keys, each proved for (by default) this round's own fields. */
+  const answer = (r: Round, owner = r.role as string, over: { network?: 'regtest' | 'signet'; escrowId?: string; role?: Gen2Role; challenges?: [string, string] } = {}) => {
+    const keys = [xonly(owner, 0), xonly(owner, 2)]
+    const challenges = over.challenges ?? r.challenges
+    const signatures = ([0, 2] as const).map((slot, i) => {
+      const f = { network: over.network ?? 'regtest', escrowId: over.escrowId ?? ESCROW_ID, role: over.role ?? r.role, slot, key: keys[i], challenge: challenges[i] }
+      return Buffer.from(ecc.signSchnorr(gen2KeyProofSighash(f), leafKey(owner, slot).privateKey!)).toString('hex')
+    })
+    return { keys, signatures }
+  }
+  const submit = (r: Round, a: { keys: string[]; signatures: string[] }, participant = ROLE_IDS[r.role], challenges: unknown = r.challenges) =>
+    submitGen2LeafKeyRound(ESCROW_ID, r.role, participant, challenges, a.keys, a.signatures)
+
+  it("a round carries the role and its two challenges, never a key, and expires; the answer registers both of the role's own keys", async () => {
+    const r = await issueGen2LeafKeyRound(ESCROW_ID, 'SELLER', 'seller-1')
+    expect(Object.keys(r.request.payload).sort()).toEqual(['challenges', 'role'])
+    expect(JSON.stringify(r.request)).not.toContain(xonly('SELLER', 0))
+    expect(r.request).not.toHaveProperty('returnTo')
+    expect(r.request).toMatchObject({ chain: 'bitcoin', network: 'regtest', escrowId: ESCROW_ID, operation: 'KEY_POSSESSION', payloadVersion: 3, roundId: r.challenges[0] })
+    registerBitcoinEscrowChain()
+    expect(checkEscrowSigningRequest(r.request)).toEqual({ ok: true })
+    expect(ttls.get(`gen2:leaf-key-round:${r.challenges[0]}`)).toEqual(['EX', 600])
+    expect(r.expiresInSeconds).toBe(600)
+    expect(await submit(r, answer(r))).toEqual({ escrowId: ESCROW_ID, role: 'SELLER', policyBuilt: false })
+    expect(tables.leafKeys.map((k) => [k.role, k.slot, k.key, k.challenge])).toEqual([['SELLER', 0, xonly('SELLER', 0), r.challenges[0]], ['SELLER', 2, xonly('SELLER', 2), r.challenges[1]]])
+    // The other four roles by round too: the tenth key builds the version-2 policy.
+    let last
+    for (const role of ROLES.filter((x) => x !== 'SELLER')) { const q = await issueGen2LeafKeyRound(ESCROW_ID, role, ROLE_IDS[role]); last = await submit(q, answer(q)) }
+    expect(last).toMatchObject({ policyBuilt: true })
+    expect(tables.publicPolicies).toHaveLength(1)
+  })
+
+  it("only the participant acting in the role opens or answers its round", async () => {
+    await expect(issueGen2LeafKeyRound(ESCROW_ID, 'SELLER', 'buyer-1')).rejects.toThrow(/Not the SELLER/)
+    await expect(issueGen2LeafKeyRound(ESCROW_ID, 'ARBITER_1', 'arb-2')).rejects.toThrow(/Not the ARBITER_1/)
+    const r = await issueGen2LeafKeyRound(ESCROW_ID, 'SELLER', 'seller-1')
+    await expect(submit(r, answer(r), 'buyer-1')).rejects.toThrow(/Not the SELLER/)
+    expect(tables.leafKeys).toHaveLength(0)
+    expect(await submit(r, answer(r))).toMatchObject({ role: 'SELLER' })
+  })
+
+  it("a round is used once, also by two answers at the same time; an expired or unknown round is refused", async () => {
+    const r = await issueGen2LeafKeyRound(ESCROW_ID, 'BUYER', 'buyer-1')
+    const a = answer(r)
+    const both = await Promise.allSettled([submit(r, a), submit(r, a)])
+    expect(both.filter((x) => x.status === 'fulfilled')).toHaveLength(1)
+    expect((both.find((x) => x.status === 'rejected') as PromiseRejectedResult).reason.message).toMatch(/refused/)
+    expect(tables.leafKeys).toHaveLength(2)
+    await expect(submit(r, a)).rejects.toThrow(/refused/)
+    const late = await issueGen2LeafKeyRound(ESCROW_ID, 'SELLER', 'seller-1')
+    kv.delete(`gen2:leaf-key-round:${late.challenges[0]}`) // what Redis does when the 600 s expire
+    await expect(submit(late, answer(late))).rejects.toThrow(/refused/)
+    expect(tables.leafKeys).toHaveLength(2)
+  })
+
+  it("a proof for another network, escrow, role or round, or another key, is refused and the round stays open", async () => {
+    const r = await issueGen2LeafKeyRound(ESCROW_ID, 'SELLER', 'seller-1')
+    const other = await issueGen2LeafKeyRound(ESCROW_ID, 'BUYER', 'buyer-1')
+    const single = await issueGen2LeafKeyChallenge(ESCROW_ID, 'SELLER', 'seller-1', 0, xonly('SELLER', 0))
+    for (const bad of [
+      answer(r, 'SELLER', { network: 'signet' }),
+      answer(r, 'SELLER', { escrowId: 'ce8b6483-5a94-494f-8d48-fc5e951c12eb' }),
+      answer(r, 'SELLER', { role: 'BUYER' }),
+      answer(r, 'SELLER', { challenges: other.challenges }),
+      answer(r, 'SELLER', { challenges: [r.challenges[1], r.challenges[0]] }),
+      { ...answer(r), keys: [xonly('BUYER', 0), xonly('SELLER', 2)] },
+    ]) await expect(submit(r, bad)).rejects.toThrow(/refused/)
+    // Another round's challenges, or a single-key challenge, never stand for this round.
+    await expect(submit(r, answer(r, 'SELLER', { challenges: other.challenges }), 'seller-1', other.challenges)).rejects.toThrow(/refused/)
+    await expect(submit(r, answer(r, 'SELLER', { challenges: [single.challenge, r.challenges[1]] }), 'seller-1', [single.challenge, r.challenges[1]])).rejects.toThrow(/refused/)
+    expect(tables.leafKeys).toHaveLength(0)
+    expect(await submit(r, answer(r))).toMatchObject({ role: 'SELLER' })
+  })
+
+  it("deposit-tx: a party gets the recorded deposit's transaction as the explorer serves it; it states no confirmation", async () => {
+    const { policy: pub } = await registerAllLeaves()
+    const tx = new bitcoin.Transaction()
+    tx.addInput(Buffer.alloc(32, 7), 0)
+    tx.addOutput(Buffer.from('0014' + '11'.repeat(20), 'hex'), 1000n)
+    tx.addOutput(Buffer.from(pub!.outputScript, 'hex'), 50_000n)
+    await expect(gen2DepositTxFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/no recorded deposit/)
+    Object.assign(escrowRow, { status: 'FUNDS_LOCKED', txLockId: tx.getId(), txLockVout: 1 })
+    mockTxHex[tx.getId()] = tx.toHex()
+    const d = await gen2DepositTxFor(ESCROW_ID, 'seller-1')
+    expect(d).toEqual({ escrowId: ESCROW_ID, funded: { txid: tx.getId(), vout: 1 }, txHex: tx.toHex() })
+    await expect(gen2DepositTxFor(ESCROW_ID, 'arb-1')).rejects.toThrow(/Only a party/)
+    escrowRow.txLockVout = 0
+    await expect(gen2DepositTxFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/not the recorded deposit/)
   })
 })

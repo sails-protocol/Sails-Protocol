@@ -12,10 +12,10 @@ import { config } from '../../config'
 import { ValidationError } from '../../common/errors'
 import {
   registerGen2AccountKey, issueGen2LeafKeyChallenge, submitGen2LeafKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer,
-  gen2DestinationRequestFor, submitGen2Destination,
+  gen2DestinationRequestFor, submitGen2Destination, issueGen2LeafKeyRound, submitGen2LeafKeyRound,
 } from './gen2-escrow.service'
 import { gen2SpendRequestFor, submitGen2SpendSignature } from './gen2-spend.service'
-import { gen2PublicPolicyFor, gen2StepsFor } from './gen2-steps.service'
+import { gen2DepositTxFor, gen2PublicPolicyFor, gen2StepsFor } from './gen2-steps.service'
 
 // A challenge costs a Redis entry: issuance is limited like the identity challenges.
 const challengeRateLimit = createSharedRateLimit({ max: config.rateLimit.authMax, windowMs: config.rateLimit.authWindowMs, keyPrefix: 'gen2-challenge' })
@@ -28,6 +28,8 @@ const challengeSchema = z.object({ role }).strict()
 const xonly = z.string().regex(/^[0-9a-f]{64}$/)
 const slot = z.union([z.literal(0), z.literal(2)])
 const leafKeyChallengeSchema = z.object({ role, slot, key: xonly }).strict()
+const hex32 = z.string().regex(/^[0-9a-f]{64}$/)
+const leafKeyRoundAnswerSchema = z.object({ role, challenges: z.tuple([hex32, hex32]), keys: z.tuple([xonly, xonly]), signatures: z.tuple([z.string().regex(/^[0-9a-f]{128}$/), z.string().regex(/^[0-9a-f]{128}$/)]) }).strict()
 const leafKeySchema = z.object({ role, slot, key: xonly, challenge: z.string().regex(/^[0-9a-f]{64}$/), signature: z.string().regex(/^[0-9a-f]{128}$/) }).strict()
 const possessionSchema = z.object({ role, challenge: z.string().regex(/^[0-9a-f]{64}$/), signature: z.string().regex(/^[0-9a-f]{128}$/) }).strict()
 const checksum8 = z.string().regex(/^[0-9a-z]{8}$/)
@@ -56,6 +58,12 @@ export async function gen2EscrowRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(200).send({ success: true, data: await gen2PublicPolicyFor(id, participant(request)) })
   })
 
+  // Read-only: the recorded deposit's transaction, for a party's signer to check and record (not a confirmation proof).
+  app.get('/v1/settlement/gen2/escrows/:id/deposit-tx', { preHandler: requireAuth, ...docsOnlySchema({ tags, params }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    return reply.code(200).send({ success: true, data: await gen2DepositTxFor(id, participant(request)) })
+  })
+
   app.post('/v1/settlement/gen2/escrows/:id/keys', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: keySchema }) }, async (request, reply) => {
     const { id } = params.parse(request.params)
     const b = keySchema.parse(request.body)
@@ -68,6 +76,20 @@ export async function gen2EscrowRoutes(app: FastifyInstance): Promise<void> {
     const { id } = params.parse(request.params)
     const b = leafKeyChallengeSchema.parse(request.body)
     return reply.code(201).send({ success: true, data: await issueGen2LeafKeyChallenge(id, b.role, participant(request), b.slot, b.key) })
+  })
+
+  // A key registration round: the node names the role and its challenges; the role's signer answers with its own two
+  // leaf keys and a proof for each (no key is ever sent to the signer).
+  app.post('/v1/settlement/gen2/escrows/:id/leaf-key-round', { preHandler: [requireAuth, challengeRateLimit], ...docsOnlySchema({ tags, params, body: challengeSchema }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    const b = challengeSchema.parse(request.body)
+    return reply.code(201).send({ success: true, data: await issueGen2LeafKeyRound(id, b.role, participant(request)) })
+  })
+
+  app.post('/v1/settlement/gen2/escrows/:id/leaf-key-round/answer', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: leafKeyRoundAnswerSchema }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    const b = leafKeyRoundAnswerSchema.parse(request.body)
+    return reply.code(201).send({ success: true, data: await submitGen2LeafKeyRound(id, b.role, participant(request), b.challenges, b.keys, b.signatures) })
   })
 
   app.post('/v1/settlement/gen2/escrows/:id/leaf-keys', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: leafKeySchema }) }, async (request, reply) => {

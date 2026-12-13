@@ -47,6 +47,7 @@ export default defineArea(
     'labels.disputeStatus.autoProposed': 'Sugestão automática',
 
     'labels.escrowType.multisig': 'Bitcoin com 2 de 3 assinaturas (você, a contraparte e um árbitro)',
+    'labels.escrowType.multisigTaproot': 'Bitcoin Taproot com 3 árbitros (rede de teste, não disponível)',
     'labels.escrowType.lightningHodl': 'Arkade (rede de teste, não disponível)',
     'labels.escrowType.liquidCovenant': 'Liquid (em breve)',
     'labels.escrowType.wdkUsdtEvm': 'USDT sob custódia (não disponível)',
@@ -106,6 +107,7 @@ export default defineArea(
       'labels.disputeStatus.autoProposed': 'Automatic suggestion',
 
       'labels.escrowType.multisig': 'Bitcoin with 2 of 3 signatures (you, the counterparty and an arbitrator)',
+      'labels.escrowType.multisigTaproot': 'Bitcoin Taproot with 3 arbitrators (test network, unavailable)',
       'labels.escrowType.lightningHodl': 'Arkade (test network, unavailable)',
       'labels.escrowType.liquidCovenant': 'Liquid (coming soon)',
       'labels.escrowType.wdkUsdtEvm': 'Custodial USDT (unavailable)',
@@ -164,6 +166,7 @@ export default defineArea(
       'labels.disputeStatus.autoProposed': 'Sugerencia automática',
 
       'labels.escrowType.multisig': 'Bitcoin con 2 de 3 firmas (tú, la contraparte y un árbitro)',
+      'labels.escrowType.multisigTaproot': 'Bitcoin Taproot con 3 árbitros (red de prueba, no disponible)',
       'labels.escrowType.lightningHodl': 'Arkade (red de prueba, no disponible)',
       'labels.escrowType.liquidCovenant': 'Liquid (próximamente)',
       'labels.escrowType.wdkUsdtEvm': 'USDT en custodia (no disponible)',
@@ -222,6 +225,7 @@ export default defineArea(
       'labels.disputeStatus.autoProposed': 'Suggestion automatique',
 
       'labels.escrowType.multisig': 'Bitcoin avec 2 signatures sur 3 (vous, la contrepartie et un arbitre)',
+      'labels.escrowType.multisigTaproot': 'Bitcoin Taproot avec 3 arbitres (réseau de test, indisponible)',
       'labels.escrowType.lightningHodl': 'Arkade (réseau de test, indisponible)',
       'labels.escrowType.liquidCovenant': 'Liquid (bientôt)',
       'labels.escrowType.wdkUsdtEvm': 'USDT en conservation (indisponible)',
@@ -280,6 +284,7 @@ export default defineArea(
       'labels.disputeStatus.autoProposed': 'Automatischer Vorschlag',
 
       'labels.escrowType.multisig': 'Bitcoin mit 2 von 3 Signaturen (du, die Gegenpartei und eine Schiedsperson)',
+      'labels.escrowType.multisigTaproot': 'Bitcoin Taproot mit 3 Schiedspersonen (Testnetz, nicht verfügbar)',
       'labels.escrowType.lightningHodl': 'Arkade (Testnetz, nicht verfügbar)',
       'labels.escrowType.liquidCovenant': 'Liquid (demnächst)',
       'labels.escrowType.wdkUsdtEvm': 'Verwahrtes USDT (nicht verfügbar)',
@@ -312,7 +317,7 @@ export default defineArea(
     ],
     custody: [
       'labels.disputeRuling.release', 'labels.disputeRuling.refund', 'labels.disputeRuling.split',
-      'labels.escrowType.multisig', 'labels.escrowType.lightningHodl', 'labels.escrowType.liquidCovenant',
+      'labels.escrowType.multisig', 'labels.escrowType.multisigTaproot', 'labels.escrowType.lightningHodl', 'labels.escrowType.liquidCovenant',
       'labels.escrowType.wdkUsdtEvm', 'labels.escrowType.safeGuardEvm', 'labels.escrowType.mock',
       'labels.asset.signingHoldNote',
     ],

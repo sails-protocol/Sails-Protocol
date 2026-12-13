@@ -116,6 +116,17 @@ export const T = {
   outputsBad: 'Cada linha precisa de um endereço e um valor inteiro em sats.',
   review: 'Revisar',
 
+  // Setup requests from the Market (key round, policy confirmation, deposit record)
+  keyRoundTitle: 'Entrar neste escrow',
+  keyRoundText: 'O Market pede as duas chaves públicas deste papel. Elas são geradas aqui, com uma prova para cada uma. Nenhuma chave privada sai daqui, e isto não envia fundos.',
+  policyTitle: 'Confira o endereço do escrow',
+  policyText: 'Conferido aqui: este endereço foi montado com as suas chaves, neste papel. Confirmar registra o escrow neste assinador.',
+  checksum: 'Código do escrow',
+  depositRecordText: 'Conferido aqui: esta transação paga o endereço deste escrow uma única vez. Isto não mostra se o depósito já foi confirmado. Confirmar baixa o arquivo de recuperação: guarde-o junto com as 24 palavras.',
+  confirm: 'Confirmar',
+  recoverySaved: 'Arquivo de recuperação baixado. Guarde-o antes de voltar.',
+  returnToTrade: 'Voltar para a negociação',
+
   // Review / confirm
   confirmTitle: 'Confira antes de assinar',
   confirmText: 'Você assina só esta transação, só por este caminho. Os valores abaixo foram calculados aqui.',

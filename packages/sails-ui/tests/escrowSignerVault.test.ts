@@ -191,4 +191,19 @@ describe("escrow signer: what a link from the Market can reach", () => {
     expect(flow).toContain('signer.signRequest(req)')
     expect(flow).not.toMatch(/signer\.(review|sign)\(|signFlow/)
   })
+  it("a setup request is reviewed here before the confirmation, and the recovery file is downloaded before any return", () => {
+    const app = readFileSync(join(__dirname, '../src/escrow-signer/app.ts'), 'utf8')
+    const flow = app.slice(app.indexOf('const setupFlow = async'), app.indexOf('const requestFlow = async'))
+    const at = (s: string) => { const i = flow.indexOf(s); expect([s, i >= 0]).toEqual([s, true]); return i }
+    // Each kind is checked by the signer (own keys, the policy, the deposit's exact output) before the confirm button.
+    for (const r of ['signer.reviewKeyRound(', 'signer.reviewPolicyConfirmation(', 'signer.reviewDepositRecord(']) expect(at(r)).toBeLessThan(at('armAfterDelay(ok)'))
+    expect(at('armAfterDelay(ok)')).toBeLessThan(at('signer.signKeyRound('))
+    // The deposit's recovery file: downloaded and marked before the answer can go back; that return waits for a click.
+    expect(at("download(`${req.escrowId}-recovery.json`")).toBeLessThan(at("req.operation !== 'DEPOSIT_RECORD' && returnToMarket("))
+    expect(flow.match(/returnToMarket\(/g)).toHaveLength(3) // the cancellation, a setup answer, and the deposit's click
+    expect(flow).toMatch(/button\(T\.returnToTrade, \(\) => \{ if \(!returnToMarket\(req\.returnTo, answer\)\) home\(\) \}\)/)
+    expect(flow).not.toMatch(/signFlow|newExit|restoreEscrow|signReceived|combine\(/)
+    // The request flow sends only setup kinds there; a version-2 key registration stays on the proof flow.
+    expect(app).toContain("(req?.operation === 'KEY_POSSESSION' && req?.payloadVersion === 3) || req?.operation === 'POLICY_CONFIRMATION' || req?.operation === 'DEPOSIT_RECORD'")
+  })
 })

@@ -5,8 +5,12 @@ import {
   buildGen2Policy, gen2PublicPolicy, gen2TapleafHash, gen2EscrowFromPolicy, gen2ProofPsbt, gen2PossessionMessage, gen2DestinationMessage, verifyGen2KeyPossession,
   verifyGen2Destination, GEN2_POSSESSION_NOTE, gen2DestinationRequest, verifyGen2PublicDestination,
   GEN2_KEY_PROOF_NOTE, gen2KeyProofMessage, gen2KeyProofPsbt, verifyGen2KeyProof, verifyGen2PublicPolicy, type Gen2KeyProofFields,
+  gen2KeyProofSighash, gen2PublicPolicyV2,
 } from '../src/modules/gen2-escrow'
 import { gen2SpendPsbt, gen2SpendSummary, type Gen2SpendRequest } from '../src/modules/gen2-spend'
+import {
+  gen2DepositOutpoint, gen2DepositRecordSigningRequest, gen2DestinationSigningRequest, gen2KeyRoundSigningRequest, gen2PolicyConfirmationSigningRequest, gen2PossessionSigningRequest,
+} from '../src/modules/gen2-escrow-verifier'
 import { GEN2_SIGNING_NETWORKS, bitcoinEscrowVerifier, registerBitcoinEscrowChain, gen2SpendRequestSummary, gen2SpendSigningRequest, type Gen2SpendPayloadV1, type Gen2ProofPayloadV1, type Gen2KeyProofPayloadV2 } from '../src/modules/gen2-escrow-verifier'
 import {
   checkEscrowSigningRequest, verifyEscrowSigningResponse, escrowSigningRequestDigest, cancelEscrowSigningRequest, registerEscrowChain,
@@ -63,7 +67,7 @@ describe("bitcoin escrow verifier: spend requests", () => {
   })
 
   it.each([
-    ["a split", () => request({ operation: 'SPLIT' }), /signs RELEASE, REFUND, KEY_POSSESSION or PAYOUT_DESTINATION only/],
+    ["a split", () => request({ operation: 'SPLIT' }), /signs RELEASE, REFUND, KEY_POSSESSION, PAYOUT_DESTINATION, POLICY_CONFIRMATION or DEPOSIT_RECORD only/],
     ["another network", () => request({ network: 'mainnet' }), /unknown network/],
     ["a PSBT for another path", () => request({}, { psbt: gen2SpendPsbt(policy, 'regtest', spend({ path: 'BUYER_WITH_QUORUM' })) }), /another leaf/],
     ["another funded outpoint", () => request({}, { funded: { txid: 'cd'.repeat(32), vout: 1, amountSats: '100000' } }), /funded outpoint/],
@@ -296,5 +300,82 @@ describe("bitcoin escrow verifier: key registration requests (payload version 2,
     const extra = bitcoin.Psbt.fromBase64(other.psbt).data.inputs[0].tapScriptSig![0]
     one.data.inputs[0].tapScriptSig!.push(extra)
     expect(verifyEscrowSigningResponse(r, answer(r, one.toBase64()))).toMatchObject({ ok: false, reason: expect.stringContaining('exactly one signature') })
+  })
+})
+
+describe("bitcoin escrow verifier: key round, policy confirmation and deposit record (the Market round trip)", () => {
+  const leaf = (i: number, slot: 0 | 2) => accounts[i].deriveChild(slot).deriveChild(0)
+  const x = (i: number, slot: 0 | 2) => Buffer.from(leaf(i, slot).publicKey!.subarray(1)).toString('hex')
+  const pubV2 = gen2PublicPolicyV2('regtest', { buyer: [x(0, 0), x(0, 2)], seller: [x(1, 0), x(1, 2)], arbiters: [[x(2, 0), x(2, 2)], [x(3, 0), x(3, 2)], [x(4, 0), x(4, 2)]] })
+  const opts = { expiresAt: new Date(Date.now() + 600_000).toISOString() }
+  const C: [string, string] = ['5a'.repeat(32), '5b'.repeat(32)]
+  const round = gen2KeyRoundSigningRequest({ network: 'regtest', escrowId: 'e-1', role: 'SELLER', challenges: C }, opts)
+  const roundAnswer = (fields: { network?: 'regtest' | 'signet'; escrowId?: string; role?: 'SELLER' | 'BUYER'; challenges?: [string, string] } = {}) => ({
+    envelope: 1 as const, escrowId: 'e-1', requestDigest: escrowSigningRequestDigest(round), status: 'signed' as const,
+    payload: {
+      keys: [x(1, 0), x(1, 2)],
+      signatures: ([0, 2] as const).map((slot, i) => Buffer.from(ecc.signSchnorr(gen2KeyProofSighash({ network: fields.network ?? 'regtest', escrowId: fields.escrowId ?? 'e-1', role: fields.role ?? 'SELLER', slot, key: x(1, slot), challenge: (fields.challenges ?? C)[i] }), leaf(1, slot).privateKey!)).toString('hex')),
+    },
+  })
+
+  it("a key round names the role and two challenges, never a key; the round is the slot-0 challenge; only listed networks", () => {
+    expect(checkEscrowSigningRequest(round)).toEqual({ ok: true })
+    expect(round).not.toHaveProperty('returnTo')
+    for (const [label, bad] of [
+      ['a key in the request', { ...round, payload: { ...round.payload, key: x(1, 0) } }],
+      ['keys in the request', { ...round, payload: { ...round.payload, keys: [x(1, 0), x(1, 2)] } }],
+      ['another round id', { ...round, roundId: C[1] }],
+      ['one challenge', { ...round, payload: { ...round.payload, challenges: [C[0]] } }],
+      ['the same challenge twice', { ...round, payload: { ...round.payload, challenges: [C[0], C[0]] } }],
+      ['testnet', { ...round, network: 'testnet' }],
+      ['a round as a destination', { ...round, operation: 'PAYOUT_DESTINATION' }],
+    ] as const) expect([label, checkEscrowSigningRequest(bad as never).ok]).toEqual([label, false])
+  })
+
+  it("a round answer verifies only with both proofs for this network, escrow, role and round", () => {
+    expect(verifyEscrowSigningResponse(round, roundAnswer())).toEqual({ ok: true })
+    for (const bad of [roundAnswer({ network: 'signet' }), roundAnswer({ escrowId: 'e-2' }), roundAnswer({ role: 'BUYER' }), roundAnswer({ challenges: [C[1], C[0]] })]) {
+      expect(verifyEscrowSigningResponse(round, bad).ok).toBe(false)
+    }
+    const a = roundAnswer()
+    expect(verifyEscrowSigningResponse(round, { ...a, payload: { ...a.payload, xpub: accounts[1].publicExtendedKey } }).ok).toBe(false)
+    expect(verifyEscrowSigningResponse(round, { ...a, payload: { keys: [a.payload.keys[0], a.payload.keys[0]], signatures: a.payload.signatures } }).ok).toBe(false)
+  })
+
+  it("policy confirmation: version-2 policies only, a party only; the answer must be this policy's checksum", () => {
+    const req = gen2PolicyConfirmationSigningRequest('e-1', pubV2, 'regtest', 'BUYER', opts)
+    expect(checkEscrowSigningRequest(req)).toEqual({ ok: true })
+    expect(req.roundId).toBe(pubV2.publicDescriptorChecksum)
+    expect(checkEscrowSigningRequest(gen2PolicyConfirmationSigningRequest('e-1', pub, 'regtest', 'BUYER', opts)).ok).toBe(false)
+    expect(checkEscrowSigningRequest({ ...req, payload: { ...req.payload, role: 'ARBITER_2' as never } }).ok).toBe(false)
+    expect(checkEscrowSigningRequest({ ...req, payload: { ...req.payload, policy: { ...pubV2, address: PAYOUT } } }).ok).toBe(false)
+    expect(checkEscrowSigningRequest({ ...req, payloadVersion: 2 }).ok).toBe(false)
+    const answer = (c: string) => ({ envelope: 1 as const, escrowId: 'e-1', requestDigest: escrowSigningRequestDigest(req), status: 'signed' as const, payload: { publicDescriptorChecksum: c } })
+    expect(verifyEscrowSigningResponse(req, answer(pubV2.publicDescriptorChecksum))).toEqual({ ok: true })
+    expect(verifyEscrowSigningResponse(req, answer('aaaaaaaa')).ok).toBe(false)
+  })
+
+  it("deposit record: one output paying the escrow's script; the round is that outpoint; nothing in it claims a confirmation", () => {
+    const tx = new bitcoin.Transaction()
+    tx.addInput(Buffer.alloc(32, 3), 0)
+    tx.addOutput(Buffer.from(pubV2.outputScript, 'hex'), 70_000n)
+    expect(gen2DepositOutpoint(tx.toHex(), pubV2.outputScript)).toEqual({ txid: tx.getId(), vout: 0, amountSats: 70_000n })
+    const req = gen2DepositRecordSigningRequest('e-1', pubV2, 'regtest', 'SELLER', tx.toHex(), opts)
+    expect(checkEscrowSigningRequest(req)).toEqual({ ok: true })
+    expect(Object.keys(req.payload).sort()).toEqual(['policy', 'role', 'txHex'])
+    expect(checkEscrowSigningRequest({ ...req, roundId: `${tx.getId()}:1` }).ok).toBe(false)
+    expect(checkEscrowSigningRequest({ ...req, payload: { ...req.payload, confirmed: true } as never }).ok).toBe(false)
+    expect(checkEscrowSigningRequest({ ...req, payload: { ...req.payload, txHex: 'zz' } }).ok).toBe(false)
+    const answer = (vout: number) => ({ envelope: 1 as const, escrowId: 'e-1', requestDigest: escrowSigningRequestDigest(req), status: 'signed' as const, payload: { txid: tx.getId(), vout } })
+    expect(verifyEscrowSigningResponse(req, answer(0))).toEqual({ ok: true })
+    expect(verifyEscrowSigningResponse(req, answer(1)).ok).toBe(false)
+  })
+
+  it("possession and destination builders give requests the verifier accepts as their own kind", () => {
+    const possession = gen2PossessionSigningRequest({ network: 'regtest', escrowId: 'e-1', role: 'ARBITER_1', challenge: '6c'.repeat(32) }, pubV2, opts)
+    expect(checkEscrowSigningRequest(possession)).toEqual({ ok: true })
+    const destination = gen2DestinationSigningRequest({ network: 'regtest', escrowId: 'e-1', role: 'BUYER', funded: { txid: FUNDED.txid, vout: 1 }, address: PAYOUT }, pubV2, opts)
+    expect(checkEscrowSigningRequest(destination)).toEqual({ ok: true })
+    expect(destination.roundId).toBe(`${FUNDED.txid}:1`)
   })
 })

@@ -19,11 +19,12 @@ import { assertFundingOpen } from '../../common/funding-gate'
 import { config } from '../../config'
 import { AppError, EscrowError, ForbiddenError, NotFoundError, ValidationError } from '../../common/errors'
 import { btcDecimalToSats } from './btc-amount'
-import { fetchAddressUtxos, fetchBlockHashAtHeight, fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionOutput, outpointsClaimedByOtherEscrows } from './multisig.provider'
+import { fetchAddressUtxos, fetchBlockHashAtHeight, fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionHex, fetchTransactionOutput, outpointsClaimedByOtherEscrows } from './multisig.provider'
 import {
   buildGen2Policy, gen2AccountKeyId, gen2EscrowFromPolicy, gen2PossessionRequest, gen2PossessionMessage,
   verifyGen2KeyPossession, deviceAddressMatchesGen2Escrow, gen2DestinationMessage, gen2DestinationRequest, verifyGen2Destination,
-  gen2PublicPolicy, gen2PublicPolicyV2, gen2LeafKeysInOrder, gen2KeyProofRequest, verifyGen2KeyProof,
+  gen2PublicPolicy, gen2PublicPolicyV2, gen2LeafKeysInOrder, gen2KeyProofRequest, verifyGen2KeyProof, gen2KeyProofSignatureValid, gen2KeyRoundSigningRequest,
+  gen2DepositOutpoint,
   type Gen2Escrow, type Gen2Role, type Gen2PublicPolicy, type Gen2KeyProofFields,
 } from './gen2-btc'
 
@@ -33,6 +34,8 @@ type PartyRole = (typeof PARTY_ROLES)[number]
 const CHALLENGE_TTL_SECONDS = 600
 const challengeKey = (challenge: string) => `gen2:possession:${challenge}`
 const keyChallengeKey = (challenge: string) => `gen2:leaf-key:${challenge}`
+// A round has its own prefix: a single-key challenge never answers a round, nor the reverse.
+const keyRoundKey = (challenge: string) => `gen2:leaf-key-round:${challenge}`
 
 const network = gen2Network
 
@@ -196,27 +199,79 @@ export async function submitGen2LeafKey(escrowId: string, roleInput: string, par
   if (!(await verifyGen2KeyProof(fields, String(signatureHex), consume))) {
     throw new ValidationError('Key registration proof refused: wrong signature, or an unknown, used or expired challenge.')
   }
+  const r = await recordLeafKeys(escrowId, role, participantId, [{ slot, key: fields.key, challenge: fields.challenge, signature: String(signatureHex) }])
+  return { escrowId, role, slot, policy: r.policy }
+}
+
+/**
+ * Records proved leaf keys of one role in one transaction; when the tenth arrives the node builds the version-2 policy
+ * (the ten keys must differ) and records it.
+ */
+async function recordLeafKeys(escrowId: string, role: Gen2Role, participantId: string, rows: { slot: 0 | 2; key: string; challenge: string; signature: string }[]) {
   try {
     return await prisma.$transaction(async (tx) => {
       // Same serialization as the account-key registration: the tenth key sees all ten and builds the policy once.
       await tx.$queryRaw`SELECT "id" FROM "escrows" WHERE "id" = ${escrowId} FOR UPDATE`
       if (await tx.gen2EscrowKey.count({ where: { escrowId } })) throw new EscrowError(`Escrow ${escrowId} registers its keys with account keys: one version per escrow.`)
-      await tx.gen2EscrowLeafKey.create({ data: { escrowId, role, slot, participantId, key: fields.key, challenge: fields.challenge, signature: String(signatureHex) } })
+      for (const r of rows) await tx.gen2EscrowLeafKey.create({ data: { escrowId, role, slot: r.slot, participantId, key: r.key, challenge: r.challenge, signature: r.signature } })
       const keys = await tx.gen2EscrowLeafKey.findMany({ where: { escrowId } })
-      if (keys.length < GEN2_ROLES.length * 2) return { escrowId, role, slot, policy: null }
+      if (keys.length < GEN2_ROLES.length * 2) return { policy: null }
       const at = (r: Gen2Role, s: 0 | 2) => keys.find((k) => k.role === r && k.slot === s)!.key
       const pair = (r: Gen2Role): [string, string] => [at(r, 0), at(r, 2)]
       const pub = gen2PublicPolicyV2(network(), { buyer: pair('BUYER'), seller: pair('SELLER'), arbiters: [pair('ARBITER_1'), pair('ARBITER_2'), pair('ARBITER_3')] })
       await tx.gen2EscrowPublicPolicy.create({
         data: { escrowId, network: network(), internalXpub: pub.internalXpub, leafKeys: gen2LeafKeysInOrder(pub.derivedKeys), descriptor: pub.descriptor, policyVersion: pub.policyVersion, address: pub.address, outputScript: pub.outputScript },
       })
-      return { escrowId, role, slot, policy: pub }
+      return { policy: pub }
     })
   } catch (e) {
     if (isUniqueViolation(e)) throw new EscrowError('This key is already registered: one per role and slot, and a key never serves twice.')
     if (e instanceof Error && /^gen2 public policy: /.test(e.message)) throw new ValidationError(e.message)
     throw e
   }
+}
+
+/**
+ * Opens a key registration round for a role: one challenge per slot, single-use together, bound to this network,
+ * escrow and role, and expiring. The request carries no key: the role's signer answers with its own two leaf keys and
+ * a proof for each.
+ */
+export async function issueGen2LeafKeyRound(escrowId: string, roleInput: string, participantId: string) {
+  const role = asRole(roleInput, GEN2_ROLES)
+  const escrow = await loadEscrow(escrowId)
+  await assertActsFor(escrow, role, participantId)
+  if (escrow.status !== 'CREATED') throw new EscrowError(`Escrow ${escrowId} no longer accepts keys (status ${escrow.status}).`)
+  if (await prisma.gen2EscrowKey.count({ where: { escrowId } })) throw new EscrowError(`Escrow ${escrowId} registers its keys with account keys: one version per escrow.`)
+  const challenges: [string, string] = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')]
+  await redis.set(keyRoundKey(challenges[0]), JSON.stringify({ escrowId, role, network: network(), challenges }), 'EX', CHALLENGE_TTL_SECONDS)
+  const expiresAt = new Date(Date.now() + CHALLENGE_TTL_SECONDS * 1000).toISOString()
+  // Without returnTo: the Market adds its own page; the signer returns only to the addresses its build allows.
+  const request = gen2KeyRoundSigningRequest({ network: network(), escrowId, role, challenges }, { expiresAt })
+  return { network: network(), escrowId, role, challenges, expiresInSeconds: CHALLENGE_TTL_SECONDS, request }
+}
+
+/**
+ * Records a round's answer: both proofs must verify for this network, escrow, role and round before the round is
+ * consumed, and it is consumed once (of two answers at the same time, one wins). Unknown, used or expired: refused.
+ */
+export async function submitGen2LeafKeyRound(escrowId: string, roleInput: string, participantId: string, challengesInput: unknown, keysInput: unknown, signaturesInput: unknown) {
+  const role = asRole(roleInput, GEN2_ROLES)
+  const escrow = await loadEscrow(escrowId)
+  await assertActsFor(escrow, role, participantId)
+  if (escrow.status !== 'CREATED') throw new EscrowError(`Escrow ${escrowId} no longer accepts keys (status ${escrow.status}).`)
+  const challenges = Array.isArray(challengesInput) ? challengesInput.map(String) : []
+  const keys = Array.isArray(keysInput) ? keysInput.map((k) => String(k).toLowerCase()) : []
+  const signatures = Array.isArray(signaturesInput) ? signaturesInput.map(String) : []
+  if (challenges.length !== 2 || keys.length !== 2 || signatures.length !== 2 || keys[0] === keys[1]) throw new ValidationError('A round answer is two different keys, slot 0 then slot 2, each with its proof.')
+  const slots = [0, 2] as const
+  const refused = 'Key registration round refused: wrong signature, or an unknown, used or expired round.'
+  if (!slots.every((slot, i) => gen2KeyProofSignatureValid({ network: network(), escrowId, role, slot, key: keys[i], challenge: challenges[i] }, signatures[i]))) throw new ValidationError(refused)
+  const raw = await atomicConsume(keyRoundKey(challenges[0]))
+  if (!raw) throw new ValidationError(refused)
+  const c = JSON.parse(raw) as { escrowId: string; role: string; network: string; challenges: string[] }
+  if (c.escrowId !== escrowId || c.role !== role || c.network !== network() || c.challenges?.[1] !== challenges[1]) throw new ValidationError(refused)
+  const r = await recordLeafKeys(escrowId, role, participantId, slots.map((slot, i) => ({ slot, key: keys[i], challenge: challenges[i], signature: signatures[i] })))
+  return { escrowId, role, policyBuilt: r.policy !== null }
 }
 
 /** Issues a single-use possession nonce for a role (party or operator), and what its device must sign. */
