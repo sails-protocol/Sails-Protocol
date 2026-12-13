@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### September 2026 — current development highlights
 
+- Dispute wording (FAQ and first-use guide, 5 languages): a designated person decides a dispute, and the signatures needed to carry out the decision depend on the escrow type. en/es/fr/de await native review.
 - Core time input: `createEvaluationTime` accepts only a safe integer number of milliseconds (`Number.isSafeInteger`), as the semantic profile already defines. A fractional value or one beyond `Number.MAX_SAFE_INTEGER` is refused (never rounded); negative values stay valid. Expiry evaluation fails closed on such a value.
 - Added `release-image.yml` (disabled by default): manual, main-only publication of the tested distroless images to private GHCR packages, by digest. Nothing is published yet.
 - Signed offers and payout destinations: consistency checks on the offer and trade screens, and a retry when the signed version cannot be read.
