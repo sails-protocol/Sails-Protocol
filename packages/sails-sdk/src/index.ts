@@ -279,11 +279,15 @@ export type {
 // chain's format.
 export {
   ESCROW_OPERATIONS,
+  ESCROW_SPEND_OPERATIONS,
+  ESCROW_PROOF_OPERATIONS,
   registerEscrowChain,
   checkEscrowSigningRequest,
   escrowSigningRequestDigest,
   verifyEscrowSigningResponse,
   cancelEscrowSigningRequest,
+  checkEscrowSigningReturn,
+  type EscrowSigningReturnExpectation,
   type EscrowChainVerifier,
   type EscrowSigningRequest,
   type EscrowSigningResponse,

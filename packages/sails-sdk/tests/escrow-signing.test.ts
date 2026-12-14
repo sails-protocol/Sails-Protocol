@@ -3,7 +3,7 @@ import * as os from 'os'
 import * as path from 'path'
 import {
   cancelEscrowSigningRequest, checkEscrowSigningRequest, escrowSigningRequestDigest, registerEscrowChain, registerReservedEscrowChain,
-  verifyEscrowSigningResponse, type EscrowSigningRequest,
+  verifyEscrowSigningResponse, checkEscrowSigningReturn, ESCROW_OPERATIONS, ESCROW_SPEND_OPERATIONS, ESCROW_PROOF_OPERATIONS, type EscrowSigningRequest, type EscrowSigningReturnExpectation,
 } from '../src/modules/escrow-signing'
 
 const SRC = path.join(__dirname, '../src')
@@ -87,6 +87,51 @@ describe("escrow signing envelope: a new chain plugs in without the Bitcoin modu
     expect(checkEscrowSigningRequest(request)).toEqual({ ok: true })
     expect(verifyEscrowSigningResponse(request, signed)).toEqual({ ok: true })
     expect(verifyEscrowSigningResponse(request, { ...signed, payload: { text: 'signed:other' } })).toEqual({ ok: false, reason: 'bad test signature' })
+  })
+
+  it("the three spend operations still work; the two proofs are separate kinds that move no funds", () => {
+    expect([...ESCROW_SPEND_OPERATIONS]).toEqual(['RELEASE', 'REFUND', 'SPLIT'])
+    expect([...ESCROW_PROOF_OPERATIONS]).toEqual(['KEY_POSSESSION', 'PAYOUT_DESTINATION'])
+    expect([...ESCROW_OPERATIONS]).toEqual([...ESCROW_SPEND_OPERATIONS, ...ESCROW_PROOF_OPERATIONS])
+    for (const operation of ESCROW_OPERATIONS) {
+      const r = { ...request, operation }
+      expect(checkEscrowSigningRequest(r)).toEqual({ ok: true })
+      expect(verifyEscrowSigningResponse(r, { ...signed, requestDigest: escrowSigningRequestDigest(r) })).toEqual({ ok: true })
+    }
+  })
+
+  it("changing the operation invalidates the response: a possession answer is never a destination or a spend", () => {
+    const asked = (operation: (typeof ESCROW_OPERATIONS)[number]) => ({ ...request, operation })
+    const possessionAnswer = { ...signed, requestDigest: escrowSigningRequestDigest(asked('KEY_POSSESSION')) }
+    for (const other of ['PAYOUT_DESTINATION', 'RELEASE', 'REFUND', 'SPLIT'] as const) {
+      expect(verifyEscrowSigningResponse(asked(other), possessionAnswer)).toEqual({ ok: false, reason: 'response answers a different request' })
+    }
+    const destinationAnswer = { ...signed, requestDigest: escrowSigningRequestDigest(asked('PAYOUT_DESTINATION')) }
+    for (const other of ['KEY_POSSESSION', 'RELEASE', 'REFUND', 'SPLIT'] as const) {
+      expect(verifyEscrowSigningResponse(asked(other), destinationAnswer)).toEqual({ ok: false, reason: 'response answers a different request' })
+    }
+  })
+
+  it("a return counts only on the same trade page, for the escrow, round and operation the page asked for", () => {
+    const expected: EscrowSigningReturnExpectation = { origin: 'https://market.example', path: '/trade', escrowId: 'esc-1', roundId: 'round-1', operation: 'RELEASE' }
+    expect(checkEscrowSigningReturn(request, signed, expected)).toEqual({ ok: true })
+    const refused: [Partial<EscrowSigningRequest>, Partial<typeof expected>, string][] = [
+      [{ returnTo: 'https://evil.example/trade' }, {}, 'the return destination is not this trade'],
+      [{ returnTo: 'https://market.example.evil.example/trade' }, {}, 'the return destination is not this trade'],
+      [{ returnTo: 'https://market.example/other-trade' }, {}, 'the return destination is not this trade'],
+      [{ returnTo: 'javascript:alert(1)' }, {}, 'the return destination is not this trade'],
+      [{ returnTo: undefined }, {}, 'the request has no return destination'],
+      [{ returnTo: 'not a url' }, {}, 'bad return destination'],
+      [{}, { escrowId: 'esc-2' }, 'the request is for another escrow'],
+      [{}, { roundId: 'round-2' }, 'the request is for another round'],
+      [{}, { operation: 'KEY_POSSESSION' }, 'the request is for another operation'],
+    ]
+    for (const [req, exp, reason] of refused) {
+      const r = { ...request, ...req }
+      expect(checkEscrowSigningReturn(r, { ...signed, requestDigest: escrowSigningRequestDigest(r) }, { ...expected, ...exp })).toEqual({ ok: false, reason })
+    }
+    // The right page, but an answer to another request.
+    expect(checkEscrowSigningReturn(request, { ...signed, requestDigest: escrowSigningRequestDigest({ ...request, operation: 'REFUND' }) }, expected)).toEqual({ ok: false, reason: 'response answers a different request' })
   })
 
   it("binds the digest to every envelope field and the payload", () => {

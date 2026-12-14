@@ -1,0 +1,135 @@
+// Gen-2 escrow steps: the caller's own steps and next action, to resume the same escrow. In-memory tables only.
+import { ForbiddenError, NotFoundError } from '../src/common/errors'
+
+const ESCROW_ID = '5d1f7a0e-3c2b-4e8f-9a6d-2b7c4e1f0a93'
+const FUNDED = 'cd'.repeat(32)
+const BUYER_ADDR = 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk'
+const SELLER_ADDR = 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080'
+
+type Row = Record<string, any>
+let mockConfig: any
+let escrowRow: Row | null
+let tables: Record<string, Row[]>
+const matches = (r: Row, where: Row) => Object.entries(where).every(([k, v]) => (v && typeof v === 'object' && 'in' in v ? (v.in as unknown[]).includes(r[k]) : r[k] === v))
+const table = (name: string) => ({
+  findMany: async ({ where }: { where: Row }) => tables[name].filter((r) => matches(r, where)),
+  findUnique: async ({ where }: { where: Row }) => tables[name].find((r) => matches(r, where)) ?? null,
+})
+const mockDb: any = {
+  escrow: { findUnique: async () => escrowRow },
+  gen2EscrowPolicy: table('policies'),
+  gen2EscrowKey: table('keys'),
+  gen2KeyPossession: table('possessions'),
+  gen2DescriptorConfirmation: table('confirmations'),
+  gen2DestinationAuthorization: table('destinations'),
+  gen2SpendPlan: table('plans'),
+  gen2SpendSignature: table('signatures'),
+  gen2SpendBroadcast: table('broadcasts'),
+}
+jest.mock('../src/config', () => ({ get config() { return mockConfig } }))
+jest.mock('../src/common/database', () => ({ get prisma() { return mockDb } }))
+jest.mock('../src/common/redis', () => ({ redis: {} }))
+jest.mock('../src/common/redis/atomic-consume', () => ({ atomicConsume: async () => null }))
+jest.mock('../src/modules/open-settlement/multisig.provider', () => ({}))
+jest.mock('../src/modules/open-settlement/gen2-gate', () => ({
+  ...jest.requireActual('../src/modules/open-settlement/gen2-gate'),
+  gen2OperatorsOfPair: async () => ['arb-1', 'arb-2', 'arb-3'],
+}))
+
+import { gen2StepsFor } from '../src/modules/open-settlement/gen2-steps.service'
+
+const row = (role: string, extra: Row = {}) => ({ escrowId: ESCROW_ID, role, ...extra })
+const nextOf = async (participantId: string, role = participantId.startsWith('buyer') ? 'BUYER' : participantId.startsWith('seller') ? 'SELLER' : 'ARBITER_1') =>
+  (await gen2StepsFor(ESCROW_ID, participantId)).roles.find((r: Row) => r.role === role)!.next
+
+beforeEach(() => {
+  mockConfig = { features: { gen2TaprootEscrow: true, fundingOpen: true }, multisig: { network: 'regtest' } }
+  escrowRow = { id: ESCROW_ID, type: 'MULTISIG_TAPROOT', status: 'CREATED', commitmentPairId: 'pair-1', txLockId: null, txLockVout: null, trade: { buyerId: 'buyer-1', sellerId: 'seller-1' } }
+  tables = { policies: [], keys: [], possessions: [], confirmations: [], destinations: [], plans: [], signatures: [], broadcasts: [] }
+})
+
+describe("gen-2 steps: resume the same escrow from recorded facts", () => {
+  it("walks a party from its key to the payout, one next step at a time", async () => {
+    expect(await nextOf('buyer-1')).toBe('register-key')
+    tables.keys.push(row('BUYER'))
+    expect(await nextOf('buyer-1')).toBe('wait-for-other-keys')
+    tables.policies.push({ escrowId: ESCROW_ID })
+    expect(await nextOf('buyer-1')).toBe('prove-possession')
+    tables.possessions.push(row('BUYER'))
+    expect(await nextOf('buyer-1')).toBe('confirm-descriptor')
+    tables.confirmations.push(row('BUYER'))
+    expect(await nextOf('buyer-1')).toBe('wait-for-funding')
+    Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 1 })
+    expect(await nextOf('buyer-1')).toBe('authorize-destination')
+    tables.destinations.push(row('BUYER', { address: BUYER_ADDR, fundingTxid: FUNDED, fundingVout: 1, signature: 'aa'.repeat(64) }))
+    expect(await nextOf('buyer-1')).toBe('wait-for-spend')
+    tables.plans.push({ escrowId: ESCROW_ID, kind: 'RELEASE', path: 'BILATERAL', txid: 'ee'.repeat(32), psbt: 'cHNidP8', address: BUYER_ADDR })
+    const asked = await gen2StepsFor(ESCROW_ID, 'buyer-1')
+    expect(asked.roles[0]).toMatchObject({ next: 'sign-spend', pending: [{ kind: 'RELEASE', path: 'BILATERAL', txid: 'ee'.repeat(32) }], signed: [] })
+    expect(JSON.stringify(asked)).not.toContain('cHNidP8') // the plan itself comes from the spend request, not from here
+    tables.signatures.push(row('BUYER', { txid: 'ee'.repeat(32), path: 'BILATERAL', pubkey: '11'.repeat(32), signature: 'bb'.repeat(64) }))
+    expect(await nextOf('buyer-1')).toBe('wait-for-spend')
+    tables.broadcasts.push({ escrowId: ESCROW_ID, txid: 'ee'.repeat(32), rawHex: '00' })
+    expect(await gen2StepsFor(ESCROW_ID, 'buyer-1')).toMatchObject({ spend: { txid: 'ee'.repeat(32) }, roles: [{ next: 'wait-for-confirmations' }] })
+    escrowRow!.status = 'COMPLETED'
+    expect(await nextOf('buyer-1')).toBe('done')
+  })
+
+  it("an operator sees its own steps and only the spends it can sign", async () => {
+    Object.assign(escrowRow!, { status: 'DISPUTED', txLockId: FUNDED, txLockVout: 1 })
+    tables.policies.push({ escrowId: ESCROW_ID })
+    tables.keys.push(row('ARBITER_1'))
+    tables.possessions.push(row('ARBITER_1'))
+    tables.plans.push({ escrowId: ESCROW_ID, kind: 'REFUND', path: 'BILATERAL', txid: 'a1'.repeat(32) }, { escrowId: ESCROW_ID, kind: 'RELEASE', path: 'BUYER_WITH_QUORUM', txid: 'b2'.repeat(32) })
+    const s = await gen2StepsFor(ESCROW_ID, 'arb-1')
+    expect(s.roles).toEqual([{ role: 'ARBITER_1', keyRegistered: true, possessionVerified: true, signed: [], pending: [{ kind: 'RELEASE', path: 'BUYER_WITH_QUORUM', txid: 'b2'.repeat(32) }], next: 'sign-spend' }])
+  })
+})
+
+describe("gen-2 steps: who may read them", () => {
+  it("a failure while resolving the roles is not turned into a refusal", async () => {
+    const gate = require('../src/modules/open-settlement/gen2-gate')
+    const spy = jest.spyOn(gate, 'gen2OperatorsOfPair').mockRejectedValueOnce(new Error('database unavailable'))
+    await expect(gen2StepsFor(ESCROW_ID, 'buyer-1')).rejects.toThrow('database unavailable')
+    spy.mockRestore()
+  })
+
+  it("a third party is refused; an unknown escrow is not found", async () => {
+    await expect(gen2StepsFor(ESCROW_ID, 'someone-else')).rejects.toBeInstanceOf(ForbiddenError)
+    escrowRow = null
+    await expect(gen2StepsFor(ESCROW_ID, 'buyer-1')).rejects.toBeInstanceOf(NotFoundError)
+  })
+
+  it("each party sees only its own role: nothing of the counterparty's key, proof, signature or destination", async () => {
+    Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 1 })
+    tables.policies.push({ escrowId: ESCROW_ID })
+    for (const role of ['BUYER', 'SELLER']) {
+      tables.keys.push(row(role)); tables.possessions.push(row(role)); tables.confirmations.push(row(role))
+    }
+    tables.destinations.push(row('SELLER', { address: SELLER_ADDR, fundingTxid: FUNDED, fundingVout: 1, signature: 'cc'.repeat(64) }))
+    tables.plans.push({ escrowId: ESCROW_ID, kind: 'REFUND', path: 'BILATERAL', txid: 'dd'.repeat(32) })
+    tables.signatures.push(row('SELLER', { txid: 'dd'.repeat(32), path: 'BILATERAL', pubkey: '22'.repeat(32), signature: 'ff'.repeat(64) }))
+    const buyer = await gen2StepsFor(ESCROW_ID, 'buyer-1')
+    expect(buyer.roles.map((r: Row) => r.role)).toEqual(['BUYER'])
+    expect(buyer.roles[0]).toMatchObject({ destination: null, signed: [], pending: [{ txid: 'dd'.repeat(32) }], next: 'authorize-destination' })
+    const text = JSON.stringify(buyer)
+    for (const secret of [SELLER_ADDR, 'cc'.repeat(64), 'ff'.repeat(64), '22'.repeat(32), 'SELLER']) expect(text).not.toContain(secret)
+    const seller = await gen2StepsFor(ESCROW_ID, 'seller-1')
+    expect(seller.roles).toEqual([expect.objectContaining({ role: 'SELLER', destination: { address: SELLER_ADDR, funded: { txid: FUNDED, vout: 1 } }, signed: [{ kind: 'REFUND', path: 'BILATERAL', txid: 'dd'.repeat(32) }] })])
+    expect(JSON.stringify(seller)).not.toContain('cc'.repeat(64)) // its own destination signature is not echoed either
+  })
+})
+
+describe("gen-2 steps: network and creation flag", () => {
+  it("is refused off regtest", async () => {
+    mockConfig.multisig.network = 'testnet'
+    await expect(gen2StepsFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/regtest-only/)
+  })
+
+  it("with new Gen-2 escrows turned off, an existing regtest escrow can still be resumed", async () => {
+    mockConfig.features.gen2TaprootEscrow = false
+    tables.keys.push(row('BUYER'))
+    tables.policies.push({ escrowId: ESCROW_ID })
+    expect(await nextOf('buyer-1')).toBe('prove-possession')
+  })
+})
