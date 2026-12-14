@@ -182,6 +182,69 @@ describe('Issue #294 - authoritative Escrow -> Trade projection (real PostgreSQL
     await expect(tradeService.updateStatus(d.tradeId, 'CANCELLED', d.sellerId)).rejects.toThrow(/Escrow|escrow/)
   })
 
+  it('#403: a simple cancellation works BEFORE the escrow shows a deposit address, and no party can cancel that way AFTER', async () => {
+    requirePostgres('#403 cancellation')
+    const before = await makeTradeWithEscrow('CREATED')
+    await tradeService.updateStatus(before.tradeId, 'CANCELLED', before.sellerId)
+    expect((await tradeOf(before.tradeId))!.status).toBe('CANCELLED')
+
+    for (const status of ['FUNDS_LOCKED', 'PAYMENT_PENDING', 'EXPIRED']) {
+      const after = await makeTradeWithEscrow(status)
+      for (const party of [after.sellerId, after.buyerId]) {
+        await expect(tradeService.updateStatus(after.tradeId, 'CANCELLED', party)).rejects.toThrow(/Escrow|escrow/)
+      }
+      // late or concurrent deposit: the escrow is untouched and keeps its own recovery path (refund/dispute), the trade is not rewritten
+      expect((await tradeOf(after.tradeId))!.status).not.toBe('CANCELLED')
+      expect((await prisma.escrow.findUnique({ where: { id: after.escrowId } }))!.status).toBe(status)
+    }
+  })
+
+  it('#403 race: cancel x lockFunds on the same trade, both orders and concurrent; every refusal is checked by its own error, so a closed gate cannot pass as proof', async () => {
+    requirePostgres('#403 cancel x lock')
+    const { escrowService } = require('../../src/modules/open-settlement/escrow.service')
+    const attempt = (p: Promise<unknown>) => p.then(() => ({ ok: true as const, code: '', message: '' }), (e: any) => ({ ok: false as const, code: String(e?.code), message: String(e?.message) }))
+    const lock = (x: { escrowId: string; sellerId: string }) => attempt(escrowService.lockFunds(x.escrowId, x.sellerId))
+    const cancel = (x: { tradeId: string; sellerId: string }) => attempt(tradeService.updateStatus(x.tradeId, 'CANCELLED', x.sellerId))
+    const statuses = async (x: { tradeId: string; escrowId: string }) => ({
+      trade: (await tradeOf(x.tradeId))!.status,
+      escrow: (await prisma.escrow.findUnique({ where: { id: x.escrowId } }))!.status,
+    })
+
+    // control: nothing cancels, so the lock must work here. If a gate or a fixture problem blocked lockFunds, THIS fails and the orders below are not trusted.
+    const ctl = await makeTradeWithEscrow('CREATED')
+    expect(await lock(ctl)).toMatchObject({ ok: true })
+    expect((await statuses(ctl)).escrow).toBe('FUNDS_LOCKED')
+
+    // order 1, cancel first: the lock is refused BY THE GUARD (TRADE_CANCELLED) and the escrow stays CREATED
+    const a = await makeTradeWithEscrow('CREATED')
+    expect(await cancel(a)).toMatchObject({ ok: true })
+    expect(await lock(a)).toMatchObject({ ok: false, code: 'TRADE_CANCELLED' })
+    expect(await statuses(a)).toEqual({ trade: 'CANCELLED', escrow: 'CREATED' })
+
+    // order 2, lock first: the cancel is refused (the escrow governs) and the trade is not CANCELLED
+    const b = await makeTradeWithEscrow('CREATED')
+    expect(await lock(b)).toMatchObject({ ok: true })
+    const refused = await cancel(b)
+    expect(refused.ok).toBe(false)
+    expect(refused.message).toMatch(/can no longer be cancelled this way/) // ECONOMIC_COMMITMENT: FUNDS_LOCKED is not escrow-governed, the revocation blocker refuses it
+    expect((await statuses(b)).trade).not.toBe('CANCELLED')
+
+    // concurrent: exactly one of the two wins, never both and never neither
+    for (let i = 0; i < 8; i++) {
+      const c = await makeTradeWithEscrow('CREATED')
+      const [cancelled, locked] = await Promise.all([cancel(c), lock(c)])
+      expect(cancelled.ok).not.toBe(locked.ok)
+      const end = await statuses(c)
+      if (cancelled.ok) {
+        expect(locked.code).toBe('TRADE_CANCELLED')
+        expect(end).toEqual({ trade: 'CANCELLED', escrow: 'CREATED' })
+      } else {
+        expect(end.escrow).toBe('FUNDS_LOCKED')
+        expect(end.trade).not.toBe('CANCELLED')
+      }
+    }
+  })
+
   it('MANUAL transition is CAS-guarded: a manual cancel racing another status change is not applied over a status it did not validate', async () => {
     requirePostgres('manual CAS')
     const { tradeId } = await makeTradeWithEscrow('CREATED')
