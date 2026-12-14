@@ -506,7 +506,8 @@ export class EscrowService {
         lockedAmount: input.lockedAmount,
         asset: input.asset,
         network: input.network,
-        timelockHours: input.timelockHours ?? config.trade.defaultTimelockHours,
+        // The node's configured period, never the caller's: a client-supplied value is accepted by the schema but ignored.
+        timelockHours: config.trade.defaultTimelockHours,
         ...(commitmentPairId ? { commitmentPairId } : {}),
         ...(type === 'MULTISIG' && payoutRecordsOptional() ? { payoutRecordsRequired: false } : {}),
         ...(feeSnapshot ? { feeSnapshot } : {}),
@@ -1380,6 +1381,8 @@ export class EscrowService {
     const expired = await this.repo.findExpiredFundsLocked(now)
     for (const escrow of expired) {
       if (this.isSignatureCollectionType(escrow.type)) continue
+      // Gen-2 is spent only by its own signed path: this sweep never claims, reverts or records a failure for it.
+      if (escrow.type === 'MULTISIG_TAPROOT') continue
       // M3 shadow observation continues here as pure diagnostic evidence
       // for this still-unmigrated transition — never gating it.
       if (escrow.expiresAt) observeExpiryShadow(escrow.id, escrow.expiresAt, now)

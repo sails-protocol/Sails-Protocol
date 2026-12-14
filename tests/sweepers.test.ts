@@ -344,6 +344,18 @@ describe('escrowService.sweepExpiredEscrows — RFC-007 timelock proactive sweep
   // unconditionally for a signature-collection type (client-held keys) —
   // before this fix, the sweeper attempted it anyway every cycle and
   // landed the escrow in `failed`, indistinguishable from a genuine bug.
+  it('an expired Gen-2 (MULTISIG_TAPROOT) escrow is not touched: no claim, no revert, no failure, no event', async () => {
+    seedEscrow('gen2-1', { type: 'MULTISIG_TAPROOT' })
+
+    const result = await escrowService.sweepExpiredEscrows()
+
+    expect(result).toEqual({ refunded: [], requiresManualRecovery: [], failed: [] })
+    expect(fakeDb.escrows.get('gen2-1')!.status).toBe('FUNDS_LOCKED')
+    expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
+    expect(mockEscrowUpdate).not.toHaveBeenCalled()
+    expect(mockEscrowEventCreate).not.toHaveBeenCalled()
+  })
+
   describe('signature-collection escrow types (MULTISIG/LIGHTNING_HODL/SAFE_GUARD_EVM) — real, distinguishable outcome, never a doomed refundFunds() attempt', () => {
     // Missão 11 Fase 7.3.3 §B — real durable status transition now backs
     // this outcome (FUNDS_LOCKED -> EXPIRED, schema.prisma's own
