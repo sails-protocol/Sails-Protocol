@@ -13,6 +13,16 @@ Scope: `MULTISIG_TAPROOT` escrows (regtest only in this candidate). Code: `src/m
 The tables refuse UPDATE, DELETE and TRUNCATE. **Never edit them, the escrow row or the dispute row by SQL.** A recorded
 spend is a signed transaction: every case below either completes that same transaction or leaves the funds in the escrow.
 
+## Close by the node
+
+The settlement reconciler (the periodic tick, on by default, every `ESCROW_SETTLEMENT_RECONCILE_INTERVAL_MS`) closes a
+Gen-2 escrow on its own: when the funding outpoint is spent by the recorded spend with 3 confirmations, it makes the
+same move as step 3 below, recorded with the actor `system:gen2-close-reconciler`, and lists it in the report's
+`gen2Closed`. It only reads the explorer: it never sends, so a recorded spend that the network no longer sees (for
+example after a reorganization) stays waiting until a signer re-drives it. An outpoint spent by another transaction is
+reported for manual review with the code `GEN2_FOREIGN_SPEND` and nothing moves. Each tick reads at most 50 escrows
+within 15 s and resumes after the last one on the next tick.
+
 ## Re-driving a spend
 
 Any signer of the recorded spend calls the signature endpoint again (no kind needed). The node then:

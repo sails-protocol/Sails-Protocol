@@ -20,6 +20,10 @@
 //        RELEASE, the buyer and two operators sign; the last signature and every later node step run in separate
 //        processes (interruption and resume on the same database), the closing one with no event handler; a new
 //        process recovers the event once, and the trade completes.
+//   G2-H the node closes on its own: after the last signature nobody calls the node again. Each reconciler tick runs in a
+//        new node process (a restart). At 2 confirmations a tick does not close; the spend's block leaves the chain and
+//        a tick decides nothing and sends nothing; the block is back and the 3rd confirmation arrives; a tick closes the
+//        escrow once, as the node, and the trade follows; a later tick changes nothing.
 //   A restart is a new node process (tests/regtest/gen2-node.ts) on the same database, Redis and chain.
 //   In every case the escrow moves only once its spend has 3 confirmations, and the trade follows it. G2-C also takes
 //   the closed payout out of the active chain (invalidateblock): the reorg check flags it for manual review, nothing is
@@ -189,7 +193,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
   }
   /** A restart: a new Sails node process (gen2-node.ts) on the same database, Redis and chain, nothing kept in memory.
    *  It runs one operation and stops; returns its result. Not blocking: the test's explorer shim answers it meanwhile. */
-  async function inNewProcess(op: 'sign' | 'reconcile' | 'refund' | 'sweep' | 'recover' | 'close-and-stop', escrowId: string, participantId = '', ...rest: string[]): Promise<any> {
+  async function inNewProcess(op: 'sign' | 'reconcile' | 'refund' | 'sweep' | 'recover' | 'close-and-stop' | 'tick', escrowId: string, participantId = '', ...rest: string[]): Promise<any> {
     const run = await new Promise<{ status: number; stdout: string; stderr: string }>((resolve) => {
       execFile(process.execPath, ['-r', 'ts-node/register', path.join(__dirname, 'gen2-node.ts'), op, escrowId, participantId, ...rest], {
         cwd: path.resolve(__dirname, '../..'), env: { ...process.env, TS_NODE_TRANSPILE_ONLY: '1' }, encoding: 'utf8', timeout: 180_000, maxBuffer: 64 * 1024 * 1024,
@@ -379,6 +383,62 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     await confirmedPayout(sent.txid, r)
     console.log(`[gen2] reorg before 3 confirmations: ${sent.txid} stayed open at 0, closed once at 3, its lost projection recovered by a new process`)
     console.log('REGTEST GEN2 REORG BEFORE CLOSE: PASS')
+  })
+
+  it("G2-H: nobody comes back after the last signature; the node's reconciler closes the escrow once at 3 confirmations, across restarts and a reorg, sending nothing", async () => {
+    const e = await fundedEscrow()
+    await escrowService.markPaymentSent(e.escrowId, e.ids.BUYER)
+    await authorize(e, 'BUYER', freshAddress())
+    const r = await spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'RELEASE')
+    await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, signSpend(r.psbt, r.path, e.accounts, 'BUYER'), 'RELEASE')
+    const sent = await inNewProcess('sign', e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'RELEASE')
+    expect(sent).toMatchObject({ complete: false, sent: true })
+    // From here on no participant calls the node: only the chain moves and reconciler ticks run, each in a new process.
+    const counts = async () => ({
+      status: (await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId } })).status,
+      events: await prisma.escrowEvent.count({ where: { escrowId: e.escrowId } }),
+      broadcasts: await prisma.gen2SpendBroadcast.count({ where: { escrowId: e.escrowId } }),
+    })
+    const outspend = async () => JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))
+    const waiting = { closed: [], manualReview: [], failed: [] }
+
+    await mine(2)
+    const before = await counts()
+    expect(before).toMatchObject({ status: 'PAYMENT_PENDING', broadcasts: 1 })
+    expect(await inNewProcess('tick', e.escrowId)).toMatchObject(waiting) // 2 confirmations: not closed
+    expect(await counts()).toEqual(before)
+
+    // The spend's block leaves the active chain before the 3rd confirmation: no final state, nothing sent again.
+    const block = JSON.parse(await esplora(`/tx/${sent.txid}/status`)).block_hash as string
+    cli('invalidateblock', block)
+    await waitFor('the spend back in the mempool', async () => (JSON.parse(await esplora(`/tx/${sent.txid}/status`)).confirmed === false ? true : undefined))
+    expect(await inNewProcess('tick', e.escrowId)).toMatchObject(waiting)
+    expect(await counts()).toEqual(before)
+    expect(await outspend()).toMatchObject({ spent: true, txid: sent.txid }) // still the recorded spend, no other
+
+    cli('reconsiderblock', block)
+    await waitFor('the spend confirmed again', async () => (JSON.parse(await esplora(`/tx/${sent.txid}/status`)).confirmed === true ? true : undefined))
+    expect(await inNewProcess('tick', e.escrowId)).toMatchObject(waiting) // back at 2: still not closed
+    expect(await counts()).toEqual(before)
+
+    await mine(1)
+    const closing = await inNewProcess('tick', e.escrowId)
+    expect(closing).toMatchObject({ closed: [{ escrowId: e.escrowId, txid: sent.txid, status: 'COMPLETED' }], manualReview: [], failed: [], projected: true })
+    expect(await counts()).toEqual({ status: 'COMPLETED', events: before.events + 1, broadcasts: 1 }) // moved exactly once
+    const event = await prisma.escrowEvent.findFirstOrThrow({ where: { escrowId: e.escrowId, toStatus: 'COMPLETED' } })
+    expect(event.triggeredBy).toBe(spend.GEN2_CLOSE_ACTOR)
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId } })).txReleaseId).toBe(sent.txid)
+    expect((await prisma.trade.findUniqueOrThrow({ where: { id: e.tradeId } })).status).toBe('COMPLETED')
+    expect(await prisma.eventProjectionClaim.count({ where: { projectionKey: 'transition.projected', subjectId: event.id } })).toBe(1)
+
+    // A later tick, again in a new process: nothing closed, recorded, published or sent again.
+    expect(await inNewProcess('tick', e.escrowId)).toMatchObject({ closed: [], manualReview: [], failed: [] })
+    expect(await counts()).toEqual({ status: 'COMPLETED', events: before.events + 1, broadcasts: 1 })
+    expect(await prisma.eventProjectionClaim.count({ where: { projectionKey: 'transition.projected', subjectId: event.id } })).toBe(1)
+    expect(await outspend()).toMatchObject({ spent: true, txid: sent.txid })
+    await confirmedPayout(sent.txid, r)
+    console.log(`[gen2] closed by the node: ${sent.txid} not closed at 2, unchanged through a reorg, closed once at 3 by ${event.triggeredBy}`)
+    console.log('REGTEST GEN2 NODE CLOSE: PASS')
   })
 
   it('G2-G: one escrow from dispute to payout: ruling RELEASE, signed across interrupted processes, closed once, its lost event recovered', async () => {

@@ -33,6 +33,14 @@ async function run(): Promise<unknown> {
       return spend.gen2SpendRequestFor(escrowId, participantId, 'REFUND', true).then(() => ({ refused: false }), (e: Error) => ({ refused: true, by: e.constructor.name, error: e.message }))
     case 'sweep':
       return require('../../src/modules/open-settlement/multisig-release-reorg-sweep').sweepMultisigReleaseReorgs()
+    case 'tick': {
+      // One settlement reconciler tick, as the server runs it (default options): the node's own close pass included.
+      const report = await require('../../src/modules/open-settlement/escrow-settlement-reconciliation.service').reconcilePendingSettlements()
+      const mine = (x: { escrowId: string }) => x.escrowId === escrowId
+      const closed = report.gen2Closed.filter(mine)
+      for (let i = 0; closed.length && i < 120 && !(await projected()); i++) await new Promise((r) => setTimeout(r, 500))
+      return { closed, manualReview: report.requiresManualReview.filter(mine), failed: report.failed.filter(mine), projected: await projected() }
+    }
     case 'recover': {
       const wasProjected = await projected()
       const report = await require('../../src/modules/open-settlement/escrow-settlement-reconciliation.service').reconcilePendingSettlements({ projectionGraceMs: 0 })
