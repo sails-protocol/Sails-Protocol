@@ -1,0 +1,33 @@
+# Scratch only, never merged. Trigger: a push to the branch below, and only that branch (a push workflow runs from the
+# pushed branch's own copy of this file, so it needs nothing on the default branch; there is no workflow_dispatch).
+# It does not edit package.json: the lockfile is generated for the exact package.json committed on this branch.
+name: scratch-lockfile
+on:
+  push:
+    branches: [scratch/lockfile-tar8-v2]
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: lockfile for the committed package.json
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          git diff --exit-code -- package.json
+          npm ls tar --package-lock-only || true
+          node -e "const l=require('./package-lock.json').packages;const t=Object.entries(l).filter(([k])=>k.endsWith('node_modules/tar'));console.log(t.map(([k,v])=>k+'@'+v.version).join('\n'));if(!t.length||t.some(([,v])=>!/^8\./.test(v.version)))process.exit(1)"
+          git diff --stat
+          mkdir -p out && cp package-lock.json out/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lockfiles
+          path: out
+          retention-days: 3
