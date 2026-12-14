@@ -14,6 +14,7 @@ import {
   gen2DestinationRequestFor, submitGen2Destination,
 } from './gen2-escrow.service'
 import { gen2SpendRequestFor, submitGen2SpendSignature } from './gen2-spend.service'
+import { gen2StepsFor } from './gen2-steps.service'
 
 // A challenge costs a Redis entry: issuance is limited like the identity challenges.
 const challengeRateLimit = createSharedRateLimit({ max: config.rateLimit.authMax, windowMs: config.rateLimit.authWindowMs, keyPrefix: 'gen2-challenge' })
@@ -36,6 +37,12 @@ const participant = (request: unknown) => (request as AuthenticatedRequest).part
 const tags = ['open-settlement']
 
 export async function gen2EscrowRoutes(app: FastifyInstance): Promise<void> {
+  // Read-only: the caller's own steps and what it is asked to do next, to resume the same escrow after an interruption.
+  app.get('/v1/settlement/gen2/escrows/:id/steps', { preHandler: requireAuth, ...docsOnlySchema({ tags, params }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    return reply.code(200).send({ success: true, data: await gen2StepsFor(id, participant(request)) })
+  })
+
   app.post('/v1/settlement/gen2/escrows/:id/keys', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: keySchema }) }, async (request, reply) => {
     const { id } = params.parse(request.params)
     const b = keySchema.parse(request.body)
