@@ -57,6 +57,7 @@ export default defineArea(
     // Current action card
     'trade.action.openDispute': 'Abrir disputa',
     'trade.action.cancelTrade': 'Cancelar negociação',
+    'trade.cancelBlocked.note': 'Nesta etapa da negociação, não é possível cancelar por aqui.',
     'trade.confirm.cancelTrade.title': 'Cancelar esta negociação?',
     'trade.confirm.cancelTrade.consequence': 'A negociação é encerrada para as duas partes. Nenhum escrow foi criado, então não há fundos envolvidos.',
     'trade.action.cancelAndRefund': 'Cancelar e devolver',
@@ -381,6 +382,7 @@ export default defineArea(
 
       'trade.action.openDispute': 'Open dispute',
       'trade.action.cancelTrade': 'Cancel trade',
+      'trade.cancelBlocked.note': 'At this stage of the trade, it can’t be cancelled from here.',
       'trade.confirm.cancelTrade.title': 'Cancel this trade?',
       'trade.confirm.cancelTrade.consequence': 'The trade closes for both parties. No escrow was created, so no funds are involved.',
       'trade.action.cancelAndRefund': 'Cancel and refund',
@@ -693,6 +695,7 @@ export default defineArea(
 
       'trade.action.openDispute': 'Abrir disputa',
       'trade.action.cancelTrade': 'Cancelar negociación',
+      'trade.cancelBlocked.note': 'En esta etapa de la negociación, no se puede cancelar desde aquí.',
       'trade.confirm.cancelTrade.title': '¿Cancelar esta negociación?',
       'trade.confirm.cancelTrade.consequence': 'La negociación se cierra para las dos partes. No se creó ningún escrow, así que no hay fondos involucrados.',
       'trade.action.cancelAndRefund': 'Cancelar y devolver',
@@ -1005,6 +1008,7 @@ export default defineArea(
 
       'trade.action.openDispute': 'Ouvrir un litige',
       'trade.action.cancelTrade': 'Annuler la transaction',
+      'trade.cancelBlocked.note': 'À ce stade de la transaction, l’annulation n’est pas possible ici.',
       'trade.confirm.cancelTrade.title': 'Annuler cette transaction ?',
       'trade.confirm.cancelTrade.consequence': 'La transaction est clôturée pour les deux parties. Aucun escrow n’a été créé, donc aucun fonds n’est en jeu.',
       'trade.action.cancelAndRefund': 'Annuler et restituer',
@@ -1317,6 +1321,7 @@ export default defineArea(
 
       'trade.action.openDispute': 'Streitfall eröffnen',
       'trade.action.cancelTrade': 'Trade abbrechen',
+      'trade.cancelBlocked.note': 'In dieser Phase des Trades kann er hier nicht abgebrochen werden.',
       'trade.confirm.cancelTrade.title': 'Diesen Trade abbrechen?',
       'trade.confirm.cancelTrade.consequence': 'Der Trade wird für beide Parteien beendet. Es wurde kein Escrow erstellt, daher sind keine Mittel betroffen.',
       'trade.action.cancelAndRefund': 'Abbrechen und zurückgeben',
@@ -1656,7 +1661,7 @@ export default defineArea(
       'trade.confirm.sign.title', 'trade.confirm.sign.warnAddress', 'trade.confirm.sign.consequence', 'trade.confirm.sign.confirm',
       'trade.confirm.cancelRound.title', 'trade.confirm.cancelRound.consequence', 'trade.confirm.cancelRound.confirm',
       'trade.confirm.cancelRound.back', 'trade.disputeForm.confirm', 'trade.toast.stateChanged',
-      'trade.action.cancelTrade', 'trade.confirm.cancelTrade.title', 'trade.confirm.cancelTrade.consequence',
+      'trade.cancelBlocked.note', 'trade.action.cancelTrade', 'trade.confirm.cancelTrade.title', 'trade.confirm.cancelTrade.consequence',
     ],
   },
 )
