@@ -28,6 +28,13 @@ jest.mock('../src/infrastructure/p2p/relay-redis', () => ({
 const url = process.env.RELAY_REDIS_INTEGRATION_URL
 const suite = url ? describe : describe.skip
 
+// In CI a missing URL must fail, not skip: a skipped suite passes green without testing anything.
+if (!url && process.env.CI) {
+  it("needs RELAY_REDIS_INTEGRATION_URL in CI", () => {
+    throw new Error('RELAY_REDIS_INTEGRATION_URL is not set: the Redis integration suite must run in CI, not skip')
+  })
+}
+
 // A test that times out never reaches its own `finally`, and one open server keeps Jest from exiting:
 // whatever a test opens is also closed after it, newest first.
 const opened: Array<() => unknown> = []
