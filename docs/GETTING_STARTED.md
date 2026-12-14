@@ -21,7 +21,9 @@ For the full narrated version of everything below, see `TRANSACTION_WALKTHROUGH.
 - **Monorepo / local development path:** use **Node.js >=20**, matching
   the root repository `engines.node` requirement. Commands such as
   `npm run dev`, workspace builds, tests and the in-repo examples use
-  this development environment.
+  this development environment. Node 24 is the recommended development
+  environment (CI and the production image use Node 24); `npm run dev`
+  relies on Node's built-in watch mode (`node --watch`).
 - **External SDK consumer runtime:** the SDK package has its own runtime
   support statement in [`packages/sails-sdk/README.md`](../packages/sails-sdk/README.md).
   Do not infer the monorepo/server Node requirement as the SDK consumer
