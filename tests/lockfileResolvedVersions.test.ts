@@ -52,12 +52,12 @@ function violations(packages: LockPackages, rules: Rule[]): string[] {
 
 const lock = JSON.parse(readFileSync(join(__dirname, '..', 'package-lock.json'), 'utf8')) as { packages: LockPackages }
 
-describe('package-lock.json resolved versions', () => {
+describe("package-lock.json resolved versions", () => {
   it("resolves every guarded package at or above its patched release", () => {
     expect(violations(lock.packages, RULES)).toEqual([])
   })
 
-  describe('the checker itself', () => {
+  describe("the checker itself", () => {
     const good: LockPackages = {
       'node_modules/vitest': { version: '4.1.12' },
       'node_modules/@vitest/mocker': { version: '4.1.12' },
