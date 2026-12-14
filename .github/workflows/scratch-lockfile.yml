@@ -1,0 +1,36 @@
+# Scratch only, never merged. Trigger: a push to the branch below, and only that branch (a push workflow runs from the
+# pushed branch's own copy of this file, so it needs nothing on the default branch; there is no workflow_dispatch).
+# It does not edit any package.json: the lockfile is generated for the exact manifests committed on this branch.
+name: scratch-lockfile
+on:
+  push:
+    branches: [scratch/lockfile-vitest-v4]
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: lockfile for the committed manifests
+        run: |
+          cp package-lock.json "$RUNNER_TEMP/lock-before.json"
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm update vitest @vitest/mocker @vitest/coverage-v8 --package-lock-only --ignore-scripts --no-audit --no-fund
+          git diff --exit-code -- '*package.json'
+          npm ls vitest @vitest/mocker @vitest/coverage-v8 tar --package-lock-only --all || true
+          npm ls vite --package-lock-only --all || true
+          node -e "const l=require('./package-lock.json').packages,b=require(process.env.RUNNER_TEMP+'/lock-before.json').packages;const cmp=(a,c)=>{const x=a.split('-')[0].split('.').map(Number),y=c.split('-')[0].split('.').map(Number);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]-y[i];return 0};const want={vitest:[4,'4.1.12'],'@vitest/mocker':[4,'4.1.12'],'@vitest/coverage-v8':[4,'4.1.12'],tar:[8,'8.1.8']};let bad=0;const seen={};for(const [k,v] of Object.entries(l)){for(const [n,[mj,min]] of Object.entries(want)){if(k.endsWith('node_modules/'+n)){console.log(k+'@'+v.version);seen[n]=(seen[n]||0)+1;if(cmp(v.version,min)<0||+v.version.split('.')[0]!==mj)bad=1}}}for(const n of Object.keys(want))if(!seen[n]){console.log('missing '+n);bad=1}const keys=new Set([...Object.keys(l),...Object.keys(b)]);let changed=0;for(const k of keys){if(!k)continue;const x=b[k]&&b[k].version,y=l[k]&&l[k].version;if(x!==y){changed++;console.log('changed '+k+' '+x+' -> '+y);if(/node_modules\\/vite\$/.test(k)){console.log('vite changed: not allowed');bad=1}}}console.log('changed entries: '+changed);if(bad)process.exit(1)"
+          git diff --stat
+          mkdir -p out && cp package-lock.json out/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lockfiles
+          path: out
+          retention-days: 3
