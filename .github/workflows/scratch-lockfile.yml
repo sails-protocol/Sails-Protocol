@@ -22,7 +22,6 @@ jobs:
         run: |
           cp package-lock.json "$RUNNER_TEMP/lock-before.json"
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          npm update vitest @vitest/mocker @vitest/coverage-v8 --package-lock-only --ignore-scripts --no-audit --no-fund
           git diff --exit-code -- '*package.json'
           npm ls vitest @vitest/mocker @vitest/coverage-v8 tar --package-lock-only --all || true
           npm ls vite --package-lock-only --all || true
