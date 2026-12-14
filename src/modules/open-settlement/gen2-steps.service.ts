@@ -4,17 +4,18 @@
  * only the caller's own roles, never another participant's keys, proofs, signatures or destination. Refused off
  * regtest like every Gen-2 route (loadEscrow); the creation flag does not apply to an escrow that already exists.
  */
+import { Prisma } from '@prisma/client'
 import { config } from '../../config'
 import { prisma } from '../../common/database'
 import { EscrowError, ForbiddenError } from '../../common/errors'
-import { assertActsFor, GEN2_ROLES, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
+import { assertActsFor, gen2DepositAddress, GEN2_ROLES, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
 import { gen2DepositOutpoint, gen2DepositRecordSigningRequest, gen2PolicyConfirmationSigningRequest, type Gen2Role } from './gen2-btc'
 import { gen2Network, GEN2_SPEND_CONFIRMATIONS } from './gen2-gate'
-import { fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionExistence, fetchTransactionHex } from './multisig.provider'
+import { fetchAddressUtxos, fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionExistence, fetchTransactionHex } from './multisig.provider'
 
 export type Gen2NextStep =
-  | 'register-key' | 'prove-possession' | 'wait-for-other-keys' | 'confirm-descriptor' | 'wait-for-funding'
-  | 'authorize-destination' | 'sign-spend' | 'wait-for-spend' | 'wait-for-confirmations' | 'done'
+  | 'register-key' | 'prove-possession' | 'wait-for-other-keys' | 'confirm-descriptor' | 'wait-for-funding' | 'bind-deposit'
+  | 'authorize-destination' | 'wait-for-other-destination' | 'mark-payment' | 'wait-for-payment' | 'sign-spend' | 'wait-for-spend' | 'wait-for-confirmations' | 'done'
 
 /**
  * A transaction's confirmation count from the explorer, or null when it cannot be stated: the explorer failed, or it
@@ -33,6 +34,15 @@ async function confirmationsOf(txid: string, tip: () => Promise<number>): Promis
 }
 
 const isParty = (role: Gen2Role) => role === 'BUYER' || role === 'SELLER'
+
+/** Whether a confirmed output pays the escrow's address now; false when the explorer fails (the steps read never fails). */
+async function confirmedDepositSeen(address: string): Promise<boolean> {
+  try {
+    return (await fetchAddressUtxos(address)).some((u) => u.status.confirmed)
+  } catch {
+    return false
+  }
+}
 const TERMINAL = ['COMPLETED', 'REFUNDED', 'SPLIT']
 
 /** The roles the participant holds in the escrow; none is a refusal. */
@@ -55,7 +65,7 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   const mine = await rolesOf(escrow, participantId)
 
   const own = { escrowId, role: { in: mine } }
-  const [policyV1, policyV2, accountKeys, leafKeys, possessions, confirmations, destinations, plans, broadcast] = await Promise.all([
+  const [policyV1, policyV2, accountKeys, leafKeys, possessions, confirmations, destinations, plans, broadcast, partyDestinations] = await Promise.all([
     prisma.gen2EscrowPolicy.findUnique({ where: { escrowId }, select: { escrowId: true } }),
     prisma.gen2EscrowPublicPolicy.findUnique({ where: { escrowId }, select: { escrowId: true } }),
     prisma.gen2EscrowKey.findMany({ where: own, select: { role: true } }),
@@ -65,6 +75,8 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     prisma.gen2DestinationAuthorization.findMany({ where: own, select: { role: true, address: true, fundingTxid: true, fundingVout: true } }),
     prisma.gen2SpendPlan.findMany({ where: { escrowId }, select: { kind: true, path: true, txid: true } }),
     prisma.gen2SpendBroadcast.findUnique({ where: { escrowId }, select: { txid: true } }),
+    // Which parties authorized a payout address, as roles only (never another party's address).
+    prisma.gen2DestinationAuthorization.findMany({ where: { escrowId }, select: { role: true } }),
   ])
   const signatures = await prisma.gen2SpendSignature.findMany({ where: own, select: { role: true, txid: true } })
   const funded = escrow.txLockId && escrow.txLockVout !== null && escrow.txLockVout !== undefined ? { txid: escrow.txLockId, vout: escrow.txLockVout } : null
@@ -75,6 +87,13 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   const leafRoles = (path: string): Gen2Role[] => path === 'BILATERAL' ? ['BUYER', 'SELLER'] : [path === 'BUYER_WITH_QUORUM' ? 'BUYER' : 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
   // Only the plans the caller can sign: kind, path and transaction id; the plan itself comes from the spend request.
   const myPlans = plans.filter((p) => leafRoles(p.path).some((r) => mine.includes(r)))
+  // The deposit check itself (every possession, both parties' confirmation of the policy's checksum), read without throwing.
+  const depositAddress = policy !== null ? await gen2DepositAddress(escrowId) : null
+  const deposit = depositAddress ? { address: depositAddress, amount: new Prisma.Decimal(String(escrow.lockedAmount)).toFixed(8), asset: String(escrow.asset) } : null
+  // Both spend paths can be signed before the payment outside the escrow: both parties' payout addresses come first.
+  const bothDestinations = has(partyDestinations, 'BUYER') && has(partyDestinations, 'SELLER')
+  // Seen = a confirmed output at the address; binding it (the seller's lock) still checks the exact amount, script and depth.
+  const depositSeen = deposit !== null && !funded && mine.includes('SELLER') ? await confirmedDepositSeen(deposit.address) : false
 
   const roles = mine.map((role) => {
     const destination = destinations.find((d) => d.role === role)
@@ -87,9 +106,11 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     else if (!policy) next = 'wait-for-other-keys'
     else if (!has(possessions, role)) next = 'prove-possession'
     else if (isParty(role) && !has(confirmations, role)) next = 'confirm-descriptor'
-    else if (!funded) next = 'wait-for-funding'
+    else if (!funded) next = role === 'SELLER' && depositSeen ? 'bind-deposit' : 'wait-for-funding'
     else if (isParty(role) && !destination) next = 'authorize-destination'
     else if (pending.length) next = 'sign-spend'
+    // The payment between the parties happens outside the escrow; the buyer marks it, which moves the escrow to PAYMENT_PENDING.
+    else if (isParty(role) && escrow.status === 'FUNDS_LOCKED') next = !bothDestinations ? 'wait-for-other-destination' : role === 'BUYER' ? 'mark-payment' : 'wait-for-payment'
     else next = 'wait-for-spend'
     return {
       role,
@@ -104,7 +125,7 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
       next,
     }
   })
-  // Chain reads for the deposit and the release (read-only). The payment between the parties is not here: it is the trade's.
+  // Chain reads for the deposit and the release (read-only). The payment between the parties is not read here: only its mark.
   // Two rules: the deposit binds at config.multisig's count; the escrow closes at the spend's own count.
   const required = config.multisig.requiredConfirmations
   let tipRead: Promise<number> | null = null
@@ -120,7 +141,7 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     confirmations: releaseConfirmations,
     required: GEN2_SPEND_CONFIRMATIONS,
   }
-  return { escrowId, status: escrow.status, policyReady: policy !== null, funded, spend: broadcast ? { txid: broadcast.txid } : null, roles, depositChain, release }
+  return { escrowId, status: escrow.status, policyReady: policy !== null, deposit, funded, spend: broadcast ? { txid: broadcast.txid } : null, roles, depositChain, release }
 }
 
 /**

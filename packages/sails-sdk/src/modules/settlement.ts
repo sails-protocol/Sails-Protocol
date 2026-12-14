@@ -255,8 +255,8 @@ export interface EscrowDeposits {
 
 /** A participant's next action on a two-of-three-plus-arbiters escrow, as GET …/steps reports it. */
 export type EscrowNextStep =
-  | "register-key" | "prove-possession" | "wait-for-other-keys" | "confirm-descriptor" | "wait-for-funding"
-  | "authorize-destination" | "sign-spend" | "wait-for-spend" | "wait-for-confirmations" | "done";
+  | "register-key" | "prove-possession" | "wait-for-other-keys" | "confirm-descriptor" | "wait-for-funding" | "bind-deposit"
+  | "authorize-destination" | "wait-for-other-destination" | "mark-payment" | "wait-for-payment" | "sign-spend" | "wait-for-spend" | "wait-for-confirmations" | "done";
 
 /** One spend plan the caller's role signs: its kind, the path it takes and its transaction id. */
 export interface EscrowStepPlan {
@@ -270,6 +270,8 @@ export interface EscrowStepsView {
   escrowId: string;
   status: string;
   policyReady: boolean;
+  /** Where to deposit, once every role proved its key and both parties confirmed the descriptor; null before. `amount` is a decimal string in `asset` units. */
+  deposit: { address: string; amount: string; asset: string } | null;
   funded: { txid: string; vout: number } | null;
   spend: { txid: string } | null;
   roles: Array<{
