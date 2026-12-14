@@ -128,7 +128,7 @@ services:
   # proxy works the same way: proxy to 127.0.0.1:${SAILS_PORT}.
   caddy:
     profiles: [tls]
-    image: caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     environment:
       SAILS_DOMAIN: ${SAILS_DOMAIN:-localhost}
     command: ["caddy", "reverse-proxy", "--from", "${SAILS_DOMAIN:-localhost}", "--to", "server:3000"]
@@ -137,11 +137,26 @@ services:
     depends_on: [server]
     restart: unless-stopped
 
+  # The Sails Market and the node behind one HTTPS origin (COMPOSE_PROFILES=web, instead of tls: both publish 80/443).
+  web:
+    profiles: [web]
+    image: ${SAILS_WEB_IMAGE:-sails-web:unset}
+    environment:
+      SAILS_DOMAIN: ${SAILS_DOMAIN:-localhost}
+      SAILS_API_UPSTREAM: ${SAILS_API_UPSTREAM:-server:3000}
+    ports: ["80:80", "443:443"]
+    volumes: [web-data:/data]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE] # the caddy binary carries this file capability; without it the exec is refused
+    restart: unless-stopped
+
 secrets:
   postgres_password:
     file: ${SAILS_HOME_HOST:?}/secrets/postgres_password
 
 volumes:
+  web-data:
   postgres-data:
   redis-data:
   seaweedfs-data:

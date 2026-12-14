@@ -16,7 +16,7 @@
 # Both bases are pinned by digest; bump them in a reviewed commit (the weekly image audit shows when a newer digest fixes
 # a finding). The Trivy gate (security/trivy-gate.json) judges the images built from these stages exactly as the others.
 
-ARG DISTROLESS=gcr.io/distroless/nodejs24-debian13@sha256:302890bc76ea169db085dfc12110a0a054492d74a8bdf27a62519fbaa1274413
+ARG DISTROLESS=gcr.io/distroless/nodejs24-debian13@sha256:51e7a46572a894c9c7be64145d557fc3f9ae167d52b86aa9dcf8daea99d06e55
 
 # ---- Application tree without the native prebuilds of other platforms ----
 # Every @qvac engine ships prebuilds for nine platforms (android, darwin, ios, linux x64/arm64, win32); 5 GB of the 6.2 GB node_modules

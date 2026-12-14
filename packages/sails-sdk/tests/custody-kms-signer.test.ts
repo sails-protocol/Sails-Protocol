@@ -104,3 +104,13 @@ describe('extractUncompressedPubkeyFromSpki + ethereumAddressFromUncompressedPub
     expect(() => extractUncompressedPubkeyFromSpki(new Uint8Array(10))).toThrow(/unexpected SubjectPublicKeyInfo shape/)
   })
 })
+
+it('can be imported under a Content-Security-Policy without unsafe-eval: no string is evaluated at module level', () => {
+  const real = globalThis.Function
+  globalThis.Function = (() => { throw new EvalError('blocked by Content-Security-Policy') }) as unknown as FunctionConstructor
+  try {
+    expect(() => jest.isolateModules(() => { require('../src/custody/kms-signer') })).not.toThrow()
+  } finally {
+    globalThis.Function = real
+  }
+})
