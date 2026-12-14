@@ -155,7 +155,8 @@ export async function identityRoutes(app: FastifyInstance): Promise<void> {
     preHandler: requireAuth,
     schema: { tags: ['open-identity'] },
   }, async (request, reply) => {
-    const result = await issueWsTicket((request as AuthenticatedRequest).participantId)
+    const { participantId, sessionToken } = request as AuthenticatedRequest
+    const result = await issueWsTicket(participantId, sessionToken)
     return reply.code(200).send({ success: true, data: result })
   })
 }

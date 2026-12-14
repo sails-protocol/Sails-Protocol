@@ -4,7 +4,7 @@
  * Never FLUSHDB: keys are uniquely namespaced and removed in finally.
  */
 import Redis, { type RedisOptions } from 'ioredis'
-import { randomUUID } from 'crypto'
+import { randomBytes, randomUUID } from 'crypto'
 import { fork } from 'child_process'
 import { join } from 'path'
 import Fastify from 'fastify'
@@ -17,7 +17,7 @@ import { webSocketRelayTransportProvider } from '../src/infrastructure/p2p/webso
 import { consumeSharedRelayBudget } from '../src/infrastructure/p2p/relay-shared-budget'
 import { RELAY_BUDGET_SCRIPT } from '../src/infrastructure/p2p/relay-shared-budget'
 import { ATOMIC_CONSUME_SCRIPT, atomicConsume } from '../src/common/redis/atomic-consume'
-import { resolveParticipantFromTicket } from '../src/common/middleware/ws-auth'
+import { resolveParticipantFromTicket, WS_TICKET_PREFIX } from '../src/common/middleware/ws-auth'
 
 // The budget runs on the relay's own client; point it at the shared one so the spies below cover both.
 // The dedicated client's own settings are proven in relayInertAndRedisClient.test.ts.
@@ -27,6 +27,13 @@ jest.mock('../src/infrastructure/p2p/relay-redis', () => ({
 
 const url = process.env.RELAY_REDIS_INTEGRATION_URL
 const suite = url ? describe : describe.skip
+
+// In CI a missing URL must fail, not skip: a skipped suite passes green without testing anything.
+if (!url && process.env.CI) {
+  it("needs RELAY_REDIS_INTEGRATION_URL in CI", () => {
+    throw new Error('RELAY_REDIS_INTEGRATION_URL is not set: the Redis integration suite must run in CI, not skip')
+  })
+}
 
 // A test that times out never reaches its own `finally`, and one open server keeps Jest from exiting:
 // whatever a test opens is also closed after it, newest first.
@@ -48,7 +55,19 @@ suite('relay shared budget — real Redis concurrent instances', () => {
     a = new Redis(url!, { maxRetriesPerRequest: 1 })
     b = new Redis(url!, { maxRetriesPerRequest: 1 })
   })
+  // A WS ticket is bound to a live session (ws-auth.ts): seed both, and route the session lookup to the same Redis.
+  const seededSessions: string[] = []
+  const seedTicket = async (ticket: string, participantId: string): Promise<void> => {
+    const sessionToken = randomBytes(32).toString('hex')
+    seededSessions.push('auth:session:' + sessionToken)
+    await a.set('auth:session:' + sessionToken, participantId, 'PX', 5000)
+    await a.set(WS_TICKET_PREFIX + ticket, JSON.stringify({ participantId, sessionToken }), 'PX', 5000)
+  }
+  beforeEach(() => {
+    jest.spyOn(redis, 'get').mockImplementation(((key: string) => a.get(key)) as typeof redis.get)
+  })
   afterEach(async () => {
+    if (seededSessions.length) await a.del(...seededSessions.splice(0))
     for (const close of opened.splice(0).reverse()) await close()
     jest.restoreAllMocks()
   })
@@ -79,7 +98,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
 
   it('accepts exactly one of two live TCP WebSocket upgrades using a real Redis ticket', async () => {
     const ticket = 'tcp-integration-' + randomUUID()
-    const key = 'auth:ws-ticket:' + ticket
+    const key = WS_TICKET_PREFIX + ticket
     const app = newApp()
     const clients: InstanceType<typeof WebSocket>[] = []
     const evalSpy = jest.spyOn(redis, 'eval').mockImplementation(
@@ -87,7 +106,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
     )
     const registerSpy = jest.spyOn(webSocketRelayTransportProvider, 'registerSocket')
     try {
-      await a.set(key, 'participant-' + randomUUID(), 'PX', 5000)
+      await seedTicket(ticket, 'participant-' + randomUUID())
       await app.register(websocket)
       await app.register(relayRoutes)
       await app.listen({ host: '127.0.0.1', port: 0 })
@@ -133,15 +152,15 @@ suite('relay shared budget — real Redis concurrent instances', () => {
     const bobId = 'redis-bob-' + suffix
     const aliceTicket = 'redis-alice-ticket-' + suffix
     const bobTicket = 'redis-bob-ticket-' + suffix
-    const keys = ['auth:ws-ticket:' + aliceTicket, 'auth:ws-ticket:' + bobTicket]
+    const keys = [WS_TICKET_PREFIX + aliceTicket, WS_TICKET_PREFIX + bobTicket]
     const app = newApp()
     const clients: InstanceType<typeof WebSocket>[] = []
     const evalSpy = jest.spyOn(redis, 'eval').mockImplementation(
       ((...args: unknown[]) => (a.eval as (...params: unknown[]) => Promise<unknown>)(...args)) as typeof redis.eval,
     )
     try {
-      await a.set(keys[0], aliceId, 'PX', 5000)
-      await a.set(keys[1], bobId, 'PX', 5000)
+      await seedTicket(aliceTicket, aliceId)
+      await seedTicket(bobTicket, bobId)
       await app.register(websocket)
       await app.register(relayRoutes)
       await app.listen({ host: '127.0.0.1', port: 0 })
@@ -182,8 +201,8 @@ suite('relay shared budget — real Redis concurrent instances', () => {
     const suffix = randomUUID()
     const participantId = 'http-ticket-' + suffix
     const bobId = 'http-bob-' + suffix
-    const session = 'http-session-' + suffix
-    const bobSession = 'http-bob-session-' + suffix
+    const session = randomBytes(32).toString('hex')
+    const bobSession = randomBytes(32).toString('hex')
     const sessionKey = 'auth:session:' + session
     const bobSessionKey = 'auth:session:' + bobSession
     const app = newApp()
@@ -210,9 +229,9 @@ suite('relay shared budget — real Redis concurrent instances', () => {
         const response = await app.inject({ method: 'POST', url: '/v1/identity/ws-ticket', headers: { authorization: 'Bearer ' + sessionToken } })
         expect(response.statusCode).toBe(200)
         const ticket = response.json().data.ticket as string
-        const key = 'auth:ws-ticket:' + ticket
+        const key = WS_TICKET_PREFIX + ticket
         ticketKeys.push(key)
-        expect(await a.get(key)).toBe(expectedId)
+        expect(JSON.parse((await a.get(key))!)).toEqual({ participantId: expectedId, sessionToken })
         return ticket
       }
       const aliceTicket = await issue(session, participantId)
@@ -282,7 +301,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
 
   it('allows only one Redis ticket claim across two independent TCP listeners', async () => {
     const ticket = 'two-listeners-' + randomUUID()
-    const key = 'auth:ws-ticket:' + ticket
+    const key = WS_TICKET_PREFIX + ticket
     const apps = [newApp(), newApp()]
     const clients: InstanceType<typeof WebSocket>[] = []
     const evalSpy = jest.spyOn(redis, 'eval').mockImplementation(
@@ -290,7 +309,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
     )
     const registerSpy = jest.spyOn(webSocketRelayTransportProvider, 'registerSocket')
     try {
-      await a.set(key, 'participant-' + randomUUID(), 'PX', 5000)
+      await seedTicket(ticket, 'participant-' + randomUUID())
       for (const app of apps) {
         await app.register(websocket)
         await app.register(relayRoutes)
@@ -333,7 +352,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
 
   it('rejects a replay after a successful TCP connection has disconnected', async () => {
     const ticket = 'reconnect-' + randomUUID()
-    const key = 'auth:ws-ticket:' + ticket
+    const key = WS_TICKET_PREFIX + ticket
     const participant = 'participant-' + randomUUID()
     const app = newApp()
     const clients: InstanceType<typeof WebSocket>[] = []
@@ -342,7 +361,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
     )
     const registerSpy = jest.spyOn(webSocketRelayTransportProvider, 'registerSocket')
     try {
-      await a.set(key, participant, 'PX', 5000)
+      await seedTicket(ticket, participant)
       await app.register(websocket)
       await app.register(relayRoutes)
       await app.listen({ host: '127.0.0.1', port: 0 })
@@ -393,12 +412,12 @@ suite('relay shared budget — real Redis concurrent instances', () => {
 
   it('calls the production ticket resolver with a real Redis client and rejects replay', async () => {
     const ticket = 'integration-' + randomUUID()
-    const key = 'auth:ws-ticket:' + ticket
+    const key = WS_TICKET_PREFIX + ticket
     const evalSpy = jest.spyOn(redis, 'eval').mockImplementation(
       ((...args: unknown[]) => (a.eval as (...params: unknown[]) => Promise<unknown>)(...args)) as typeof redis.eval,
     )
     try {
-      await a.set(key, 'participant', 'PX', 5000)
+      await seedTicket(ticket, 'participant')
       const results = await Promise.all(Array.from({ length: 20 }, () => resolveParticipantFromTicket(ticket)))
       expect(results.filter(value => value === 'participant')).toHaveLength(1)
       expect(results.filter(value => value === null)).toHaveLength(19)
@@ -464,7 +483,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
 
   it('fails closed with infrastructure code when real Redis budget evaluation fails', async () => {
     const ticket = 'budget-failure-' + randomUUID()
-    const key = 'auth:ws-ticket:' + ticket
+    const key = WS_TICKET_PREFIX + ticket
     const participant = 'participant-' + randomUUID()
     const app = newApp()
     let client: InstanceType<typeof WebSocket> | undefined
@@ -476,7 +495,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
     )
     const registerSpy = jest.spyOn(webSocketRelayTransportProvider, 'registerSocket')
     try {
-      await a.set(key, participant, 'PX', 5000)
+      await seedTicket(ticket, participant)
       await app.register(websocket)
       await app.register(relayRoutes)
       await app.listen({ host: '127.0.0.1', port: 0 })
@@ -516,7 +535,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
 
   it('closes a live authenticated TCP relay on real Redis client disconnection', async () => {
     const ticket = 'disconnect-failure-' + randomUUID()
-    const key = 'auth:ws-ticket:' + ticket
+    const key = WS_TICKET_PREFIX + ticket
     const participant = 'participant-' + randomUUID()
     const app = newApp()
     const transient = newRedis({ maxRetriesPerRequest: 1, enableOfflineQueue: false })
@@ -532,7 +551,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
         transient.once('error', reject)
       })
       await transient.ping()
-      await a.set(key, participant, 'PX', 5000)
+      await seedTicket(ticket, participant)
       await app.register(websocket)
       await app.register(relayRoutes)
       await app.listen({ host: '127.0.0.1', port: 0 })
@@ -574,7 +593,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
 
   it('preserves a consumed ticket and prior budget when Redis client fails then recovers', async () => {
     const ticket = 'recovery-' + randomUUID()
-    const ticketKey = 'auth:ws-ticket:' + ticket
+    const ticketKey = WS_TICKET_PREFIX + ticket
     const participant = 'participant-' + randomUUID()
     const budgetKey = 'ratelimit:ws-relay:' + participant
     const transient = newRedis({ maxRetriesPerRequest: 1, enableOfflineQueue: false })
@@ -587,7 +606,7 @@ suite('relay shared budget — real Redis concurrent instances', () => {
         transient.once('ready', resolve)
         transient.once('error', reject)
       })
-      await a.set(ticketKey, participant, 'PX', 5000)
+      await seedTicket(ticket, participant)
       expect(await resolveParticipantFromTicket(ticket)).toBe(participant)
       expect(await consumeSharedRelayBudget(participant, 100)).toBe(true)
       transient.disconnect()
