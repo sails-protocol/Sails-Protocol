@@ -283,6 +283,8 @@ Checked directly against `prisma/schema.prisma`'s `Offer` model
 | Cancellation | Yes | `Offer.status`, `Trade` cancellation path (`updateStatus` to `CANCELLED`) |
 | Reconciliation | Yes | Real, extensively hardened this session (`reconciliation.service.ts`, the WDK safety work) — see §9 |
 
+> **Current status (2026-11-28):** the "No" answers for inventory and partial inventory above describe the state when this discovery was written. A LOCAL offer-capacity mechanism has since been integrated: a capacity declaration signed by the offer owner and an atomic reservation taken when a commitment pair reaches COMMITTED (`offer-capacity.service.ts`, `commitment-pair.service.ts`; see the diagram in `docs/SYSTEM_DESIGN.md` section 5.2). It is local machinery of one node's database: it is not evidence that inventory converges across independent operators (that remains open under Issue #105), it does not make every rail operational, and COMMITTED alone does not authorize funding or settlement. The original rows are preserved.
+
 **Answer to the dispositive question: no, not without gaps — but the
 gaps are narrow and named, not systemic.** A professional provider can
 publish an offer, get discovered (§5), have a trade initiated against
