@@ -5,7 +5,7 @@ import { createHash } from 'crypto'
 import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
-import { gen2EscrowFromPolicy, gen2TapleafHash } from '../src/modules/open-settlement/gen2-btc'
+import { gen2EscrowFromPolicy, gen2TapleafHash, verifyGen2PublicPolicy, type Gen2Role } from '../src/modules/open-settlement/gen2-btc'
 
 const ESCROW_ID = 'bd8b6483-5a94-494f-8d48-fc5e951c12ea'
 const FIVE = [
@@ -74,6 +74,7 @@ import { assertGen2CreationOpen, gen2OperatorSetDigest } from '../src/modules/op
 import {
   registerGen2AccountKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer, gen2LockFunds, gen2DestinationRequestFor, submitGen2Destination,
 } from '../src/modules/open-settlement/gen2-escrow.service'
+import { gen2PublicPolicyFor } from '../src/modules/open-settlement/gen2-steps.service'
 
 const ROLE_IDS: Record<string, string> = { BUYER: 'buyer-1', SELLER: 'seller-1', ARBITER_1: 'arb-1', ARBITER_2: 'arb-2', ARBITER_3: 'arb-3' }
 const ROLES = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
@@ -353,5 +354,37 @@ describe("gen-2 payout destination authorization (D3)", () => {
     // A signature for another funded outpoint does not authorize this one.
     escrowRow.txLockVout = 0
     await expect(submitGen2Destination(ESCROW_ID, 'BUYER', 'buyer-1', PAYOUT, softSign(r.message.replace('role: SELLER', 'role: BUYER'), 'BUYER'))).rejects.toThrow(/refused/)
+  })
+})
+
+describe("gen-2 public policy: what a participant's signer imports, with no account key", () => {
+  it("is a conflict until all five keys are registered, refused to a third party, and has no account key", async () => {
+    await expect(gen2PublicPolicyFor(ESCROW_ID, 'buyer-1')).rejects.toMatchObject({ statusCode: 409 })
+    await registerAll()
+    await expect(gen2PublicPolicyFor(ESCROW_ID, 'stranger')).rejects.toMatchObject({ statusCode: 403 })
+    for (const [i, role] of ROLES.entries()) {
+      const pub = await gen2PublicPolicyFor(ESCROW_ID, ROLE_IDS[role])
+      expect(pub.escrowId).toBe(ESCROW_ID)
+      expect(verifyGen2PublicPolicy(pub, 'regtest', { role: role as Gen2Role, xpub: FIVE[i] })).toEqual({ ok: true })
+      for (const k of FIVE) expect(JSON.stringify(pub)).not.toContain(k)
+      expect(pub.policyVersion).toBe('ayfkaxte')
+    }
+  })
+
+  it("is refused off regtest", async () => {
+    await registerAll()
+    mockConfig.multisig.network = 'testnet'
+    await expect(gen2PublicPolicyFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/regtest-only/)
+  })
+
+  it("a party confirms with the public descriptor's checksum, recorded as the same policy", async () => {
+    await registerAll()
+    tables.possessions.push({ escrowId: ESCROW_ID, role: 'BUYER' })
+    const { publicDescriptorChecksum } = await gen2PublicPolicyFor(ESCROW_ID, 'buyer-1')
+    expect(publicDescriptorChecksum).not.toBe('ayfkaxte')
+    await expect(confirmGen2Descriptor(ESCROW_ID, 'BUYER', 'buyer-1', undefined, 'qqqqqqqq')).rejects.toThrow(/does not match/)
+    await expect(confirmGen2Descriptor(ESCROW_ID, 'BUYER', 'buyer-1', undefined, 'ayfkaxte')).rejects.toThrow(/does not match/) // not the account-key one
+    await confirmGen2Descriptor(ESCROW_ID, 'BUYER', 'buyer-1', undefined, publicDescriptorChecksum)
+    expect(tables.confirmations).toEqual([expect.objectContaining({ escrowId: ESCROW_ID, role: 'BUYER', descriptorChecksum: 'ayfkaxte' })])
   })
 })

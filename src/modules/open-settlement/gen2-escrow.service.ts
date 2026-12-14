@@ -23,7 +23,7 @@ import { fetchAddressUtxos, fetchChainTipHeight, fetchTransactionConfirmationSta
 import {
   buildGen2Policy, gen2AccountKeyId, gen2EscrowFromPolicy, gen2PossessionRequest, gen2PossessionMessage,
   verifyGen2KeyPossession, deviceAddressMatchesGen2Escrow, gen2DestinationMessage, gen2DestinationRequest, verifyGen2Destination,
-  type Gen2Escrow, type Gen2Role,
+  gen2PublicPolicy, type Gen2Escrow, type Gen2Role,
 } from './gen2-btc'
 
 export const GEN2_ROLES: readonly Gen2Role[] = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
@@ -146,15 +146,22 @@ export async function submitGen2Possession(escrowId: string, roleInput: string, 
   return { escrowId, role, verified: true }
 }
 
-/** S4: a party returns the checksum of the descriptor it saved; accepted only after its possession and when it matches. */
-export async function confirmGen2Descriptor(escrowId: string, roleInput: string, participantId: string, descriptorChecksum: string) {
+/**
+ * S4: a party returns the checksum of the descriptor it saved; accepted only after its possession and when it matches.
+ * The checksum is of the account-key descriptor, or (publicDescriptorChecksum) of the public descriptor a party holds
+ * without any account key. Either confirms the same policy, recorded by its policy id.
+ */
+export async function confirmGen2Descriptor(escrowId: string, roleInput: string, participantId: string, descriptorChecksum: string | undefined, publicDescriptorChecksum?: string) {
   const role = asRole(roleInput, PARTY_ROLES) as PartyRole
   await assertActsFor(await loadEscrow(escrowId), role, participantId)
-  const { checksum } = await loadPolicyEscrow(escrowId)
+  const { checksum, policy } = await loadPolicyEscrow(escrowId)
   if (!(await prisma.gen2KeyPossession.findUnique({ where: { escrowId_role: { escrowId, role } } }))) {
     throw new EscrowError(`The ${role} must prove key possession before confirming the descriptor.`)
   }
-  if (String(descriptorChecksum) !== checksum) throw new ValidationError('The descriptor checksum does not match this escrow: the saved file is not this escrow\'s.')
+  const matches = publicDescriptorChecksum !== undefined
+    ? String(publicDescriptorChecksum) === gen2PublicPolicy(policy, network()).publicDescriptorChecksum
+    : String(descriptorChecksum) === checksum
+  if (!matches) throw new ValidationError('The descriptor checksum does not match this escrow: the saved file is not this escrow\'s.')
   try {
     await prisma.gen2DescriptorConfirmation.create({ data: { escrowId, role, descriptorChecksum: checksum } })
   } catch (e) {

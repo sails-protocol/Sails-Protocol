@@ -9,11 +9,13 @@ import type { AuthenticatedRequest } from '../../common/middleware/auth'
 import { createSharedRateLimit } from '../../common/middleware/redis-rate-limit'
 import { docsOnlySchema } from '../../common/openapi'
 import { config } from '../../config'
+import { ValidationError } from '../../common/errors'
 import {
   registerGen2AccountKey, issueGen2PossessionChallenge, submitGen2Possession, confirmGen2Descriptor, gen2DepositOffer,
   gen2DestinationRequestFor, submitGen2Destination,
 } from './gen2-escrow.service'
 import { gen2SpendRequestFor, submitGen2SpendSignature } from './gen2-spend.service'
+import { gen2PublicPolicyFor, gen2StepsFor } from './gen2-steps.service'
 
 // A challenge costs a Redis entry: issuance is limited like the identity challenges.
 const challengeRateLimit = createSharedRateLimit({ max: config.rateLimit.authMax, windowMs: config.rateLimit.authWindowMs, keyPrefix: 'gen2-challenge' })
@@ -24,7 +26,9 @@ const partyRole = z.enum(['BUYER', 'SELLER'])
 const keySchema = z.object({ role, accountXpub: z.string().min(100).max(120) }).strict()
 const challengeSchema = z.object({ role }).strict()
 const possessionSchema = z.object({ role, challenge: z.string().regex(/^[0-9a-f]{64}$/), signature: z.string().regex(/^[0-9a-f]{128}$/) }).strict()
-const confirmSchema = z.object({ role: partyRole, descriptorChecksum: z.string().regex(/^[0-9a-z]{8}$/) }).strict()
+const checksum8 = z.string().regex(/^[0-9a-z]{8}$/)
+// Exactly one: the account-key descriptor's checksum, or the public descriptor's (a party holding no account key).
+const confirmSchema = z.object({ role: partyRole, descriptorChecksum: checksum8.optional(), publicDescriptorChecksum: checksum8.optional() }).strict()
 const depositSchema = z.object({ clientAddress: z.string().min(14).max(100) }).strict()
 const destinationRequestSchema = z.object({ role: partyRole, address: z.string().min(14).max(100) }).strict()
 const spendKind = z.enum(['RELEASE', 'REFUND']).optional()
@@ -36,6 +40,18 @@ const participant = (request: unknown) => (request as AuthenticatedRequest).part
 const tags = ['open-settlement']
 
 export async function gen2EscrowRoutes(app: FastifyInstance): Promise<void> {
+  // Read-only: the caller's own steps and what it is asked to do next, to resume the same escrow after an interruption.
+  app.get('/v1/settlement/gen2/escrows/:id/steps', { preHandler: requireAuth, ...docsOnlySchema({ tags, params }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    return reply.code(200).send({ success: true, data: await gen2StepsFor(id, participant(request)) })
+  })
+
+  // Read-only: the escrow's public policy (no account key of anyone), for the participant's signer and recovery file.
+  app.get('/v1/settlement/gen2/escrows/:id/policy', { preHandler: requireAuth, ...docsOnlySchema({ tags, params }) }, async (request, reply) => {
+    const { id } = params.parse(request.params)
+    return reply.code(200).send({ success: true, data: await gen2PublicPolicyFor(id, participant(request)) })
+  })
+
   app.post('/v1/settlement/gen2/escrows/:id/keys', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: keySchema }) }, async (request, reply) => {
     const { id } = params.parse(request.params)
     const b = keySchema.parse(request.body)
@@ -58,7 +74,8 @@ export async function gen2EscrowRoutes(app: FastifyInstance): Promise<void> {
   app.post('/v1/settlement/gen2/escrows/:id/descriptor-confirmation', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: confirmSchema }) }, async (request, reply) => {
     const { id } = params.parse(request.params)
     const b = confirmSchema.parse(request.body)
-    return reply.code(201).send({ success: true, data: await confirmGen2Descriptor(id, b.role, participant(request), b.descriptorChecksum) })
+    if ((b.descriptorChecksum === undefined) === (b.publicDescriptorChecksum === undefined)) throw new ValidationError('Send exactly one of descriptorChecksum or publicDescriptorChecksum.')
+    return reply.code(201).send({ success: true, data: await confirmGen2Descriptor(id, b.role, participant(request), b.descriptorChecksum, b.publicDescriptorChecksum) })
   })
 
   app.post('/v1/settlement/gen2/escrows/:id/deposit-offer', { preHandler: requireAuth, ...docsOnlySchema({ tags, params, body: depositSchema }) }, async (request, reply) => {
