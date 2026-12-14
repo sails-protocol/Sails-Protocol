@@ -97,6 +97,15 @@ If an update is blocked by a migration failure, the previous server keeps servin
 output, fix the cause, and follow `docs/DEPLOYMENT.md` 6.1 (do not resolve a failed migration without
 checking the schema first), then run `update` again.
 
+### Offers whose capacity was declared before V2 commitment pairs
+
+An update that brings V2 commitment pairs changes no stored data: V1 pairs and capacity declarations stay,
+and a pending V1 pair still concludes. A **V2** pair does not conclude against a V1 declaration: the signature
+is refused with `E25_OFFER_CAPACITY_UNBOUND` (`details.field: version`) and nothing is written. The offer's
+owner has to declare the capacity again, in V2, for the current offer revision; the operator cannot do it for
+them, because the declaration is signed with the owner's key. Tell offer owners when you update. Details:
+[`E25_COMMITMENT_PAIR_API.md`](E25_COMMITMENT_PAIR_API.md).
+
 ## Roll back
 
 ```bash
