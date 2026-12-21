@@ -121,6 +121,9 @@ jest.mock('../src/modules/open-settlement/dispute-correspondence', () => ({
 const mockRecoverMissingRulingFinalization = jest.fn().mockResolvedValue({ recovered: [], deferred: [], failed: [], held: [] })
 // Issue #238 - unassigned-dispute recovery, proven against real PostgreSQL in tests/integration/atomicDisputeOpening.test.ts.
 const mockRecoverUnassignedDisputes = jest.fn().mockResolvedValue({ recovered: [], failed: [] })
+// Gen-2 close pass: its own behavior is proven in tests/gen2AutoClose.test.ts; here only that the tick runs it.
+const mockCloseRecordedGen2Spends = jest.fn().mockResolvedValue(undefined)
+jest.mock('../src/modules/open-settlement/gen2-spend.service', () => ({ closeRecordedGen2Spends: (...args: unknown[]) => mockCloseRecordedGen2Spends(...args) }))
 jest.mock('../src/modules/open-settlement/dispute.service', () => ({
   getDisputeService: () => ({
     recoverMissingRulingFinalization: (...args: unknown[]) => mockRecoverMissingRulingFinalization(...args),
@@ -388,7 +391,9 @@ describe('reconcilePendingSettlements() — Missão 11 Fase 9.6, CONC-03 crash r
       recovered: [], completionEffectsRecovered: [], requiresManualReview: [], failed: [], resumedUnclaimed: [], alreadyClaimedConcurrently: [], projectionsRecovered: [], rulingFinalizationsRecovered: [], rulingFinalizationsDeferred: [], disputeArbitersRecovered: [],
       // Issue #239
       heldIncompatibleRounds: [], externallyCompleted: [], externalSpendUnreadable: [], externalSpendPendingConfirmation: [], externalSpendFundingUncertain: [],
+      gen2Closed: [],
     })
+    expect(mockCloseRecordedGen2Spends).toHaveBeenCalledTimes(1)
   })
 
   it('Issue #238: re-drives unassigned dispute openings every tick, independently of ruling recovery; failures land in `failed`', async () => {
@@ -1165,5 +1170,52 @@ describe('emitEscrowTransition() — Missão 11 Fase 9.7, atomic per-(escrowId, 
     expect(mockEscrowEventCreate).not.toHaveBeenCalled()
     const { eventBus } = require('../src/common/events/event-bus')
     expect(eventBus.emit).not.toHaveBeenCalled()
+  })
+})
+
+// Gen-2 close by the node (closeRecordedGen2Spends, tests/gen2AutoClose.test.ts): what the rest of the tick does with the escrow it closed.
+describe("Gen-2 escrow closed by the node", () => {
+  const GEN2_ACTOR = 'system:gen2-close-reconciler' // GEN2_CLOSE_ACTOR (gen2-spend.service.ts, mocked in this file)
+  const closedGen2 = () => multisigEscrowFixture({ type: 'MULTISIG_TAPROOT', status: 'COMPLETED', txReleaseId: 'c'.repeat(64) })
+
+  it("on the next tick the completion-effects pass leaves it alone: no V1 effect, no new event, no correspondence", async () => {
+    mockFindTerminalWithoutTxReleaseId.mockResolvedValue([])
+    mockFindTerminalWithTxReleaseId.mockResolvedValue([closedGen2()])
+    // The close wrote its COMPLETED transition in the same transaction as the move.
+    mockEscrowEventFindFirst.mockResolvedValue({ id: 'evt-gen2', escrowId: 'escrow-1', toStatus: 'COMPLETED', triggeredBy: GEN2_ACTOR })
+
+    const report = await reconcilePendingSettlements()
+
+    expect(report.completionEffectsRecovered).toEqual([])
+    expect(report.requiresManualReview).toEqual([])
+    expect(report.failed).toEqual([])
+    expect(mockRecordObligation).not.toHaveBeenCalled()
+    expect(mockPendingTxFindUnique).not.toHaveBeenCalled() // the V1 round reconstruction is MULTISIG only
+    expect(mockEscrowEventCreate).not.toHaveBeenCalled()
+    const { eventBus } = require('../src/common/events/event-bus')
+    expect(eventBus.emit).not.toHaveBeenCalled()
+    // The correspondence catch-up sits inside the MULTISIG-only block: it is not even attempted for this type.
+    expect(mockRecordLiveCorrespondenceIfApplicable).not.toHaveBeenCalled()
+  })
+
+  it("the node's own actor goes through the real transition record and publication, with no participant check", async () => {
+    const { recordEscrowTransition, publishEscrowTransition } = require('../src/modules/open-settlement/escrow-lifecycle')
+    mockEscrowEventFindFirst.mockResolvedValue(null)
+    const tx = { escrowEvent: { findFirst: mockEscrowEventFindFirst, create: mockEscrowEventCreate }, eventProjectionClaim: { create: jest.fn().mockResolvedValue({}) } }
+
+    const transitionId = await recordEscrowTransition(tx, 'escrow-g', 'PAYMENT_PENDING', 'COMPLETED', GEN2_ACTOR, 'settlement.escrow.released', { txId: 'tx-g' })
+    await publishEscrowTransition('escrow-g', 'trade-g', 'PAYMENT_PENDING', 'COMPLETED', GEN2_ACTOR, 'settlement.escrow.released', { txId: 'tx-g' }, transitionId)
+
+    expect(transitionId).toBe('transition-1')
+    expect(mockEscrowEventCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ triggeredBy: GEN2_ACTOR, toStatus: 'COMPLETED' }) }))
+    const { eventBus } = require('../src/common/events/event-bus')
+    expect(eventBus.emit).toHaveBeenCalledWith('settlement.escrow.released', expect.objectContaining({ triggeredBy: GEN2_ACTOR, transitionId: 'transition-1' }), 'trade-g')
+  })
+
+  it("the transition's actor is a plain column: no foreign key to a participant", () => {
+    const schema = require('fs').readFileSync(require('path').join(__dirname, '../prisma/schema.prisma'), 'utf8') as string
+    const model = /model EscrowEvent \{([\s\S]*?)\n\}/.exec(schema)![1]
+    expect(model).toMatch(/^\s*triggeredBy\s+String\s*$/m)
+    expect(model).not.toMatch(/@relation\(fields: \[triggeredBy\]/)
   })
 })

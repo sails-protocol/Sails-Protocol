@@ -40,7 +40,9 @@ describe('Escrow.type is required at every creation point (never the schema defa
 
   it('production path: createEscrow resolves a concrete type and hands it to the repository (it never leaves it to the default)', () => {
     const src = readFileSync(join(__dirname, '..', 'src', 'modules', 'open-settlement', 'escrow.service.ts'), 'utf8')
-    expect(src).toMatch(/const type = resolveEscrowType\(input\.asset, input\.type\)/)
+    // The requested type is the caller's, or else the committed pair's rail (never the schema default).
+    expect(src).toMatch(/const requestedType = input\.type \?\? \(config\.features\.mockEscrow \? undefined : await committedRailOf\(trade\.tradeIntentId, input\.asset\)\)/)
+    expect(src).toMatch(/const type = resolveEscrowType\(input\.asset, requestedType\)/)
     const at = src.indexOf('return this.repo.create({') // inside the A1 transaction
     expect(at).toBeGreaterThan(0)
     const call = src.slice(at, at + 200)

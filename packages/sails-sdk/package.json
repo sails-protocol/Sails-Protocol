@@ -11,6 +11,18 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.mjs",
       "require": "./dist/index.js"
+    },
+    "./bitcoin": {
+      "types": "./dist/bitcoin.d.ts",
+      "import": "./dist/bitcoin.mjs",
+      "require": "./dist/bitcoin.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "bitcoin": [
+        "./dist/bitcoin.d.ts"
+      ]
     }
   },
   "files": [

@@ -9,10 +9,11 @@ import { defineConfig } from 'tsup'
 // resolution don't change) — this is additive packaging, not a change
 // to the frozen v1.0.0-rc1 public API surface (docs/API_STABLE.md).
 export default defineConfig({
-  entry: ['src/index.ts'],
+  // Two entries over one shared chunk: '.' and './bitcoin' share one escrow chain registry (no second copy, no global).
+  entry: { index: 'src/index.ts', bitcoin: 'src/bitcoin.ts' },
   format: ['cjs', 'esm'],
   dts: true,
   clean: true,
   target: 'es2020',
-  splitting: false,
+  splitting: true,
 })

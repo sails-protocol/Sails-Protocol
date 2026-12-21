@@ -6,15 +6,16 @@ import { prisma } from '../../common/database'
 import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../../common/errors'
 import { offerEnvelopeRepository, OfferEnvelopeIntegrityError } from './offer-envelope-repository'
 import { hashOfferEnvelope, verifyOfferEnvelope, type SignedOfferEnvelope } from './offer-envelope'
+import { assertOfferAmounts } from './offer-amounts'
 
 // Stored facts are permanent (append-only table), so both caps bound storage for good.
 export const MAX_ENVELOPES_PER_OFFER = 32
 export const MAX_ENVELOPES_PER_OWNER = 1000
 export const MAX_ENVELOPE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000
 
-async function offerOwnerKey(offerId: string): Promise<{ userId: string; publicKey: string } | null> {
-  const offer = await prisma.offer.findUnique({ where: { id: offerId }, select: { userId: true, user: { select: { publicKey: true } } } })
-  return offer ? { userId: offer.userId, publicKey: offer.user.publicKey } : null
+async function offerOwnerKey(offerId: string): Promise<{ userId: string; publicKey: string; asset: string } | null> {
+  const offer = await prisma.offer.findUnique({ where: { id: offerId }, select: { userId: true, asset: true, user: { select: { publicKey: true } } } })
+  return offer ? { userId: offer.userId, publicKey: offer.user.publicKey, asset: String(offer.asset) } : null
 }
 
 export async function publishOfferEnvelope(participantId: string, offerId: string, envelope: SignedOfferEnvelope) {
@@ -25,6 +26,8 @@ export async function publishOfferEnvelope(participantId: string, offerId: strin
   if (envelope.ownerPublicKey !== owner.publicKey) throw new ForbiddenError('the envelope is not signed for the session key')
   const verdict = verifyOfferEnvelope(envelope)
   if (!verdict.valid) throw new ValidationError(`envelope refused: ${verdict.reason}`)
+  // Each revision carries its own amounts: the same check as every Offer writer, on the Offer's own asset.
+  await assertOfferAmounts(owner.asset, envelope.minAmount, envelope.maxAmount)
   const lifetime = Date.parse(envelope.expiresAt) - Date.now()
   if (!(lifetime > 0 && lifetime <= MAX_ENVELOPE_LIFETIME_MS)) {
     throw new ValidationError('envelope refused: expiresAt must be in the future and at most 30 days away')

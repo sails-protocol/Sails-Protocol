@@ -184,4 +184,11 @@ describe('F4 S1 - runtime track (sails_runtime, column-level grants)', () => {
     expect(await code(rt.query(`INSERT INTO offer_capacity_reservations ("id","ownerPublicKey","logicalOfferId","tradeIntentId","commitmentPairId","amount","capacityRevisionObserved","capacityTotalAtReservation","offerRevision","offerEnvelopeDigest")
       VALUES (gen_random_uuid()::text,'o','l','a','p',0.00000001,1,1000000,1,'x')`))).toBe('42501')
   })
+
+  it("8. the recovery-file records (raw replay of their migration, classified 'append'): the runtime reads and inserts only; nobody truncates them", async () => {
+    const tbl = async (p: string) => (await su.query(`SELECT has_table_privilege('sails_runtime', 'public.gen2_recovery_file_records', $1) AS ok`, [p])).rows[0].ok as boolean
+    expect([await tbl('SELECT'), await tbl('INSERT'), await tbl('UPDATE'), await tbl('DELETE'), await tbl('TRUNCATE')]).toEqual([true, true, false, false, false])
+    expect(await code(rt.query(`DELETE FROM gen2_recovery_file_records`))).toBe('42501')
+    await expect(su.query(`TRUNCATE gen2_recovery_file_records`)).rejects.toThrow() // the append-only trigger binds the superuser too
+  })
 })

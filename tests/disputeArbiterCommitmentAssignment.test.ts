@@ -192,6 +192,24 @@ describe('DisputeService — script-committed arbiter always wins over Arbitrati
       expect(provider.assignAppealPanel).not.toHaveBeenCalled()
     })
 
+    it.each([
+      ['a user holds the committed ruling key', { id: 'ruler-1' }],
+      ['no user holds the committed ruling key', null],
+    ])("refuses to appeal a Gen-2 dispute when %s: by the escrow type, before any write, never drawing a panel", async (_case, user) => {
+      mockDisputeFindUnique.mockResolvedValue({ id: 'dispute-1', status: 'RESOLVED', tradeId: 'trade-1', escrowId: 'escrow-1', appealRound: 0, arbiterId: user ? 'ruler-1' : null })
+      mockTradeFindUnique.mockResolvedValue({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1' })
+      mockEscrowParticipantKeyFindUnique.mockResolvedValue(null)
+      mockEscrowFindUnique.mockResolvedValue({ type: 'MULTISIG_TAPROOT', commitmentPairId: 'pair-1' })
+      mockPairFindUnique.mockResolvedValue({ arbitration: { arbiterRef: 'ab'.repeat(32) } })
+      mockUserFindUnique.mockResolvedValue(user)
+      const provider: ArbitrationProvider = { name: 'market-arbitration', arbitrators: [], assign: jest.fn(), assignAppealPanel: jest.fn().mockResolvedValue('arb-new') }
+
+      await expect(new DisputeService(provider).appeal('dispute-1', 'buyer-1')).rejects.toThrow('fixed by the signed commitment pair: it has no appeal')
+      expect(provider.assignAppealPanel).not.toHaveBeenCalled()
+      expect(mockDisputeUpdateMany).not.toHaveBeenCalled()
+      expect(mockDisputeCreate).not.toHaveBeenCalled()
+    })
+
     it('still requires ARBITRATION_MODE=market for a dispute with no script commitment — unchanged pre-existing behavior', async () => {
       mockDisputeFindUnique.mockResolvedValue({ id: 'dispute-1', status: 'RESOLVED', tradeId: 'trade-1', escrowId: 'escrow-1', appealRound: 0, arbiterId: 'arb-1' })
       mockTradeFindUnique.mockResolvedValue({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1' })

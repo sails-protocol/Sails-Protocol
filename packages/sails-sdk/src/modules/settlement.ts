@@ -17,6 +17,7 @@ import { SailsValidationError } from "../errors";
 import type { WalletAdapter } from "../wallet-adapter";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "../encoding";
+import { SailsSettlementGen2Calls } from "./settlement-gen2";
 // Missão 11 Fase 9.1 §4/§5 — re-exported (not just imported) so a caller
 // depending only on @satsails/p2p-trading-sdk can declare the real
 // capability profile this SDK's own escrow-key-derivation.ts/
@@ -252,6 +253,106 @@ export interface EscrowDeposits {
   }>;
 }
 
+/** A participant's next action on a two-of-three-plus-arbiters escrow, as GET …/steps reports it. */
+export type EscrowNextStep =
+  | "register-key" | "prove-possession" | "wait-for-other-keys" | "confirm-descriptor" | "wait-for-funding" | "bind-deposit"
+  | "authorize-destination" | "wait-for-other-destination" | "mark-payment" | "wait-for-payment" | "request-spend" | "sign-spend" | "wait-for-spend" | "wait-for-confirmations" | "done";
+
+/** One spend plan the caller's role signs: its kind, the path it takes and its transaction id. */
+export interface EscrowStepPlan {
+  kind: string;
+  path: string;
+  txid: string;
+}
+
+/** Where each of the caller's roles stands (read-only; parties and arbiters see only their own roles). */
+export interface EscrowStepsView {
+  escrowId: string;
+  status: string;
+  policyReady: boolean;
+  /** Where to deposit, once every role proved its key and both parties confirmed the descriptor; null before. `amount` is a decimal string in `asset` units. */
+  deposit: { address: string; amount: string; asset: string } | null;
+  /**
+   * Why the node holds the deposit address back now (then `deposit` is null), before anyone is asked to send: its
+   * code (GEN2_FEE_TOO_HIGH_FOR_AMOUNT, GEN2_FEE_RATE_ABOVE_CAP, GEN2_FEE_ESTIMATE_UNAVAILABLE, GEN2_FEE_ESTIMATE_STALE)
+   * and the node's figures. Null when the address may be shown, or once a deposit is bound or seen.
+   */
+  depositRefusal?: { code: string; details: unknown } | null;
+  /** Confirmed outputs at the deposit address none of which is the exact escrow amount (sats as strings); not offered for binding. */
+  depositMismatch?: { expectedSats: string; seenSats: string[] } | null;
+  /** Before the deposit is bound: "detected" (an output of exactly the escrow amount, not yet confirmed), "confirmed" (confirmed, not yet bound), or null. */
+  depositObserved?: "detected" | "confirmed" | null;
+  funded: { txid: string; vout: number } | null;
+  /**
+   * The complete spend recorded for this escrow. `seen`: the network shows the deposit spent by exactly this txid; only
+   * then may a screen say "sent". `unavailable`: the network could not be read, which proves neither that it was sent
+   * nor that it was not. Both are absent on nodes older than this field.
+   */
+  spend: { txid: string; seen?: boolean; unavailable?: boolean } | null;
+  roles: Array<{
+    role: string;
+    keyRegistered: boolean;
+    possessionVerified: boolean;
+    /** Parties only. */
+    descriptorConfirmed?: boolean;
+    /** Parties only: whether the role's signer reported it generated the recovery file. Never that the person saved it; nothing waits for it. */
+    recoveryFile?: "not-generated" | "generated";
+    /** Parties only. */
+    destination?: { address: string; funded: { txid: string; vout: number } } | null;
+    signed: EscrowStepPlan[];
+    pending: EscrowStepPlan[];
+    next: EscrowNextStep;
+  }>;
+  /** The deposit's confirmations as the explorer sees them now; null = no deposit recorded. A null count = no reading. */
+  /** state: 'confirmed' (in a block), 'unconfirmed' (mempool), 'missing' (a successful read no longer knows the bound deposit), 'unknown' (the read failed). No state authorizes a new spend or a resend. */
+  depositChain: { confirmations: number | null; required: number; state?: 'confirmed' | 'unconfirmed' | 'missing' | 'unknown' } | null;
+  /** The single release field. 'confirmed' = at least `required` confirmations. A null count = no reading; a reorg can lower it. 'broadcast' means the complete spend is RECORDED for sending, never that it is on the network: for that, read `spend.seen`. */
+  release: {
+    state: "not-broadcast" | "broadcast" | "confirmed";
+    txid: string | null;
+    confirmations: number | null;
+    required: number;
+  };
+  /**
+   * Before the plan of a due spend exists (the release once the payment is marked, or a ruling's spend): whether its
+   * network fee fits the limits now. `state` is "ok" or the refusal code the spend request would return;
+   * `nothingSent` is set only when the node confirms no transaction of this escrow was sent. `chain` holds the
+   * chain's own figures. Null when no spend is due, or its plan or a spend is already recorded.
+   */
+  spendFee?: { kind: string; path: string; state: string; nothingSent?: true; chain: Record<string, unknown> } | null;
+  /**
+   * The plan of the spend due now and who still signs it, as roles and counts only (no key, address or signature).
+   * `signedBy`: roles whose signature the node checked on this plan; `awaitingParties`: the leaf's parties not yet
+   * signed; `operatorsNeeded`: operator signatures still missing on a ruling's path (2 of 3), 0 on the cooperative one.
+   * Null while no plan of the due spend is recorded, and once a spend was sent (then see `spend` and `release`).
+   * Before the plan exists, the role that asks for it has `next: "request-spend"`.
+   */
+  spendSigning?: { kind: string; path: string; txid: string; signedBy: string[]; awaitingParties: string[]; operatorsNeeded: number } | null;
+  /**
+   * Who already signed the cooperative refund of this deposit, as roles only (no signature or transaction): shown to the
+   * two parties while the refund can still happen (FUNDS_LOCKED, EXPIRED or DISPUTED, nothing sent). Null for anyone
+   * else, before its plan exists, and for a plan of another deposit output.
+   */
+  refundSigning?: { kind: 'REFUND'; path: 'BILATERAL'; txid: string; signedBy: ('BUYER' | 'SELLER')[]; awaitingParties: ('BUYER' | 'SELLER')[] } | null;
+}
+
+/** The smallest amount the node accepts for a new escrow of `asset` now, or why it cannot say. */
+export interface EscrowMinimumAmount {
+  asset: string;
+  /** "ok" with `minAmount`; otherwise "fee-rate-above-cap", "no-estimate" or "stale-estimate", and `minAmount` is null. */
+  state: "ok" | "fee-rate-above-cap" | "no-estimate" | "stale-estimate";
+  /** Decimal string in `asset` units. The node checks it again when an offer is published and before a deposit address is issued. */
+  minAmount: string | null;
+  /** When the node last read the network fee estimate successfully (null with none): it bounds the age of the data on the node, not when the estimate was computed. */
+  fetchedAt: string | null;
+  /** The last moment the node still uses that reading (null with none); past it the node refuses until a new reading. */
+  validUntil: string | null;
+  /** The node's own clock now. */
+  serverTime: string;
+  /** The chain's own figures behind the minimum. */
+  chain: Record<string, unknown>;
+}
+
 export interface ReleaseApproval {
   id: string;
   escrowId: string;
@@ -357,26 +458,36 @@ export function recommendedEscrowType(
 }
 
 export class SailsSettlementModule {
-  constructor(private readonly transport: SailsTransport) {}
+  /** A policy escrow's set-up and spend calls (names provisional). */
+  readonly gen2: SailsSettlementGen2Calls;
+
+  constructor(private readonly transport: SailsTransport) {
+    this.gen2 = new SailsSettlementGen2Calls(transport);
+  }
 
   /**
    * Requires an active session. If `type` is omitted, it's resolved via
    * `recommendedEscrowType(input.asset)` — throws immediately, before any
    * network call, for an asset with no real SettlementProvider yet, rather
    * than silently sending an unrelated escrow type to the server.
+   *
+   * For BTC an omitted type is sent as omitted: the node takes the rail of the
+   * trade's committed (signed) pair, verbatim. A Gen-2 pair creates a
+   * `MULTISIG_TAPROOT` escrow; a Gen-1 (`MULTISIG`) pair is refused, because new
+   * Gen-1 escrows are closed: 409, `SailsError` code `GEN1_CREATION_CLOSED`.
+   * Neither the SDK nor the node ever switches one type for another. An explicit
+   * `type` is sent as given. Existing Gen-1 escrows are unaffected.
    */
-  async create(input: CreateEscrowInput): Promise<Escrow> {
+  async create(input: Omit<CreateEscrowInput, 'type'> & { type?: CreateEscrowInput['type'] | 'MULTISIG_TAPROOT' }): Promise<Escrow> {
     const type = input.type ?? recommendedEscrowType(input.asset);
     if (!type) {
       throw new Error(
         `@satsails/p2p-trading-sdk: no real SettlementProvider exists yet for asset '${input.asset}' — pass type: 'MOCK' explicitly if a fake/test escrow is actually intended.`,
       );
     }
-    return this.transport.post<Escrow>(
-      "/v1/settlement/escrow",
-      { ...input, type },
-      true,
-    );
+    // An omitted BTC type is left to the node, which reads it from the committed pair (never a client-side default).
+    const body = input.type === undefined && input.asset === "BTC" ? { ...input } : { ...input, type };
+    return this.transport.post<Escrow>("/v1/settlement/escrow", body, true);
   }
 
   /**
@@ -409,6 +520,26 @@ export class SailsSettlementModule {
   async getDeposits(escrowId: string): Promise<EscrowDeposits> {
     return this.transport.get<EscrowDeposits>(
       `/v1/settlement/escrow/${escrowId}/deposits`,
+      undefined,
+      true,
+    );
+  }
+
+  /**
+   * The smallest amount the node accepts for a new policy escrow now (BTC), computed by the node at the current
+   * network fee: show it before an offer is published. No session needed; never computed by the client.
+   */
+  async getMinimumAmount(): Promise<EscrowMinimumAmount> {
+    return this.transport.get<EscrowMinimumAmount>("/v1/settlement/gen2/minimum-amount");
+  }
+
+  /**
+   * Where each of the caller's roles stands on a policy escrow, what it does next, and the deposit and release
+   * confirmations read from the chain (read-only; needs a session). The payment between the parties is not here.
+   */
+  async getSteps(escrowId: string): Promise<EscrowStepsView> {
+    return this.transport.get<EscrowStepsView>(
+      `/v1/settlement/gen2/escrows/${escrowId}/steps`,
       undefined,
       true,
     );

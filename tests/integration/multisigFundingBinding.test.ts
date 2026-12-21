@@ -13,6 +13,7 @@ import { registerTestParticipantWithKey, closeTestRedis } from './identityTestHe
 import { commitTradePair, acceptedEnvelopeFor } from './helpers/committedPairFixture'
 import { MULTISIG_CAPABILITY_PROFILE_V1 } from '@satsails/p2p-schemas'
 import * as H from './pendingRoundLifecycleHarness'
+import { insertGen1Escrow } from './helpers/gen1EscrowFixture' // new Gen-1 creation is closed by code: an existing Gen-1 escrow row
 
 const ECPair = ECPairFactory(ecc)
 // Salted per run: integration files share a database (and reruns reuse it), and an address is committed only once.
@@ -92,7 +93,7 @@ describe('MULTISIG funding binding (real PostgreSQL)', () => {
     const collection = config.settlement.protocolFeeCollectionAddress
     if (fee) config.settlement.protocolFeeCollectionAddress = H.testnetAddress(`${label}-fee`)
     let e: any
-    try { e = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' }, seller.id) } finally {
+    try { e = await insertGen1Escrow(prisma, { tradeId: trade.id, lockedAmount: '0.001' }) } finally {
       live.mockRestore(); config.settlement.protocolFeeCollectionAddress = collection
       // The escrow froze its snapshot; a policy left live for MULTISIG would refuse every later pair committed under another policy.
       if (policy) await prisma.feePolicyVersion.update({ where: { id: policy.id }, data: { status: 'RETIRED', retiredAt: new Date() } })

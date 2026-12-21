@@ -11,7 +11,19 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '../encoding'
 
-export const ESCROW_OPERATIONS = ['RELEASE', 'REFUND', 'SPLIT'] as const
+/** Spends of the escrow's funds. */
+export const ESCROW_SPEND_OPERATIONS = ['RELEASE', 'REFUND', 'SPLIT'] as const
+/**
+ * Proofs a party signs while setting up the escrow: control of its escrow key, and the payout address it authorizes.
+ * Neither moves funds, neither stands for the other, and neither authorizes a spend.
+ */
+export const ESCROW_PROOF_OPERATIONS = ['KEY_POSSESSION', 'PAYOUT_DESTINATION'] as const
+/**
+ * Setup steps a party's own signer records after checking them: the escrow's policy (against its own keys) and the
+ * deposit (against that policy). Neither proves a key, authorizes a payout or moves funds; the node checks both again.
+ */
+export const ESCROW_SETUP_OPERATIONS = ['POLICY_CONFIRMATION', 'DEPOSIT_RECORD'] as const
+export const ESCROW_OPERATIONS = [...ESCROW_SPEND_OPERATIONS, ...ESCROW_PROOF_OPERATIONS, ...ESCROW_SETUP_OPERATIONS] as const
 export type EscrowOperation = (typeof ESCROW_OPERATIONS)[number]
 
 export interface EscrowSigningRequest<P = unknown> {
@@ -135,6 +147,35 @@ export function verifyEscrowSigningResponse(request: EscrowSigningRequest, respo
     return chains.get(request.chain)!.verifySigned(request, response)
   } catch {
     return fail('malformed response')
+  }
+}
+
+/** What the Market page expects back: its own origin and trade path, and the escrow, round and operation it asked for. */
+export interface EscrowSigningReturnExpectation {
+  origin: string
+  path: string
+  escrowId: string
+  roundId: string
+  operation: EscrowOperation
+}
+
+/**
+ * The Market's check of a response arriving back on its page: the request's return destination is exactly its own
+ * origin and trade path (anything else is dropped, never followed), the request is for the escrow, round and operation
+ * the page is waiting for, and the response answers that request (verifyEscrowSigningResponse). A response to another
+ * operation, round or escrow never counts. Never throws.
+ */
+export function checkEscrowSigningReturn(request: EscrowSigningRequest, response: EscrowSigningResponse, expected: EscrowSigningReturnExpectation, now: number = Date.now()): ExternalSigningCheck {
+  try {
+    if (request?.returnTo === undefined) return fail('the request has no return destination')
+    const url = new URL(request.returnTo)
+    if (url.origin !== expected.origin || url.pathname !== expected.path) return fail('the return destination is not this trade')
+    if (request.escrowId !== expected.escrowId) return fail('the request is for another escrow')
+    if (request.roundId !== expected.roundId) return fail('the request is for another round')
+    if (request.operation !== expected.operation) return fail('the request is for another operation')
+    return verifyEscrowSigningResponse(request, response, now)
+  } catch {
+    return fail('bad return destination')
   }
 }
 

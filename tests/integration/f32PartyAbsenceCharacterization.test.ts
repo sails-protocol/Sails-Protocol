@@ -26,6 +26,7 @@ import { registerTestParticipant, registerTestParticipantWithKey, closeTestRedis
 import { commitTradePair, acceptedEnvelopeFor } from './helpers/committedPairFixture'
 import { participantKeys, testnetAddress, newChain, explorer, signRound, chainToJson, type Chain } from './pendingRoundLifecycleHarness'
 import type { AuthorityDecisionPayload } from '../../src/modules/open-settlement/arbitration-authority'
+import { insertGen1Escrow } from './helpers/gen1EscrowFixture' // new Gen-1 creation is closed by code: an existing Gen-1 escrow row
 
 const WORKER = path.join(__dirname, 'f32OperatorProcess.worker.ts')
 const DAY = 24 * 60 * 60 * 1000
@@ -110,7 +111,7 @@ describe('F32 characterization - a party stops acting during a MULTISIG dispute 
     const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: '0.001', maxAmount: '0.001', paymentMethod: 'OTHER' })
     const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: buyer.id, amount: '0.001', acceptedEnvelopeId: await acceptedEnvelopeFor(prisma, seller, offer) })
     await commitTradePair(prisma, trade.id, seller, buyer) // F4 deny-by-default: the COMMITTED pair of this trade
-    const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' }, seller.id)
+    const escrow = await insertGen1Escrow(prisma, { tradeId: trade.id, lockedAmount: '0.001' })
     await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: escrow.id } })
     const { buyerKey, sellerKey, BUYER_PUBKEY, SELLER_PUBKEY } = participantKeys() // fresh keys: one deposit address per escrow
     await escrowService.submitParticipantKey(escrow.id, buyer.id, BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)

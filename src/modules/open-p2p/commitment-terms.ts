@@ -40,8 +40,9 @@ export const ARBITRATION_POLICIES: Readonly<Record<string, Readonly<ArbitrationP
 
 /**
  * Gen-2 policy: one designated person decides the dispute (arbiterRef, the Ed25519 key that signs rulings). To execute
- * the decision, the favoured party and at least two of the three operators must sign; the operators check the decision
- * and the destination but do not vote on who is right. The operators are fixed by the version the parties sign (its
+ * the decision, the favoured party and at least two of the three operators must sign; the operators do not vote on who
+ * is right. The node checks the decision and the destination before it finalizes the spend; the operators' own signing
+ * tool does not check them yet. The operators are fixed by the version the parties sign (its
  * policyVersion names the digest of their ids and identity keys). FIXED_ARBITER_COMMITMENT means only that this
  * authority is fixed at commitment.
  */
@@ -76,12 +77,15 @@ function railEligible(rail: string): boolean {
 }
 
 /**
- * The rails a new pair may use. Only MULTISIG, only on regtest (the rehearsal), only through the existing eligibility
+ * The rails a new pair may use. On regtest MULTISIG (and Gen-2 when open); on the explicit signet rehearsal Gen-2 alone;
+ * nothing elsewhere. Only through the existing eligibility
  * (Day 0 closed rails, deployment eligibility, the rail's proven arbitration capability) and only with a ruling key.
  */
 export function commitmentEnabledRails(): ReadonlySet<string> {
-  if (config.multisig?.network !== 'regtest' || !config.settlement?.arbiterRulingPublicKey) return new Set()
-  return new Set(['MULTISIG', ...(gen2CreationOpen() ? [GEN2_RAIL] : [])].filter(railEligible))
+  if (!config.settlement?.arbiterRulingPublicKey) return new Set()
+  if (config.multisig?.network === 'regtest') return new Set(['MULTISIG', ...(gen2CreationOpen() ? [GEN2_RAIL] : [])].filter(railEligible))
+  // The signet rehearsal (explicit configuration) opens Gen-2 alone; the legacy rail never runs off regtest.
+  return new Set(gen2CreationOpen() ? [GEN2_RAIL].filter(railEligible) : [])
 }
 
 // Built on first use, so importing the routes (src/app.ts) has no side effect.

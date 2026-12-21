@@ -8,35 +8,69 @@ import { EscrowError } from '../../common/errors'
 import { config } from '../../config'
 
 export const GEN2_RAIL = 'MULTISIG_TAPROOT'
+/** Confirmations of the recorded spend before the escrow closes (pilot); the deposit has its own rule (config.multisig). */
+export const GEN2_SPEND_CONFIRMATIONS = 3
 export const GEN2_OPERATOR_SET_DOMAIN_TAG = 'sails-gen2-operator-set-v1'
+/**
+ * The Gen-2 amount floor (gen2-floor.ts). Not configuration: changing any of these is a code change, reviewed and
+ * recorded. The margin raises the fee estimate before the floor is computed (10000 bps = 2x, a rehearsal value): the fee
+ * can rise between publishing an offer or issuing a deposit address and the spend, so the floor reduces, not removes,
+ * the risk of an escrow stuck under the 5% fee cap. One fee reading serves every check: read again after the refresh
+ * window, used at most until the maximum age counted from when it was read, then refused as stale.
+ */
+export const GEN2_MINIMUM_FEE_MARGIN_BPS = 10_000
+export const GEN2_FEE_ESTIMATE_REFRESH_MS = 60_000
+export const GEN2_FEE_ESTIMATE_MAX_AGE_MS = 120_000
 /**
  * The Gen-2 arbitration policy version is this prefix plus the digest of its operator set: each set is its own immutable
  * version, signed by the parties through the policy digest. Changing an operator makes a new version for new pairs only.
  */
 export const GEN2_POLICY_VERSION_PREFIX = 'sails-arbitration-gen2-quorum-v1/'
 
-/** Open only with GEN2_TAPROOT_ESCROW=true on regtest. Existing escrows never pass through here. */
+export type Gen2Network = 'mainnet' | 'testnet' | 'regtest' | 'signet'
+/** The networks Gen-2 runs on by default. Starts with regtest only; another network is added here by a separate decision, never by config. */
+export const GEN2_NETWORKS: readonly Gen2Network[] = ['regtest']
+/**
+ * The one rehearsal network, only with GEN2_REHEARSAL_NETWORK=signet: the node runs MULTISIG_NETWORK=testnet for the
+ * address format, never as the escrow's network, and its explorer must serve the public signet (checked by its genesis).
+ */
+export const GEN2_SIGNET = { nodeNetwork: 'testnet', genesisHash: '00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6' } as const
+
+/** This node's Gen-2 network; absent, unknown, unlisted or an inconsistent rehearsal setting is refused, with no fallback. */
+export function gen2Network(): Gen2Network {
+  const n = config.multisig?.network as Gen2Network | undefined
+  const rehearsal = config.features?.gen2RehearsalNetwork
+  if (rehearsal === undefined) {
+    if (n && GEN2_NETWORKS.includes(n)) return n
+  } else if (rehearsal === 'signet' && n === GEN2_SIGNET.nodeNetwork) {
+    return 'signet'
+  }
+  const what = rehearsal === undefined ? (n ?? 'an unset network') : `rehearsal network ${rehearsal || '(empty)'} with node network ${n ?? '(unset)'}`
+  throw new EscrowError(`Gen-2 Taproot escrows do not run on ${what} on this node.`, 'DISABLED')
+}
+
+const listed = (): boolean => {
+  try { gen2Network(); return true } catch { return false }
+}
+
+/** Open only with GEN2_TAPROOT_ESCROW=true on a listed network. Existing escrows never pass through here. */
 export function gen2CreationOpen(): boolean {
-  return config.features?.gen2TaprootEscrow === true && config.multisig?.network === 'regtest'
+  return config.features?.gen2TaprootEscrow === true && listed()
 }
 
 /**
- * Every Gen-2 operation on an escrow (keys, proofs, deposit, destination, spend, reconciliation) runs on regtest only.
- * The flag gates creation alone: with it off, escrows already created keep their whole lifecycle on regtest.
+ * Every Gen-2 operation on an escrow (keys, proofs, deposit, destination, spend, reconciliation) runs only on a listed
+ * network. The flag gates creation alone: with it off, escrows already created keep their whole lifecycle.
  */
 export function assertGen2Network(): void {
-  if (config.multisig?.network !== 'regtest') {
-    throw new EscrowError(`Gen-2 Taproot escrows are regtest-only; this node runs on ${config.multisig?.network}.`, 'DISABLED')
-  }
+  gen2Network()
 }
 
 export function assertGen2CreationOpen(): void {
   if (config.features?.gen2TaprootEscrow !== true) {
     throw new EscrowError('Gen-2 Taproot escrow creation is turned off on this node (GEN2_TAPROOT_ESCROW).', 'DISABLED')
   }
-  if (config.multisig?.network !== 'regtest') {
-    throw new EscrowError(`Gen-2 Taproot escrow creation is regtest-only; this node runs on ${config.multisig?.network}.`, 'DISABLED')
-  }
+  gen2Network()
 }
 
 export interface Gen2OperatorSet { digest: string; operatorIds: string[]; operatorPublicKeys: string[] }

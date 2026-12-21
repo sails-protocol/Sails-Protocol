@@ -4,8 +4,9 @@
  * - Cooperative (both parties sign the bilateral leaf): RELEASE pays the buyer from PAYMENT_PENDING, REFUND pays the
  *   seller from FUNDS_LOCKED or EXPIRED; during a dispute both parties may still agree on either, before or after a ruling.
  * - After a ruling: one designated person decides the dispute. To execute the decision, the favoured party and at least
- *   two of the three operators must sign; the operators check the decision and the destination but do not vote on who
- *   is right. RELEASE pays the buyer (buyer + quorum leaf), REFUND the seller (seller + quorum leaf). No split path.
+ *   two of the three operators must sign; the operators do not vote on who is right. The node checks the decision and the
+ *   destination before it finalizes (assertSpendAuthorized); the operators' own signing tool does not check them yet.
+ *   RELEASE pays the buyer (buyer + quorum leaf), REFUND the seller (seller + quorum leaf). No split path.
  *
  * Each spend is planned once from recorded facts (the bound funding outpoint, the payee's write-once destination for
  * it, a fee that pays the cap) and the unsigned transaction is recorded before the first signature; every signature is
@@ -17,14 +18,16 @@
 import * as bitcoin from 'bitcoinjs-lib'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../../common/database'
-import { EscrowError, ForbiddenError, ValidationError } from '../../common/errors'
+import { AppError, EscrowError, ForbiddenError, ValidationError } from '../../common/errors'
 import { config } from '../../config'
 import { verifyAuthorityDecisionSignature, type AuthorityDecisionPayload } from './arbitration-authority'
 import { claimEscrowTransition, publishEscrowTransition, recordEscrowTransition, VALID_TRANSITIONS, withEscrowFundingLock } from './escrow-lifecycle'
 import { BroadcastRejected } from './broadcast-outcome'
 import { broadcastRawTransaction, fetchChainTipHeight, fetchFeeRateSatsPerVByte, fetchOutpointSpendStatus, fetchTransactionConfirmationStatus } from './multisig.provider'
 import { assertActsFor, gen2FundingDepth, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
-import { checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFee, gen2SpendPsbt, verifyGen2Destination, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2Role, type Gen2SpendPath, type Gen2SpendRequest } from './gen2-btc'
+import { checkGen2SignedPsbt, finalizeGen2Psbt, Gen2FeeRefusal, gen2SpendFee, gen2SpendSigningRequest, gen2SpendPsbt, verifyGen2Destination, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2Role, type Gen2SpendPath, type Gen2SpendRequest } from './gen2-btc'
+import { gen2Network, GEN2_SPEND_CONFIRMATIONS } from './gen2-gate'
+import { gen2FeeEstimate } from './gen2-floor'
 
 export type Gen2SpendKind = 'RELEASE' | 'REFUND'
 type Payee = 'BUYER' | 'SELLER'
@@ -45,7 +48,7 @@ interface Plan {
   policy: PolicyEscrow
 }
 
-const network = () => config.multisig.network
+const network = gen2Network
 const terminalOf = (kind: Gen2SpendKind) => (kind === 'RELEASE' ? 'COMPLETED' : 'REFUNDED')
 
 /**
@@ -76,7 +79,7 @@ async function verifiedRuling(escrowId: string, row: { commitmentPairId: string 
 /** Which spend is asked for now, from recorded facts only; refused when anything is missing or inconsistent. */
 async function facts(escrowId: string, kindInput: string | undefined, cooperative: boolean | undefined) {
   const row = await loadEscrow(escrowId)
-  if (network() !== 'regtest') throw new EscrowError('Gen-2 spends run on regtest only in this candidate.')
+  network() // refuses a node whose network Gen-2 does not run on, before anything is read or built
   if (!row.txLockId || row.txLockVout === null || row.txLockVout === undefined || !row.fundedAmount) {
     throw new EscrowError(`Escrow ${escrowId} has no bound funding: nothing to spend.`)
   }
@@ -99,7 +102,11 @@ async function facts(escrowId: string, kindInput: string | undefined, cooperativ
     if (kindInput !== 'RELEASE' && kindInput !== 'REFUND') throw new ValidationError('kind must be RELEASE or REFUND')
     kind = kindInput
     const allowed = kind === 'RELEASE' ? ['PAYMENT_PENDING', 'DISPUTED'] : ['FUNDS_LOCKED', 'EXPIRED', 'DISPUTED']
-    if (!allowed.includes(row.status)) throw new EscrowError(`A cooperative ${kind} needs escrow ${escrowId} in ${allowed.join(' or ')}, not ${row.status}.`)
+    if (!allowed.includes(row.status)) {
+      const message = `A cooperative ${kind} needs escrow ${escrowId} in ${allowed.join(' or ')}, not ${row.status}.`
+      // The refund can no longer happen (the payment was marked, or it closed): the same code as a refusal under the lock.
+      throw kind === 'REFUND' ? new AppError(message, 409, 'GEN2_REFUND_SIGNATURE_NOT_RECORDED') : new EscrowError(message)
+    }
     path = 'BILATERAL'
   }
   const payee: Payee = kind === 'RELEASE' ? 'BUYER' : 'SELLER'
@@ -114,10 +121,102 @@ function refused<T>(build: () => T): T {
   try {
     return build()
   } catch (e) {
+    if (e instanceof Gen2FeeRefusal) throw e
     throw new EscrowError(String((e as Error).message).replace(/^gen2 spend: /, 'Gen-2 spend refused: '))
   }
 }
+
+/**
+ * A fee refusal of the plan as the node's own error: its code (503 only when there is no fee estimate), the figures it
+ * was computed from and, only when no complete spend of this escrow is recorded, nothingSent. The caps never move.
+ */
+export async function gen2FeeHeld(escrowId: string, e: Gen2FeeRefusal): Promise<never> {
+  const sent = await prisma.gen2SpendBroadcast.findUnique({ where: { escrowId }, select: { txid: true } })
+  throw new AppError(e.message.replace(/^gen2 spend: /, 'Gen-2 spend refused: '), e.code === 'GEN2_FEE_ESTIMATE_UNAVAILABLE' ? 503 : 409, e.code, [{ ...e.details, ...(sent ? {} : { nothingSent: true }) }])
+}
+
+/** The fee estimate for a plan, read now; no estimate is a fee refusal of its own, never a guessed fee. */
+async function planFeeRate(): Promise<number> {
+  try {
+    return await fetchFeeRateSatsPerVByte()
+  } catch {
+    throw new Gen2FeeRefusal('GEN2_FEE_ESTIMATE_UNAVAILABLE', 'gen2 spend: no usable fee estimate', { feeRateSatPerVb: NaN, maxFeeRateSatPerVb: GEN2_MAX_FEE_RATE_SAT_PER_VB })
+  }
+}
 const txidOf = (psbtB64: string) => bitcoin.Transaction.fromBuffer(bitcoin.Psbt.fromBase64(psbtB64).data.getTransaction()).getId()
+
+/**
+ * For the steps: whether the spend the escrow now waits for (the RELEASE once the payment is marked, or a verified
+ * ruling's spend) fits the fee caps at the shared fee estimate, before its plan exists. Null when no such spend is due,
+ * or its plan or a complete spend is already recorded. Never reads the explorer per call and never throws for the
+ * estimate or the fee: a refusal is reported by its code, with nothingSent (no complete spend is recorded here).
+ */
+export async function gen2SpendFeeView(escrowId: string): Promise<{ kind: Gen2SpendKind; path: Gen2SpendPath; state: 'ok' | Gen2FeeRefusal['code'] | 'GEN2_FEE_ESTIMATE_STALE'; nothingSent?: true; chain: Record<string, unknown> } | null> {
+  const row = await loadEscrow(escrowId)
+  if (row.status !== 'PAYMENT_PENDING' && row.status !== 'DISPUTED') return null
+  let f: Awaited<ReturnType<typeof facts>>
+  try {
+    f = await facts(escrowId, row.status === 'PAYMENT_PENDING' ? 'RELEASE' : undefined, undefined)
+  } catch {
+    return null // no spend is due yet (no ruling, no destination): nothing to report
+  }
+  const [plan, sent] = await Promise.all([
+    prisma.gen2SpendPlan.findUnique({ where: { escrowId_path_kind: { escrowId, path: f.path, kind: f.kind } }, select: { txid: true } }),
+    prisma.gen2SpendBroadcast.findUnique({ where: { escrowId }, select: { txid: true } }),
+  ])
+  if (plan || sent) return null
+  const caps = { maxFeeRateSatPerVb: GEN2_MAX_FEE_RATE_SAT_PER_VB, maxFeeProportionBps: GEN2_MAX_FEE_PROPORTION_BPS }
+  const estimate = await gen2FeeEstimate()
+  if (estimate.state !== 'ok') return { kind: f.kind, path: f.path, state: estimate.state === 'no-estimate' ? 'GEN2_FEE_ESTIMATE_UNAVAILABLE' : 'GEN2_FEE_ESTIMATE_STALE', nothingSent: true, chain: caps }
+  const policy = await loadPolicyEscrow(escrowId)
+  try {
+    gen2SpendFee(policy.policy, network(), { funded: f.funded, path: f.path, address: f.address, ...caps, feeRateSatPerVb: estimate.rate })
+    return { kind: f.kind, path: f.path, state: 'ok', chain: { ...caps, feeRateSatPerVb: estimate.rate } }
+  } catch (e) {
+    if (e instanceof Gen2FeeRefusal) return { kind: f.kind, path: f.path, state: e.code, nothingSent: true, chain: { ...e.details } }
+    throw e
+  }
+}
+
+/**
+ * The spend due now and who still signs its recorded plan (read-only, roles and counts only). The due spend is chosen as
+ * gen2SpendFeeView chooses it: the cooperative release in PAYMENT_PENDING, the ruling's path in DISPUTED; none in any
+ * other status (EXPIRED included) or before the payee's destination. `plan` is null while no plan of that spend is
+ * recorded; the whole view is null once a spend was sent. `signedBy` reads only the signature rows the node recorded
+ * after checking them against the stored PSBT (submitGen2SpendSignature), never a "sent" signal.
+ */
+export async function gen2SpendSigningView(escrowId: string): Promise<{
+  due: { kind: Gen2SpendKind; path: Gen2SpendPath; payee: 'BUYER' | 'SELLER' }
+  plan: { kind: Gen2SpendKind; path: Gen2SpendPath; txid: string; signedBy: Gen2Role[]; awaitingParties: Gen2Role[]; operatorsNeeded: number } | null
+} | null> {
+  const row = await loadEscrow(escrowId)
+  if (row.status !== 'PAYMENT_PENDING' && row.status !== 'DISPUTED') return null
+  let f: Awaited<ReturnType<typeof facts>>
+  try {
+    f = await facts(escrowId, row.status === 'PAYMENT_PENDING' ? 'RELEASE' : undefined, undefined)
+  } catch {
+    return null // no spend is due yet (no ruling, no destination)
+  }
+  const [plan, sent] = await Promise.all([
+    prisma.gen2SpendPlan.findUnique({ where: { escrowId_path_kind: { escrowId, path: f.path, kind: f.kind } }, select: { txid: true } }),
+    prisma.gen2SpendBroadcast.findUnique({ where: { escrowId }, select: { txid: true } }),
+  ])
+  if (sent) return null
+  const due = { kind: f.kind, path: f.path, payee: f.payee }
+  if (!plan) return { due, plan: null }
+  const leaf: Gen2Role[] = f.path === 'BILATERAL' ? ['BUYER', 'SELLER'] : [f.path === 'BUYER_WITH_QUORUM' ? 'BUYER' : 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
+  const rows = await prisma.gen2SpendSignature.findMany({ where: { escrowId, txid: plan.txid }, select: { role: true } })
+  const signedBy = leaf.filter((r) => rows.some((x) => x.role === r))
+  const operators = signedBy.filter((r) => r.startsWith('ARBITER')).length
+  return {
+    due,
+    plan: {
+      kind: f.kind, path: f.path, txid: plan.txid, signedBy,
+      awaitingParties: leaf.filter((r) => (r === 'BUYER' || r === 'SELLER') && !signedBy.includes(r)),
+      operatorsNeeded: f.path === 'BILATERAL' ? 0 : Math.max(0, 2 - operators),
+    },
+  }
+}
 
 /**
  * The spend's plan: recorded once per (escrow, path, kind) before the first signature, then only read back. The record
@@ -126,15 +225,21 @@ const txidOf = (psbtB64: string) => bitcoin.Transaction.fromBuffer(bitcoin.Psbt.
 async function planFor(escrowId: string, kindInput: string | undefined, cooperative: boolean | undefined): Promise<Plan> {
   const f = await facts(escrowId, kindInput, cooperative)
   const policy = await loadPolicyEscrow(escrowId)
-  const net = network() as 'regtest'
+  const net = network()
   const key = { escrowId_path_kind: { escrowId, path: f.path, kind: f.kind } }
   let stored = await prisma.gen2SpendPlan.findUnique({ where: key })
   if (!stored) {
     // Pilot rule: the network's current estimate proposes the fee, the receiver pays it, and it must stay within the
     // smaller of 25 sat/vB and 5% of the escrow. No estimate, or one above the limit: no plan, the caller retries later.
     const maxFeeRateSatPerVb = GEN2_MAX_FEE_RATE_SAT_PER_VB
-    const feeRateSatPerVb = await fetchFeeRateSatsPerVByte()
-    const feeSats = refused(() => gen2SpendFee(policy.policy, net, { funded: f.funded, path: f.path, address: f.address, maxFeeRateSatPerVb, maxFeeProportionBps: GEN2_MAX_FEE_PROPORTION_BPS, feeRateSatPerVb }))
+    let feeSats: bigint
+    try {
+      const feeRateSatPerVb = await planFeeRate()
+      feeSats = refused(() => gen2SpendFee(policy.policy, net, { funded: f.funded, path: f.path, address: f.address, maxFeeRateSatPerVb, maxFeeProportionBps: GEN2_MAX_FEE_PROPORTION_BPS, feeRateSatPerVb }))
+    } catch (e) {
+      if (e instanceof Gen2FeeRefusal) return gen2FeeHeld(escrowId, e)
+      throw e
+    }
     const request: Gen2SpendRequest = { funded: f.funded, path: f.path, outputs: [{ address: f.address, valueSats: f.funded.amountSats - feeSats }], maxFeeRateSatPerVb, maxFeeProportionBps: GEN2_MAX_FEE_PROPORTION_BPS }
     const psbt = refused(() => gen2SpendPsbt(policy.policy, net, request))
     await prisma.gen2SpendPlan.createMany({
@@ -167,6 +272,26 @@ async function rolesOf(escrowId: string, participantId: string, path: Gen2SpendP
 async function recordedSpend(escrowId: string) {
   return prisma.gen2SpendBroadcast.findUnique({ where: { escrowId }, include: { plan: true } })
 }
+/**
+ * Whether this escrow's recorded spend is SEEN on the network: the explorer shows the funding outpoint spent by exactly
+ * the recorded txid (the same test closeIfBuried closes on). The only rule for "sent": the steps' spend.seen and
+ * openDispute's refusal both use it. null when no complete spend is recorded. seen is false when the outpoint is
+ * unspent, spent by another transaction, or the explorer cannot be read; `unavailable` says the read failed, which
+ * proves neither that the spend was sent nor that it was not.
+ */
+export async function gen2SpendSeen(escrowId: string): Promise<{ txid: string; seen: boolean; unavailable: boolean } | null> {
+  const recorded = await prisma.gen2SpendBroadcast.findUnique({ where: { escrowId }, select: { txid: true } })
+  if (!recorded) return null
+  const row = await prisma.escrow.findUnique({ where: { id: escrowId }, select: { txLockId: true, txLockVout: true } })
+  if (!row?.txLockId || row.txLockVout === null || row.txLockVout === undefined) return { txid: recorded.txid, seen: false, unavailable: false }
+  try {
+    const spend = await fetchOutpointSpendStatus(row.txLockId, row.txLockVout)
+    return { txid: recorded.txid, seen: spend.spent && spend.spendingTxid === recorded.txid, unavailable: false }
+  } catch {
+    return { txid: recorded.txid, seen: false, unavailable: true }
+  }
+}
+
 function refuseOtherPath(escrowId: string, recorded: { txid: string; plan: { path: string; kind: string } }, plan: { path: string; kind: string }) {
   if (recorded.plan.path !== plan.path || recorded.plan.kind !== plan.kind) {
     throw new EscrowError(`Escrow ${escrowId}'s funding outpoint already has a complete ${recorded.plan.kind} spend (${recorded.plan.path}, ${recorded.txid}): no other spend is accepted.`)
@@ -181,14 +306,24 @@ export async function gen2SpendRequestFor(escrowId: string, participantId: strin
   if (recorded) refuseOtherPath(escrowId, recorded, f)
   const p = await planFor(escrowId, kind, cooperative)
   const out = p.request.outputs[0]
-  return {
+  // The payee's signed destination travels with the request: a signer checks who the spend pays without trusting the node.
+  const authorized = await prisma.gen2DestinationAuthorization.findUnique({ where: { escrowId_role: { escrowId, role: p.payee } }, select: { signature: true } })
+  const spend = {
     escrowId, kind: p.kind, path: p.path, txid: p.txid, psbt: p.psbt,
     funded: { txid: p.request.funded.txid, vout: p.request.funded.vout, amountSats: p.request.funded.amountSats.toString() },
-    destination: { role: p.payee, address: out.address, amountSats: out.valueSats.toString() },
+    destination: { role: p.payee, address: out.address, amountSats: out.valueSats.toString(), signature: authorized?.signature ?? null },
     feeSats: p.feeSats.toString(), maxFeeRateSatPerVb: p.request.maxFeeRateSatPerVb, maxFeeProportionBps: p.request.maxFeeProportionBps,
     decision: p.decision,
   }
+  // The same spend as a request for the participant's signer (no return address: the Market adds its page). Without
+  // the payee's signed address there is none: a signer checks who the spend pays without trusting the node.
+  const { publicPolicy } = await loadPolicyEscrow(escrowId)
+  const expiresAt = new Date(Date.now() + SPEND_REQUEST_TTL_SECONDS * 1000).toISOString()
+  return { ...spend, request: spend.destination.signature ? gen2SpendSigningRequest(spend, publicPolicy, gen2Network(), { expiresAt }) : null }
 }
+
+// As long as a set-up request: the signer refuses it after this.
+const SPEND_REQUEST_TTL_SECONDS = 600
 
 /**
  * Records the caller's own checked signatures for the recorded plan; when the leaf is complete, re-reads the funding
@@ -206,21 +341,26 @@ export async function submitGen2SpendSignature(escrowId: string, participantId: 
   const f = await facts(escrowId, kind, cooperative)
   const mine = await rolesOf(escrowId, participantId, f.path)
   const p = await planFor(escrowId, kind, cooperative)
-  const net = network() as 'regtest'
+  const net = network()
   const check = checkGen2SignedPsbt(String(signedPsbt), p.policy.policy, net, p.request)
   if (!check.ok) throw new ValidationError(`Signature refused: ${check.reason}.`)
   const foreign = check.signers.filter((r) => !mine.includes(r))
   if (foreign.length) throw new ForbiddenError(`Signature refused: it carries the signature of ${foreign.join(', ')}, a role you do not hold.`)
   if (check.signers.length === 0) throw new ValidationError('Signature refused: no signature for this spend.')
   const sigs = bitcoin.Psbt.fromBase64(check.psbt).data.inputs[0].tapScriptSig ?? []
-  for (const s of sigs) {
+  const rows = sigs.flatMap((s) => {
     const role = roleOfKey(p, Buffer.from(s.pubkey).toString('hex'))
-    if (!role) continue
-    await prisma.gen2SpendSignature.createMany({
-      data: [{ escrowId, txid: p.txid, path: p.path, role, pubkey: Buffer.from(s.pubkey).toString('hex'), signature: Buffer.from(s.signature).toString('hex') }],
-      skipDuplicates: true,
-    })
-  }
+    return role ? [{ escrowId, txid: p.txid, path: p.path, role, pubkey: Buffer.from(s.pubkey).toString('hex'), signature: Buffer.from(s.signature).toString('hex') }] : []
+  })
+  // A refund signature is recorded under the escrow's lock, the same one markPaymentSent() takes: a payment marked first
+  // refuses it here, and a signature recorded first is seen by the mark. Nothing is recorded once the refund is closed.
+  await withEscrowFundingLock(escrowId, async (tx) => {
+    if (p.kind === 'REFUND') {
+      const now = await tx.escrow.findUnique({ where: { id: escrowId }, select: { status: true } })
+      if (!now || !['FUNDS_LOCKED', 'EXPIRED', 'DISPUTED'].includes(now.status)) throw new AppError(`Escrow ${escrowId} is ${now?.status ?? 'missing'} now: its refund signature is not recorded.`, 409, 'GEN2_REFUND_SIGNATURE_NOT_RECORDED')
+    }
+    await tx.gen2SpendSignature.createMany({ data: rows, skipDuplicates: true })
+  })
   return completeIfReady(p, participantId)
 }
 
@@ -252,7 +392,7 @@ async function assertSpendAuthorized(p: Plan, signers: Gen2Role[]): Promise<void
     if (signers.filter((r) => r.startsWith('ARBITER_')).length < 2) throw new EscrowError(`Escrow ${p.escrowId}'s ${p.path} spend needs two operators' signatures: nothing finalized or broadcast.`)
   }
   const out = p.request.outputs[0]
-  const fields = { network: 'regtest' as const, escrowId: p.escrowId, role: p.payee, funded: { txid: p.request.funded.txid, vout: p.request.funded.vout }, address: out.address }
+  const fields = { network: network(), escrowId: p.escrowId, role: p.payee, funded: { txid: p.request.funded.txid, vout: p.request.funded.vout }, address: out.address }
   const dest = await prisma.gen2DestinationAuthorization.findUnique({ where: { escrowId_role: { escrowId: p.escrowId, role: p.payee } } })
   if (!dest || dest.address !== out.address || dest.fundingTxid !== fields.funded.txid || dest.fundingVout !== fields.funded.vout || !verifyGen2Destination(fields, String(dest.signature), p.policy.escrow)) {
     throw new EscrowError(`Escrow ${p.escrowId}'s ${p.path} spend does not pay the ${p.payee}'s signed destination for this funding outpoint: nothing finalized or broadcast.`)
@@ -260,7 +400,7 @@ async function assertSpendAuthorized(p: Plan, signers: Gen2Role[]): Promise<void
 }
 
 async function completeIfReady(p: Plan, triggeredBy: string) {
-  const net = network() as 'regtest'
+  const net = network()
   const rows = await prisma.gen2SpendSignature.findMany({ where: { escrowId: p.escrowId, txid: p.txid } })
   const psbt = bitcoin.Psbt.fromBase64(p.psbt)
   const leaf = psbt.data.inputs[0].tapBip32Derivation![0].leafHashes[0] // the chosen leaf, as the plan offered it
@@ -294,8 +434,7 @@ async function completeIfReady(p: Plan, triggeredBy: string) {
   return { ...(await reconcile(p.escrowId, recorded, triggeredBy)), signers: check.signers }
 }
 
-/** Confirmations of the recorded spend before the escrow closes (pilot). */
-export const GEN2_SPEND_CONFIRMATIONS = 3
+export { GEN2_SPEND_CONFIRMATIONS }
 
 /**
  * Brings the escrow in line with its recorded spend: sends it while the funding outpoint is unspent, and moves the
@@ -303,10 +442,12 @@ export const GEN2_SPEND_CONFIRMATIONS = 3
  * spend could still be replaced. The move records the escrow event the trade and its notifications follow and, for a
  * bilateral agreement during a dispute, closes that dispute without a ruling.
  */
-async function reconcile(escrowId: string, recorded: { txid: string; rawHex: string; plan: { path: string; kind: string } }, triggeredBy: string) {
+type Recorded = { txid: string; rawHex: string; plan: { path: string; kind: string } }
+type OutpointSpend = Awaited<ReturnType<typeof fetchOutpointSpendStatus>>
+
+async function reconcile(escrowId: string, recorded: Recorded, triggeredBy: string) {
   const row = await loadEscrow(escrowId)
   const outpoint = { txid: row.txLockId!, vout: row.txLockVout! }
-  const result = { escrowId, txid: recorded.txid, path: recorded.plan.path as Gen2SpendPath }
   let spend = await fetchOutpointSpendStatus(outpoint.txid, outpoint.vout)
   if (!spend.spent) {
     try {
@@ -317,14 +458,26 @@ async function reconcile(escrowId: string, recorded: { txid: string; rawHex: str
     }
     spend = await fetchOutpointSpendStatus(outpoint.txid, outpoint.vout)
   }
-  if (!spend.spent) return { ...result, complete: false as const, sent: true, status: row.status }
+  return closeIfBuried(row, recorded, triggeredBy, spend, true)
+}
+
+/**
+ * Moves the escrow (once) when the outpoint is spent by exactly its recorded spend, buried GEN2_SPEND_CONFIRMATIONS
+ * deep; otherwise it waits. Reads the explorer and the database only: it never builds, signs or sends a transaction,
+ * which is why the node's own close (closeRecordedGen2Spends) may call it and nothing else. `spend` must be the
+ * explorer's read of this escrow's funding outpoint, made by the caller; `sent` reports whether the caller sent the spend.
+ */
+export async function closeIfBuried(row: { id: string; status: string }, recorded: Recorded, triggeredBy: string, spend: OutpointSpend, sent: boolean) {
+  const escrowId = row.id
+  const result = { escrowId, txid: recorded.txid, path: recorded.plan.path as Gen2SpendPath }
+  if (!spend.spent) return { ...result, complete: false as const, sent, status: row.status }
   if (spend.spendingTxid !== recorded.txid) {
     throw new EscrowError(`Escrow ${escrowId}'s funding outpoint was spent by ${spend.spendingTxid}, not by its recorded spend ${recorded.txid}: nothing moved.`)
   }
   // Pilot rule: the escrow closes only once its spend has GEN2_SPEND_CONFIRMATIONS confirmations; until then it waits.
   const mined = await fetchTransactionConfirmationStatus(recorded.txid)
   const confirmations = mined.confirmed && mined.blockHeight !== null ? Math.max(0, (await fetchChainTipHeight()) - mined.blockHeight + 1) : 0
-  if (confirmations < GEN2_SPEND_CONFIRMATIONS) return { ...result, complete: false as const, sent: true, seen: true, confirmations, status: row.status }
+  if (confirmations < GEN2_SPEND_CONFIRMATIONS) return { ...result, complete: false as const, sent, seen: true, confirmations, status: row.status }
 
   const to = terminalOf(recorded.plan.kind as Gen2SpendKind)
   const event = to === 'COMPLETED' ? 'settlement.escrow.released' : 'settlement.escrow.refunded'
@@ -344,4 +497,67 @@ async function reconcile(escrowId: string, recorded: { txid: string; rawHex: str
   })
   if (moved) await publishEscrowTransition(escrowId, moved.tradeId, moved.from, to, triggeredBy, event, moved.extra, moved.transitionId)
   return { ...result, complete: true as const, status: to }
+}
+
+/** The actor recorded on a transition the node makes on its own (not a participant: no participant id has this form). */
+export const GEN2_CLOSE_ACTOR = 'system:gen2-close-reconciler'
+const GEN2_CLOSE_BATCH = 50
+const GEN2_CLOSE_TICK_BUDGET_MS = 15_000
+let gen2CloseCursor: string | null = null
+
+/** Test-only: restart the bounded close pass from the first escrow. */
+export function resetGen2CloseCursor(): void {
+  gen2CloseCursor = null
+}
+
+export interface Gen2CloseReport {
+  gen2Closed: Array<{ escrowId: string; txid: string; status: string }>
+  requiresManualReview: Array<{ escrowId: string; reason: string }>
+  failed: Array<{ escrowId: string; error: string }>
+}
+
+/**
+ * The node closes a Gen-2 escrow on its own once its recorded spend is buried: no participant has to come back.
+ * Observe-only by construction: it follows the recorded transaction through closeIfBuried() and never calls
+ * reconcile() or broadcastRawTransaction(), so it never signs, builds or sends anything (a spend that left the mempool
+ * stays waiting until a participant's own call re-sends it). Idempotent: the move is made under the escrow's lock and
+ * only from a non-terminal status. Bounded per tick (keyset cursor + time budget) so its explorer reads never delay the
+ * settlement recovery passes that run before it.
+ */
+export async function closeRecordedGen2Spends(report: Gen2CloseReport): Promise<void> {
+  const started = Date.now()
+  const page = await prisma.escrow.findMany({
+    where: {
+      type: 'MULTISIG_TAPROOT',
+      status: { notIn: ['COMPLETED', 'REFUNDED', 'SPLIT'] },
+      gen2SpendBroadcast: { isNot: null },
+      ...(gen2CloseCursor ? { id: { gt: gen2CloseCursor } } : {}),
+    },
+    orderBy: { id: 'asc' },
+    take: GEN2_CLOSE_BATCH,
+    select: { id: true },
+  })
+  gen2CloseCursor = page.length === GEN2_CLOSE_BATCH ? page[page.length - 1].id : null
+  let lastChecked: string | null = null
+  for (const { id } of page) {
+    if (Date.now() - started > GEN2_CLOSE_TICK_BUDGET_MS) {
+      gen2CloseCursor = lastChecked
+      break
+    }
+    lastChecked = id
+    try {
+      const recorded = await recordedSpend(id)
+      if (!recorded) continue
+      const row = await loadEscrow(id)
+      const spend = await fetchOutpointSpendStatus(row.txLockId!, row.txLockVout!)
+      if (spend.spent && spend.spendingTxid !== recorded.txid) {
+        report.requiresManualReview.push({ escrowId: id, reason: `GEN2_FOREIGN_SPEND: funding outpoint ${row.txLockId}:${row.txLockVout} was spent by ${spend.spendingTxid}, not by the recorded spend ${recorded.txid}; nothing moved.` })
+        continue
+      }
+      const closed = await closeIfBuried(row, recorded, GEN2_CLOSE_ACTOR, spend, false)
+      if (closed.complete) report.gen2Closed.push({ escrowId: id, txid: closed.txid, status: closed.status })
+    } catch (err) {
+      report.failed.push({ escrowId: id, error: err instanceof Error ? err.message : String(err) })
+    }
+  }
 }

@@ -9,6 +9,9 @@ import { createPostgresIntegrationHarness } from './postgresTestHarness'
 import { registerTestParticipantWithKey, closeTestRedis } from './identityTestHelpers'
 import { commitTradePair, acceptedEnvelopeFor } from './helpers/committedPairFixture'
 
+// No explorer in this lane: the amount floor (tested in gen2Floor.test.ts and on regtest) passes every amount here.
+jest.mock('../../src/modules/open-settlement/gen2-floor', () => ({ ...jest.requireActual('../../src/modules/open-settlement/gen2-floor'), assertGen2AmountViable: async () => undefined }))
+
 const TPUB = { private: 0x04358394, public: 0x043587cf }
 const accountXpub = () => HDKey.fromMasterSeed(randomBytes(32), TPUB).derive("m/48'/1'/0'/2'").publicExtendedKey
 const OPERATORS = ['gen2-int-op-1', 'gen2-int-op-2', 'gen2-int-op-3']
@@ -170,6 +173,75 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     expect(after.txReleaseId).toBeNull()
   })
 
+  it("the buyer marks the payment only once both parties authorized a payout address for the funded outpoint; otherwise 409, nothing written, and a dispute still opens", async () => {
+    pg.requirePostgres('payment mark needs both payout addresses')
+    const { getDisputeService } = require('../../src/modules/open-settlement/dispute.service')
+    const fund = async (e: Awaited<ReturnType<typeof newEscrow>>) => {
+      const txLockId = randomBytes(32).toString('hex')
+      await prisma.escrow.update({ where: { id: e.escrow.id }, data: { status: 'FUNDS_LOCKED', txLockId, txLockVout: 1, fundedAmount: '0.001' } })
+      return txLockId
+    }
+    const authorize = (escrowId: string, role: string, fundingTxid: string, fundingVout: number) =>
+      prisma.gen2DestinationAuthorization.create({ data: { escrowId, role, fundingTxid, fundingVout, address: 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk', signature: 'cd'.repeat(64) } })
+    const refusedUnchanged = async (escrowId: string, buyerId: string) => {
+      const events = await prisma.escrowEvent.count({ where: { escrowId } })
+      await expect(escrowService.markPaymentSent(escrowId, buyerId)).rejects.toMatchObject({ statusCode: 409, code: 'GEN2_PAYOUT_ADDRESSES_REQUIRED' })
+      expect((await prisma.escrow.findUniqueOrThrow({ where: { id: escrowId } })).status).toBe('FUNDS_LOCKED')
+      expect(await prisma.escrowEvent.count({ where: { escrowId } })).toBe(events)
+    }
+
+    // None, then only the seller's, then the buyer's for ANOTHER outpoint of the same transaction: refused each time.
+    const a = await newEscrow()
+    const txA = await fund(a)
+    await refusedUnchanged(a.escrow.id, a.ids.BUYER)
+    await authorize(a.escrow.id, 'SELLER', txA, 1)
+    await refusedUnchanged(a.escrow.id, a.ids.BUYER)
+    await authorize(a.escrow.id, 'BUYER', txA, 0)
+    await refusedUnchanged(a.escrow.id, a.ids.BUYER)
+    // The buyer held back here can still open a dispute.
+    await getDisputeService().raiseDispute(a.escrow.tradeId, a.ids.BUYER, 'payment mark held back')
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: a.escrow.id } })).status).toBe('DISPUTED')
+
+    // Both parties for the funded outpoint: the mark is recorded.
+    const b = await newEscrow()
+    const txB = await fund(b)
+    await authorize(b.escrow.id, 'SELLER', txB, 1)
+    await authorize(b.escrow.id, 'BUYER', txB, 1)
+    await escrowService.markPaymentSent(b.escrow.id, b.ids.BUYER)
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: b.escrow.id } })).status).toBe('PAYMENT_PENDING')
+  })
+
+  it("a buyer who signed the cooperative refund of the funded deposit cannot mark the payment: 409, nothing written; the seller's signature alone does not block it", async () => {
+    pg.requirePostgres('refund signed blocks the mark')
+    const { Psbt } = require('bitcoinjs-lib')
+    const ready = async () => {
+      const e = await newEscrow()
+      const txLockId = randomBytes(32).toString('hex')
+      await prisma.escrow.update({ where: { id: e.escrow.id }, data: { status: 'FUNDS_LOCKED', txLockId, txLockVout: 1, fundedAmount: '0.001' } })
+      for (const role of ['BUYER', 'SELLER']) {
+        await prisma.gen2DestinationAuthorization.create({ data: { escrowId: e.escrow.id, role, fundingTxid: txLockId, fundingVout: 1, address: 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk', signature: 'cd'.repeat(64) } })
+      }
+      // The refund plan of THIS deposit (its PSBT spends txLockId:1), as the node records it.
+      const psbt = new Psbt(); psbt.addInput({ hash: txLockId, index: 1 })
+      const txid = randomBytes(32).toString('hex')
+      await prisma.gen2SpendPlan.create({ data: { escrowId: e.escrow.id, kind: 'REFUND', path: 'BILATERAL', payee: 'SELLER', address: 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk', valueSats: 90_000n, feeSats: 10_000n, maxFeeRateSatPerVb: 5, txid, psbt: psbt.toBase64() } })
+      const sign = (role: string) => prisma.gen2SpendSignature.create({ data: { escrowId: e.escrow.id, txid, path: 'BILATERAL', role, pubkey: randomBytes(32).toString('hex'), signature: randomBytes(64).toString('hex') } })
+      return { e, sign }
+    }
+    // The buyer signed: refused with its own code, nothing written, no event.
+    const a = await ready()
+    await a.sign('BUYER')
+    const events = await prisma.escrowEvent.count({ where: { escrowId: a.e.escrow.id } })
+    await expect(escrowService.markPaymentSent(a.e.escrow.id, a.e.ids.BUYER)).rejects.toMatchObject({ statusCode: 409, code: 'GEN2_REFUND_SIGNED_BY_BUYER' })
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: a.e.escrow.id } })).status).toBe('FUNDS_LOCKED')
+    expect(await prisma.escrowEvent.count({ where: { escrowId: a.e.escrow.id } })).toBe(events)
+    // Only the seller signed: the mark is recorded.
+    const b = await ready()
+    await b.sign('SELLER')
+    await escrowService.markPaymentSent(b.e.escrow.id, b.e.ids.BUYER)
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: b.e.escrow.id } })).status).toBe('PAYMENT_PENDING')
+  })
+
   it("the records are append-only and their CHECKs hold (operator possession, write-once destination, spend plan, signatures and the one spend)", async () => {
     pg.requirePostgres('append-only')
     const e = await newEscrow()
@@ -219,5 +291,19 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     await prisma.escrow.update({ where: { id: e.escrow.id }, data: { status: 'FUNDS_LOCKED' } })
     await expect(escrowService.markPaymentSent(e.escrow.id, e.ids.BUYER)).rejects.toThrow(/already has a complete spend recorded/)
     expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrow.id } })).status).toBe('FUNDS_LOCKED')
+  })
+
+  it("the recovery-file record is one per party role, well-formed, and never rewritten or removed", async () => {
+    pg.requirePostgres('append-only')
+    const e = await newEscrow()
+    const rec = { escrowId: e.escrow.id, role: 'BUYER', fundingTxid: 'ab'.repeat(32), fundingVout: 0 }
+    const row = await prisma.gen2RecoveryFileRecord.create({ data: rec })
+    await expect(prisma.gen2RecoveryFileRecord.create({ data: rec })).rejects.toThrow() // one per (escrow, role)
+    await expect(prisma.gen2RecoveryFileRecord.update({ where: { id: row.id }, data: { fundingVout: 1 } })).rejects.toThrow()
+    await expect(prisma.gen2RecoveryFileRecord.delete({ where: { id: row.id } })).rejects.toThrow()
+    for (const bad of [{ role: 'ARBITER_1' }, { role: 'SELLER', fundingTxid: 'AB'.repeat(32) }, { role: 'SELLER', fundingVout: -1 }]) {
+      await expect(prisma.gen2RecoveryFileRecord.create({ data: { ...rec, ...bad } })).rejects.toThrow()
+    }
+    expect(await prisma.gen2RecoveryFileRecord.count({ where: { escrowId: e.escrow.id } })).toBe(1)
   })
 })

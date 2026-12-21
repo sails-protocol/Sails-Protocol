@@ -213,9 +213,20 @@ export class SailsIdentityModule {
     const { challenge } = await this.challenge(publicKey)
     assertLoginChallenge(challenge)
     const signature = sign(challenge, keypair.secretKey)
-    const result = await this.transport.post<AuthenticateResult>('/v1/identity/authenticate', { publicKey, signature })
+    return this.keepSession(await this.transport.post<AuthenticateResult>('/v1/identity/authenticate', { publicKey, signature }))
+  }
+
+  /** In cookie mode the token stays in the protected cookie: nothing is kept here and `sessionToken` is ''. */
+  private keepSession(result: AuthenticateResult): AuthenticateResult {
+    if (this.transport.session === 'cookie') return { participantId: result.participantId, sessionToken: '' }
     this.transport.setSessionToken(result.sessionToken)
     return result
+  }
+
+  /** Ends this session on the node now (Bearer or cookie); a token held here is dropped too. */
+  async logout(): Promise<void> {
+    await this.transport.post<{ loggedOut: true }>('/v1/identity/logout', {}, true)
+    this.transport.setSessionToken(null)
   }
 
   /**
@@ -236,9 +247,7 @@ export class SailsIdentityModule {
     assertLoginChallenge(challenge)
     const signatureBytes = await wallet.signMessage(utf8ToBytes(challenge))
     const signature = bytesToHex(signatureBytes)
-    const result = await this.transport.post<AuthenticateResult>('/v1/identity/authenticate', { publicKey: publicKeyHex, signature })
-    this.transport.setSessionToken(result.sessionToken)
-    return result
+    return this.keepSession(await this.transport.post<AuthenticateResult>('/v1/identity/authenticate', { publicKey: publicKeyHex, signature }))
   }
 }
 

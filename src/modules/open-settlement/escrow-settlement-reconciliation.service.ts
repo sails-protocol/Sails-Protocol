@@ -87,6 +87,8 @@ export interface ReconciliationReport {
   completionEffectsRecovered: Array<{ escrowId: string; obligationSkipped: boolean }>
   requiresManualReview: Array<{ escrowId: string; reason: string }>
   failed: Array<{ escrowId: string; error: string }>
+  // Gen-2 (MULTISIG_TAPROOT): escrows the node closed on its own because their recorded spend is buried (closeRecordedGen2Spends).
+  gen2Closed: Array<{ escrowId: string; txid: string; status: string }>
   // Sails Core Implementation Program M9-R (Recovery Closure) — PASS 0,
   // crash window C8: all required signatures were durably persisted but
   // the process died before claimEscrowTransition() ever ran. Distinct
@@ -1333,6 +1335,7 @@ export async function reconcilePendingSettlements(options: { projectionGraceMs?:
     recovered: [], completionEffectsRecovered: [], requiresManualReview: [], failed: [],
     resumedUnclaimed: [], alreadyClaimedConcurrently: [], projectionsRecovered: [], rulingFinalizationsRecovered: [], rulingFinalizationsDeferred: [], disputeArbitersRecovered: [],
     heldIncompatibleRounds: [], externallyCompleted: [], externalSpendUnreadable: [], externalSpendPendingConfirmation: [], externalSpendFundingUncertain: [],
+    gen2Closed: [],
   }
 
   await reconcileUnclaimedFullySignedPending(report)
@@ -1398,6 +1401,15 @@ export async function reconcilePendingSettlements(options: { projectionGraceMs?:
     } catch (err) {
       report.failed.push({ escrowId: 'external-spend:*', error: err instanceof Error ? err.message : String(err) })
     }
+  }
+
+  // Gen-2: the node closes an escrow whose recorded spend is buried, observe-only and bounded per tick. Last, so its
+  // explorer reads never delay the passes above. Required lazily: it loads the Gen-2 Bitcoin modules only when it runs.
+  try {
+    const { closeRecordedGen2Spends } = require('./gen2-spend.service') // eslint-disable-line @typescript-eslint/no-var-requires
+    await closeRecordedGen2Spends(report)
+  } catch (err) {
+    report.failed.push({ escrowId: 'gen2-close:*', error: err instanceof Error ? err.message : String(err) })
   }
 
   return report

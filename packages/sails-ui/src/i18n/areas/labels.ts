@@ -13,7 +13,7 @@ export default defineArea(
     'labels.network.test': 'Rede de teste',
     'labels.asset.referenceNote': 'Implementação de referência',
     'labels.asset.signingHoldNote': 'Assinatura pela interface não disponível por enquanto',
-    'labels.asset.devTestNote': 'Arkade em rede de teste, fechado no Day 0',
+    'labels.asset.devTestNote': 'Rede de teste, ainda não disponível.',
 
     'labels.payment.bankTransfer': 'Transferência bancária',
     'labels.payment.cryptoDirect': 'Cripto direto',
@@ -47,6 +47,7 @@ export default defineArea(
     'labels.disputeStatus.autoProposed': 'Sugestão automática',
 
     'labels.escrowType.multisig': 'Bitcoin com 2 de 3 assinaturas (você, a contraparte e um árbitro)',
+    'labels.escrowType.multisigTaproot': 'Bitcoin Taproot com 3 árbitros (rede de teste)',
     'labels.escrowType.lightningHodl': 'Arkade (rede de teste, não disponível)',
     'labels.escrowType.liquidCovenant': 'Liquid (em breve)',
     'labels.escrowType.wdkUsdtEvm': 'USDT sob custódia (não disponível)',
@@ -72,7 +73,7 @@ export default defineArea(
       'labels.network.test': 'Test network',
       'labels.asset.referenceNote': 'Reference implementation',
       'labels.asset.signingHoldNote': 'Signing in this interface not available for now',
-      'labels.asset.devTestNote': 'Arkade on a test network, closed for Day 0',
+      'labels.asset.devTestNote': 'Test network, not available yet.',
 
       'labels.payment.bankTransfer': 'Bank transfer',
       'labels.payment.cryptoDirect': 'Direct crypto',
@@ -106,6 +107,7 @@ export default defineArea(
       'labels.disputeStatus.autoProposed': 'Automatic suggestion',
 
       'labels.escrowType.multisig': 'Bitcoin with 2 of 3 signatures (you, the counterparty and an arbitrator)',
+      'labels.escrowType.multisigTaproot': 'Bitcoin Taproot with 3 arbitrators (test network)',
       'labels.escrowType.lightningHodl': 'Arkade (test network, unavailable)',
       'labels.escrowType.liquidCovenant': 'Liquid (coming soon)',
       'labels.escrowType.wdkUsdtEvm': 'Custodial USDT (unavailable)',
@@ -130,7 +132,7 @@ export default defineArea(
       'labels.network.test': 'Red de prueba',
       'labels.asset.referenceNote': 'Implementación de referencia',
       'labels.asset.signingHoldNote': 'Firma desde la interfaz no disponible por ahora',
-      'labels.asset.devTestNote': 'Arkade en red de prueba, cerrado para el Day 0',
+      'labels.asset.devTestNote': 'Red de prueba, aún no disponible.',
 
       'labels.payment.bankTransfer': 'Transferencia bancaria',
       'labels.payment.cryptoDirect': 'Cripto directo',
@@ -164,6 +166,7 @@ export default defineArea(
       'labels.disputeStatus.autoProposed': 'Sugerencia automática',
 
       'labels.escrowType.multisig': 'Bitcoin con 2 de 3 firmas (tú, la contraparte y un árbitro)',
+      'labels.escrowType.multisigTaproot': 'Bitcoin Taproot con 3 árbitros (red de prueba)',
       'labels.escrowType.lightningHodl': 'Arkade (red de prueba, no disponible)',
       'labels.escrowType.liquidCovenant': 'Liquid (próximamente)',
       'labels.escrowType.wdkUsdtEvm': 'USDT en custodia (no disponible)',
@@ -188,7 +191,7 @@ export default defineArea(
       'labels.network.test': 'Réseau de test',
       'labels.asset.referenceNote': 'Implémentation de référence',
       'labels.asset.signingHoldNote': 'Signature depuis l’interface non disponible pour le moment',
-      'labels.asset.devTestNote': 'Arkade sur réseau de test, fermé pour le Day 0',
+      'labels.asset.devTestNote': 'Réseau de test, pas encore disponible.',
 
       'labels.payment.bankTransfer': 'Virement bancaire',
       'labels.payment.cryptoDirect': 'Crypto direct',
@@ -222,6 +225,7 @@ export default defineArea(
       'labels.disputeStatus.autoProposed': 'Suggestion automatique',
 
       'labels.escrowType.multisig': 'Bitcoin avec 2 signatures sur 3 (vous, la contrepartie et un arbitre)',
+      'labels.escrowType.multisigTaproot': 'Bitcoin Taproot avec 3 arbitres (réseau de test)',
       'labels.escrowType.lightningHodl': 'Arkade (réseau de test, indisponible)',
       'labels.escrowType.liquidCovenant': 'Liquid (bientôt)',
       'labels.escrowType.wdkUsdtEvm': 'USDT en conservation (indisponible)',
@@ -246,7 +250,7 @@ export default defineArea(
       'labels.network.test': 'Testnetz',
       'labels.asset.referenceNote': 'Referenzimplementierung',
       'labels.asset.signingHoldNote': 'Signieren über die Oberfläche vorerst nicht verfügbar',
-      'labels.asset.devTestNote': 'Arkade im Testnetz, für Day 0 geschlossen',
+      'labels.asset.devTestNote': 'Testnetz, noch nicht verfügbar.',
 
       'labels.payment.bankTransfer': 'Banküberweisung',
       'labels.payment.cryptoDirect': 'Krypto direkt',
@@ -280,6 +284,7 @@ export default defineArea(
       'labels.disputeStatus.autoProposed': 'Automatischer Vorschlag',
 
       'labels.escrowType.multisig': 'Bitcoin mit 2 von 3 Signaturen (du, die Gegenpartei und eine Schiedsperson)',
+      'labels.escrowType.multisigTaproot': 'Bitcoin Taproot mit 3 Schiedspersonen (Testnetz)',
       'labels.escrowType.lightningHodl': 'Arkade (Testnetz, nicht verfügbar)',
       'labels.escrowType.liquidCovenant': 'Liquid (demnächst)',
       'labels.escrowType.wdkUsdtEvm': 'Verwahrtes USDT (nicht verfügbar)',
@@ -312,7 +317,7 @@ export default defineArea(
     ],
     custody: [
       'labels.disputeRuling.release', 'labels.disputeRuling.refund', 'labels.disputeRuling.split',
-      'labels.escrowType.multisig', 'labels.escrowType.lightningHodl', 'labels.escrowType.liquidCovenant',
+      'labels.escrowType.multisig', 'labels.escrowType.multisigTaproot', 'labels.escrowType.lightningHodl', 'labels.escrowType.liquidCovenant',
       'labels.escrowType.wdkUsdtEvm', 'labels.escrowType.safeGuardEvm', 'labels.escrowType.mock',
       'labels.asset.signingHoldNote',
     ],

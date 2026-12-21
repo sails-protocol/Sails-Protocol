@@ -132,13 +132,15 @@ affected.
   arbitration capability). For now it is enabled only on regtest.
 - A second BTC rail, MULTISIG_TAPROOT (Gen-2, regtest candidate), is used only when asked for by name
   (`GET .../commitment-terms?rail=MULTISIG_TAPROOT`, or `rail` in the proposed commitment) and only while
-  `GEN2_TAPROOT_ESCROW=true` on regtest. BTC stays on MULTISIG by default; a rail that is not open is refused
+  `GEN2_TAPROOT_ESCROW=true` on regtest, or on the signet rehearsal (`GEN2_REHEARSAL_NETWORK=signet` with
+  `MULTISIG_NETWORK=testnet`), where MULTISIG_TAPROOT is the only rail. BTC stays on MULTISIG by default; a rail that is not open is refused
   (`E25_RAIL_NOT_ENABLED`), never replaced by the other.
 - The two rails sign different arbitration policies:
   - MULTISIG (`sails-arbitration-multisig-fixed-v1`): one arbiter key fixed in the escrow script.
   - MULTISIG_TAPROOT (`sails-arbitration-gen2-quorum-v1/<digest>`): one designated person decides the dispute (the
     ruling key, `arbiterRef`). To execute the decision, the favoured party and at least two of the three operators must
-    sign; the operators check the decision and the destination but do not vote on who is right. The three operators
+    sign; the operators do not vote on who is right. The node checks the decision and the destination before it
+    finalizes the spend; the operators' own signing tool does not check them yet. The three operators
     are fixed by the policy version. `<digest>` is the SHA-256 of
     `sails-gen2-operator-set-v1`, then each operator's participant id and Ed25519 identity key in order, joined by 0x1F.
     The terms return the set in clear (`arbitration.operators`) so each party can check it. Each set is its own version:

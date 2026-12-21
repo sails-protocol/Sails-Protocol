@@ -66,9 +66,12 @@ const criticalRateLimit = createSharedRateLimit({
 // tests/escrowCreationSchemaParity.test.ts can inspect the REAL schema
 // object directly — proving parity against the canonical source, not a
 // reconstruction of it. No behavior change; visibility only.
+// The policy escrow type is accepted here only, asked for by name; the creation guard still decides (escrow.service.ts).
+// The shared schema package does not list it.
+export const ROUTE_ESCROW_TYPES = [...ESCROW_TYPE_VALUES, 'MULTISIG_TAPROOT'] as const
 export const createEscrowSchema = z.object({
   tradeId: z.string().min(1),
-  type: z.enum(ESCROW_TYPE_VALUES).optional(),
+  type: z.enum(ROUTE_ESCROW_TYPES).optional(),
   // 2026-08-15 security review — was z.string().min(1) (non-empty only,
   // no positive/finite check); see common/validation.ts's own header
   // comment for why that's the exact Bisq-incident bug class. Positivity

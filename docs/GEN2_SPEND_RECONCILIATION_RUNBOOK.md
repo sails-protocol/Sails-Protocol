@@ -13,6 +13,16 @@ Scope: `MULTISIG_TAPROOT` escrows (regtest only in this candidate). Code: `src/m
 The tables refuse UPDATE, DELETE and TRUNCATE. **Never edit them, the escrow row or the dispute row by SQL.** A recorded
 spend is a signed transaction: every case below either completes that same transaction or leaves the funds in the escrow.
 
+## Close by the node
+
+The settlement reconciler (the periodic tick, on by default, every `ESCROW_SETTLEMENT_RECONCILE_INTERVAL_MS`) closes a
+Gen-2 escrow on its own: when the funding outpoint is spent by the recorded spend with 3 confirmations, it makes the
+same move as step 3 below, recorded with the actor `system:gen2-close-reconciler`, and lists it in the report's
+`gen2Closed`. It only reads the explorer: it never sends, so a recorded spend that the network no longer sees (for
+example after a reorganization) stays waiting until a signer re-drives it. An outpoint spent by another transaction is
+reported for manual review with the code `GEN2_FOREIGN_SPEND` and nothing moves. Each tick reads at most 50 escrows
+within 15 s and resumes after the last one on the next tick.
+
 ## Re-driving a spend
 
 Any signer of the recorded spend calls the signature endpoint again (no kind needed). The node then:
@@ -60,7 +70,12 @@ npx ts-node --transpile-only scripts/resolve-held-settlement-provenance.ts --eff
 
 ## Known limits
 
-- Network and flag: every Gen-2 operation on an escrow is refused off regtest. `GEN2_TAPROOT_ESCROW` gates creation
+- Network and flag: every Gen-2 operation on an escrow runs on regtest only, or on signet only when the node sets
+  `GEN2_REHEARSAL_NETWORK=signet` with `MULTISIG_NETWORK=testnet` (testnet's address format, never the escrow's network).
+  The node refuses to boot with `GEN2_REHEARSAL_NETWORK` set unless it is `signet`, with `MULTISIG_NETWORK=testnet` and
+  `MOCK_ESCROW=false`.
+  On signet, the explorer's genesis block must be the public signet's before any operation; otherwise nothing is done.
+  An address never tells signet from testnet: proofs, destinations and recovery files name the network. `GEN2_TAPROOT_ESCROW` gates creation
   only: with it off, escrows already created keep their whole lifecycle (keys, proofs, deposit, destination, spend,
   reconciliation) under the same authorizations.
 - The escrow moves after 3 confirmations of the spend. A reorganization before that leaves it open ("waiting for

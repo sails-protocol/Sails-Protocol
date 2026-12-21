@@ -103,6 +103,9 @@ const mockBuildUnsignedRefund = jest.fn()
 const mockPayoutAddressFindUnique = jest.fn()
 const mockFinalizeRelease = jest.fn()
 const mockFinalizeRefund = jest.fn()
+// The Gen-2 amount floor (gen2-floor.ts, tested on its own): asked when a MULTISIG_TAPROOT escrow is created.
+const mockGen2Viable = jest.fn()
+jest.mock('../src/modules/open-settlement/gen2-floor', () => ({ assertGen2AmountViable: (...a: unknown[]) => mockGen2Viable(...a) }))
 // RFC-021 D9 (2026-08-02)
 const mockBuildUnsignedSplit = jest.fn()
 const mockFinalizeSplit = jest.fn()
@@ -173,9 +176,18 @@ const mockDurableEventFindFirst = jest.fn().mockResolvedValue(null)
 // through this tx passthrough, exactly like a real Prisma transaction).
 // ADR-005 - the live dispute a recorded ruling generation is compared against, inside the gate's transaction.
 const mockLiveDisputeFindUnique = jest.fn()
+// The policy escrow's payout-address check inside markPaymentSent(); other escrow types never read it.
+const mockGen2DestinationFindMany = jest.fn().mockResolvedValue([])
+// ...and its refund check: a buyer's signature on the refund plan of the funded deposit (none by default).
+const mockGen2SpendPlanFindUnique = jest.fn().mockResolvedValue(null)
+const mockGen2SpendSignatureFindUnique = jest.fn().mockResolvedValue(null)
 const mockTransaction = jest.fn(async (callback: (tx: any) => Promise<unknown>) =>
   callback({
     dispute: { findUnique: (...args: unknown[]) => mockLiveDisputeFindUnique(...args) },
+    gen2DestinationAuthorization: { findMany: (...args: unknown[]) => mockGen2DestinationFindMany(...args) },
+    gen2SpendBroadcast: { findUnique: async () => null },
+    gen2SpendPlan: { findUnique: (...args: unknown[]) => mockGen2SpendPlanFindUnique(...args) },
+    gen2SpendSignature: { findUnique: (...args: unknown[]) => mockGen2SpendSignatureFindUnique(...args) },
     economicDispositionAuthorization: { findUnique: async () => null, create: async ({ data }: any) => ({ id: 'eda-1', ...data }) },
     durableEventRecord: {
       create: (...args: unknown[]) => mockDurableEventCreate(...args),
@@ -223,6 +235,7 @@ const mockTransaction = jest.fn(async (callback: (tx: any) => Promise<unknown>) 
 
 // F4 A1: createEscrow() takes the pair lock; here the pair is always ready (the A1 behaviour itself is proven in tests/escrowCreateCommitmentPair.test.ts).
 // Its stored terms must equal the createEscrow() input (ESCROW_TERMS_MISMATCH otherwise): each test sets them via mockCommittedTrade().
+const mockCommittedPairFindUnique = jest.fn().mockResolvedValue(null) // the committed pair's rail, read when createEscrow() gets no type
 const mockLockPair = jest.fn(async () => ({ row: { id: 'pair-1', rail: 'MULTISIG', trade: { asset: 'BTC', amount: '0.001' } }, readiness: { ok: true }, t: new Date() }))
 jest.mock('../src/modules/open-p2p/commitment-pair.service', () => ({
   lockPairForEffect: (...args: unknown[]) => (mockLockPair as any)(...args),
@@ -241,6 +254,7 @@ jest.mock('../src/common/database', () => ({
       findFirst: (...args: unknown[]) => mockEscrowEventFindFirst(...args),
     },
     trade: { findUnique: (...args: unknown[]) => mockTradeFindUnique(...args) },
+    commitmentPair: { findUnique: (...args: unknown[]) => mockCommittedPairFindUnique(...args) },
     payoutAddress: { findUnique: (...args: unknown[]) => mockPayoutAddressFindUnique(...args) },
     // Missão 11 Fase 4.1 — createEscrow() now UNGUARDEDLY calls
     // escrowFeeSnapshotService.computeSnapshotFields() before creating the
@@ -287,6 +301,7 @@ import * as path from 'path'
 function mockCommittedTrade(id: string, terms: { asset: string; amount: string; rail?: string }) {
   mockTradeFindUnique.mockResolvedValue({ id, buyerId: 'buyer-1', sellerId: 'seller-1', escrowId: null, tradeIntentId: 'anchor-1', asset: terms.asset, amount: terms.amount })
   if (terms.rail) mockLockPair.mockResolvedValue({ row: { id: 'pair-1', rail: terms.rail, trade: { asset: terms.asset, amount: terms.amount } }, readiness: { ok: true }, t: new Date() })
+  mockCommittedPairFindUnique.mockResolvedValue(terms.rail ? { rail: terms.rail, state: 'COMMITTED' } : null)
 }
 
 import { offCurvePubkeyHex, NOT_BELOW_PRIME_PUBKEY_HEX } from './helpers/offCurvePubkey'
@@ -299,15 +314,15 @@ describe('createEscrow() — no longer populates multisigAddr immediately (clien
     mockEscrowFeatureFlag = false
   })
 
-  it('does NOT call getDepositAddress for a MULTISIG escrow at creation time', async () => {
+  it('does NOT call getDepositAddress for a MULTISIG request at creation time (refused: Gen-1 creation is closed)', async () => {
+  // Gen-1 creation closed by code (expectation changed on purpose): a MULTISIG request is refused before any address work.
     mockCommittedTrade('trade-1', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
-    mockEscrowCreate.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001', multisigAddr: null })
 
-    const result = await escrowService.createEscrow({ tradeId: 'trade-1', type: 'MULTISIG' as any, lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')
+    await expect(escrowService.createEscrow({ tradeId: 'trade-1', type: 'MULTISIG' as any, lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')).rejects.toMatchObject({ code: 'GEN1_CREATION_CLOSED' })
 
     expect(mockGetDepositAddress).not.toHaveBeenCalled()
     expect(mockEscrowUpdate).not.toHaveBeenCalled()
-    expect(result.multisigAddr).toBeNull()
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
   })
 
   it('does NOT call getDepositAddress for a non-MULTISIG escrow either', async () => {
@@ -327,13 +342,13 @@ describe('createEscrow() — asset-aware default type (multisig-coverage-per-ass
     mockEscrowFeatureFlag = false
   })
 
-  it('defaults an omitted type to MULTISIG for a BTC trade', async () => {
+  it('an omitted type on a BTC trade whose committed rail is MULTISIG is refused, never created as Gen-1', async () => {
+  // Gen-1 creation closed by code (expectation changed on purpose): the BTC default no longer creates MULTISIG.
     mockCommittedTrade('trade-1', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
-    mockEscrowCreate.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001' })
 
-    await escrowService.createEscrow({ tradeId: 'trade-1', lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')
+    await expect(escrowService.createEscrow({ tradeId: 'trade-1', lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')).rejects.toMatchObject({ statusCode: 409, code: 'GEN1_CREATION_CLOSED' })
 
-    expect(mockEscrowCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: 'MULTISIG' }) }))
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
   })
 
   // Despacho 064 (expectation changed on purpose, declared in the PR): LN_BTC used to default to LIGHTNING_HODL here; the
@@ -383,6 +398,25 @@ describe('createEscrow() — asset-aware default type (multisig-coverage-per-ass
 
     expect(mockEscrowCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: 'MOCK' }) }))
   })
+
+  it("an omitted type on a non-BTC trade whose committed pair names another rail is refused, and nothing is written", async () => {
+    mockCommittedTrade('trade-7', { asset: 'USDT_ERC20', amount: '5', rail: 'MULTISIG' })
+
+    // The pair's rail is not followed for a non-BTC asset: the canonical type is resolved, then refused against the pair.
+    await expect(escrowService.createEscrow({ tradeId: 'trade-7', lockedAmount: '5', asset: 'USDT_ERC20' as any }, 'buyer-1'))
+      .rejects.toMatchObject({ statusCode: 409, code: 'ESCROW_TERMS_MISMATCH', message: expect.stringMatching(/committed rail/) })
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
+  })
+
+  it("an omitted type on a pair committed on MOCK is refused outside production too (USDT and BTC), and nothing is written", async () => {
+    mockCommittedTrade('trade-8', { asset: 'USDT_ERC20', amount: '5', rail: 'MOCK' })
+    await expect(escrowService.createEscrow({ tradeId: 'trade-8', lockedAmount: '5', asset: 'USDT_ERC20' as any }, 'buyer-1'))
+      .rejects.toMatchObject({ statusCode: 409, code: 'ESCROW_TERMS_MISMATCH', message: expect.stringMatching(/committed rail/) })
+    mockCommittedTrade('trade-9', { asset: 'BTC', amount: '0.001', rail: 'MOCK' })
+    await expect(escrowService.createEscrow({ tradeId: 'trade-9', lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1'))
+      .rejects.toMatchObject({ statusCode: 409, code: 'GEN1_CREATION_CLOSED' }) // MOCK is not followed: BTC resolves to its default type
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
+  })
 })
 
 describe('createEscrow() — MOCK escrow production-eligibility gate (Issue #229)', () => {
@@ -398,6 +432,19 @@ describe('createEscrow() — MOCK escrow production-eligibility gate (Issue #229
 
     await expect(
       escrowService.createEscrow({ tradeId: 'trade-prod-1', type: 'MOCK', lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')
+    ).rejects.toThrow(/not economically eligible in production/)
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
+  })
+
+  it("in production both forms on a pair committed on MOCK are refused, without a type and with an explicit MOCK, and nothing is written", async () => {
+    isProductionFlag = true
+    mockCommittedTrade('trade-prod-mock-pair', { asset: 'USDT_ERC20', amount: '5', rail: 'MOCK' })
+
+    await expect(
+      escrowService.createEscrow({ tradeId: 'trade-prod-mock-pair', lockedAmount: '5', asset: 'USDT_ERC20' as any }, 'buyer-1')
+    ).rejects.toThrow(/Escrow type 'WDK_USDT_EVM' is not economically eligible in production/) // the pair's MOCK is not followed: the asset's own type, refused in production
+    await expect(
+      escrowService.createEscrow({ tradeId: 'trade-prod-mock-pair', type: 'MOCK', lockedAmount: '5', asset: 'USDT_ERC20' as any }, 'buyer-1')
     ).rejects.toThrow(/not economically eligible in production/)
     expect(mockEscrowCreate).not.toHaveBeenCalled()
   })
@@ -442,23 +489,19 @@ describe('createEscrow() — MOCK escrow production-eligibility gate (Issue #229
 
   it('does not affect a real, non-MOCK explicit type in production', async () => {
     isProductionFlag = true
+  // Gen-1 creation closed by code (expectation changed on purpose): the MOCK production gate still does not apply to a real type; MULTISIG now stops at the Gen-1 guard instead.
     mockCommittedTrade('trade-prod-3', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
-    mockEscrowCreate.mockResolvedValue({ id: 'escrow-prod-3', tradeId: 'trade-prod-3', type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001' })
 
-    await escrowService.createEscrow({ tradeId: 'trade-prod-3', type: 'MULTISIG' as any, lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')
-
-    expect(mockEscrowCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: 'MULTISIG' }) }))
+    await expect(escrowService.createEscrow({ tradeId: 'trade-prod-3', type: 'MULTISIG' as any, lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')).rejects.toMatchObject({ code: 'GEN1_CREATION_CLOSED' })
   })
 
   it('does not affect an omitted type in production — the implicit default (already gated by RT-001/MOCK_ESCROW at boot) is untouched', async () => {
     isProductionFlag = true
     mockEscrowFeatureFlag = false // RT-001 already guarantees this in a real production boot
+  // Gen-1 creation closed by code (expectation changed on purpose): the omitted type takes the committed MULTISIG rail and stops at the Gen-1 guard.
     mockCommittedTrade('trade-prod-4', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
-    mockEscrowCreate.mockResolvedValue({ id: 'escrow-prod-4', tradeId: 'trade-prod-4', type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001' })
 
-    await escrowService.createEscrow({ tradeId: 'trade-prod-4', lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')
-
-    expect(mockEscrowCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: 'MULTISIG' }) }))
+    await expect(escrowService.createEscrow({ tradeId: 'trade-prod-4', lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')).rejects.toMatchObject({ code: 'GEN1_CREATION_CLOSED' })
   })
 })
 
@@ -732,10 +775,12 @@ describe('getSettlementProvider() / escrow.service.ts economic methods — persi
       expect(matches).toHaveLength(1)
     })
 
-    it('a real, registered, always-eligible type (MULTISIG) is unaffected by the generic check — production creation and dispatch both still succeed', async () => {
+    // Gen-1 creation closed by code (expectation changed on purpose): dispatch for existing MULTISIG escrows still succeeds
+    // in production; a new MULTISIG escrow is refused with GEN1_CREATION_CLOSED (see the Gen-1 describe at the end).
+    it('a real, registered, always-eligible type (MULTISIG) is unaffected by the generic check — production dispatch still succeeds; its creation is closed', async () => {
       isProductionFlag = true
       expect(() => getSettlementProvider('MULTISIG')).not.toThrow()
-      expect(resolveEscrowType('BTC' as any, 'MULTISIG' as any)).toBe('MULTISIG')
+      expect(() => resolveEscrowType('BTC' as any, 'MULTISIG' as any)).toThrow(expect.objectContaining({ code: 'GEN1_CREATION_CLOSED' }))
     })
 
     // Issue #220 — the three reference-only/testnet-only rails, each refused
@@ -782,22 +827,20 @@ describe('createEscrow() — resolved via canonical SettlementScope/Provider reg
     mockEscrowFeatureFlag = false
   })
 
-  it('resolves an omitted type to MULTISIG for BTC via the canonical registry (same outcome as before, new mechanism)', async () => {
-    mockCommittedTrade('trade-btc-1', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
-    mockEscrowCreate.mockResolvedValue({ id: 'escrow-btc-1', tradeId: 'trade-btc-1', type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001' })
+  it('the canonical registry still resolves an omitted BTC type to MULTISIG (no committed pair), which the Gen-1 guard then refuses', async () => {
+  // Gen-1 creation closed by code (expectation changed on purpose): resolution unchanged, creation refused.
+    mockCommittedTrade('trade-btc-1', { asset: 'BTC', amount: '0.001' })
 
-    await escrowService.createEscrow({ tradeId: 'trade-btc-1', lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')
+    await expect(escrowService.createEscrow({ tradeId: 'trade-btc-1', lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')).rejects.toMatchObject({ code: 'GEN1_CREATION_CLOSED' })
 
-    expect(mockEscrowCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: 'MULTISIG' }) }))
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
   })
 
   it('validates a client-supplied type "MULTISIG" for BTC against the canonical registry (simulates the SDK\'s own client-side default, the real Reference UI path)', async () => {
+  // Gen-1 creation closed by code (expectation changed on purpose): the client-supplied MULTISIG passes the registry check and stops at the Gen-1 guard.
     mockCommittedTrade('trade-btc-2', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
-    mockEscrowCreate.mockResolvedValue({ id: 'escrow-btc-2', tradeId: 'trade-btc-2', type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001' })
 
-    await escrowService.createEscrow({ tradeId: 'trade-btc-2', type: 'MULTISIG' as any, lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')
-
-    expect(mockEscrowCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: 'MULTISIG' }) }))
+    await expect(escrowService.createEscrow({ tradeId: 'trade-btc-2', type: 'MULTISIG' as any, lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')).rejects.toMatchObject({ code: 'GEN1_CREATION_CLOSED' })
   })
 
   it('rejects a client-supplied type for BTC that disagrees with the canonical registry (never silently trusts the caller)', async () => {
@@ -971,12 +1014,13 @@ describe('createEscrow() — refuses a resolved type with no registered Settleme
     // path — already proven extensively above (canonical-registry
     // describe block), repeated once here as this block's own explicit
     // positive-path witness.
-    mockCommittedTrade('trade-ms-243', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
-    mockEscrowCreate.mockResolvedValue({ id: 'escrow-ms-243', tradeId: 'trade-ms-243', type: 'MULTISIG', asset: 'BTC', lockedAmount: '0.001' })
+  // Gen-1 creation closed by code (expectation changed on purpose): the positive witness uses another registered, eligible type.
+    mockCommittedTrade('trade-ms-243', { asset: 'USDT_ERC20', amount: '5', rail: 'WDK_USDT_EVM' })
+    mockEscrowCreate.mockResolvedValue({ id: 'escrow-ms-243', tradeId: 'trade-ms-243', type: 'WDK_USDT_EVM', asset: 'USDT_ERC20', lockedAmount: '5' })
 
-    await escrowService.createEscrow({ tradeId: 'trade-ms-243', type: 'MULTISIG' as any, lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')
+    await escrowService.createEscrow({ tradeId: 'trade-ms-243', type: 'WDK_USDT_EVM' as any, lockedAmount: '5', asset: 'USDT_ERC20' as any }, 'buyer-1')
 
-    expect(mockEscrowCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: 'MULTISIG' }) }))
+    expect(mockEscrowCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: 'WDK_USDT_EVM' }) }))
   })
 
   it('MOCK semantics are unchanged outside production — still creates successfully (registered AND eligible)', async () => {
@@ -1933,6 +1977,7 @@ describe('getEscrow() / getEscrowByTrade() — includes custodyModel (Missão 11
 describe("MULTISIG_TAPROOT — explicit, gated, never swapped, moves nothing", () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    mockGen2Viable.mockResolvedValue(undefined)
     mockEscrowFeatureFlag = false
     isProductionFlag = false
     gen2Flag = true
@@ -1948,7 +1993,7 @@ describe("MULTISIG_TAPROOT — explicit, gated, never swapped, moves nothing", (
     await expect(create('trade-tr-1', 'MULTISIG_TAPROOT')).rejects.toThrow(/turned off/)
     gen2Flag = true
     gen2Network = 'testnet'
-    await expect(create('trade-tr-1', 'MULTISIG_TAPROOT')).rejects.toThrow(/regtest-only/)
+    await expect(create('trade-tr-1', 'MULTISIG_TAPROOT')).rejects.toThrow(/do not run on/)
     expect(mockEscrowCreate).not.toHaveBeenCalled()
   })
 
@@ -1956,9 +2001,12 @@ describe("MULTISIG_TAPROOT — explicit, gated, never swapped, moves nothing", (
     mockCommittedTrade('trade-tr-2', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
     await expect(create('trade-tr-2', 'MULTISIG_TAPROOT')).rejects.toThrow(/committed rail/)
     mockCommittedTrade('trade-tr-3', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG_TAPROOT' })
-    await expect(create('trade-tr-3')).rejects.toThrow(/committed rail/)
-    await expect(create('trade-tr-3', 'MULTISIG')).rejects.toThrow(/committed rail/)
+    await expect(create('trade-tr-3', 'MULTISIG')).rejects.toMatchObject({ code: 'GEN1_CREATION_CLOSED' }) // never reaches the rail check: Gen-1 is closed
     expect(mockEscrowCreate).not.toHaveBeenCalled()
+    // Expectation changed on purpose: without a type the escrow takes the committed rail verbatim, so a Gen-2 pair now
+    // creates its Gen-2 escrow (it used to resolve to MULTISIG and be refused on the rail).
+    await create('trade-tr-3')
+    expect(mockEscrowCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ type: 'MULTISIG_TAPROOT' }) })
   })
 
   it("created as MULTISIG_TAPROOT when asked for by name, open, and committed on that rail; a non-BTC asset is refused", async () => {
@@ -1967,6 +2015,18 @@ describe("MULTISIG_TAPROOT — explicit, gated, never swapped, moves nothing", (
     expect(mockEscrowCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ type: 'MULTISIG_TAPROOT', commitmentPairId: 'pair-1' }) })
     mockCommittedTrade('trade-tr-5', { asset: 'USDT', amount: '1', rail: 'MULTISIG_TAPROOT' })
     await expect(create('trade-tr-5', 'MULTISIG_TAPROOT', 'USDT', '1')).rejects.toThrow(/holds BTC/)
+  })
+
+  it("the amount must clear the Gen-2 floor when the escrow is created: a refusal keeps its code and persists nothing; other rails never ask", async () => {
+    mockCommittedTrade('trade-tr-6', { asset: 'BTC', amount: '0.00005', rail: 'MULTISIG_TAPROOT' })
+    mockGen2Viable.mockRejectedValueOnce(Object.assign(new Error('below the floor'), { statusCode: 409, code: 'GEN2_FEE_TOO_HIGH_FOR_AMOUNT' }))
+    await expect(create('trade-tr-6', 'MULTISIG_TAPROOT', 'BTC', '0.00005')).rejects.toMatchObject({ code: 'GEN2_FEE_TOO_HIGH_FOR_AMOUNT' })
+    expect(mockGen2Viable).toHaveBeenCalledWith(5000, 'GEN2_FEE_TOO_HIGH_FOR_AMOUNT')
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
+    mockGen2Viable.mockClear()
+    mockCommittedTrade('trade-tr-7', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
+    await create('trade-tr-7', 'MULTISIG').catch(() => undefined)
+    expect(mockGen2Viable).not.toHaveBeenCalled()
   })
 
   it("its provider resolves; it binds funding but refuses every spend (DISABLED); it is neither a signature-collection nor a client-key (P2WSH) rail", async () => {
@@ -1995,5 +2055,145 @@ describe("MULTISIG_TAPROOT — explicit, gated, never swapped, moves nothing", (
     expect(caught).toBeInstanceOf(EscrowError)
     expect((caught as InstanceType<typeof EscrowError>).reason).toBe('DISABLED')
     expect(() => getSettlementProvider('MULTISIG_TAPROOT')).toThrow(/not economically eligible in production/)
+  })
+})
+
+// Gen-1 (MULTISIG) creation is closed by a code constant (gen1-creation.ts), read only at creation, in resolveEscrowType().
+describe("Gen-1 creation closed by code: GEN1_CREATION_CLOSED, no fallback, read only at creation", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockGen2Viable.mockResolvedValue(undefined)
+    mockEscrowFeatureFlag = false
+    isProductionFlag = false
+    gen2Flag = true
+    gen2Network = 'regtest'
+  })
+  afterAll(() => { gen2Flag = undefined; gen2Network = undefined })
+  const create = (tradeId: string, type?: string) =>
+    escrowService.createEscrow({ tradeId, ...(type ? { type: type as any } : {}), lockedAmount: '0.001', asset: 'BTC' as any }, 'buyer-1')
+  const codeOf = (fn: () => unknown): unknown => { try { fn(); return undefined } catch (e) { return (e as { code?: unknown }).code } }
+
+  it("a BTC request without a type and an explicit MULTISIG are refused with 409 GEN1_CREATION_CLOSED, in production and outside it, before persistence; never swapped for MULTISIG_TAPROOT", async () => {
+    mockCommittedTrade('trade-g1-1', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
+    for (const type of [undefined, 'MULTISIG']) {
+      await expect(create('trade-g1-1', type)).rejects.toMatchObject({ statusCode: 409, code: 'GEN1_CREATION_CLOSED' })
+      for (const prod of [true, false]) {
+        isProductionFlag = prod
+        expect(codeOf(() => resolveEscrowType('BTC' as any, type as any))).toBe('GEN1_CREATION_CLOSED')
+      }
+      isProductionFlag = false
+    }
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
+  })
+
+  it("without a type, the escrow takes the committed pair's rail verbatim: a Gen-2 pair creates MULTISIG_TAPROOT (the Market's default create call)", async () => {
+    mockCommittedTrade('trade-g1-3', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG_TAPROOT' })
+    await create('trade-g1-3')
+    expect(mockCommittedPairFindUnique).toHaveBeenCalledWith({ where: { committedAnchorRef: 'anchor-1' }, select: { rail: true, state: true } })
+    expect(mockEscrowCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ type: 'MULTISIG_TAPROOT' }) })
+  })
+
+  it("a Gen-1 commitment is never converted to Gen-2: a MULTISIG pair, no committed pair, or a pair not COMMITTED all end in GEN1_CREATION_CLOSED with nothing stored", async () => {
+    mockCommittedTrade('trade-g1-4', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
+    await expect(create('trade-g1-4')).rejects.toMatchObject({ statusCode: 409, code: 'GEN1_CREATION_CLOSED' })
+    mockCommittedPairFindUnique.mockResolvedValue(null)
+    await expect(create('trade-g1-4')).rejects.toMatchObject({ code: 'GEN1_CREATION_CLOSED' })
+    mockCommittedPairFindUnique.mockResolvedValue({ rail: 'MULTISIG_TAPROOT', state: 'PARTIALLY_SIGNED' })
+    await expect(create('trade-g1-4')).rejects.toMatchObject({ code: 'GEN1_CREATION_CLOSED' }) // only the COMMITTED pair counts
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
+  })
+
+  it("an explicit type still wins and is checked against the committed rail under the pair lock: MULTISIG_TAPROOT on a MULTISIG pair is refused", async () => {
+    mockCommittedTrade('trade-g1-5', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG' })
+    await expect(create('trade-g1-5', 'MULTISIG_TAPROOT')).rejects.toThrow(/committed rail/)
+    expect(mockEscrowCreate).not.toHaveBeenCalled()
+  })
+
+  it("MULTISIG_TAPROOT asked for by name is still created", async () => {
+    mockCommittedTrade('trade-g1-2', { asset: 'BTC', amount: '0.001', rail: 'MULTISIG_TAPROOT' })
+    await create('trade-g1-2', 'MULTISIG_TAPROOT')
+    expect(mockEscrowCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ type: 'MULTISIG_TAPROOT' }) })
+  })
+
+  it("one guard: a closed code constant, called once in resolveEscrowType, imported by nothing else in src; existing Gen-1 escrows still resolve their provider", () => {
+    const guard = require('../src/modules/open-settlement/gen1-creation')
+    expect(guard.GEN1_CREATION_OPEN).toBe(false)
+    const service = fs.readFileSync(path.join(__dirname, '..', 'src', 'modules', 'open-settlement', 'escrow.service.ts'), 'utf8')
+    expect(service.match(/assertGen1CreationOpen\(/g)).toHaveLength(1)
+    expect(resolveEscrowType.toString()).toMatch(/assertGen1CreationOpen/)
+    const importers: string[] = []
+    const walk = (dir: string) => { for (const f of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, f.name); if (f.isDirectory()) walk(p); else if (p.endsWith('.ts') && /gen1-creation/.test(fs.readFileSync(p, 'utf8'))) importers.push(path.relative(path.join(__dirname, '..'), p).replace(/\\/g, '/')) } }
+    walk(path.join(__dirname, '..', 'src'))
+    expect(importers.sort()).toEqual(['src/modules/open-settlement/escrow.service.ts'])
+    expect(() => getSettlementProvider('MULTISIG')).not.toThrow() // dispatch for existing Gen-1 escrows is not gated
+  })
+})
+
+describe("markPaymentSent() — the payout-address requirement is the policy escrow's only", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    isProductionFlag = false
+  })
+
+  it("a WDK_USDT_EVM escrow in FUNDS_LOCKED moves to PAYMENT_PENDING on the buyer's mark, with its event, and never reads payout authorizations", async () => {
+    const locked = { id: 'escrow-wdk-pay', tradeId: 'trade-wdk-pay', type: 'WDK_USDT_EVM', asset: 'USDT_ERC20', status: 'FUNDS_LOCKED', txLockId: 'ab'.repeat(32), txLockVout: 0 }
+    mockEscrowFindUnique.mockResolvedValueOnce(locked).mockResolvedValue({ ...locked, status: 'PAYMENT_PENDING' })
+    mockTradeFindUnique.mockResolvedValue({ id: 'trade-wdk-pay', buyerId: 'buyer-1', sellerId: 'seller-1' })
+    mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
+
+    const updated = await escrowService.markPaymentSent('escrow-wdk-pay', 'buyer-1')
+
+    expect(updated).toMatchObject({ status: 'PAYMENT_PENDING' })
+    expect(mockEscrowUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'escrow-wdk-pay', status: 'FUNDS_LOCKED' }), data: expect.objectContaining({ status: 'PAYMENT_PENDING' }) }))
+    expect(mockEscrowEventCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ escrowId: 'escrow-wdk-pay', fromStatus: 'FUNDS_LOCKED', toStatus: 'PAYMENT_PENDING' }) }))
+    expect(mockGen2DestinationFindMany).not.toHaveBeenCalled()
+  })
+})
+
+describe("markPaymentSent() — a buyer who signed the refund of the funded deposit cannot mark the payment", () => {
+  const DEPOSIT = 'cd'.repeat(32)
+  const planOn = (txid: string, vout: number) => { const { Psbt } = require('bitcoinjs-lib'); const p = new Psbt(); p.addInput({ hash: txid, index: vout }); return { txid: 'ef'.repeat(32), psbt: p.toBase64() } }
+  const locked = { id: 'escrow-g2-pay', tradeId: 'trade-g2-pay', type: 'MULTISIG_TAPROOT', asset: 'BTC', status: 'FUNDS_LOCKED', txLockId: DEPOSIT, txLockVout: 1 }
+  beforeEach(() => {
+    jest.clearAllMocks()
+    isProductionFlag = false
+    mockEscrowFindUnique.mockResolvedValueOnce(locked).mockResolvedValue({ ...locked, status: 'PAYMENT_PENDING' })
+    mockTradeFindUnique.mockResolvedValue({ id: 'trade-g2-pay', buyerId: 'buyer-1', sellerId: 'seller-1' })
+    mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
+    mockGen2DestinationFindMany.mockResolvedValue([{ role: 'BUYER' }, { role: 'SELLER' }])
+    // Only the BUYER's signature exists on the plan's txid.
+    mockGen2SpendSignatureFindUnique.mockImplementation(async ({ where }: any) => (where.escrowId_txid_role.role === 'BUYER' && where.escrowId_txid_role.txid === 'ef'.repeat(32) ? { id: 'sig-buyer' } : null))
+  })
+  afterAll(() => { mockGen2DestinationFindMany.mockResolvedValue([]); mockGen2SpendPlanFindUnique.mockResolvedValue(null); mockGen2SpendSignatureFindUnique.mockResolvedValue(null) })
+
+  it("the buyer's refund signature on this deposit's plan: 409 GEN2_REFUND_SIGNED_BY_BUYER, no transition, no event", async () => {
+    mockGen2SpendPlanFindUnique.mockResolvedValue(planOn(DEPOSIT, 1))
+    await expect(escrowService.markPaymentSent('escrow-g2-pay', 'buyer-1')).rejects.toMatchObject({ statusCode: 409, code: 'GEN2_REFUND_SIGNED_BY_BUYER' })
+    expect(mockGen2SpendPlanFindUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { escrowId_path_kind: { escrowId: 'escrow-g2-pay', path: 'BILATERAL', kind: 'REFUND' } } }))
+    expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
+    expect(mockEscrowEventCreate).not.toHaveBeenCalled()
+  })
+
+  it("a refund plan of another outpoint (or another output of the same transaction) does not block the mark", async () => {
+    for (const [i, [txid, vout]] of ([['aa'.repeat(32), 1], [DEPOSIT, 0]] as const).entries()) {
+      if (i > 0) { // beforeEach queued the first escrow read; queue it again for each later call
+        jest.clearAllMocks()
+        mockEscrowFindUnique.mockResolvedValueOnce(locked).mockResolvedValue({ ...locked, status: 'PAYMENT_PENDING' })
+        mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
+      }
+      mockGen2SpendPlanFindUnique.mockResolvedValue(planOn(txid, vout))
+      await expect(escrowService.markPaymentSent('escrow-g2-pay', 'buyer-1')).resolves.toMatchObject({ status: 'PAYMENT_PENDING' })
+    }
+  })
+
+  it("only the seller signed (or no refund plan at all): the mark passes", async () => {
+    mockGen2SpendPlanFindUnique.mockResolvedValue(planOn(DEPOSIT, 1))
+    mockGen2SpendSignatureFindUnique.mockImplementation(async ({ where }: any) => (where.escrowId_txid_role.role === 'SELLER' ? { id: 'sig-seller' } : null))
+    await expect(escrowService.markPaymentSent('escrow-g2-pay', 'buyer-1')).resolves.toMatchObject({ status: 'PAYMENT_PENDING' })
+    jest.clearAllMocks()
+    mockEscrowFindUnique.mockResolvedValueOnce(locked).mockResolvedValue({ ...locked, status: 'PAYMENT_PENDING' })
+    mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
+    mockGen2SpendPlanFindUnique.mockResolvedValue(null)
+    await expect(escrowService.markPaymentSent('escrow-g2-pay', 'buyer-1')).resolves.toMatchObject({ status: 'PAYMENT_PENDING' })
   })
 })

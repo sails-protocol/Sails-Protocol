@@ -117,8 +117,13 @@ const mockEscrowFundingEvidenceFindMany = jest.fn().mockResolvedValue([])
 // top-level prisma mock below uses, so existing assertions on
 // mockEscrowUpdateMany etc. see the call regardless of which path it
 // went through, exactly like a real Prisma transaction would.
+// Prazos v6 §2.4: the Gen-2 "seen on the network" read openDispute makes before its lock, and the recorded spend it re-reads inside.
+const mockGen2SpendSeen = jest.fn().mockResolvedValue(null)
+const mockGen2BroadcastFindUnique = jest.fn().mockResolvedValue(null)
+jest.mock('../src/modules/open-settlement/gen2-spend.service', () => ({ gen2SpendSeen: (...a: unknown[]) => mockGen2SpendSeen(...a) }))
 const mockTransaction = jest.fn(async (callback: (tx: unknown) => Promise<unknown>) =>
   callback({
+    gen2SpendBroadcast: { findUnique: (...args: unknown[]) => mockGen2BroadcastFindUnique(...args) },
     escrow: {
       updateMany: (...args: unknown[]) => mockEscrowUpdateMany(...args),
       findUnique: (...args: unknown[]) => mockEscrowFindUnique(...args),
@@ -572,6 +577,13 @@ describe('escrowService — ownership/IDOR checks (gap audit)', () => {
       const result = await escrowService.markPaymentSent('escrow-1', 'buyer-1')
       expect(result.status).toBe('PAYMENT_PENDING')
     })
+
+    it("Gen-2 with a complete spend recorded: refused by its own code GEN2_SPEND_RECORDED, never claimed (prazos v6 §2.4 item 4)", async () => {
+      mockEscrowFindUnique.mockResolvedValue({ ...baseEscrow, type: 'MULTISIG_TAPROOT', status: 'FUNDS_LOCKED' })
+      mockGen2BroadcastFindUnique.mockReset().mockResolvedValue({ id: 'b-1' })
+      await expect(escrowService.markPaymentSent('escrow-1', 'buyer-1')).rejects.toMatchObject({ statusCode: 409, code: 'GEN2_SPEND_RECORDED', message: expect.stringMatching(/already has a complete spend recorded/) })
+      expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
+    })
   })
 
   describe('refundFunds', () => {
@@ -681,6 +693,40 @@ describe('escrowService — ownership/IDOR checks (gap audit)', () => {
       const result = await escrowService.openDispute('escrow-1', 'seller-1', 'reason', recordDispute)
       expect(mockEscrowUpdateMany).toHaveBeenCalledWith({ where: { id: 'escrow-1', status: 'FUNDS_LOCKED' }, data: { status: 'DISPUTED' } })
       expect(result).toEqual({ id: 'dispute-1' })
+    })
+
+    describe("Gen-2 spend already on the network (prazos v6 4.1-16)", () => {
+      const TXID = 'cd'.repeat(32)
+      beforeEach(() => {
+        mockEscrowFindUnique.mockResolvedValue({ ...baseEscrow, type: 'MULTISIG_TAPROOT', status: 'PAYMENT_PENDING' })
+        mockGen2SpendSeen.mockReset().mockResolvedValue(null)
+        mockGen2BroadcastFindUnique.mockReset().mockResolvedValue({ txid: TXID })
+      })
+
+      it("seen by the recorded txid: 409 GEN2_SPEND_ALREADY_SENT, nothing claimed or recorded", async () => {
+        mockGen2SpendSeen.mockResolvedValue({ txid: TXID, seen: true, unavailable: false })
+        await expect(escrowService.openDispute('escrow-1', 'buyer-1', 'reason', recordDispute)).rejects.toMatchObject({ statusCode: 409, code: 'GEN2_SPEND_ALREADY_SENT' })
+        expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
+        expect(recordDispute).not.toHaveBeenCalled()
+      })
+      it("recorded but not seen (state 2): the dispute is accepted", async () => {
+        mockGen2SpendSeen.mockResolvedValue({ txid: TXID, seen: false, unavailable: false })
+        expect(await escrowService.openDispute('escrow-1', 'seller-1', 'reason', recordDispute)).toEqual({ id: 'dispute-1' })
+      })
+      it("explorer unavailable: proves nothing, the dispute is accepted", async () => {
+        mockGen2SpendSeen.mockResolvedValue({ txid: TXID, seen: false, unavailable: true })
+        expect(await escrowService.openDispute('escrow-1', 'buyer-1', 'reason', recordDispute)).toEqual({ id: 'dispute-1' })
+      })
+      it("seen, but the spend re-read under the lock is another txid: no refusal on a stale read", async () => {
+        mockGen2SpendSeen.mockResolvedValue({ txid: TXID, seen: true, unavailable: false })
+        mockGen2BroadcastFindUnique.mockResolvedValue({ txid: 'ef'.repeat(32) })
+        expect(await escrowService.openDispute('escrow-1', 'buyer-1', 'reason', recordDispute)).toEqual({ id: 'dispute-1' })
+      })
+      it("not a Gen-2 escrow: the network is not read", async () => {
+        mockEscrowFindUnique.mockResolvedValue({ ...baseEscrow, status: 'FUNDS_LOCKED' })
+        await escrowService.openDispute('escrow-1', 'buyer-1', 'reason', recordDispute)
+        expect(mockGen2SpendSeen).not.toHaveBeenCalled()
+      })
     })
   })
 })

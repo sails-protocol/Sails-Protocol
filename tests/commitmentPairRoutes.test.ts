@@ -95,6 +95,23 @@ describe('commitment pair rail and policy rules', () => {
     expect(rails({ MULTISIG_NETWORK: 'testnet', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true' })).toEqual([])
   })
 
+  it("item 1d: the signet rehearsal (explicit) opens Gen-2 alone; the legacy rail never runs off regtest; nothing on mainnet", () => {
+    const rails = (env: Record<string, string | undefined>) => [...load({ NODE_ENV: 'development', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true', MOCK_ESCROW: 'false', ...env }).commitmentEnabledRails()]
+    expect(rails({ MULTISIG_NETWORK: 'testnet', GEN2_REHEARSAL_NETWORK: 'signet' })).toEqual(['MULTISIG_TAPROOT'])
+    expect(rails({ MULTISIG_NETWORK: 'testnet', GEN2_REHEARSAL_NETWORK: 'signet', GEN2_TAPROOT_ESCROW: undefined })).toEqual([])
+    expect(rails({ MULTISIG_NETWORK: 'regtest', GEN2_REHEARSAL_NETWORK: undefined })).toEqual(['MULTISIG', 'MULTISIG_TAPROOT'])
+  })
+
+  it("item 1e: the signet rehearsal refuses to boot without its required settings (the mock escrow skips the pair)", () => {
+    const boot = (env: Record<string, string | undefined>) => () => load({ NODE_ENV: 'development', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true', MOCK_ESCROW: 'false', MULTISIG_NETWORK: 'testnet', GEN2_REHEARSAL_NETWORK: 'signet', ...env })
+    expect(boot({})).not.toThrow()
+    for (const env of [
+      { MOCK_ESCROW: undefined }, { MOCK_ESCROW: 'true' },
+      { GEN2_REHEARSAL_NETWORK: 'testnet' }, { GEN2_REHEARSAL_NETWORK: 'Signet' }, { GEN2_REHEARSAL_NETWORK: '' },
+      { MULTISIG_NETWORK: 'regtest' }, { MULTISIG_NETWORK: 'bitcoin', MULTISIG_FUNDING_REQUIRED_CONFIRMATIONS: '6' },
+    ]) expect(boot(env)).toThrow(/Refusing to boot the signet rehearsal/)
+  })
+
   it("item 1c (Q3): no step swaps rails, in either direction; an unopened rail asked for by name is refused", async () => {
     const refused = { code: 'E25_RAIL_NOT_ENABLED' }
     const proposeWith = (rail: unknown) => ({ idempotencyKey: 'k', trade: { commitment: { rail }, declaredDigest: 'd', takerSignature: 's' }, arbitration: { commitment: {}, declaredDigest: 'd', takerSignature: 's' } })

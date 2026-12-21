@@ -35,6 +35,8 @@ const MOCK_MENTIONS: Record<string, number> = {
   'tests/integration/pendingRoundLifecycleHarness.ts': 0,
   'tests/integration/pendingRoundLifecycleProcesses.test.ts': 0,
   'tests/integration/postBroadcastFeeRecovery.test.ts': 0,
+  // Stores the existing Gen-1 escrows of the migrated suites (new Gen-1 creation is closed by code).
+  'tests/integration/helpers/gen1EscrowFixture.ts': 0,
   'tests/integration/rulingFinalizationEligibility.test.ts': 6,
   'tests/integration/semanticTransitionRecordAtomicity.test.ts': 0,
   'tests/integration/settlementProvenanceFailClosed.test.ts': 0,
@@ -57,14 +59,16 @@ describe('migrated suites do not escape the F4 binding through MOCK', () => {
   })
 
   it('MUTANT: turning one MULTISIG escrow into MOCK (the vetoed bypass) changes the count and is caught', () => {
-    const real = readFileSync(join(ROOT, 'tests/integration/pendingRoundLifecycleHarness.ts'), 'utf8')
+    // The harness's Gen-1 escrows are stored by the shared fixture, so the bypass would be made there.
+    const real = readFileSync(join(ROOT, 'tests/integration/helpers/gen1EscrowFixture.ts'), 'utf8')
     const mutated = real.replace("type: 'MULTISIG'", "type: 'MOCK'")
     expect(mutated).not.toBe(real)
-    expect(countMockMentions(mutated)).not.toBe(MOCK_MENTIONS['tests/integration/pendingRoundLifecycleHarness.ts'])
+    expect(countMockMentions(mutated)).not.toBe(MOCK_MENTIONS['tests/integration/helpers/gen1EscrowFixture.ts'])
   })
 
   it('the pinned list is not vacuous: it covers the inventory suites and the harness', () => {
     expect(Object.keys(MOCK_MENTIONS).length).toBeGreaterThanOrEqual(30)
     expect(MOCK_MENTIONS['tests/integration/pendingRoundLifecycleHarness.ts']).toBe(0)
+    expect(MOCK_MENTIONS['tests/integration/helpers/gen1EscrowFixture.ts']).toBe(0)
   })
 })

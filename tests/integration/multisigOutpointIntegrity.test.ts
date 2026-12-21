@@ -18,6 +18,7 @@ import { registerTestParticipant, registerTestParticipantWithKey, closeTestRedis
 import { commitTradePair, acceptedEnvelopeFor } from './helpers/committedPairFixture'
 import { MULTISIG_CAPABILITY_PROFILE_V1 } from '@satsails/p2p-schemas'
 import { participantKeys } from './pendingRoundLifecycleHarness'
+import { insertGen1Escrow } from './helpers/gen1EscrowFixture' // new Gen-1 creation is closed by code: an existing Gen-1 escrow row
 
 describe('MULTISIG outpoint integrity — real Postgres (Missão 10)', () => {
   jest.setTimeout(30_000)
@@ -106,7 +107,7 @@ describe('MULTISIG outpoint integrity — real Postgres (Missão 10)', () => {
     })
     const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: buyer.id, amount: '0.001', acceptedEnvelopeId: await acceptedEnvelopeFor(prisma, seller, offer) })
     await commitTradePair(prisma, trade.id, seller, buyer) // F4 deny-by-default: the COMMITTED pair of this trade
-    const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' }, seller.id)
+    const escrow = await insertGen1Escrow(prisma, { tradeId: trade.id, lockedAmount: '0.001' })
     // Missão 11 Fase 9.1.1 — fail-closed capability declaration required.
     await escrowService.submitParticipantKey(escrow.id, buyer.id, buyerPubkey, MULTISIG_CAPABILITY_PROFILE_V1)
     await escrowService.submitParticipantKey(escrow.id, seller.id, sellerPubkey, MULTISIG_CAPABILITY_PROFILE_V1)

@@ -1,7 +1,8 @@
 import { prisma } from '../../common/database'
 import { NotFoundError, EscrowError, ForbiddenError, ValidationError, SettlementExecutedError, AppError } from '../../common/errors'
+import { assertGen1CreationOpen } from './gen1-creation'
 import { assertRailOpen } from '../../common/day0-closed-rails'
-import { assertGen2CreationOpen } from './gen2-gate'
+import { assertGen2CreationOpen, GEN2_RAIL } from './gen2-gate'
 import { assertFundingOpen } from '../../common/funding-gate'
 import { EscrowType } from '../../common/types/trade'
 import type { AssetType } from '../../common/types'
@@ -201,6 +202,8 @@ function mapDistributionPolicyFreezesShape(escrow: any): any {
 // redeclaring their own copy. See packages/sails-p2p-schemas/src/escrow.ts
 // for the full rationale and scope.
 export type { CreateEscrowInput }
+/** What a create request may carry: the public input, plus the policy escrow type, asked for by name only (see resolveEscrowTypeCandidate). */
+export type CreateEscrowRequest = Omit<CreateEscrowInput, 'type'> & { type?: CreateEscrowInput['type'] | 'MULTISIG_TAPROOT' }
 
 // VERTICAL-SLICE-1 (2026-09-12), generalized by Mission 4 (2026-09-14,
 // docs/ADAPTIVE_EXECUTION_CAPABILITY_ROUTING.md) — the point where
@@ -313,6 +316,7 @@ export type { CreateEscrowInput }
 function resolveEscrowType(asset: AssetType, explicitType: EscrowType | undefined): EscrowType {
   assertRailOpen({ asset }) // Despacho 064
   const resolved = resolveEscrowTypeCandidate(asset, explicitType)
+  assertGen1CreationOpen(resolved) // closed by code; no fallback to another type
   assertRailOpen({ escrowType: resolved }) // Despacho 064: also an explicit LIGHTNING_HODL for a scope-less asset
   getSettlementProvider(resolved)
   return resolved
@@ -445,7 +449,7 @@ export class EscrowService {
   // required now — same "buyer or seller of the trade" bar every other
   // trade-mutating method in this file already enforces (see e.g.
   // submitParticipantKey()'s identical check a few lines below).
-  async createEscrow(input: CreateEscrowInput, participantId: string) {
+  async createEscrow(input: CreateEscrowRequest, participantId: string) {
     assertFundingOpen('create escrow')
     // Reads Trade only to validate existence — this is a read, not a write,
     // so it does not violate the module boundary (OpenSettlement may read
@@ -457,7 +461,12 @@ export class EscrowService {
     }
     if (trade.escrowId) throw new EscrowError('Trade already has an escrow')
 
-    const type = resolveEscrowType(input.asset, input.type)
+    // Without a type, a BTC escrow takes the rail of the trade's own committed (signed) pair, verbatim: a Gen-1 rail
+    // stays Gen-1 (and is refused while Gen-1 creation is closed), never converted to another type. Other assets, and a
+    // pair on MOCK, keep the resolution they had before. The pair's readiness and the rail match are checked again under
+    // the pair lock below.
+    const requestedType = input.type ?? (config.features.mockEscrow ? undefined : await committedRailOf(trade.tradeIntentId, input.asset))
+    const type = resolveEscrowType(input.asset, requestedType)
 
     // Missão 11 Fase 4.1 §4 — computed BEFORE the escrow row exists and
     // folded into the SAME insert below, not a separate best-effort update
@@ -486,6 +495,13 @@ export class EscrowService {
     // anything else, F4_AUDITORIA_ORDEM_DE_LOCKS). Every type but MOCK refuses without a ready pair; MOCK (exempt only where the database
     // has its deployment_mode row) takes the pair when there is one and otherwise leaves the decision to the database trigger.
     assertEscrowMatchesTrade(input, trade)
+    if (type === GEN2_RAIL) {
+      // The trade enters the Gen-2 rail here: its amount must clear the node's floor at the current fee estimate
+      // (gen2-floor.ts, loaded only for this rail). Checked again before the deposit address is issued.
+      const { assertGen2AmountViable } = require('./gen2-floor') // eslint-disable-line @typescript-eslint/no-var-requires
+      const { btcDecimalToSats } = require('./btc-amount') // eslint-disable-line @typescript-eslint/no-var-requires
+      await assertGen2AmountViable(btcDecimalToSats(input.lockedAmount), 'GEN2_FEE_TOO_HIGH_FOR_AMOUNT')
+    }
 
     const escrow = await prisma.$transaction(async (tx) => {
       let commitmentPairId: string | undefined
@@ -822,7 +838,26 @@ export class EscrowService {
       }
       // A Gen-2 escrow whose complete spend is already recorded cannot change course: PAYMENT_PENDING could not take its refund.
       if (escrow.type === 'MULTISIG_TAPROOT' && (await tx.gen2SpendBroadcast.findUnique({ where: { escrowId }, select: { id: true } }))) {
-        throw new EscrowError(`Escrow ${escrowId} already has a complete spend recorded: payment can no longer be confirmed.`)
+        // Its own code: the screen maps it by code to "being sent", never to "sent" (prazos v6 §2.4 item 4).
+        throw new AppError(`Escrow ${escrowId} already has a complete spend recorded: payment can no longer be confirmed.`, 409, 'GEN2_SPEND_RECORDED')
+      }
+      // A Gen-2 payment is marked only once both parties authorized a payout address for THIS funded outpoint, so both
+      // spend paths can be signed before the payment outside the escrow. Only this transition; disputes stay open.
+      if (escrow.type === 'MULTISIG_TAPROOT') {
+        const authorized = escrow.txLockId && escrow.txLockVout !== null && escrow.txLockVout !== undefined
+          ? await tx.gen2DestinationAuthorization.findMany({ where: { escrowId, role: { in: ['BUYER', 'SELLER'] }, fundingTxid: escrow.txLockId, fundingVout: escrow.txLockVout }, select: { role: true } })
+          : []
+        if (!['BUYER', 'SELLER'].every((role) => authorized.some((a) => a.role === role))) {
+          throw new AppError('Both parties must authorize a payout address for the funded deposit before the payment is marked as sent.', 409, 'GEN2_PAYOUT_ADDRESSES_REQUIRED')
+        }
+        // A buyer who signed the cooperative refund of THIS funded outpoint cannot then mark the payment: that signature stays
+        // valid on the network while the deposit is unspent. Refund signatures are recorded under this same lock (gen2-spend).
+        const refund = await tx.gen2SpendPlan.findUnique({ where: { escrowId_path_kind: { escrowId, path: 'BILATERAL', kind: 'REFUND' } }, select: { txid: true, psbt: true } })
+        const spends = refund ? (require('bitcoinjs-lib') as typeof import('bitcoinjs-lib')).Psbt.fromBase64(refund.psbt).txInputs[0] : undefined // eslint-disable-line @typescript-eslint/no-var-requires
+        const ofThisDeposit = !!spends && Buffer.from(spends.hash).reverse().toString('hex') === escrow.txLockId && spends.index === escrow.txLockVout
+        if (refund && ofThisDeposit && (await tx.gen2SpendSignature.findUnique({ where: { escrowId_txid_role: { escrowId, txid: refund.txid, role: 'BUYER' } }, select: { id: true } }))) {
+          throw new AppError('The buyer already signed the refund of this deposit: the payment can no longer be marked as sent. Open a dispute if you already paid.', 409, 'GEN2_REFUND_SIGNED_BY_BUYER')
+        }
       }
       return this.repo.claimTransition(escrowId, escrow.status, 'PAYMENT_PENDING', tx)
     })
@@ -996,9 +1031,23 @@ export class EscrowService {
       throw new ForbiddenError(`${triggeredBy} is not a party to trade ${trade.id}`)
     }
 
+    // A Gen-2 spend already SEEN on the network cannot be undone by a dispute: refuse a new one (a report through the
+    // support channel stays possible; it never touches the escrow). The explorer is read before the lock (never inside
+    // it); inside, the recorded spend is read again and must be the same txid. Recorded but not seen, or the explorer
+    // unreadable, proves nothing: the dispute is accepted.
+    const seen = escrow.type === 'MULTISIG_TAPROOT'
+      ? await (require('./gen2-spend.service') as typeof import('./gen2-spend.service')).gen2SpendSeen(escrowId) // eslint-disable-line @typescript-eslint/no-var-requires
+      : null
+
     // Atomic conditional update — see lockFunds()'s comment: a concurrent opener claims 0 rows and its whole
     // transaction rolls back. Dispute's @@unique([tradeId]) (2026-07-19 security round) still rejects a second row.
     const { transitionId, record } = await withEscrowFundingLock(escrowId, async (tx) => {
+      if (seen?.seen) {
+        const recorded = await tx.gen2SpendBroadcast.findUnique({ where: { escrowId }, select: { txid: true } })
+        if (recorded?.txid === seen.txid) {
+          throw new AppError(`Escrow ${escrowId}'s spend ${seen.txid} is already on the network: a dispute cannot undo it.`, 409, 'GEN2_SPEND_ALREADY_SENT')
+        }
+      }
       await claimEscrowTransition(escrowId, escrow.status, 'DISPUTED', tx)
       const transitionId = await recordEscrowTransition(tx, escrowId, escrow.status, 'DISPUTED', triggeredBy, 'settlement.escrow.disputed', {}, reason)
       return { transitionId, record: await recordDispute(tx) }
@@ -1421,6 +1470,17 @@ function assertEscrowMatchesTrade(input: { asset: string; lockedAmount: string }
   if (input.asset !== trade.asset) throw escrowTermsMismatch('asset')
   if (!new Prisma.Decimal(input.lockedAmount).equals(new Prisma.Decimal(trade.amount.toString()))) throw escrowTermsMismatch('amount')
 }
+/**
+ * The rail of a BTC trade's COMMITTED pair, read by the trade's own Intent; undefined when there is none, for any other
+ * asset, and for a MOCK pair (MOCK is only ever asked for by name, and refused in production either way).
+ */
+async function committedRailOf(anchorRef: string | null | undefined, asset: string): Promise<EscrowType | undefined> {
+  if (!anchorRef || asset !== 'BTC') return undefined
+  const pair = await prisma.commitmentPair.findUnique({ where: { committedAnchorRef: anchorRef }, select: { rail: true, state: true } })
+  if (pair?.rail === 'MOCK') return undefined
+  return pair?.state === 'COMMITTED' ? (pair.rail as EscrowType) : undefined
+}
+
 function assertEscrowMatchesCommitment(input: { asset: string; lockedAmount: string }, type: string, pair: { trade: unknown; rail: string }) {
   const terms = (pair.trade ?? {}) as { asset?: unknown; amount?: unknown }
   if (terms.asset !== input.asset) throw escrowTermsMismatch('committed asset')

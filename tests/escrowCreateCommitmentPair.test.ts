@@ -18,9 +18,11 @@ const mockFindById = jest.fn()
 jest.mock('../src/modules/open-p2p/trade-repository', () => ({ tradeRepository: { findById: (...a: unknown[]) => mockFindById(...a) } }))
 jest.mock('../src/modules/open-settlement/escrow-fee-snapshot.service', () => ({ escrowFeeSnapshotService: { computeSnapshotFields: jest.fn(async () => null), computeCommittedSnapshotFields: jest.fn(async () => null) } }))
 jest.mock('../src/common/events/event-bus', () => ({ eventBus: { emit: jest.fn(async () => undefined) } }))
-jest.mock('../src/config', () => ({ get config() { return { isProduction: false, features: { fundingOpen: true, mockEscrow: false, enforceCapabilities: false, requireDualApprovalForRelease: false }, trade: { defaultTimelockHours: 24 }, settlement: { trustedArbitrators: [] }, multisig: { network: 'testnet' }, arkade: { seed: '' } } } }))
+jest.mock('../src/config', () => ({ get config() { return { isProduction: false, features: { fundingOpen: true, gen2TaprootEscrow: true, mockEscrow: false, enforceCapabilities: false, requireDualApprovalForRelease: false }, trade: { defaultTimelockHours: 24 }, settlement: { trustedArbitrators: [] }, multisig: { network: 'regtest' }, arkade: { seed: '' } } } }))
 jest.mock('@tetherto/wdk-wallet-evm', () => ({ __esModule: true, default: class FakeWalletManagerEvm {} }))
 jest.mock('@arkade-os/sdk', () => ({ SeedIdentity: { fromSeed: jest.fn() }, MultisigTapscript: { encode: jest.fn() }, CSVMultisigTapscript: { encode: jest.fn() }, VtxoScript: class {} }))
+// New Gen-1 (MULTISIG) creation is closed by code: the real type of these binding checks is MULTISIG_TAPROOT, whose floor is out of scope here.
+jest.mock('../src/modules/open-settlement/gen2-floor', () => ({ assertGen2AmountViable: jest.fn(async () => undefined) }))
 jest.mock('@scure/btc-signer', () => ({ Transaction: { fromPSBT: jest.fn() } }))
 
 import { EscrowService } from '../src/modules/open-settlement/escrow.service'
@@ -43,23 +45,23 @@ describe('createEscrow() A1: bound to the COMMITTED pair of the trade\'s own Int
 
   it('a ready pair: the escrow is created in the SAME transaction, AFTER the pair lock, carrying the pair id', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
-    mockLock.mockImplementation(async () => { order.push('lock'); return { row: pair('pair-7', 'MULTISIG'), readiness: { ok: true }, t: new Date() } })
-    await service.createEscrow(input('MULTISIG'), 'buyer-1')
+    mockLock.mockImplementation(async () => { order.push('lock'); return { row: pair('pair-7', 'MULTISIG_TAPROOT'), readiness: { ok: true }, t: new Date() } })
+    await service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')
     expect(mockLock).toHaveBeenCalledWith(txMarker, { anchorRef: 'anchor-1' })
     expect(order).toEqual(['tx:open', 'lock', 'repo.create', 'tx:close'])
-    expect(repoCreate.mock.calls[0][0]).toMatchObject({ type: 'MULTISIG', commitmentPairId: 'pair-7' })
+    expect(repoCreate.mock.calls[0][0]).toMatchObject({ type: 'MULTISIG_TAPROOT', commitmentPairId: 'pair-7' })
     expect(repoCreate.mock.calls[0][1]).toBe(txMarker) // the INSERT runs on the transaction that holds the lock
   })
 
   it('a real type refuses when the pair is not ready (any readiness code), and when the trade has no anchor: nothing is created', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
     mockLock.mockResolvedValue({ row: null, readiness: { ok: false, code: 'E25_COMMITMENT_MISSING' }, t: new Date() })
-    await expect(service.createEscrow(input('MULTISIG'), 'buyer-1')).rejects.toThrow(/no executable commitment pair \(E25_COMMITMENT_MISSING\)/)
-    mockLock.mockResolvedValue({ row: pair('p', 'MULTISIG'), readiness: { ok: false, code: 'E25_NOT_COMMITTED' }, t: new Date() })
-    await expect(service.createEscrow(input('MULTISIG'), 'buyer-1')).rejects.toThrow(/E25_NOT_COMMITTED/)
+    await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')).rejects.toThrow(/no executable commitment pair \(E25_COMMITMENT_MISSING\)/)
+    mockLock.mockResolvedValue({ row: pair('p', 'MULTISIG_TAPROOT'), readiness: { ok: false, code: 'E25_NOT_COMMITTED' }, t: new Date() })
+    await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')).rejects.toThrow(/E25_NOT_COMMITTED/)
     mockFindById.mockResolvedValue(trade()) // no tradeIntentId
     mockLock.mockClear()
-    await expect(service.createEscrow(input('MULTISIG'), 'buyer-1')).rejects.toThrow(EscrowError)
+    await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')).rejects.toThrow(EscrowError)
     expect(mockLock).not.toHaveBeenCalled()
     expect(repoCreate).not.toHaveBeenCalled()
   })
@@ -76,9 +78,10 @@ describe('createEscrow() A1: bound to the COMMITTED pair of the trade\'s own Int
 
   it('the escrow period is the node-configured one: a caller-supplied timelockHours is ignored', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
-    mockLock.mockResolvedValue({ row: pair('pair-7', 'MULTISIG'), readiness: { ok: true }, t: new Date() })
-    await service.createEscrow({ ...input('MULTISIG'), timelockHours: 9999 }, 'buyer-1')
-    await service.createEscrow({ ...input('MULTISIG'), timelockHours: 1 }, 'buyer-1')
+    // Gen-1 creation is closed (gen1-creation.ts): the period rule is proved on the open rail.
+    mockLock.mockResolvedValue({ row: pair('pair-7', 'MULTISIG_TAPROOT'), readiness: { ok: true }, t: new Date() })
+    await service.createEscrow({ ...input('MULTISIG_TAPROOT'), timelockHours: 9999 }, 'buyer-1')
+    await service.createEscrow({ ...input('MULTISIG_TAPROOT'), timelockHours: 1 }, 'buyer-1')
     const { config } = jest.requireMock('../src/config')
     expect(config.trade.defaultTimelockHours).toBeGreaterThan(0)
     expect(repoCreate.mock.calls[0][0].timelockHours).toBe(config.trade.defaultTimelockHours)
@@ -87,7 +90,7 @@ describe('createEscrow() A1: bound to the COMMITTED pair of the trade\'s own Int
 
   it('a trade the caller is not a party to is refused BEFORE any pair lock (no lock without authorization)', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
-    await expect(service.createEscrow(input('MULTISIG'), 'stranger')).rejects.toThrow(/not a counterparty/)
+    await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'stranger')).rejects.toThrow(/not a counterparty/)
     expect(mockLock).not.toHaveBeenCalled()
   })
 })
@@ -99,67 +102,67 @@ describe("createEscrow(): its asset/amount are the trade's and its committed pai
     mockLock.mockReset(); mockFindById.mockReset()
     repoCreate = jest.fn(async (data: any) => ({ id: 'escrow-1', tradeId: data.tradeId, type: data.type, asset: data.asset, lockedAmount: data.lockedAmount }))
     service = new EscrowService({ create: repoCreate } as any)
-    mockLock.mockResolvedValue({ row: pair('pair-1', 'MULTISIG'), readiness: { ok: true }, t: new Date() })
+    mockLock.mockResolvedValue({ row: pair('pair-1', 'MULTISIG_TAPROOT'), readiness: { ok: true }, t: new Date() })
   })
 
   it('refuses an input asset different from the trade asset, before any pair lock: nothing is created', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1', asset: 'USDT' }))
-    await expect(service.createEscrow(input('MULTISIG'), 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
+    await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
     expect(mockLock).not.toHaveBeenCalled()
     expect(repoCreate).not.toHaveBeenCalled()
   })
 
   it('refuses an input lockedAmount different from the trade amount (0.002 vs 0.001): nothing is created', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
-    await expect(service.createEscrow({ ...input('MULTISIG'), lockedAmount: '0.002' }, 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
+    await expect(service.createEscrow({ ...input('MULTISIG_TAPROOT'), lockedAmount: '0.002' }, 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
     expect(repoCreate).not.toHaveBeenCalled()
   })
 
   it('refuses when the committed pair amount differs from the input even though the trade matches: nothing is created', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
-    mockLock.mockResolvedValue({ row: pair('pair-1', 'MULTISIG', { amount: '0.002' }), readiness: { ok: true }, t: new Date() })
-    await expect(service.createEscrow(input('MULTISIG'), 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
+    mockLock.mockResolvedValue({ row: pair('pair-1', 'MULTISIG_TAPROOT', { amount: '0.002' }), readiness: { ok: true }, t: new Date() })
+    await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
     expect(repoCreate).not.toHaveBeenCalled()
   })
 
   it('refuses when the committed pair rail differs from the resolved escrow type: nothing is created', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
     mockLock.mockResolvedValue({ row: pair('pair-1', 'LIGHTNING_HODL'), readiness: { ok: true }, t: new Date() })
-    await expect(service.createEscrow(input('MULTISIG'), 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
+    await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
     expect(repoCreate).not.toHaveBeenCalled()
   })
 
   it('refuses when the committed pair ASSET differs from the input even though the trade matches: nothing is created', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
-    mockLock.mockResolvedValue({ row: pair('pair-1', 'MULTISIG', { asset: 'USDT_ERC20' }), readiness: { ok: true }, t: new Date() })
-    await expect(service.createEscrow(input('MULTISIG'), 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
+    mockLock.mockResolvedValue({ row: pair('pair-1', 'MULTISIG_TAPROOT', { asset: 'USDT_ERC20' }), readiness: { ok: true }, t: new Date() })
+    await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
     expect(repoCreate).not.toHaveBeenCalled()
   })
 
   // The trade check alone: the input equals the committed pair (0.002) but not the trade (0.001).
   it('refuses an input that matches the committed pair amount but not the trade amount: nothing is created', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
-    mockLock.mockResolvedValue({ row: pair('pair-1', 'MULTISIG', { amount: '0.002' }), readiness: { ok: true }, t: new Date() })
-    await expect(service.createEscrow({ ...input('MULTISIG'), lockedAmount: '0.002' }, 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
+    mockLock.mockResolvedValue({ row: pair('pair-1', 'MULTISIG_TAPROOT', { amount: '0.002' }), readiness: { ok: true }, t: new Date() })
+    await expect(service.createEscrow({ ...input('MULTISIG_TAPROOT'), lockedAmount: '0.002' }, 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
     expect(repoCreate).not.toHaveBeenCalled()
   })
 
   it('refuses one satoshi less than the trade amount (0.00099999 vs 0.001): nothing is created', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
-    await expect(service.createEscrow({ ...input('MULTISIG'), lockedAmount: '0.00099999' }, 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
+    await expect(service.createEscrow({ ...input('MULTISIG_TAPROOT'), lockedAmount: '0.00099999' }, 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
     expect(repoCreate).not.toHaveBeenCalled()
   })
 
   it('refuses the trade amount written in satoshis instead of BTC (100000 vs 0.001, a 1e8 scale error): nothing is created', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
-    await expect(service.createEscrow({ ...input('MULTISIG'), lockedAmount: '100000' }, 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
+    await expect(service.createEscrow({ ...input('MULTISIG_TAPROOT'), lockedAmount: '100000' }, 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
     expect(repoCreate).not.toHaveBeenCalled()
   })
 
   it('accepts amounts equal as decimals but written differently (0.00100000 vs 0.001)', async () => {
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
-    await service.createEscrow({ ...input('MULTISIG'), lockedAmount: '0.00100000' }, 'buyer-1')
-    expect(repoCreate.mock.calls[0][0]).toMatchObject({ type: 'MULTISIG', commitmentPairId: 'pair-1', lockedAmount: '0.00100000' })
+    await service.createEscrow({ ...input('MULTISIG_TAPROOT'), lockedAmount: '0.00100000' }, 'buyer-1')
+    expect(repoCreate.mock.calls[0][0]).toMatchObject({ type: 'MULTISIG_TAPROOT', commitmentPairId: 'pair-1', lockedAmount: '0.00100000' })
   })
 })
 
@@ -173,27 +176,45 @@ describe('createEscrow(): with break-even, registered payout addresses must be o
     repoCreate = jest.fn(async (data: any) => ({ id: 'escrow-1', tradeId: data.tradeId, type: data.type, asset: data.asset, lockedAmount: data.lockedAmount }))
     service = new EscrowService({ create: repoCreate } as any)
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
-    mockLock.mockResolvedValue({ row: pair('pair-1', 'MULTISIG'), readiness: { ok: true }, t: new Date() })
+    mockLock.mockResolvedValue({ row: pair('pair-1', 'MULTISIG_TAPROOT'), readiness: { ok: true }, t: new Date() })
     escrowFeeSnapshotService.computeCommittedSnapshotFields.mockResolvedValueOnce({ feePolicyVersionId: 'committed-1' })
     mockPolicyFind.mockResolvedValue({ smallTradeRule: { breakEven } })
   })
 
   it('a registered P2PKH payout address is refused (409 PAYOUT_TYPE_NOT_ALLOWED), read from the committed policy: nothing is created', async () => {
-    mockPayoutFind.mockResolvedValue([{ address: 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx' }, { address: 'mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn' }])
-    await expect(service.createEscrow(input('MULTISIG'), 'buyer-1')).rejects.toMatchObject({ code: 'PAYOUT_TYPE_NOT_ALLOWED' })
+    mockPayoutFind.mockResolvedValue([{ address: 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080' }, { address: 'mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn' }])
+    await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')).rejects.toMatchObject({ code: 'PAYOUT_TYPE_NOT_ALLOWED', message: expect.stringMatching(/of type P2PKH/) })
     expect((mockPolicyFind.mock.calls[0] as any)[0]).toMatchObject({ where: { id: 'committed-1' } })
     expect((mockPayoutFind.mock.calls[0] as any)[0]).toMatchObject({ where: { participantId: { in: ['buyer-1', 'seller-1'] }, asset: 'BTC' } })
     expect(repoCreate).not.toHaveBeenCalled()
   })
 
   it('allowed types pass; a policy without breakEven checks nothing', async () => {
-    mockPayoutFind.mockResolvedValue([{ address: 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx' }])
-    await service.createEscrow(input('MULTISIG'), 'buyer-1')
+    mockPayoutFind.mockResolvedValue([{ address: 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080' }])
+    await service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')
     expect(repoCreate).toHaveBeenCalledTimes(1)
     escrowFeeSnapshotService.computeCommittedSnapshotFields.mockResolvedValueOnce({ feePolicyVersionId: 'committed-2' })
     mockPolicyFind.mockResolvedValue({ smallTradeRule: {} })
     mockPayoutFind.mockClear()
-    await service.createEscrow(input('MULTISIG'), 'buyer-1')
+    await service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')
     expect(mockPayoutFind).not.toHaveBeenCalled()
+  })
+})
+
+describe('createEscrow(): a refusal of the committed fee snapshot is propagated, and nothing is stored', () => {
+  const { escrowFeeSnapshotService } = require('../src/modules/open-settlement/escrow-fee-snapshot.service')
+  const { AppError } = require('../src/common/errors')
+
+  it("a committed rate above the node's ceiling: createEscrow rejects with the same 409 FEE_RATE_ABOVE_CEILING and never calls repo.create", async () => {
+    mockLock.mockReset(); mockFindById.mockReset(); mockPolicyFind.mockReset(); mockPayoutFind.mockReset()
+    const repoCreate = jest.fn()
+    const service = new EscrowService({ create: repoCreate } as any)
+    mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
+    mockLock.mockResolvedValue({ row: { ...pair('pair-1', 'MULTISIG_TAPROOT'), feePolicyVersionId: 'committed-1' }, readiness: { ok: true }, t: new Date() })
+    escrowFeeSnapshotService.computeCommittedSnapshotFields.mockRejectedValueOnce(new AppError("escrow refused: the committed fee rate is above this node's ceiling", 409, 'FEE_RATE_ABOVE_CEILING'))
+
+    await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')).rejects.toMatchObject({ statusCode: 409, code: 'FEE_RATE_ABOVE_CEILING' })
+    expect(escrowFeeSnapshotService.computeCommittedSnapshotFields).toHaveBeenLastCalledWith('MULTISIG_TAPROOT', '0.001', 'committed-1', txMarker)
+    expect(repoCreate).not.toHaveBeenCalled()
   })
 })
