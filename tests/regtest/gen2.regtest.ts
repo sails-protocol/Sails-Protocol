@@ -38,7 +38,7 @@ import * as bitcoin from 'bitcoinjs-lib'
 import { ECPairFactory } from 'ecpair'
 import { HDKey } from '@scure/bip32'
 import { createExternalWallet } from './externalWallet'
-import { cli, esplora, market, mine, SHIM_FEE_SATS_PER_VBYTE, startChain, startExplorer, waitFor } from './stack'
+import { cli, esplora, market, mine, SHIM_FEE_SATS_PER_VBYTE, startChain, startExplorer, synced, waitFor } from './stack'
 
 const ECPair = ECPairFactory(ecc)
 const network = bitcoin.networks.regtest
@@ -222,6 +222,14 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     if (!res.ok) throw new Error(`gen2 node ${op}: ${res.error}`)
     return res.result
   }
+  // The node reads the deposit output's spend, not only the spend's status: wait until the explorer shows both (after a
+  // broadcast or a block leaving or rejoining the chain it can answer one before the other), and its tip on a rejoin.
+  type Funded = { funded: { txid: string; vout: number } }
+  const seenAs = (what: string, e: Funded, txid: string, confirmed: boolean) => waitFor(what, async () =>
+    (JSON.parse(await esplora(`/tx/${txid}/status`)).confirmed === confirmed
+      && JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`)).txid === txid ? true : undefined))
+  const backInMempool = (what: string, e: Funded, txid: string) => seenAs(what, e, txid, false)
+  const backInChain = async (what: string, e: Funded, txid: string) => { await seenAs(what, e, txid, true); await synced() }
   const unspent = async (e: { funded: { txid: string; vout: number } }) =>
     expect(JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))).toMatchObject({ spent: false })
 
@@ -253,7 +261,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     expect((await sweepFor()).observedBaseline).toEqual([e.escrowId])
     const block = JSON.parse(await esplora(`/tx/${done.txid}/status`)).block_hash as string
     invalidate(block)
-    await waitFor('the payout back in the mempool', async () => (JSON.parse(await esplora(`/tx/${done.txid}/status`)).confirmed === false ? true : undefined))
+    await backInMempool('the payout back in the mempool', e, done.txid)
     expect((await sweepFor()).requiresManualReview).toEqual([expect.objectContaining({ reason: expect.stringMatching(/back in the mempool/) })])
     expect((await sweepFor()).stillPending).toEqual([e.escrowId]) // recorded once
     const events = await prisma.escrowEvent.count({ where: { escrowId: e.escrowId } })
@@ -368,14 +376,14 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     // Before 3 confirmations: the block leaves the active chain; a new process decides from the database alone.
     const block = JSON.parse(await esplora(`/tx/${sent.txid}/status`)).block_hash as string
     invalidate(block)
-    await waitFor('the spend back in the mempool', async () => (JSON.parse(await esplora(`/tx/${sent.txid}/status`)).confirmed === false ? true : undefined))
+    await backInMempool('the spend back in the mempool', e, sent.txid)
     expect(await inNewProcess('reconcile', e.escrowId, e.ids.SELLER)).toMatchObject({ complete: false, txid: sent.txid, confirmations: 0 })
     expect(await inNewProcess('refund', e.escrowId, e.ids.SELLER)).toMatchObject({ refused: true, by: 'AppError', code: 'GEN2_REFUND_SIGNATURE_NOT_RECORDED' }) // refused by the escrow rules (409, the escrow is closed), not by an outage
     expect(await counts()).toEqual(before)
     expect(JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))).toMatchObject({ spent: true, txid: sent.txid }) // no other spend
 
     reconsider(block)
-    await waitFor('the spend confirmed again', async () => (JSON.parse(await esplora(`/tx/${sent.txid}/status`)).confirmed === true ? true : undefined))
+    await backInChain('the spend confirmed again', e, sent.txid)
     expect(await inNewProcess('reconcile', e.escrowId, e.ids.BUYER)).toMatchObject({ complete: false, confirmations: 2 })
     await mine(1)
     // At 3: a process with no event handler attached closes the escrow and exits: the transition is published, never handled.
@@ -428,13 +436,13 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     // The spend's block leaves the active chain before the 3rd confirmation: no final state, nothing sent again.
     const block = JSON.parse(await esplora(`/tx/${sent.txid}/status`)).block_hash as string
     invalidate(block)
-    await waitFor('the spend back in the mempool', async () => (JSON.parse(await esplora(`/tx/${sent.txid}/status`)).confirmed === false ? true : undefined))
+    await backInMempool('the spend back in the mempool', e, sent.txid)
     expect(await inNewProcess('tick', e.escrowId)).toMatchObject(waiting)
     expect(await counts()).toEqual(before)
     expect(await outspend()).toMatchObject({ spent: true, txid: sent.txid }) // still the recorded spend, no other
 
     reconsider(block)
-    await waitFor('the spend confirmed again', async () => (JSON.parse(await esplora(`/tx/${sent.txid}/status`)).confirmed === true ? true : undefined))
+    await backInChain('the spend confirmed again', e, sent.txid)
     expect(await inNewProcess('tick', e.escrowId)).toMatchObject(waiting) // back at 2: still not closed
     expect(await counts()).toEqual(before)
 
@@ -494,6 +502,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     // From the last signature on, every node step runs in its own process that starts from nothing and exits.
     const sent = await inNewProcess('sign', e.escrowId, OPERATORS[2], signSpend(r.psbt, r.path, e.accounts, 'ARBITER_3'))
     expect(sent).toMatchObject({ complete: false, sent: true })
+    await backInMempool('the spend in the mempool', e, sent.txid)
     expect(await inNewProcess('reconcile', e.escrowId, e.ids.BUYER)).toMatchObject({ complete: false, txid: sent.txid, confirmations: 0 })
     expect(await inNewProcess('refund', e.escrowId, e.ids.SELLER)).toMatchObject(refundRefused)
     expect(await counts()).toEqual({ ...before, broadcasts: 1 })
@@ -828,6 +837,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     const sent = await inNewProcess('sign', e.escrowId, OPERATORS[1], signSpend(r.psbt, r.path, e.accounts, 'ARBITER_2'))
     expect(sent).toMatchObject({ complete: false, sent: true })
     const redrive = async () => (await call('POST', `${g2}/spend-signature`, e.ids[c.favoured], { psbt: signed.favoured })).body.data
+    await backInMempool('the spend in the mempool', e, sent.txid)
     expect(await redrive()).toMatchObject({ complete: false, txid: sent.txid, confirmations: 0 })
     await mine(2)
     expect(await redrive()).toMatchObject({ complete: false, txid: sent.txid, confirmations: 2 })
