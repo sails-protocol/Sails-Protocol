@@ -2162,7 +2162,7 @@ describe("markPaymentSent() — a buyer who signed the refund of the funded depo
     mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
     mockGen2DestinationFindMany.mockResolvedValue([{ role: 'BUYER' }, { role: 'SELLER' }])
     // Only the BUYER's signature exists on the plan's txid.
-    mockGen2SpendSignatureFindUnique.mockImplementation(async ({ where }: any) => (where.escrowId_txid_role.role === 'BUYER' && where.escrowId_txid_role.txid === 'ef'.repeat(32) ? { id: 'sig-buyer' } : null))
+    mockGen2SpendSignatureFindUnique.mockImplementation(async ({ where }: any) => (where.escrowId_txid_path_role.role === 'BUYER' && where.escrowId_txid_path_role.path === 'BILATERAL' && where.escrowId_txid_path_role.txid === 'ef'.repeat(32) ? { id: 'sig-buyer' } : null))
   })
   afterAll(() => { mockGen2DestinationFindMany.mockResolvedValue([]); mockGen2SpendPlanFindUnique.mockResolvedValue(null); mockGen2SpendSignatureFindUnique.mockResolvedValue(null) })
 
@@ -2188,7 +2188,7 @@ describe("markPaymentSent() — a buyer who signed the refund of the funded depo
 
   it("only the seller signed (or no refund plan at all): the mark passes", async () => {
     mockGen2SpendPlanFindUnique.mockResolvedValue(planOn(DEPOSIT, 1))
-    mockGen2SpendSignatureFindUnique.mockImplementation(async ({ where }: any) => (where.escrowId_txid_role.role === 'SELLER' ? { id: 'sig-seller' } : null))
+    mockGen2SpendSignatureFindUnique.mockImplementation(async ({ where }: any) => (where.escrowId_txid_path_role.role === 'SELLER' ? { id: 'sig-seller' } : null))
     await expect(escrowService.markPaymentSent('escrow-g2-pay', 'buyer-1')).resolves.toMatchObject({ status: 'PAYMENT_PENDING' })
     jest.clearAllMocks()
     mockEscrowFindUnique.mockResolvedValueOnce(locked).mockResolvedValue({ ...locked, status: 'PAYMENT_PENDING' })

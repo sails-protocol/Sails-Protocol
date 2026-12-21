@@ -62,10 +62,11 @@ const mockDb: any = {
   gen2DestinationAuthorization: { findUnique: async ({ where }: any) => destinations.find((d) => d.role === where.escrowId_role.role) ?? null },
   gen2SpendSignature: {
     createMany: async ({ data }: { data: Row[] }) => {
-      for (const d of data) if (!signatures.some((s) => s.txid === d.txid && s.role === d.role)) signatures.push(d)
+      // UNIQUE(escrowId, txid, path, role)
+      for (const d of data) if (!signatures.some((s) => s.txid === d.txid && s.path === d.path && s.role === d.role)) signatures.push(d)
       return { count: data.length }
     },
-    findMany: async ({ where }: any) => signatures.filter((s) => s.txid === where.txid),
+    findMany: async ({ where }: any) => signatures.filter((s) => s.txid === where.txid && (where.path === undefined || s.path === where.path)),
   },
   gen2SpendPlan: {
     findUnique: async ({ where }: any) => plans.find((p) => p.path === where.escrowId_path_kind.path && p.kind === where.escrowId_path_kind.kind) ?? null,
@@ -507,45 +508,26 @@ describe("the recorded plan, one spend per outpoint, and the recorded broadcast"
     await expect(gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'RELEASE')).rejects.toThrow(/does not rebuild to its own transaction/)
   })
 
-  it("during a dispute both parties may still agree (before a ruling); a ruling path is not offered without a ruling", async () => {
+  it("during a dispute no cooperative spend is prepared; without a ruling nothing is spent", async () => {
     escrowRow.status = 'DISPUTED'
     disputeRow = { id: 'd-1', status: 'OPEN', ruling: null }
-    await expect(gen2SpendRequestFor(ESCROW_ID, 'arb-1')).rejects.toThrow(/only a cooperative spend of both parties/)
-    const r = await gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'REFUND', true)
-    expect(r).toMatchObject({ kind: 'REFUND', path: 'BILATERAL', destination: { role: 'SELLER', address: SELLER_ADDR, signature: destinations.find((d) => d.role === 'SELLER')!.signature } }) // only the payee's proof
-    await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'REFUND', true)
-    expect(await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'REFUND', true)).toMatchObject({ complete: true, status: 'REFUNDED' })
-    expect(broadcasts).toHaveLength(1) // the valid agreement is sent, once
-    expect(transitions).toEqual(['DISPUTED->REFUNDED'])
-    // The agreement ends the dispute without a ruling; its event carries no dispute (it is no ruling against anyone).
-    expect(disputeRow).toMatchObject({ status: 'RESOLVED', ruling: null, resolvedAt: expect.any(Date), resolution: 'AGREEMENT' })
-    expect(published).toEqual([expect.objectContaining({ from: 'DISPUTED', to: 'REFUNDED', by: 'seller-1', event: 'settlement.escrow.refunded' })])
-    expect(published[0].disputeId).toBeUndefined()
+    await expect(gen2SpendRequestFor(ESCROW_ID, 'arb-1')).rejects.toThrow(/nothing can be spent before the ruling/)
+    for (const kind of ['RELEASE', 'REFUND']) {
+      await expect(gen2SpendRequestFor(ESCROW_ID, 'buyer-1', kind, true)).rejects.toMatchObject({ statusCode: 409, code: 'GEN2_COOPERATIVE_SPEND_DISPUTED' })
+    }
+    expect(plans).toHaveLength(0)
   })
 
-  it("race: a cooperative RELEASE and the ruling's REFUND both complete at once; exactly one is recorded and sent, the other is refused", async () => {
+  it("a complete cooperative spend recorded before the dispute stays the outpoint's only spend: the ruling's spend is refused", async () => {
+    network = 'unknown' // recorded, its send's outcome unknown: not seen yet, so a dispute can still open
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')
+    await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'RELEASE')
+    await expect(submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'RELEASE')).rejects.toThrow(/timeout/)
+    expect(spends).toHaveLength(1)
     escrowRow.status = 'DISPUTED'
     disputeRow = ruling('REFUND')
-    const coop = await gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'RELEASE', true)
-    const ruled = await gen2SpendRequestFor(ESCROW_ID, 'seller-1')
-    await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(coop.psbt, 'BILATERAL', 'BUYER'), 'RELEASE', true)
-    await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(ruled.psbt, 'SELLER_WITH_QUORUM', 'SELLER'))
-    await submitGen2SpendSignature(ESCROW_ID, 'arb-1', sign(ruled.psbt, 'SELLER_WITH_QUORUM', 'ARBITER_1'))
-    const outcomes = await Promise.allSettled([
-      submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(coop.psbt, 'BILATERAL', 'SELLER'), 'RELEASE', true),
-      submitGen2SpendSignature(ESCROW_ID, 'arb-2', sign(ruled.psbt, 'SELLER_WITH_QUORUM', 'ARBITER_2')),
-    ])
-    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1)
-    const lost = outcomes.find((o) => o.status === 'rejected') as PromiseRejectedResult
-    expect(String(lost.reason.message)).toMatch(/already has a complete (RELEASE|REFUND) spend/)
-    expect(broadcasts).toHaveLength(1)
-    expect(spends).toHaveLength(1)
-    expect(transitions).toHaveLength(1)
-    // Recorded but not yet seen: the escrow is still disputed and the other path is refused outright.
-    escrowRow.status = 'DISPUTED'
-    const winner = plans.find((p) => p.id === spends[0].planId)!
-    if (winner.path === 'BILATERAL') await expect(gen2SpendRequestFor(ESCROW_ID, 'arb-3')).rejects.toThrow(/no other spend is accepted/)
-    else await expect(gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'RELEASE', true)).rejects.toThrow(/no other spend is accepted/)
+    await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1')).rejects.toThrow(/no other spend is accepted/)
+    expect(broadcasts).toHaveLength(0)
   })
 
   it("the spend is recorded before it is sent: an unknown outcome moves nothing, a retry re-sends the same transaction and moves the escrow once seen", async () => {
@@ -565,7 +547,7 @@ describe("the recorded plan, one spend per outpoint, and the recorded broadcast"
     expect(transitions).toEqual(['PAYMENT_PENDING->COMPLETED'])
     // Seen and moved: another call changes nothing and sends nothing.
     const sent = broadcasts.length
-    expect(await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'RELEASE').catch((e) => e.message)).toMatch(/needs escrow .* in PAYMENT_PENDING or DISPUTED, not COMPLETED/)
+    expect(await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'RELEASE').catch((e) => e.message)).toMatch(/needs escrow .* in PAYMENT_PENDING, not COMPLETED/)
     expect(broadcasts).toHaveLength(sent)
   })
 
@@ -615,20 +597,18 @@ describe("the recorded plan, one spend per outpoint, and the recorded broadcast"
 
 describe("choosing the cooperative spend grants nothing: the server authorizes the send", () => {
   beforeEach(() => {
-    escrowRow.status = 'DISPUTED'
-    disputeRow = { id: 'd-1', status: 'OPEN', ruling: null }
+    escrowRow.status = 'FUNDS_LOCKED'
     broadcasts.length = 0
   })
 
-  it("one party alone, during a dispute, prepares and signs but never finalizes or sends: zero broadcast, nothing recorded", async () => {
+  it("one party alone prepares and signs but never finalizes or sends: zero broadcast, nothing recorded", async () => {
     const r = await gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'REFUND', true)
     expect(await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'REFUND', true)).toMatchObject({ complete: false, signers: ['BUYER'] })
     expect(await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'REFUND', true)).toMatchObject({ complete: false }) // again: still one party
     await expect(submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(sign(r.psbt, 'BILATERAL', 'BUYER'), 'BILATERAL', 'SELLER'), 'REFUND', true)).rejects.toThrow(/a role you do not hold/)
     expect(broadcasts).toHaveLength(0)
     expect(spends).toHaveLength(0)
-    expect(escrowRow.status).toBe('DISPUTED')
-    expect(disputeRow).toMatchObject({ status: 'OPEN' })
+    expect(escrowRow.status).toBe('FUNDS_LOCKED')
   })
 
   it("both signatures but a payee destination that no longer verifies is never finalized or sent: zero broadcast", async () => {
@@ -638,7 +618,108 @@ describe("choosing the cooperative spend grants nothing: the server authorizes t
     await expect(submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'REFUND', true)).rejects.toThrow(/signed destination for this funding outpoint: nothing finalized or broadcast/)
     expect(broadcasts).toHaveLength(0)
     expect(spends).toHaveLength(0)
-    expect(escrowRow.status).toBe('DISPUTED')
+    expect(escrowRow.status).toBe('FUNDS_LOCKED')
+  })
+})
+
+describe("during a dispute only the ruling's spend: a cooperative signature given before it never completes against the ruling", () => {
+  const refusedAsDisputed = { statusCode: 409, code: 'GEN2_COOPERATIVE_SPEND_DISPUTED' }
+  const operators = async (psbt: string, path: string) => {
+    await submitGen2SpendSignature(ESCROW_ID, 'arb-1', sign(psbt, path, 'ARBITER_1'))
+    return submitGen2SpendSignature(ESCROW_ID, 'arb-2', sign(psbt, path, 'ARBITER_2'))
+  }
+
+  it("(a) the buyer signs the refund in FUNDS_LOCKED, pays, disputes, the ruling is RELEASE: the seller cannot complete the refund; the ruling's release completes", async () => {
+    escrowRow.status = 'FUNDS_LOCKED'
+    const coop = await gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'REFUND')
+    await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(coop.psbt, 'BILATERAL', 'BUYER'), 'REFUND')
+    escrowRow.status = 'DISPUTED'
+    disputeRow = ruling('RELEASE')
+    await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'REFUND', true)).rejects.toMatchObject(refusedAsDisputed)
+    await expect(submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(coop.psbt, 'BILATERAL', 'SELLER'), 'REFUND', true)).rejects.toMatchObject(refusedAsDisputed)
+    await expect(submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(coop.psbt, 'BILATERAL', 'SELLER'), 'REFUND')).rejects.toThrow(/is RELEASE, not REFUND/)
+    expect(signatures.map((x) => `${x.path}:${x.role}`)).toEqual(['BILATERAL:BUYER'])
+    expect(broadcasts).toHaveLength(0)
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'buyer-1')
+    expect(r).toMatchObject({ kind: 'RELEASE', path: 'BUYER_WITH_QUORUM' })
+    await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BUYER_WITH_QUORUM', 'BUYER'))
+    expect(await operators(r.psbt, 'BUYER_WITH_QUORUM')).toMatchObject({ complete: true, status: 'COMPLETED' })
+    expect(transitions).toEqual(['DISPUTED->COMPLETED'])
+    expect(broadcasts).toHaveLength(1)
+  })
+
+  it("(b) the seller signs the release in PAYMENT_PENDING, the payment is reversed, a dispute, the ruling is REFUND: the buyer cannot complete the release; the ruling's refund completes", async () => {
+    const coop = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')
+    await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(coop.psbt, 'BILATERAL', 'SELLER'), 'RELEASE')
+    escrowRow.status = 'DISPUTED'
+    disputeRow = ruling('REFUND')
+    await expect(gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'RELEASE', true)).rejects.toMatchObject(refusedAsDisputed)
+    await expect(submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(coop.psbt, 'BILATERAL', 'BUYER'), 'RELEASE', true)).rejects.toMatchObject(refusedAsDisputed)
+    expect(broadcasts).toHaveLength(0)
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1')
+    expect(r).toMatchObject({ kind: 'REFUND', path: 'SELLER_WITH_QUORUM' })
+    await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'SELLER_WITH_QUORUM', 'SELLER'))
+    expect(await operators(r.psbt, 'SELLER_WITH_QUORUM')).toMatchObject({ complete: true, status: 'REFUNDED' })
+    expect(transitions).toEqual(['DISPUTED->REFUNDED'])
+    expect(broadcasts).toHaveLength(1)
+  })
+
+  it.each([
+    ['RELEASE', 'PAYMENT_PENDING', 'seller-1', 'SELLER'],
+    ['REFUND', 'FUNDS_LOCKED', 'buyer-1', 'BUYER'],
+  ] as const)("a dispute opened between the checks and the lock: the cooperative %s signature is not recorded", async (kind, status, id, role) => {
+    escrowRow.status = status
+    const coop = await gen2SpendRequestFor(ESCROW_ID, id, kind)
+    mockBeforeLock = () => { escrowRow.status = 'DISPUTED' }
+    await expect(submitGen2SpendSignature(ESCROW_ID, id, sign(coop.psbt, 'BILATERAL', role), kind)).rejects.toMatchObject(refusedAsDisputed)
+    expect(signatures).toHaveLength(0)
+  })
+
+  it.each([
+    ['RELEASE', 'PAYMENT_PENDING'],
+    ['REFUND', 'FUNDS_LOCKED'],
+  ] as const)("a dispute opened while the last cooperative %s signature completes: nothing is recorded or sent", async (kind, status) => {
+    escrowRow.status = status
+    const coop = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', kind)
+    await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(coop.psbt, 'BILATERAL', 'BUYER'), kind)
+    onTip = () => { escrowRow.status = 'DISPUTED' } // the funding depth is read after the last signature is recorded
+    await expect(submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(coop.psbt, 'BILATERAL', 'SELLER'), kind)).rejects.toMatchObject(refusedAsDisputed)
+    expect(spends).toHaveLength(0)
+    expect(broadcasts).toHaveLength(0)
+    expect(transitions).toHaveLength(0)
+  })
+
+  it.each([
+    ['RELEASE', 'PAYMENT_PENDING', 'BUYER_WITH_QUORUM', BUYER_ADDR, 'buyer-1', 'BUYER', 'COMPLETED', 'BUYER'],
+    ['RELEASE', 'PAYMENT_PENDING', 'BUYER_WITH_QUORUM', BUYER_ADDR, 'buyer-1', 'BUYER', 'COMPLETED', 'SELLER'],
+    ['REFUND', 'FUNDS_LOCKED', 'SELLER_WITH_QUORUM', SELLER_ADDR, 'seller-1', 'SELLER', 'REFUNDED', 'SELLER'],
+    ['REFUND', 'FUNDS_LOCKED', 'SELLER_WITH_QUORUM', SELLER_ADDR, 'seller-1', 'SELLER', 'REFUNDED', 'BUYER'],
+  ] as const)("the ruling's %s stays executable when its plan has the same txid as an old cooperative plan the %s's party signed (%s, old signer %s)", async (kind, status, path, address, favouredId, favoured, terminal, oldSigner) => {
+    escrowRow.status = status
+    const coop = await gen2SpendRequestFor(ESCROW_ID, IDS[oldSigner], kind)
+    await submitGen2SpendSignature(ESCROW_ID, IDS[oldSigner], sign(coop.psbt, 'BILATERAL', oldSigner), kind)
+    // Another estimate whose fee on the ruling's leaf rounds to the same sats gives the same transaction (no witness in the txid).
+    const feeAt = (rate: number) => gen2SpendFee(policy, 'regtest', { funded: { txid: FUNDED, vout: 1, amountSats: 100_000n }, path, address, maxFeeRateSatPerVb: 25, maxFeeProportionBps: GEN2_MAX_FEE_PROPORTION_BPS, feeRateSatPerVb: rate })
+    const rate = Array.from({ length: 2400 }, (_, i) => (i + 100) / 100).find((r) => feeAt(r) === BigInt(coop.feeSats))
+    expect(rate).toBeDefined()
+    feeEstimate = rate!
+    escrowRow.status = 'DISPUTED'
+    disputeRow = ruling(kind)
+    const r = await gen2SpendRequestFor(ESCROW_ID, favouredId)
+    expect(r).toMatchObject({ kind, path, txid: coop.txid })
+    await submitGen2SpendSignature(ESCROW_ID, favouredId, sign(r.psbt, path, favoured))
+    expect(await operators(r.psbt, path)).toMatchObject({ complete: true, status: terminal, signers: expect.arrayContaining([favoured, 'ARBITER_1', 'ARBITER_2']) })
+    expect(broadcasts).toHaveLength(1)
+  })
+
+  it("outside a dispute the agreement still completes: the release in PAYMENT_PENDING and the refund in FUNDS_LOCKED", async () => {
+    for (const [status, kind, terminal] of [['PAYMENT_PENDING', 'RELEASE', 'COMPLETED'], ['FUNDS_LOCKED', 'REFUND', 'REFUNDED']] as const) {
+      escrowRow.status = status; plans = []; signatures = []; spends = []; spentBy = null; broadcasts.length = 0
+      const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', kind, true)
+      await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), kind, true)
+      expect(await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), kind, true)).toMatchObject({ complete: true, status: terminal })
+      expect(broadcasts).toHaveLength(1)
+    }
   })
 })
 

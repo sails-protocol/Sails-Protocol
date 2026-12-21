@@ -55,13 +55,13 @@ const TERMINAL = ['COMPLETED', 'REFUNDED', 'SPLIT']
  * sent; FUNDS_LOCKED, EXPIRED or DISPUTED); null for anyone else (an operator) and for a plan of another outpoint.
  */
 async function refundSigningFor(escrowId: string, status: string, funded: { txid: string; vout: number } | null, sent: boolean, mine: Gen2Role[]) {
-  if (!funded || sent || !REFUNDABLE_STATUSES.includes(status) || !mine.some(isParty)) return null
+  if (!funded || sent || status === 'DISPUTED' || !REFUNDABLE_STATUSES.includes(status) || !mine.some(isParty)) return null
   const [plan] = await prisma.gen2SpendPlan.findMany({ where: { escrowId, path: 'BILATERAL', kind: 'REFUND' }, select: { txid: true, psbt: true } })
   if (!plan) return null
   let input: { hash: Uint8Array; index: number } | undefined
   try { input = (require('bitcoinjs-lib') as typeof import('bitcoinjs-lib')).Psbt.fromBase64(plan.psbt).txInputs[0] } catch { return null } // eslint-disable-line @typescript-eslint/no-var-requires
   if (!input || Buffer.from(input.hash).reverse().toString('hex') !== funded.txid || input.index !== funded.vout) return null
-  const rows = await prisma.gen2SpendSignature.findMany({ where: { escrowId, txid: plan.txid, role: { in: ['BUYER', 'SELLER'] } }, select: { role: true } })
+  const rows = await prisma.gen2SpendSignature.findMany({ where: { escrowId, txid: plan.txid, path: 'BILATERAL', role: { in: ['BUYER', 'SELLER'] } }, select: { role: true } })
   const signedBy = (['BUYER', 'SELLER'] as const).filter((r) => rows.some((x) => x.role === r))
   return { kind: 'REFUND' as const, path: 'BILATERAL' as const, txid: plan.txid, signedBy: [...signedBy], awaitingParties: (['BUYER', 'SELLER'] as const).filter((r) => !signedBy.includes(r)) }
 }
@@ -100,7 +100,7 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     prisma.gen2DestinationAuthorization.findMany({ where: { escrowId }, select: { role: true } }),
     prisma.gen2RecoveryFileRecord.findMany({ where: own, select: { role: true } }),
   ])
-  const signatures = await prisma.gen2SpendSignature.findMany({ where: own, select: { role: true, txid: true } })
+  const signatures = await prisma.gen2SpendSignature.findMany({ where: own, select: { role: true, txid: true, path: true } })
   const funded = escrow.txLockId && escrow.txLockVout !== null && escrow.txLockVout !== undefined ? { txid: escrow.txLockId, vout: escrow.txLockVout } : null
   const policy = policyV1 ?? policyV2
   const has = (rows: { role: string }[], role: Gen2Role) => rows.some((r) => r.role === role)
@@ -137,12 +137,16 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   const spendFee = funded && !broadcast ? await gen2SpendFeeView(escrowId) : null
   // Who asks for the due spend while no plan exists: the seller for the cooperative release (it confirms the payment),
   // the favoured party after a ruling. Only with the fee read as fitting now (no button that leads to a refusal), never in EXPIRED.
+  // The cooperative refund of THIS deposit and who signed it (the same plan markPaymentSent checks).
+  const refundSigning = await refundSigningFor(escrowId, escrow.status, funded, !!broadcast, mine)
+  const refundSignedByMe = (role: Gen2Role) => !!refundSigning?.signedBy.some((r) => r === role)
   const requester = signing && !signing.plan && spendFee?.state === 'ok' ? (signing.due.path === 'BILATERAL' ? 'SELLER' : signing.due.payee) : null
   const roles = mine.map((role) => {
     const destination = destinations.find((d) => d.role === role)
-    const signed = myPlans.filter((p) => leafRoles(p.path).includes(role) && signatures.some((s) => s.role === role && s.txid === p.txid))
-    // A refund is still to sign only while the escrow can refund (the payment mark closes it): the node refuses the rest.
-    const pending = myPlans.filter((p) => leafRoles(p.path).includes(role) && !signed.includes(p) && (p.kind !== 'REFUND' || REFUNDABLE_STATUSES.includes(escrow.status)))
+    const signed = myPlans.filter((p) => leafRoles(p.path).includes(role) && signatures.some((s) => s.role === role && s.txid === p.txid && s.path === p.path))
+    // A refund is still to sign only while the escrow can refund (the payment mark closes it), and during a dispute only
+    // the ruling's spend is: the node refuses the rest.
+    const pending = myPlans.filter((p) => leafRoles(p.path).includes(role) && !signed.includes(p) && (p.kind !== 'REFUND' || REFUNDABLE_STATUSES.includes(escrow.status)) && !(p.path === 'BILATERAL' && escrow.status === 'DISPUTED'))
     let next: Gen2NextStep
     if (TERMINAL.includes(escrow.status)) next = 'done'
     else if (broadcast) next = 'wait-for-confirmations'
@@ -154,7 +158,8 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     else if (isParty(role) && !destination) next = 'authorize-destination'
     else if (pending.length) next = 'sign-spend'
     // The payment between the parties happens outside the escrow; the buyer marks it, which moves the escrow to PAYMENT_PENDING.
-    else if (isParty(role) && escrow.status === 'FUNDS_LOCKED') next = !bothDestinations ? 'wait-for-other-destination' : role === 'BUYER' ? 'mark-payment' : 'wait-for-payment'
+    // A buyer who signed this deposit's refund cannot mark it any more (GEN2_REFUND_SIGNED_BY_BUYER): it waits for the refund.
+    else if (isParty(role) && escrow.status === 'FUNDS_LOCKED') next = !bothDestinations ? 'wait-for-other-destination' : role === 'BUYER' ? (refundSignedByMe(role) ? 'wait-for-spend' : 'mark-payment') : 'wait-for-payment'
     else next = role === requester ? 'request-spend' : 'wait-for-spend'
     return {
       role,
@@ -191,7 +196,7 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     confirmations: releaseConfirmations,
     required: GEN2_SPEND_CONFIRMATIONS,
   }
-  return { escrowId, status: escrow.status, policyReady: policy !== null, deposit, depositRefusal, depositMismatch, depositObserved, funded, spend: broadcast ? await spendViewOf(escrowId, broadcast.txid) : null, spendSigning: signing?.plan ?? null, refundSigning: await refundSigningFor(escrowId, escrow.status, funded, !!broadcast, mine), roles, depositChain, release, spendFee }
+  return { escrowId, status: escrow.status, policyReady: policy !== null, deposit, depositRefusal, depositMismatch, depositObserved, funded, spend: broadcast ? await spendViewOf(escrowId, broadcast.txid) : null, spendSigning: signing?.plan ?? null, refundSigning, roles, depositChain, release, spendFee }
 }
 
 /** The recorded spend with whether it is seen on the network (gen2SpendSeen); unavailable = the explorer could not be read. */

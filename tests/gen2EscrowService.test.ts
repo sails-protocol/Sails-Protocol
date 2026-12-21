@@ -194,6 +194,9 @@ describe("gen-2 signet rehearsal: explicit configuration only, the explorer's ge
     expect(await errorOf(op())).toMatch(/could not be confirmed/)
     mockGenesis = SIGNET_GENESIS
     expect(await errorOf(op())).not.toMatch(/signet rehearsal/)
+    // Binding the deposit reads the explorer too: on another chain it is refused before any output is read.
+    mockGenesis = TESTNET3_GENESIS
+    expect(await errorOf(gen2LockFunds({ id: ESCROW_ID, tradeId: 'trade-1', lockedAmount: '0.001', snapshotProtocolFeeRate: '0' }))).toMatch(/does not serve the public signet/)
     // On regtest the genesis is never read.
     delete mockConfig.features.gen2RehearsalNetwork
     mockConfig.multisig.network = 'regtest'

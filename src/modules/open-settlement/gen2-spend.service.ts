@@ -50,6 +50,11 @@ interface Plan {
 
 const network = gen2Network
 const terminalOf = (kind: Gen2SpendKind) => (kind === 'RELEASE' ? 'COMPLETED' : 'REFUNDED')
+// During a dispute only the ruling's spend is prepared, recorded or completed: a cooperative signature given before the
+// dispute must not complete a spend against the ruling. Checked when the spend is asked for, when a signature is
+// recorded and when it completes (under the escrow's lock).
+const cooperativeDisputed = (escrowId: string) =>
+  new AppError(`Escrow ${escrowId} is disputed: a cooperative spend is not accepted during a dispute; only the ruling's spend is.`, 409, 'GEN2_COOPERATIVE_SPEND_DISPUTED')
 
 /**
  * The resolved ruling of a disputed escrow, verified: a decision v2 naming this funding outpoint and signed by the ruling
@@ -58,7 +63,7 @@ const terminalOf = (kind: Gen2SpendKind) => (kind === 'RELEASE' ? 'COMPLETED' : 
 async function verifiedRuling(escrowId: string, row: { commitmentPairId: string | null }, funded: { txid: string; vout: number }): Promise<{ kind: Gen2SpendKind; decision: Decision } | { refused: string }> {
   const dispute = await prisma.dispute.findFirst({ where: { escrowId } })
   if (!dispute || dispute.status !== 'RESOLVED' || (dispute.ruling !== 'RELEASE' && dispute.ruling !== 'REFUND')) {
-    return { refused: `Escrow ${escrowId} is disputed without a RELEASE or REFUND ruling: only a cooperative spend of both parties is possible now.` }
+    return { refused: `Escrow ${escrowId} is disputed without a RELEASE or REFUND ruling: nothing can be spent before the ruling.` }
   }
   if (dispute.authorityDecisionVersion !== 2 || !dispute.authoritySignature || !dispute.authorityIssuedAt || !dispute.arbiterId) {
     return { refused: `The ruling of escrow ${escrowId} is not a decision v2 bound to its funding outpoint.` }
@@ -91,8 +96,9 @@ async function facts(escrowId: string, kindInput: string | undefined, cooperativ
   let kind: Gen2SpendKind
   let path: Gen2SpendPath
   let decision: Decision | null = null
+  if (row.status === 'DISPUTED' && cooperative === true) throw cooperativeDisputed(escrowId)
   const ruled = row.status === 'DISPUTED' ? await verifiedRuling(escrowId, row, funded) : null
-  if (ruled && cooperative !== true) {
+  if (ruled) {
     if ('refused' in ruled) throw new EscrowError(ruled.refused)
     if (kindInput && kindInput !== ruled.kind) throw new ValidationError(`The ruling of escrow ${escrowId} is ${ruled.kind}, not ${kindInput}.`)
     kind = ruled.kind
@@ -101,7 +107,7 @@ async function facts(escrowId: string, kindInput: string | undefined, cooperativ
   } else {
     if (kindInput !== 'RELEASE' && kindInput !== 'REFUND') throw new ValidationError('kind must be RELEASE or REFUND')
     kind = kindInput
-    const allowed = kind === 'RELEASE' ? ['PAYMENT_PENDING', 'DISPUTED'] : REFUNDABLE_STATUSES
+    const allowed = kind === 'RELEASE' ? ['PAYMENT_PENDING'] : REFUNDABLE_STATUSES.filter((s) => s !== 'DISPUTED')
     if (!allowed.includes(row.status)) {
       const message = `A cooperative ${kind} needs escrow ${escrowId} in ${allowed.join(' or ')}, not ${row.status}.`
       // The refund can no longer happen (the payment was marked, or it closed): the same code as a refusal under the lock.
@@ -205,7 +211,7 @@ export async function gen2SpendSigningView(escrowId: string): Promise<{
   const due = { kind: f.kind, path: f.path, payee: f.payee }
   if (!plan) return { due, plan: null }
   const leaf: Gen2Role[] = f.path === 'BILATERAL' ? ['BUYER', 'SELLER'] : [f.path === 'BUYER_WITH_QUORUM' ? 'BUYER' : 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
-  const rows = await prisma.gen2SpendSignature.findMany({ where: { escrowId, txid: plan.txid }, select: { role: true } })
+  const rows = await prisma.gen2SpendSignature.findMany({ where: { escrowId, txid: plan.txid, path: f.path }, select: { role: true } })
   const signedBy = leaf.filter((r) => rows.some((x) => x.role === r))
   const operators = signedBy.filter((r) => r.startsWith('ARBITER')).length
   return {
@@ -355,8 +361,9 @@ export async function submitGen2SpendSignature(escrowId: string, participantId: 
   // A refund signature is recorded under the escrow's lock, the same one markPaymentSent() takes: a payment marked first
   // refuses it here, and a signature recorded first is seen by the mark. Nothing is recorded once the refund is closed.
   await withEscrowFundingLock(escrowId, async (tx) => {
+    const now = await tx.escrow.findUnique({ where: { id: escrowId }, select: { status: true } })
+    if (p.path === 'BILATERAL' && now?.status === 'DISPUTED') throw cooperativeDisputed(escrowId)
     if (p.kind === 'REFUND') {
-      const now = await tx.escrow.findUnique({ where: { id: escrowId }, select: { status: true } })
       if (!now || !REFUNDABLE_STATUSES.includes(now.status)) throw new AppError(`Escrow ${escrowId} is ${now?.status ?? 'missing'} now: its refund signature is not recorded.`, 409, 'GEN2_REFUND_SIGNATURE_NOT_RECORDED')
     }
     await tx.gen2SpendSignature.createMany({ data: rows, skipDuplicates: true })
@@ -401,7 +408,8 @@ async function assertSpendAuthorized(p: Plan, signers: Gen2Role[]): Promise<void
 
 async function completeIfReady(p: Plan, triggeredBy: string) {
   const net = network()
-  const rows = await prisma.gen2SpendSignature.findMany({ where: { escrowId: p.escrowId, txid: p.txid } })
+  // Only this plan's path: another path's plan can give the same txid (the txid has no witness), and its keys are not this leaf's.
+  const rows = await prisma.gen2SpendSignature.findMany({ where: { escrowId: p.escrowId, txid: p.txid, path: p.path } })
   const psbt = bitcoin.Psbt.fromBase64(p.psbt)
   const leaf = psbt.data.inputs[0].tapBip32Derivation![0].leafHashes[0] // the chosen leaf, as the plan offered it
   if (rows.length) psbt.updateInput(0, { tapScriptSig: rows.map((r) => ({ pubkey: Buffer.from(r.pubkey, 'hex'), leafHash: leaf, signature: Buffer.from(r.signature, 'hex') })) })
@@ -423,6 +431,7 @@ async function completeIfReady(p: Plan, triggeredBy: string) {
   await withEscrowFundingLock(p.escrowId, async (tx) => {
     const now = await tx.escrow.findUnique({ where: { id: p.escrowId }, select: { status: true } })
     const to = terminalOf(p.kind)
+    if (p.path === 'BILATERAL' && now?.status === 'DISPUTED') throw cooperativeDisputed(p.escrowId)
     if (!now || (now.status !== to && !(VALID_TRANSITIONS[now.status] ?? []).includes(to))) {
       throw new EscrowError(`Escrow ${p.escrowId} is ${now?.status ?? 'missing'} now and cannot become ${to}: the ${p.kind} spend is not recorded or broadcast.`)
     }

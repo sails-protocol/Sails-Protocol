@@ -3034,7 +3034,7 @@ model Gen2SpendSignature {
   signature String
   createdAt DateTime @default(now())
 
-  @@unique([escrowId, txid, role])
+  @@unique([escrowId, txid, path, role])
   @@map("gen2_spend_signatures")
 }
 

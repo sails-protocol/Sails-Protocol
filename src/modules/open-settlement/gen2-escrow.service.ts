@@ -396,6 +396,7 @@ export async function gen2LockFunds(escrow: { id: string; tradeId: string; locke
   if (escrow.snapshotProtocolFeeRate != null && !new Prisma.Decimal(String(escrow.snapshotProtocolFeeRate)).isZero()) {
     throw new EscrowError(`Escrow ${escrow.id}: a Gen-2 escrow commits to a zero fee; a positive rate never funds it.`)
   }
+  await assertGen2Chain() // the deposit is read from the explorer: on signet, it must serve the public signet first
   const { escrow: policy } = await assertDepositReady(escrow.id)
   const address = policy.address
   const expected = btcDecimalToSats(String(escrow.lockedAmount))

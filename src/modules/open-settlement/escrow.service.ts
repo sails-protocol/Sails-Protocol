@@ -855,7 +855,7 @@ export class EscrowService {
         const refund = await tx.gen2SpendPlan.findUnique({ where: { escrowId_path_kind: { escrowId, path: 'BILATERAL', kind: 'REFUND' } }, select: { txid: true, psbt: true } })
         const spends = refund ? (require('bitcoinjs-lib') as typeof import('bitcoinjs-lib')).Psbt.fromBase64(refund.psbt).txInputs[0] : undefined // eslint-disable-line @typescript-eslint/no-var-requires
         const ofThisDeposit = !!spends && Buffer.from(spends.hash).reverse().toString('hex') === escrow.txLockId && spends.index === escrow.txLockVout
-        if (refund && ofThisDeposit && (await tx.gen2SpendSignature.findUnique({ where: { escrowId_txid_role: { escrowId, txid: refund.txid, role: 'BUYER' } }, select: { id: true } }))) {
+        if (refund && ofThisDeposit && (await tx.gen2SpendSignature.findUnique({ where: { escrowId_txid_path_role: { escrowId, txid: refund.txid, path: 'BILATERAL', role: 'BUYER' } }, select: { id: true } }))) {
           throw new AppError('The buyer already signed the refund of this deposit: the payment can no longer be marked as sent. Open a dispute if you already paid.', 409, 'GEN2_REFUND_SIGNED_BY_BUYER')
         }
       }

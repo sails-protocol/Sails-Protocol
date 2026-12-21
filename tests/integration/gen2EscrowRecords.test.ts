@@ -264,10 +264,15 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     for (const bad of [{ role: 'ARBITER_1' }, { role: 'BUYER', fundingTxid: 'AB'.repeat(32) }, { role: 'BUYER', fundingVout: -1 }, { role: 'BUYER', signature: 'x' }]) {
       await expect(prisma.gen2DestinationAuthorization.create({ data: { ...dest, ...bad } })).rejects.toThrow()
     }
-    // A spend signature is recorded once per role and transaction and never rewritten or removed.
+    // A spend signature is recorded once per role, path and transaction and never rewritten or removed.
     const sig = { escrowId: e.escrow.id, txid: 'ef'.repeat(32), path: 'SELLER_WITH_QUORUM', role: 'ARBITER_2', pubkey: '12'.repeat(32), signature: '34'.repeat(64) }
     const sigRow = await prisma.gen2SpendSignature.create({ data: sig })
     await expect(prisma.gen2SpendSignature.create({ data: { ...sig, signature: '56'.repeat(64) } })).rejects.toThrow()
+    // Two paths can give the same transaction id (the txid has no witness): a role that signed one still records the other.
+    const party = { ...sig, role: 'SELLER', path: 'BILATERAL' }
+    await prisma.gen2SpendSignature.create({ data: party })
+    await expect(prisma.gen2SpendSignature.create({ data: { ...party, path: 'SELLER_WITH_QUORUM', signature: '78'.repeat(64) } })).resolves.toMatchObject({ path: 'SELLER_WITH_QUORUM', role: 'SELLER' })
+    await expect(prisma.gen2SpendSignature.create({ data: { ...party, signature: '56'.repeat(64) } })).rejects.toThrow()
     await expect(prisma.gen2SpendSignature.update({ where: { id: sigRow.id }, data: { signature: '56'.repeat(64) } })).rejects.toThrow()
     await expect(prisma.gen2SpendSignature.delete({ where: { id: sigRow.id } })).rejects.toThrow()
     for (const bad of [{ path: 'SPLIT' }, { role: 'ARBITER_4' }, { txid: 'EF'.repeat(32) }, { signature: '34'.repeat(65) }]) {

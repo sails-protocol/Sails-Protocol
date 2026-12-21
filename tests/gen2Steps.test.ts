@@ -234,6 +234,32 @@ describe("gen-2 steps: deposit, binding and the payment mark", () => {
     expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).spendFee).toBeNull()
   })
 
+  it("a buyer who signed this deposit's refund is not asked to mark the payment (the node refuses it): it waits for the refund", async () => {
+    const { Psbt } = require('bitcoinjs-lib')
+    const refundOf = new Psbt(); refundOf.addInput({ hash: FUNDED, index: 0 })
+    readyForDeposit()
+    Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 0 })
+    tables.destinations.push(row('BUYER', { address: BUYER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }), row('SELLER', { address: SELLER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }))
+    tables.plans.push({ escrowId: ESCROW_ID, kind: 'REFUND', path: 'BILATERAL', txid: 'ab'.repeat(32), psbt: refundOf.toBase64() })
+    tables.signatures.push(row('BUYER', { txid: 'ab'.repeat(32), path: 'BILATERAL', pubkey: '11'.repeat(32), signature: 'ee'.repeat(64) }))
+    expect(await nextOf('buyer-1')).toBe('wait-for-spend')
+    expect(await nextOf('seller-1')).toBe('sign-spend') // the seller can still complete the refund
+  })
+
+  it("during a dispute no party is asked to sign a cooperative plan: only the ruling's spend is signed", async () => {
+    readyForDeposit()
+    Object.assign(escrowRow!, { status: 'DISPUTED', txLockId: FUNDED, txLockVout: 0 })
+    tables.destinations.push(row('BUYER', { address: BUYER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }), row('SELLER', { address: SELLER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }))
+    tables.plans.push({ escrowId: ESCROW_ID, kind: 'REFUND', path: 'BILATERAL', txid: 'ab'.repeat(32) }, { escrowId: ESCROW_ID, kind: 'RELEASE', path: 'BILATERAL', txid: 'ac'.repeat(32) })
+    for (const who of ['buyer-1', 'seller-1']) {
+      const mine = (await gen2StepsFor(ESCROW_ID, who)).roles[0]
+      expect(mine).toMatchObject({ pending: [] })
+      expect(mine.next).not.toBe('sign-spend')
+    }
+    escrowRow!.status = 'FUNDS_LOCKED' // outside the dispute the same plans are offered again
+    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).roles[0].pending).toEqual([{ kind: 'REFUND', path: 'BILATERAL', txid: 'ab'.repeat(32) }, { kind: 'RELEASE', path: 'BILATERAL', txid: 'ac'.repeat(32) }])
+  })
+
   it("after both destinations the buyer marks the payment and the seller waits; a spend asked for comes first", async () => {
     readyForDeposit()
     Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 0 })
@@ -312,7 +338,7 @@ describe("gen-2 steps: deposit, binding and the payment mark", () => {
     tables.destinations.push(row('SELLER', { address: SELLER_ADDR, fundingTxid: FUNDED, fundingVout: 1 }))
     expect((await gen2StepsFor(ESCROW_ID, 'seller-1')).refundSigning).toBeNull() // no plan yet
     tables.plans.push({ escrowId: ESCROW_ID, kind: 'REFUND', path: 'BILATERAL', txid: 'f1'.repeat(32), psbt: psbtOn(FUNDED, 1) })
-    tables.signatures.push({ escrowId: ESCROW_ID, txid: 'f1'.repeat(32), role: 'SELLER', signature: 'aa'.repeat(64), pubkey: 'bb'.repeat(32) })
+    tables.signatures.push({ escrowId: ESCROW_ID, txid: 'f1'.repeat(32), path: 'BILATERAL', role: 'SELLER', signature: 'aa'.repeat(64), pubkey: 'bb'.repeat(32) })
     const view = { kind: 'REFUND', path: 'BILATERAL', txid: 'f1'.repeat(32), signedBy: ['SELLER'], awaitingParties: ['BUYER'] }
     // Both parties see the same roles; nothing else of the other party travels (no signature, key or transaction).
     for (const who of ['buyer-1', 'seller-1']) {
@@ -332,7 +358,9 @@ describe("gen-2 steps: deposit, binding and the payment mark", () => {
     escrowRow!.status = 'PAYMENT_PENDING'
     expect((await gen2StepsFor(ESCROW_ID, 'seller-1')).refundSigning).toBeNull()
     escrowRow!.status = 'DISPUTED'
-    expect((await gen2StepsFor(ESCROW_ID, 'seller-1')).refundSigning).toEqual(view) // agreement during a dispute
+    expect((await gen2StepsFor(ESCROW_ID, 'seller-1')).refundSigning).toBeNull() // during a dispute only the ruling's spend
+    escrowRow!.status = 'FUNDS_LOCKED'
+    expect((await gen2StepsFor(ESCROW_ID, 'seller-1')).refundSigning).toEqual(view)
     tables.broadcasts.push({ escrowId: ESCROW_ID, txid: 'f1'.repeat(32) })
     expect((await gen2StepsFor(ESCROW_ID, 'seller-1')).refundSigning).toBeNull()
   })
