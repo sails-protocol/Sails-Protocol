@@ -69,7 +69,7 @@ describe("TradeCommitmentV2 (server) - version selection and strict encodings", 
     expect(validateTradeCommitmentFields(c2)).toEqual({ ok: true })
   })
 
-  it.each<[string, unknown]>([['the string "2"', '2'], ['1', 1], ['3', 3], ['2.5', 2.5], ['null', null], ['undefined', undefined]])("commitmentVersion %s is refused", (_n, v) => {
+  it.each<[string, unknown]>([['the string "2"', '2'], ['1', 1], ['4', 4], ['2.5', 2.5], ['null', null], ['undefined', undefined]])("commitmentVersion %s is refused", (_n, v) => {
     expect(validateTradeCommitmentFields({ ...c2, commitmentVersion: v } as any)).toEqual({ ok: false, code: 'E25_NONCANONICAL_FIELD', field: 'commitmentVersion' })
   })
 

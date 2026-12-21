@@ -65,6 +65,11 @@ let mockSpendFee: unknown = null
 let mockSigning: any = null
 let mockSeen: { txid: string; seen: boolean; unavailable: boolean } | null = null
 jest.mock('../src/modules/open-settlement/gen2-spend.service', () => ({ gen2SpendFeeView: async () => mockSpendFee, gen2SpendSigningView: async () => mockSigning, gen2SpendSeen: async () => mockSeen }))
+// The payment window (gen2-window.ts) and the funding certainty it reads: no window and certain funding unless a test sets them.
+let mockWindow: { minutes: number; startsAt: Date; endsAt: Date; open: boolean } | null = null
+let mockUncertain = false
+jest.mock('../src/modules/open-settlement/gen2-window', () => ({ gen2PaymentWindow: async () => mockWindow }))
+jest.mock('../src/modules/open-settlement/escrow-funding-evidence.service', () => ({ escrowFundingEvidenceService: { isFundingUncertain: async () => mockUncertain } }))
 jest.mock('../src/modules/open-settlement/gen2-gate', () => ({
   ...jest.requireActual('../src/modules/open-settlement/gen2-gate'),
   gen2OperatorsOfPair: async () => ['arb-1', 'arb-2', 'arb-3'],
@@ -85,6 +90,8 @@ const nextOf = async (participantId: string, role = participantId.startsWith('bu
 
 beforeEach(() => {
   mockSeen = null
+  mockWindow = null
+  mockUncertain = false
   mockConfig = { features: { gen2TaprootEscrow: true, fundingOpen: true }, multisig: { network: 'regtest', requiredConfirmations: 2 } }
   mockFee = 2
   mockSpendFee = null
@@ -286,6 +293,42 @@ describe("gen-2 steps: deposit, binding and the payment mark", () => {
     escrowRow!.status = 'PAYMENT_PENDING'
     expect(await nextOf('buyer-1')).toBe('wait-for-spend')
     expect(await nextOf('seller-1')).toBe('wait-for-spend')
+  })
+
+  it("deadlines and allowed (prazos v6 §1.2-1.7): the window as the node derives it, and what it allows now", async () => {
+    readyForDeposit()
+    Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 0 })
+    tables.destinations.push(row('BUYER', { address: BUYER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }), row('SELLER', { address: SELLER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }))
+    const startsAt = new Date('2026-12-19T10:00:00.000Z'); const endsAt = new Date('2026-12-19T10:30:00.000Z')
+    // No window (V2 terms or an escrow from before): today's behaviour; paying is allowed as the mark-payment step says.
+    let s = await gen2StepsFor(ESCROW_ID, 'buyer-1')
+    expect(s.deadlines).toBeNull()
+    expect(s.allowed).toEqual({ canPay: true, canMark: true, canRequestRefund: true, canSignRefund: true, canDispute: true })
+    // Window open: the buyer may pay; the seller's refund is not offered (the node refuses its signature).
+    mockWindow = { minutes: 30, startsAt, endsAt, open: true }
+    s = await gen2StepsFor(ESCROW_ID, 'seller-1')
+    expect(s.deadlines).toEqual({ windowMinutes: 30, windowStartsAt: startsAt.toISOString(), windowEndsAt: endsAt.toISOString(), windowOpen: true })
+    expect(s.allowed).toEqual({ canPay: true, canMark: true, canRequestRefund: false, canSignRefund: false, canDispute: true })
+    // The buyer signed the refund (gave up): no payment, no mark; the seller may sign it.
+    tables.plans.push({ escrowId: ESCROW_ID, kind: 'REFUND', path: 'BILATERAL', txid: 'ab'.repeat(32) })
+    tables.signatures.push({ escrowId: ESCROW_ID, role: 'BUYER', txid: 'ab'.repeat(32), path: 'BILATERAL' })
+    s = await gen2StepsFor(ESCROW_ID, 'seller-1')
+    expect(s.allowed).toMatchObject({ canPay: false, canMark: false, canRequestRefund: false, canSignRefund: true })
+    tables.signatures.pop(); tables.plans.pop()
+    // Window ended: no new payment is asked for (a late mark stays possible); the seller may ask for and sign the refund.
+    mockWindow = { minutes: 30, startsAt, endsAt, open: false }
+    s = await gen2StepsFor(ESCROW_ID, 'buyer-1')
+    expect(s.allowed).toEqual({ canPay: false, canMark: true, canRequestRefund: true, canSignRefund: true, canDispute: true })
+    // Uncertain funding (4.1-12/13): never pay, never mark, whatever the window.
+    mockWindow = { minutes: 30, startsAt, endsAt, open: true }
+    mockUncertain = true
+    s = await gen2StepsFor(ESCROW_ID, 'buyer-1')
+    expect(s.allowed).toMatchObject({ canPay: false, canMark: false })
+    mockUncertain = false
+    // After the mark: nothing to pay; the dispute stays open (the window never closes it).
+    escrowRow!.status = 'PAYMENT_PENDING'
+    s = await gen2StepsFor(ESCROW_ID, 'buyer-1')
+    expect(s.allowed).toEqual({ canPay: false, canMark: false, canRequestRefund: false, canSignRefund: false, canDispute: true })
   })
 
   it("request-spend: the seller for the due cooperative release, the favoured party after a ruling; never the buyer, the loser or an operator; never while the fee is refused", async () => {

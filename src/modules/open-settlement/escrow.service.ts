@@ -70,6 +70,7 @@ import { commitAuthoritativeEscrowTimelockExpiry } from './semantic-transition-r
 import { escrowRepository, type EscrowRepository } from './escrow-repository'
 import { tradeRepository } from '../open-p2p/trade-repository'
 import { lockPairForEffect } from '../open-p2p/commitment-pair.service'
+import { PAYMENT_WINDOW_RAILS } from '../open-p2p/trade-commitment'
 import { feeObligationService } from './fee-obligation.service'
 import { escrowFeeSnapshotService } from './escrow-fee-snapshot.service'
 import { parseBreakEven, assertPayoutTypeAllowed } from './fee-break-even'
@@ -1482,8 +1483,13 @@ async function committedRailOf(anchorRef: string | null | undefined, asset: stri
 }
 
 function assertEscrowMatchesCommitment(input: { asset: string; lockedAmount: string }, type: string, pair: { trade: unknown; rail: string }) {
-  const terms = (pair.trade ?? {}) as { asset?: unknown; amount?: unknown }
+  const terms = (pair.trade ?? {}) as { asset?: unknown; amount?: unknown; commitmentVersion?: unknown }
   if (terms.asset !== input.asset) throw escrowTermsMismatch('committed asset')
   if (typeof terms.amount !== 'string' || !new Prisma.Decimal(terms.amount).equals(new Prisma.Decimal(input.lockedAmount))) throw escrowTermsMismatch('committed amount')
   if (pair.rail !== type) throw escrowTermsMismatch('committed rail')
+  // A rail with a payment window takes a V3 pair only (the window both parties signed): a V2 pair is refused here, before
+  // the escrow and its deposit address exist, never used without a window. Existing escrows are not re-judged.
+  if (PAYMENT_WINDOW_RAILS.includes(type) && terms.commitmentVersion !== 3) {
+    throw new AppError('escrow refused: this rail needs the payment window signed in the trade terms (version 3); the parties sign new terms', 409, 'E25_COMMITMENT_VERSION_REQUIRED')
+  }
 }

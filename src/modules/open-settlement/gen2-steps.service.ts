@@ -12,6 +12,7 @@ import { assertActsFor, assertDepositViable, gen2DepositAddress, paysEscrowAmoun
 import { gen2DepositOutpoint, gen2DepositRecordSigningRequest, gen2PolicyConfirmationSigningRequest, type Gen2Role } from './gen2-btc'
 import { gen2Network, GEN2_SPEND_CONFIRMATIONS, REFUNDABLE_STATUSES } from './gen2-gate'
 import { btcDecimalToSats } from './btc-amount'
+import { escrowFundingEvidenceService } from './escrow-funding-evidence.service'
 import { fetchAddressUtxos, fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionExistence, fetchTransactionHex } from './multisig.provider'
 
 export type Gen2NextStep =
@@ -196,7 +197,31 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     confirmations: releaseConfirmations,
     required: GEN2_SPEND_CONFIRMATIONS,
   }
-  return { escrowId, status: escrow.status, policyReady: policy !== null, deposit, depositRefusal, depositMismatch, depositObserved, funded, spend: broadcast ? await spendViewOf(escrowId, broadcast.txid) : null, spendSigning: signing?.plan ?? null, refundSigning, roles, depositChain, release, spendFee }
+  const spend = broadcast ? await spendViewOf(escrowId, broadcast.txid) : null
+  // Prazos v6 §1.2-1.7: the payment window (V3 terms only; null otherwise) and what it allows now. Derived, never stored;
+  // the signature guard (GEN2_PAYMENT_WINDOW_OPEN) decides under the lock, this is what the screen shows.
+  const { gen2PaymentWindow } = require('./gen2-window') as typeof import('./gen2-window') // eslint-disable-line @typescript-eslint/no-var-requires
+  const win = await gen2PaymentWindow(escrowId)
+  const refundTxids = plans.filter((p) => p.kind === 'REFUND' && p.path === 'BILATERAL').map((p) => p.txid)
+  const refundSigners = refundTxids.length
+    ? (await prisma.gen2SpendSignature.findMany({ where: { escrowId, txid: { in: refundTxids }, path: 'BILATERAL', role: { in: ['BUYER', 'SELLER'] } }, select: { role: true } })).map((r) => r.role)
+    : []
+  const certain = funded ? !(await escrowFundingEvidenceService.isFundingUncertain(escrowId)) : false
+  const lockedCertain = escrow.status === 'FUNDS_LOCKED' && certain
+  // The cooperative refund: never during a dispute (only the ruling's spend).
+  const refundOpen = !!funded && !broadcast && escrow.status !== 'DISPUTED' && REFUNDABLE_STATUSES.includes(escrow.status)
+  const allowed = {
+    // Pay outside the escrow now: never with a refund signature recorded, uncertain funding or a closed window.
+    canPay: lockedCertain && bothDestinations && !broadcast && refundSigners.length === 0 && (win ? win.open : true),
+    canMark: lockedCertain && !broadcast && !refundSigners.includes('BUYER'),
+    // The seller's refund: not while the window is open, unless the buyer already signed it (the buyer gave up).
+    canRequestRefund: refundOpen && !win?.open,
+    canSignRefund: refundOpen && (!win?.open || refundSigners.includes('BUYER')),
+    canDispute: ['FUNDS_LOCKED', 'PAYMENT_PENDING', 'EXPIRED'].includes(escrow.status) && !spend?.seen,
+  }
+  // v6 §5 `deadlines`: the window both parties signed, as the node derives it (no payment fact is read or claimed).
+  const deadlines = win ? { windowMinutes: win.minutes, windowStartsAt: win.startsAt.toISOString(), windowEndsAt: win.endsAt.toISOString(), windowOpen: win.open } : null
+  return { escrowId, status: escrow.status, policyReady: policy !== null, deposit, depositRefusal, depositMismatch, depositObserved, funded, spend, spendSigning: signing?.plan ?? null, refundSigning, roles, depositChain, release, spendFee, deadlines, allowed }
 }
 
 /** The recorded spend with whether it is seen on the network (gen2SpendSeen); unavailable = the explorer could not be read. */

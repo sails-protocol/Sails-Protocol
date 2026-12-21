@@ -334,6 +334,19 @@ export interface EscrowStepsView {
    * else, before its plan exists, and for a plan of another deposit output.
    */
   refundSigning?: { kind: 'REFUND'; path: 'BILATERAL'; txid: string; signedBy: ('BUYER' | 'SELLER')[]; awaitingParties: ('BUYER' | 'SELLER')[] } | null;
+  /**
+   * The window both parties signed in the trade terms (version 3), derived by the node: it starts at the later of the
+   * two payout-address authorizations for the bound deposit and lasts `windowMinutes`. Null without V3 terms or before
+   * both authorizations. Its end moves no BTC and never closes the dispute; it only changes what `allowed` says. The node
+   * never reads the payment between the parties: only its mark.
+   */
+  deadlines?: { windowMinutes: number; windowStartsAt: string; windowEndsAt: string; windowOpen: boolean } | null;
+  /**
+   * What the node allows now. `canPay`: pay outside the escrow now (never with a refund signature recorded, uncertain
+   * funding or a closed window). `canRequestRefund` / `canSignRefund`: the seller's cooperative refund, not while the
+   * window is open unless the buyer already signed it (the node refuses that signature with GEN2_PAYMENT_WINDOW_OPEN).
+   */
+  allowed?: { canPay: boolean; canMark: boolean; canRequestRefund: boolean; canSignRefund: boolean; canDispute: boolean };
 }
 
 /** The smallest amount the node accepts for a new escrow of `asset` now, or why it cannot say. */

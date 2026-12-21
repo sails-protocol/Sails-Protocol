@@ -1,0 +1,67 @@
+{
+  "title": "sails-trade-commitment-v3 golden vectors (payment window in the signed terms)",
+  "note": "V3 = the V2 fields, domain tag sails-trade-commitment-v3, plus paymentWindowMinutes (integer 15..120) as the LAST canonical field, decimal text. Computed independently of both implementations (sha256 over the UTF-8 canonical text); the node and the SDK must reproduce them byte for byte. The V2 vectors file is unchanged.",
+  "tradeCommitmentV3": {
+    "fields": {
+      "commitmentVersion": 3,
+      "anchorRef": "7b0c8f2e-1a2b-4c3d-9e8f-000000000001",
+      "offerEnvelopeDigest": "cf337063918eb519cb8863c9d305f16e03ab1e67299ecd81ed90e66c6bede4aa",
+      "offerLogicalId": "offer-vector-0001",
+      "offerRevision": 3,
+      "makerPublicKey": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "takerPublicKey": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+      "side": "SELL",
+      "asset": "BTC",
+      "rail": "MULTISIG_TAPROOT",
+      "network": "bitcoin-testnet",
+      "amount": "0.00500000",
+      "priceUsd": "65000.00000000",
+      "paymentMethod": "PIX",
+      "feePolicyVersionId": "3f1d2c4b-5a6e-4f70-8a9b-000000000002",
+      "feePolicyDigest": "8ee10874513fdc5a16527a17139664d0554747cf60f92bf862fb82ceb6f0fee5",
+      "proposedAt": "2026-11-19T11:00:00.000Z",
+      "expiresAt": "2026-11-19T12:00:00.000Z",
+      "paymentDestinationDigest": "032dc919abe0c415060623bedaf9466287a9a487d184926366e41d57fbe3e6d7",
+      "paymentWindowMinutes": 30
+    },
+    "canonicalUtf8": "sails-trade-commitment-v3\u001f7b0c8f2e-1a2b-4c3d-9e8f-000000000001\u001fcf337063918eb519cb8863c9d305f16e03ab1e67299ecd81ed90e66c6bede4aa\u001foffer-vector-0001\u001f3\u001fd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\u001fa09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0\u001fSELL\u001fBTC\u001fMULTISIG_TAPROOT\u001fbitcoin-testnet\u001f0.00500000\u001f65000.00000000\u001fPIX\u001f3f1d2c4b-5a6e-4f70-8a9b-000000000002\u001f8ee10874513fdc5a16527a17139664d0554747cf60f92bf862fb82ceb6f0fee5\u001f2026-11-19T11:00:00.000Z\u001f2026-11-19T12:00:00.000Z\u001f032dc919abe0c415060623bedaf9466287a9a487d184926366e41d57fbe3e6d7\u001f30",
+    "digest": "f4dafa21de98e4368d04351c86416c9a1dcc48eecc0bbb6f8deaf636d6c6b96f"
+  },
+  "negatives": {
+    "windowChanged": {
+      "paymentWindowMinutes": 31,
+      "canonicalUtf8": "sails-trade-commitment-v3\u001f7b0c8f2e-1a2b-4c3d-9e8f-000000000001\u001fcf337063918eb519cb8863c9d305f16e03ab1e67299ecd81ed90e66c6bede4aa\u001foffer-vector-0001\u001f3\u001fd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\u001fa09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0\u001fSELL\u001fBTC\u001fMULTISIG_TAPROOT\u001fbitcoin-testnet\u001f0.00500000\u001f65000.00000000\u001fPIX\u001f3f1d2c4b-5a6e-4f70-8a9b-000000000002\u001f8ee10874513fdc5a16527a17139664d0554747cf60f92bf862fb82ceb6f0fee5\u001f2026-11-19T11:00:00.000Z\u001f2026-11-19T12:00:00.000Z\u001f032dc919abe0c415060623bedaf9466287a9a487d184926366e41d57fbe3e6d7\u001f31",
+      "digest": "3f0949f1d0ec4028765b53bce6f200de37e0b3165305d53ec04e63f5c47b42cc"
+    },
+    "v3FieldsUnderV2Tag": {
+      "canonicalUtf8": "sails-trade-commitment-v2\u001f7b0c8f2e-1a2b-4c3d-9e8f-000000000001\u001fcf337063918eb519cb8863c9d305f16e03ab1e67299ecd81ed90e66c6bede4aa\u001foffer-vector-0001\u001f3\u001fd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\u001fa09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0\u001fSELL\u001fBTC\u001fMULTISIG_TAPROOT\u001fbitcoin-testnet\u001f0.00500000\u001f65000.00000000\u001fPIX\u001f3f1d2c4b-5a6e-4f70-8a9b-000000000002\u001f8ee10874513fdc5a16527a17139664d0554747cf60f92bf862fb82ceb6f0fee5\u001f2026-11-19T11:00:00.000Z\u001f2026-11-19T12:00:00.000Z\u001f032dc919abe0c415060623bedaf9466287a9a487d184926366e41d57fbe3e6d7\u001f30",
+      "digest": "6a0969134594cbd6c9edefad73df952848aa92b3938df5d93d08ff3610f9986c"
+    },
+    "v3WithoutWindowField": {
+      "canonicalUtf8": "sails-trade-commitment-v3\u001f7b0c8f2e-1a2b-4c3d-9e8f-000000000001\u001fcf337063918eb519cb8863c9d305f16e03ab1e67299ecd81ed90e66c6bede4aa\u001foffer-vector-0001\u001f3\u001fd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\u001fa09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0\u001fSELL\u001fBTC\u001fMULTISIG_TAPROOT\u001fbitcoin-testnet\u001f0.00500000\u001f65000.00000000\u001fPIX\u001f3f1d2c4b-5a6e-4f70-8a9b-000000000002\u001f8ee10874513fdc5a16527a17139664d0554747cf60f92bf862fb82ceb6f0fee5\u001f2026-11-19T11:00:00.000Z\u001f2026-11-19T12:00:00.000Z\u001f032dc919abe0c415060623bedaf9466287a9a487d184926366e41d57fbe3e6d7",
+      "digest": "061760890314c022e7178da659dc7059ffdfc7c0f3f85c1c1293ee50c3b52fab"
+    },
+    "refusedWindows": [
+      {
+        "paymentWindowMinutes": 14
+      },
+      {
+        "paymentWindowMinutes": 121
+      },
+      {
+        "paymentWindowMinutes": 30.5
+      },
+      {
+        "paymentWindowMinutes": "30"
+      },
+      {
+        "paymentWindowMinutes": 0
+      }
+    ],
+    "acceptedWindows": [
+      15,
+      30,
+      120
+    ]
+  }
+}

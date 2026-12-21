@@ -63,7 +63,7 @@ describe('createEscrow(): escrow terms bound to the trade and its committed pair
   async function gen2Trade() {
     const seller = await registerTestParticipantWithKey(identityService, 'Seller')
     const buyer = await registerTestParticipantWithKey(identityService, 'Buyer')
-    const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: '0.001', maxAmount: '0.001', paymentMethod: 'OTHER' })
+    const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: '0.001', maxAmount: '0.001', paymentMethod: 'PIX' })
     const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: buyer.id, amount: '0.001', acceptedEnvelopeId: await acceptedEnvelopeFor(prisma, seller, offer) })
     const set = await gate.currentGen2OperatorSet()
     await gate.recordGen2OperatorSet(set)

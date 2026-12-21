@@ -361,14 +361,33 @@ export async function submitGen2SpendSignature(escrowId: string, participantId: 
   // A refund signature is recorded under the escrow's lock, the same one markPaymentSent() takes: a payment marked first
   // refuses it here, and a signature recorded first is seen by the mark. Nothing is recorded once the refund is closed.
   await withEscrowFundingLock(escrowId, async (tx) => {
-    const now = await tx.escrow.findUnique({ where: { id: escrowId }, select: { status: true } })
-    if (p.path === 'BILATERAL' && now?.status === 'DISPUTED') throw cooperativeDisputed(escrowId)
-    if (p.kind === 'REFUND') {
-      if (!now || !REFUNDABLE_STATUSES.includes(now.status)) throw new AppError(`Escrow ${escrowId} is ${now?.status ?? 'missing'} now: its refund signature is not recorded.`, 409, 'GEN2_REFUND_SIGNATURE_NOT_RECORDED')
-    }
+    await assertSpendSignaturesRecordable(tx, escrowId, p, rows.map((r) => r.role))
     await tx.gen2SpendSignature.createMany({ data: rows, skipDuplicates: true })
   })
   return completeIfReady(p, participantId)
+}
+
+/**
+ * Under the escrow's lock (withEscrowFundingLock), before signatures of `roles` on plan `p` are recorded: no cooperative
+ * signature while the escrow is DISPUTED (only the ruling's spend), a refund is recorded only while it can still happen
+ * (FUNDS_LOCKED, EXPIRED or DISPUTED: a payment marked first refuses it), and,
+ * prazos v6 §1.5, the seller's signature on the cooperative refund is refused while the payment window is open and the
+ * buyer has not signed that refund (409 GEN2_PAYMENT_WINDOW_OPEN). Both read in `tx`, so an authorization, a buyer
+ * signature or a mark recorded first is seen.
+ */
+export async function assertSpendSignaturesRecordable(tx: Prisma.TransactionClient, escrowId: string, p: { kind: string; path: string; txid: string }, roles: string[]): Promise<void> {
+  const now = await tx.escrow.findUnique({ where: { id: escrowId }, select: { status: true } })
+  if (p.path === 'BILATERAL' && now?.status === 'DISPUTED') throw cooperativeDisputed(escrowId)
+  if (p.kind !== 'REFUND') return
+  if (!now || !REFUNDABLE_STATUSES.includes(now.status)) throw new AppError(`Escrow ${escrowId} is ${now?.status ?? 'missing'} now: its refund signature is not recorded.`, 409, 'GEN2_REFUND_SIGNATURE_NOT_RECORDED')
+  if (p.path !== 'BILATERAL' || !roles.includes('SELLER')) return
+  const { gen2PaymentWindow } = require('./gen2-window') as typeof import('./gen2-window') // eslint-disable-line @typescript-eslint/no-var-requires
+  const win = await gen2PaymentWindow(escrowId, tx)
+  if (!win?.open) return
+  const buyerSigned = roles.includes('BUYER') || (await tx.gen2SpendSignature.count({ where: { escrowId, txid: p.txid, path: p.path, role: 'BUYER' } })) > 0
+  if (!buyerSigned) {
+    throw new AppError(`Escrow ${escrowId}'s payment window is open until ${win.endsAt.toISOString()}: the seller's refund signature is not recorded while the buyer can still pay.`, 409, 'GEN2_PAYMENT_WINDOW_OPEN', { endsAt: win.endsAt.toISOString() })
+  }
 }
 
 /** Which role's key (x-only, in this spend's leaf) a signature belongs to. */

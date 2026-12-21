@@ -30,7 +30,8 @@ import { EscrowError } from '../src/common/errors'
 
 const trade = (extra: Record<string, unknown> = {}) => ({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', escrowId: null, asset: 'BTC', amount: '0.001', ...extra })
 // A committed pair row whose stored terms match input(): asset/amount of the trade, rail of the resolved escrow type.
-const pair = (id: string, rail: string, terms: Record<string, unknown> = {}) => ({ id, rail, trade: { asset: 'BTC', amount: '0.001', ...terms } })
+// A Gen-2 pair carries V3 terms (the payment window both parties signed); a V2 pair on that rail is refused (see below).
+const pair = (id: string, rail: string, terms: Record<string, unknown> = {}) => ({ id, rail, trade: { asset: 'BTC', amount: '0.001', ...(rail === 'MULTISIG_TAPROOT' ? { commitmentVersion: 3 } : {}), ...terms } })
 const input = (type: string) => ({ tradeId: 'trade-1', type, lockedAmount: '0.001', asset: 'BTC' }) as any
 
 describe('createEscrow() A1: bound to the COMMITTED pair of the trade\'s own Intent, pair lock first', () => {
@@ -129,6 +130,13 @@ describe("createEscrow(): its asset/amount are the trade's and its committed pai
     mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
     mockLock.mockResolvedValue({ row: pair('pair-1', 'LIGHTNING_HODL'), readiness: { ok: true }, t: new Date() })
     await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')).rejects.toMatchObject({ code: 'ESCROW_TERMS_MISMATCH' })
+    expect(repoCreate).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, Record<string, unknown>]>([['a V2 pair', { commitmentVersion: 2 }], ['a pair without a version (V1)', { commitmentVersion: undefined }]])("a Gen-2 escrow on %s is refused with E25_COMMITMENT_VERSION_REQUIRED before it (and its deposit address) exists: no fallback to V2", async (_n, terms) => {
+    mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
+    mockLock.mockResolvedValue({ row: pair('pair-1', 'MULTISIG_TAPROOT', terms), readiness: { ok: true }, t: new Date() })
+    await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')).rejects.toMatchObject({ statusCode: 409, code: 'E25_COMMITMENT_VERSION_REQUIRED', message: expect.stringMatching(/payment window/) })
     expect(repoCreate).not.toHaveBeenCalled()
   })
 

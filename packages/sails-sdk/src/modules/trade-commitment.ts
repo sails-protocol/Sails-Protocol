@@ -14,6 +14,7 @@ import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js'
 
 export const TRADE_COMMITMENT_DOMAIN_TAG = 'sails-trade-commitment-v1'
 export const TRADE_COMMITMENT_V2_DOMAIN_TAG = 'sails-trade-commitment-v2'
+export const TRADE_COMMITMENT_V3_DOMAIN_TAG = 'sails-trade-commitment-v3'
 export const PAYMENT_DESTINATION_DOMAIN_TAG = 'sails-payment-destination-v1'
 export const FEE_POLICY_DOMAIN_TAG = 'sails-fee-policy-v1'
 const FIELD_SEPARATOR = '\x1f'
@@ -54,6 +55,24 @@ export interface TradeCommitmentV2 extends TradeCommitmentV1 {
   commitmentVersion: 2
   paymentDestinationDigest: string
 }
+
+/**
+ * `TradeCommitmentV3` (docs/TRADE_COMMITMENT_V3.md): the V2 fields plus `paymentWindowMinutes`, the payment window both
+ * parties sign (an integer, 15 to 120). Its own domain tag; the window is the last canonical field. A V2 commitment has
+ * no window and keeps the V2 rule, byte for byte. `isTradeCommitmentV2` is true for V3 too (it carries the destination
+ * digest); `isTradeCommitmentV3` tells them apart.
+ */
+export interface TradeCommitmentV3 extends Omit<TradeCommitmentV2, 'commitmentVersion'> {
+  commitmentVersion: 3
+  paymentWindowMinutes: number
+}
+
+/** The payment window's signed range and the value a new V3 pair carries unless both parties sign another. */
+export const PAYMENT_WINDOW_MIN_MINUTES = 15
+export const PAYMENT_WINDOW_MAX_MINUTES = 120
+export const DEFAULT_PAYMENT_WINDOW_MINUTES = 30
+/** Rails whose new commitments must be V3 (the payment window applies to them): never downgraded to V2. */
+export const PAYMENT_WINDOW_RAILS: readonly string[] = ['MULTISIG_TAPROOT']
 
 /** A seller's payment instruction, exchanged between the parties only. */
 export interface PaymentInstruction { method: string; fields: Record<string, string> }
@@ -105,16 +124,22 @@ const refuse = (code: E25RefusalCode, field?: string): E25Refusal => (field ? { 
 export const hasExactKeys = (o: object, keys: readonly string[]): boolean => { const k = Object.keys(o).sort(); const e = [...keys].sort(); return k.length === e.length && k.every((x, i) => x === e[i]) }
 export const sha256Hex = (text: string): string => bytesToHex(sha256(utf8ToBytes(text)))
 const TRADE_COMMITMENT_V2_KEYS = [...TRADE_COMMITMENT_KEYS, 'commitmentVersion', 'paymentDestinationDigest']
+const TRADE_COMMITMENT_V3_KEYS = [...TRADE_COMMITMENT_V2_KEYS, 'paymentWindowMinutes']
 
 /** The version is the presence of `commitmentVersion`, never a guess from the other keys. */
 export const isTradeCommitmentV2 = (c: TradeCommitmentV1): c is TradeCommitmentV2 => 'commitmentVersion' in c
+/** V3 only when `commitmentVersion` is exactly 3. */
+export const isTradeCommitmentV3 = (c: TradeCommitmentV1): c is TradeCommitmentV1 & TradeCommitmentV3 => (c as { commitmentVersion?: unknown }).commitmentVersion === 3
 /** The trade's domain tag, which its arbitration commitment must carry: chosen by the trade's version. */
-export const tradeCommitmentDomainTag = (c: TradeCommitmentV1): string => (isTradeCommitmentV2(c) ? TRADE_COMMITMENT_V2_DOMAIN_TAG : TRADE_COMMITMENT_DOMAIN_TAG)
+export const tradeCommitmentDomainTag = (c: TradeCommitmentV1): string =>
+  (isTradeCommitmentV3(c) ? TRADE_COMMITMENT_V3_DOMAIN_TAG : isTradeCommitmentV2(c) ? TRADE_COMMITMENT_V2_DOMAIN_TAG : TRADE_COMMITMENT_DOMAIN_TAG)
 
 export function validateTradeCommitmentFields(c: TradeCommitmentV1): { ok: true } | E25Refusal {
   const v2 = isTradeCommitmentV2(c)
-  if (v2 && c.commitmentVersion !== 2) return refuse('E25_NONCANONICAL_FIELD', 'commitmentVersion')
-  if (!hasExactKeys(c, v2 ? TRADE_COMMITMENT_V2_KEYS : TRADE_COMMITMENT_KEYS)) return refuse('E25_NONCANONICAL_FIELD', 'keys')
+  const v3 = isTradeCommitmentV3(c)
+  if (v2 && !v3 && c.commitmentVersion !== 2) return refuse('E25_NONCANONICAL_FIELD', 'commitmentVersion')
+  if (!hasExactKeys(c, v3 ? TRADE_COMMITMENT_V3_KEYS : v2 ? TRADE_COMMITMENT_V2_KEYS : TRADE_COMMITMENT_KEYS)) return refuse('E25_NONCANONICAL_FIELD', 'keys')
+  if (v3 && !(Number.isInteger(c.paymentWindowMinutes) && c.paymentWindowMinutes >= PAYMENT_WINDOW_MIN_MINUTES && c.paymentWindowMinutes <= PAYMENT_WINDOW_MAX_MINUTES)) return refuse('E25_NONCANONICAL_FIELD', 'paymentWindowMinutes')
   if (v2 && !(typeof c.paymentDestinationDigest === 'string' && HEX64.test(c.paymentDestinationDigest))) return refuse('E25_NONCANONICAL_FIELD', 'paymentDestinationDigest')
   const checks: Array<[keyof TradeCommitmentV1, boolean]> = [
     ['anchorRef', typeof c.anchorRef === 'string' && UUID.test(c.anchorRef)],
@@ -147,9 +172,10 @@ export function validateTradeCommitmentFields(c: TradeCommitmentV1): { ok: true 
 export function canonicalizeTradeCommitment(c: TradeCommitmentV1): string {
   const v2 = isTradeCommitmentV2(c)
   return [
-    v2 ? TRADE_COMMITMENT_V2_DOMAIN_TAG : TRADE_COMMITMENT_DOMAIN_TAG, c.anchorRef, c.offerEnvelopeDigest, c.offerLogicalId, String(c.offerRevision),
+    tradeCommitmentDomainTag(c), c.anchorRef, c.offerEnvelopeDigest, c.offerLogicalId, String(c.offerRevision),
     c.makerPublicKey, c.takerPublicKey, c.side, c.asset, c.rail, c.network, c.amount, c.priceUsd, c.paymentMethod,
     c.feePolicyVersionId, c.feePolicyDigest, c.proposedAt, c.expiresAt, ...(v2 ? [c.paymentDestinationDigest] : []),
+    ...(isTradeCommitmentV3(c) ? [String(c.paymentWindowMinutes)] : []),
   ].join(FIELD_SEPARATOR)
 }
 
@@ -161,6 +187,8 @@ export const REMOTE_DESTINATION_METHODS: readonly string[] = ['PIX', 'TED', 'BAN
 /** The buyer's check before signing a NEW commitment: a remote-destination method must be V2. */
 export function checkCommitmentVersionPolicy(c: TradeCommitmentV1): { ok: true } | E25Refusal {
   if (!isTradeCommitmentV2(c) && REMOTE_DESTINATION_METHODS.includes(c.paymentMethod)) return refuse('E25_COMMITMENT_VERSION_REQUIRED', 'commitmentVersion')
+  // A rail with a payment window takes V3 only: a V2 (or V1) commitment is refused, never accepted without a window.
+  if (PAYMENT_WINDOW_RAILS.includes(c.rail) && !isTradeCommitmentV3(c)) return refuse('E25_COMMITMENT_VERSION_REQUIRED', 'commitmentVersion')
   return { ok: true }
 }
 
