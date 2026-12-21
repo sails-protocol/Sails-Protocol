@@ -782,7 +782,19 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     }
     const e = await fundedEscrow(30_000)
     const g2 = `/v1/settlement/gen2/escrows/${e.escrowId}`
-    if (c.d === 'D2') expect((await call('POST', `/v1/settlement/escrow/${e.escrowId}/payment-sent`, e.ids.BUYER, {})).status).toBe(200)
+    const payout = freshAddress()
+    const authorizeFavoured = async () => {
+      const asked = await call('POST', `${g2}/destination-request`, e.ids[c.favoured], { role: c.favoured, address: payout })
+      expect(asked.status).toBe(200)
+      const toSign = btc.gen2DestinationRequest({ network: 'regtest', escrowId: e.escrowId, role: c.favoured, funded: e.funded, address: payout }, e.escrow).toSign
+      expect((await call('POST', `${g2}/destination`, e.ids[c.favoured], { role: c.favoured, address: payout, signature: signProof(toSign, e.escrow, e.accounts, c.favoured) })).status).toBe(201)
+    }
+    if (c.d === 'D2') {
+      // The payment mark needs both payout addresses, and an address is write-once: D2 gives them before the mark.
+      await authorizeFavoured()
+      await authorize(e, c.loser, freshAddress())
+      expect((await call('POST', `/v1/settlement/escrow/${e.escrowId}/payment-sent`, e.ids.BUYER, {})).status).toBe(200)
+    }
     const opened = await call('POST', `/v1/settlement/escrow/${e.escrowId}/dispute`, e.ids[c.opener], { reason: `gen-2 regtest ${c.d}: the other party does not answer` })
     expect(opened.status).toBe(200)
     const disputeId = opened.body.data.id
@@ -800,11 +812,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     expect((await call('POST', `/v1/settlement/disputes/${disputeId}/appeal`, e.ids[c.loser], { reason: 'no' })).status).toBeGreaterThanOrEqual(400) // no appeal
     expect((await resolve(`${e.funded.txid}:${e.funded.vout}`)).status).toBe(200)
 
-    const payout = freshAddress()
-    const asked = await call('POST', `${g2}/destination-request`, e.ids[c.favoured], { role: c.favoured, address: payout })
-    expect(asked.status).toBe(200)
-    const toSign = btc.gen2DestinationRequest({ network: 'regtest', escrowId: e.escrowId, role: c.favoured, funded: e.funded, address: payout }, e.escrow).toSign
-    expect((await call('POST', `${g2}/destination`, e.ids[c.favoured], { role: c.favoured, address: payout, signature: signProof(toSign, e.escrow, e.accounts, c.favoured) })).status).toBe(201)
+    if (c.d !== 'D2') await authorizeFavoured()
 
     expect((await call('POST', `${g2}/spend-request`, e.ids[c.loser], {})).status).toBe(403) // the losing party signs nothing
     const req = await call('POST', `${g2}/spend-request`, OPERATORS[0], {})
@@ -852,9 +860,21 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     const broadcastsBefore = await prisma.gen2SpendBroadcast.count({ where: { escrowId: e.escrowId } })
 
     // ---- From here the Sails node is gone: own node only. ----
+    // The own node runs without -txindex: a confirmed transaction is read from its block.
+    // shortcut: searches only the last 50 blocks, enough for this scenario; a long-lived node would keep -txindex.
+    const rawTx = (txid: string): { vout: { scriptPubKey: { hex: string; address: string }; value: number }[] } | null => {
+      try { return JSON.parse(cli('getrawtransaction', txid, 'true')) } catch { /* not in the mempool */ }
+      let hash: string | undefined = cli('getbestblockhash')
+      for (let i = 0; i < 50 && hash; i++) {
+        const block = JSON.parse(cli('getblock', hash, '1')) as { tx: string[]; previousblockhash?: string }
+        if (block.tx.includes(txid)) return JSON.parse(cli('getrawtransaction', txid, 'true', hash))
+        hash = block.previousblockhash
+      }
+      return null
+    }
     const readOutput = async (txid: string, vout: number) => {
-      let raw: { vout: { scriptPubKey: { hex: string }; value: number }[] }
-      try { raw = JSON.parse(cli('getrawtransaction', txid, 'true')) } catch { return null }
+      const raw = rawTx(txid)
+      if (!raw) return null
       const o = raw.vout[vout]
       if (!o) return null
       return { scriptHex: o.scriptPubKey.hex, valueSats: BigInt(Math.round(o.value * 1e8)), spent: cli('gettxout', txid, String(vout)) === '' }
@@ -877,7 +897,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     const txid = cli('sendrawtransaction', hex)
     await mine(3)
     expect(await open('SELLER')).toMatchObject({ ok: false, reason: 'this escrow was already spent' })
-    const tx = JSON.parse(cli('getrawtransaction', txid, 'true')) as { vout: { value: number; scriptPubKey: { address: string } }[] }
+    const tx = rawTx(txid)!
     expect(tx.vout).toHaveLength(1)
     expect(tx.vout[0]).toMatchObject({ scriptPubKey: { address: payout } })
     expect(Math.round(tx.vout[0].value * 1e8)).toBe(30_000 - Number(feeSats))
