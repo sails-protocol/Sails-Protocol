@@ -92,6 +92,12 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     wallet = createExternalWallet()
     await wallet.fund('0.01')
   })
+  // A scenario that takes a block out of the active chain puts it back even when it fails midway.
+  const outOfChain = new Set<string>()
+  const invalidate = (block: string) => { outOfChain.add(block); cli('invalidateblock', block) }
+  const reconsider = (block: string) => { cli('reconsiderblock', block); outOfChain.delete(block) }
+  afterEach(() => { for (const block of [...outOfChain]) reconsider(block) })
+
   afterAll(async () => {
     await httpApp?.close()
     await explorer?.close()
@@ -147,6 +153,8 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     const offerAddr = await gen2.gen2DepositOffer(created.id, ids.SELLER, escrow.address)
     expect(offerAddr.address).toBe(escrow.address)
 
+    // One funding of the wallet does not cover every scenario's deposits: top it up when it runs short.
+    if (!(await wallet.canPay(sats))) await wallet.fund('0.01')
     const txid = await wallet.pay(escrow.address, sats)
     await waitFor('the deposit in the mempool', async () =>
       (JSON.parse(await esplora(`/address/${escrow.address}/utxo`)) as { txid: string }[]).some((u) => u.txid === txid) ? true : undefined)
@@ -244,7 +252,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     }
     expect((await sweepFor()).observedBaseline).toEqual([e.escrowId])
     const block = JSON.parse(await esplora(`/tx/${done.txid}/status`)).block_hash as string
-    cli('invalidateblock', block)
+    invalidate(block)
     await waitFor('the payout back in the mempool', async () => (JSON.parse(await esplora(`/tx/${done.txid}/status`)).confirmed === false ? true : undefined))
     expect((await sweepFor()).requiresManualReview).toEqual([expect.objectContaining({ reason: expect.stringMatching(/back in the mempool/) })])
     expect((await sweepFor()).stillPending).toEqual([e.escrowId]) // recorded once
@@ -263,7 +271,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     await expect(spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'REFUND')).rejects.toThrow()
     expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId } })).status).toBe('COMPLETED')
     expect(await prisma.escrowEvent.count({ where: { escrowId: e.escrowId } })).toBe(events)
-    cli('reconsiderblock', block)
+    reconsider(block)
     await waitFor('the payout confirmed again', async () => (JSON.parse(await esplora(`/tx/${done.txid}/status`)).confirmed === true ? true : undefined))
     expect((await sweepFor()).reconfirmed).toEqual([e.escrowId])
     const kinds = (await prisma.escrowReleaseEvidence.findMany({ where: { escrowId: e.escrowId }, orderBy: { recordedAt: 'asc' } })).map((x: { kind: string }) => x.kind)
@@ -359,14 +367,14 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
 
     // Before 3 confirmations: the block leaves the active chain; a new process decides from the database alone.
     const block = JSON.parse(await esplora(`/tx/${sent.txid}/status`)).block_hash as string
-    cli('invalidateblock', block)
+    invalidate(block)
     await waitFor('the spend back in the mempool', async () => (JSON.parse(await esplora(`/tx/${sent.txid}/status`)).confirmed === false ? true : undefined))
     expect(await inNewProcess('reconcile', e.escrowId, e.ids.SELLER)).toMatchObject({ complete: false, txid: sent.txid, confirmations: 0 })
     expect(await inNewProcess('refund', e.escrowId, e.ids.SELLER)).toMatchObject({ refused: true, by: 'AppError', code: 'GEN2_REFUND_SIGNATURE_NOT_RECORDED' }) // refused by the escrow rules (409, the escrow is closed), not by an outage
     expect(await counts()).toEqual(before)
     expect(JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))).toMatchObject({ spent: true, txid: sent.txid }) // no other spend
 
-    cli('reconsiderblock', block)
+    reconsider(block)
     await waitFor('the spend confirmed again', async () => (JSON.parse(await esplora(`/tx/${sent.txid}/status`)).confirmed === true ? true : undefined))
     expect(await inNewProcess('reconcile', e.escrowId, e.ids.BUYER)).toMatchObject({ complete: false, confirmations: 2 })
     await mine(1)
@@ -419,13 +427,13 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
 
     // The spend's block leaves the active chain before the 3rd confirmation: no final state, nothing sent again.
     const block = JSON.parse(await esplora(`/tx/${sent.txid}/status`)).block_hash as string
-    cli('invalidateblock', block)
+    invalidate(block)
     await waitFor('the spend back in the mempool', async () => (JSON.parse(await esplora(`/tx/${sent.txid}/status`)).confirmed === false ? true : undefined))
     expect(await inNewProcess('tick', e.escrowId)).toMatchObject(waiting)
     expect(await counts()).toEqual(before)
     expect(await outspend()).toMatchObject({ spent: true, txid: sent.txid }) // still the recorded spend, no other
 
-    cli('reconsiderblock', block)
+    reconsider(block)
     await waitFor('the spend confirmed again', async () => (JSON.parse(await esplora(`/tx/${sent.txid}/status`)).confirmed === true ? true : undefined))
     expect(await inNewProcess('tick', e.escrowId)).toMatchObject(waiting) // back at 2: still not closed
     expect(await counts()).toEqual(before)
