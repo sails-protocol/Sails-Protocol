@@ -22,6 +22,7 @@ jest.mock('../../src/common/events/event-bus', () => ({
 import { PrismaClient } from '@prisma/client'
 import { createPostgresIntegrationHarness } from './postgresTestHarness'
 import { createBoundTrade } from './helpers/committedPairFixture'
+import { closeTestRedis } from './identityTestHelpers'
 
 describe('post-broadcast fee recovery (Issue #245 Phase 2, real Postgres)', () => {
   jest.setTimeout(120_000)
@@ -46,7 +47,8 @@ describe('post-broadcast fee recovery (Issue #245 Phase 2, real Postgres)', () =
     if (!dbAvailable) return
     load()
   })
-  afterAll(async () => { if (dbAvailable) await prisma.$disconnect() })
+  // The reconciler's Gen-2 pass loads the shared Redis client (gen2-spend -> gen2-escrow): close it or Jest never exits.
+  afterAll(async () => { if (dbAvailable) { await prisma.$disconnect(); await closeTestRedis() } })
 
   const suffix = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const evidenceLine = (label: string, data: unknown) => process.stdout.write(`EVIDENCE[#245-P2] ${label}: ${JSON.stringify(data)}\n`)
