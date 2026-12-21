@@ -20,7 +20,8 @@ const funded = { txid: 'ab'.repeat(32), vout: 1, amountSats: 100_000n }
 
 function memStore(): Gen2RegistryStore {
   const m = new Map<string, Gen2Registration>()
-  return { get: async (id) => m.get(id), put: async (r) => { m.set(r.escrowId, r) }, list: async () => [...m.values()] }
+  // Atomic by construction: f runs synchronously between the read and the write (one event loop).
+  return { get: async (id) => m.get(id), update: async (id, f) => { const r = f(m.get(id)); m.set(id, r); return r }, list: async () => [...m.values()] }
 }
 // Test seeds only: one signer per role.
 const signer = (i: number, cap = 10) => new Gen2Signer(new Uint8Array(32).fill(i + 1), memStore(), { maxFeeRateSatPerVb: cap })
@@ -654,5 +655,107 @@ describe("gen2 reference signer: the Market round trip (key round, policy confir
     other.addOutput(Buffer.from('0014' + '44'.repeat(20), 'hex'), 1n)
     await expect(signers[1].reviewDepositRecord({ ...req, payload: { ...req.payload, txHex: other.toHex() } })).rejects.toThrow()
     await expect(signers[1].reviewDepositRecord(gen2DepositRecordSigningRequest(ESC, pub, 'regtest', 'SELLER', other.toHex(), opts()))).rejects.toThrow('another deposit is already recorded')
+  })
+})
+
+describe("gen2 reference signer: one decision per output holds through the store's atomic update", () => {
+  // The mutant: the same writes as memStore without the guarantee. Once armed, the first update reads the record, then
+  // waits until another update has written before writing its own (a read-modify-write that interleaves). Each test
+  // below that holds on memStore must fail on this store.
+  function racyStore(): Gen2RegistryStore & { arm(): void } {
+    const m = new Map<string, Gen2Registration>()
+    let armed = false
+    let waiting: (() => void) | null = null
+    return {
+      get: async (id) => m.get(id), list: async () => [...m.values()],
+      arm: () => { armed = true },
+      update: async (id, f) => {
+        const current = m.get(id)
+        if (armed) { armed = false; await new Promise<void>((r) => { waiting = r }) }
+        const next = f(current)
+        m.set(id, next)
+        const w = waiting; waiting = null; w?.()
+        return next
+      },
+    }
+  }
+  // Test seeds only. The operator (ARBITER_1) is set up on the given store; the others only build the policy.
+  async function operatorOn(store: Gen2RegistryStore) {
+    const x = await Promise.all(ROLES.map((role, i) => signer(i).accountXpub(ESCROW, 'regtest', role)))
+    const policy = buildGen2Policy({ buyer: x[0], seller: x[1], arbiters: [x[2], x[3], x[4]] }, 'regtest')
+    const seed = new Uint8Array(32).fill(3)
+    const op = new Gen2Signer(seed, store, { maxFeeRateSatPerVb: 10 })
+    await op.register(ESCROW, 'regtest', 'ARBITER_1', policy)
+    const e = gen2EscrowFromPolicy(policy, 'regtest')
+    const tx = new bitcoin.Transaction()
+    tx.addInput(Buffer.alloc(32, 7), 0)
+    tx.addOutput(Buffer.from(e.outputScript, 'hex'), 100_000n)
+    return { op, seed, policy, tx }
+  }
+  const release = decision({ path: 'SELLER_WITH_QUORUM' })
+  const refund = decision({ path: 'BUYER_WITH_QUORUM' })
+  const statuses = (out: PromiseSettledResult<unknown>[]) => out.map((o) => o.status).sort()
+
+  it("a store without update() is refused when the signer is built: no write path without the guarantee", () => {
+    const legacy = { get: async () => undefined, put: async () => {}, list: async () => [] }
+    expect(() => new Gen2Signer(new Uint8Array(32).fill(3), legacy as never, { maxFeeRateSatPerVb: 10 })).toThrow('must provide an atomic update()')
+  })
+
+  it("two concurrent conflicting decisions on one output: exactly one is signed (the mutant store signs both)", async () => {
+    const { op } = await operatorOn(memStore())
+    expect(statuses(await Promise.allSettled([op.sign(release), op.sign(refund)]))).toEqual(['fulfilled', 'rejected'])
+    const store = racyStore()
+    const racy = await operatorOn(store)
+    store.arm()
+    expect(statuses(await Promise.allSettled([racy.op.sign(release), racy.op.sign(refund)]))).toEqual(['fulfilled', 'fulfilled'])
+  })
+
+  it("a deposit recorded or a recovery file restored at the same time as a signature keeps the decision (the mutant store loses it)", async () => {
+    for (const write of ['recordDeposit', 'restore'] as const) {
+      const run = async (store: Gen2RegistryStore & { arm?: () => void }) => {
+        const { op, policy, tx } = await operatorOn(store)
+        const file = gen2RecoveryFile(policy, 'regtest', 'ARBITER_1', { txid: tx.getId(), vout: 0, amountSats: 100_000n }, ESCROW)
+        store.arm?.()
+        // The record write starts first and reads the record before the signature's claim lands.
+        await Promise.all([write === 'recordDeposit' ? op.recordDeposit(ESCROW, tx.toHex()) : op.restore(file, tx.toHex(), 'regtest'), op.sign(release)])
+        return (await Promise.allSettled([op.sign(refund)]))[0].status
+      }
+      expect([write, await run(memStore())]).toEqual([write, 'rejected'])
+      expect([write, await run(racyStore())]).toEqual([write, 'fulfilled'])
+    }
+  })
+
+  it("a deposit write whose earlier read is older than the claim keeps the claim: the write starts from the stored record", async () => {
+    // memStore, with the next get() answered from a read made now but delivered only when released: the deposit reads
+    // the record before the signature's claim lands, and writes after it.
+    const base = memStore()
+    let hold: Promise<void> | null = null
+    const store: Gen2RegistryStore = { ...base, get: async (id) => { const h = hold; hold = null; const read = await base.get(id); if (h) await h; return read } }
+    const { op, tx } = await operatorOn(store)
+    let resume!: () => void
+    hold = new Promise<void>((r) => { resume = r })
+    const deposit = op.recordDeposit(ESCROW, tx.toHex())
+    await op.sign(release)
+    resume()
+    await deposit
+    await expect(op.sign(refund)).rejects.toThrow('another decision was already signed')
+  })
+
+  it("restoring the recovery file after a signature keeps the decision: the restore starts from the stored record", async () => {
+    const { op, policy, tx } = await operatorOn(memStore())
+    await op.sign(release)
+    const file = gen2RecoveryFile(policy, 'regtest', 'ARBITER_1', { txid: tx.getId(), vout: 0, amountSats: 100_000n }, ESCROW)
+    await op.restore(file, tx.toHex(), 'regtest')
+    await expect(op.sign(refund)).rejects.toThrow('another decision was already signed')
+    await expect(op.sign(release)).resolves.toEqual(expect.any(String))
+  })
+
+  it("a signer built again on the same store (a new fee cap, a reload) keeps the decision: nothing lives in the instance", async () => {
+    const store = memStore()
+    const { op, seed } = await operatorOn(store)
+    await op.sign(release)
+    const again = new Gen2Signer(seed, store, { maxFeeRateSatPerVb: 20 })
+    await expect(again.sign(refund)).rejects.toThrow('another decision was already signed')
+    await expect(again.sign(release)).resolves.toEqual(expect.any(String))
   })
 })

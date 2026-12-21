@@ -10,6 +10,8 @@ import { config } from '../../config'
 export const GEN2_RAIL = 'MULTISIG_TAPROOT'
 /** Confirmations of the recorded spend before the escrow closes (pilot); the deposit has its own rule (config.multisig). */
 export const GEN2_SPEND_CONFIRMATIONS = 3
+/** Where a refund signature is still recorded: the payment mark (PAYMENT_PENDING) and a closed escrow end the refund. */
+export const REFUNDABLE_STATUSES: readonly string[] = ['FUNDS_LOCKED', 'EXPIRED', 'DISPUTED']
 export const GEN2_OPERATOR_SET_DOMAIN_TAG = 'sails-gen2-operator-set-v1'
 /**
  * The Gen-2 amount floor (gen2-floor.ts). Not configuration: changing any of these is a code change, reviewed and

@@ -247,6 +247,15 @@ describe("gen-2 steps: deposit, binding and the payment mark", () => {
     expect(await nextOf('arb-1')).toBe('wait-for-spend')
     tables.plans.push({ escrowId: ESCROW_ID, kind: 'REFUND', path: 'BILATERAL', txid: 'ab'.repeat(32) })
     expect(await nextOf('buyer-1')).toBe('sign-spend')
+    // Once the payment is marked, that refund can no longer be signed (the node refuses it): not a step any more.
+    escrowRow!.status = 'PAYMENT_PENDING'
+    expect(await nextOf('buyer-1')).toBe('wait-for-spend')
+    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).roles[0]).toMatchObject({ pending: [] })
+    // The seller who signed it still sees it as signed: the history is kept.
+    tables.signatures.push(row('SELLER', { txid: 'ab'.repeat(32), path: 'BILATERAL', pubkey: '22'.repeat(32), signature: 'ff'.repeat(64) }))
+    expect((await gen2StepsFor(ESCROW_ID, 'seller-1')).roles[0]).toMatchObject({ signed: [{ kind: 'REFUND', path: 'BILATERAL', txid: 'ab'.repeat(32) }], pending: [] })
+    tables.signatures.pop()
+    escrowRow!.status = 'FUNDS_LOCKED'
     tables.plans.pop()
     escrowRow!.status = 'PAYMENT_PENDING'
     expect(await nextOf('buyer-1')).toBe('wait-for-spend')

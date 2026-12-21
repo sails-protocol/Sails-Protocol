@@ -80,11 +80,11 @@ describe("each writer of an Offer's amounts", () => {
     expect(mockOfferCreate).not.toHaveBeenCalled()
   })
 
-  const signedEnvelope = (minAmount: string, maxAmount: string) => {
+  const signedEnvelope = (minAmount: string, maxAmount: string, status = 'ACTIVE') => {
     const content = {
       logicalOfferId: 'offer-1', ownerPublicKey: mockOwner.publicKeyHex, asset: 'BTC', side: 'SELL', priceUsd: '65000.00000000',
       minAmount, maxAmount, paymentMethod: 'PIX', revision: 1,
-      createdAt: new Date().toISOString(), revisedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status: 'ACTIVE',
+      createdAt: new Date().toISOString(), revisedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status,
     }
     return { ...content, signature: signOfferEnvelope(content as never, mockOwner.secretKeyHex) }
   }
@@ -99,5 +99,13 @@ describe("each writer of an Offer's amounts", () => {
     await expect(publishOfferEnvelope('u1', 'offer-1', signedEnvelope('0.00005000', '0.00100000') as never)).rejects.toMatchObject({ statusCode: 409, code: 'OFFER_BELOW_MINIMUM' })
     expect(mockViable).toHaveBeenCalledWith(5000, 'OFFER_BELOW_MINIMUM')
     expect(mockEnvelopeTx).not.toHaveBeenCalled()
+  })
+
+  it("publishing a signed cancellation: it funds nothing, so the floor is not asked; the range still applies", async () => {
+    mockViable.mockRejectedValue(new AppError('fee estimate unavailable', 503, 'GEN2_FEE_ESTIMATE_UNAVAILABLE'))
+    mockEnvelopeTx.mockResolvedValueOnce({ id: 'env-2', contentDigest: 'd' })
+    await expect(publishOfferEnvelope('u1', 'offer-1', signedEnvelope('0.00005000', '0.00100000', 'CANCELLED') as never)).resolves.toMatchObject({ id: 'env-2' })
+    expect(mockViable).not.toHaveBeenCalled()
+    await expect(publishOfferEnvelope('u1', 'offer-1', signedEnvelope('0.50000000', '0.00100000', 'CANCELLED') as never)).rejects.toMatchObject({ statusCode: 400, code: 'OFFER_MIN_ABOVE_MAX' })
   })
 })

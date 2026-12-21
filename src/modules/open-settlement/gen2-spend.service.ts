@@ -26,7 +26,7 @@ import { BroadcastRejected } from './broadcast-outcome'
 import { broadcastRawTransaction, fetchChainTipHeight, fetchFeeRateSatsPerVByte, fetchOutpointSpendStatus, fetchTransactionConfirmationStatus } from './multisig.provider'
 import { assertActsFor, gen2FundingDepth, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
 import { checkGen2SignedPsbt, finalizeGen2Psbt, Gen2FeeRefusal, gen2SpendFee, gen2SpendSigningRequest, gen2SpendPsbt, verifyGen2Destination, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2Role, type Gen2SpendPath, type Gen2SpendRequest } from './gen2-btc'
-import { gen2Network, GEN2_SPEND_CONFIRMATIONS } from './gen2-gate'
+import { gen2Network, GEN2_SPEND_CONFIRMATIONS, REFUNDABLE_STATUSES } from './gen2-gate'
 import { gen2FeeEstimate } from './gen2-floor'
 
 export type Gen2SpendKind = 'RELEASE' | 'REFUND'
@@ -101,7 +101,7 @@ async function facts(escrowId: string, kindInput: string | undefined, cooperativ
   } else {
     if (kindInput !== 'RELEASE' && kindInput !== 'REFUND') throw new ValidationError('kind must be RELEASE or REFUND')
     kind = kindInput
-    const allowed = kind === 'RELEASE' ? ['PAYMENT_PENDING', 'DISPUTED'] : ['FUNDS_LOCKED', 'EXPIRED', 'DISPUTED']
+    const allowed = kind === 'RELEASE' ? ['PAYMENT_PENDING', 'DISPUTED'] : REFUNDABLE_STATUSES
     if (!allowed.includes(row.status)) {
       const message = `A cooperative ${kind} needs escrow ${escrowId} in ${allowed.join(' or ')}, not ${row.status}.`
       // The refund can no longer happen (the payment was marked, or it closed): the same code as a refusal under the lock.
@@ -357,7 +357,7 @@ export async function submitGen2SpendSignature(escrowId: string, participantId: 
   await withEscrowFundingLock(escrowId, async (tx) => {
     if (p.kind === 'REFUND') {
       const now = await tx.escrow.findUnique({ where: { id: escrowId }, select: { status: true } })
-      if (!now || !['FUNDS_LOCKED', 'EXPIRED', 'DISPUTED'].includes(now.status)) throw new AppError(`Escrow ${escrowId} is ${now?.status ?? 'missing'} now: its refund signature is not recorded.`, 409, 'GEN2_REFUND_SIGNATURE_NOT_RECORDED')
+      if (!now || !REFUNDABLE_STATUSES.includes(now.status)) throw new AppError(`Escrow ${escrowId} is ${now?.status ?? 'missing'} now: its refund signature is not recorded.`, 409, 'GEN2_REFUND_SIGNATURE_NOT_RECORDED')
     }
     await tx.gen2SpendSignature.createMany({ data: rows, skipDuplicates: true })
   })

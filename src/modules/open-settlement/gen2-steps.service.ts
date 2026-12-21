@@ -10,7 +10,7 @@ import { prisma } from '../../common/database'
 import { AppError, EscrowError, ForbiddenError, ValidationError } from '../../common/errors'
 import { assertActsFor, assertDepositViable, gen2DepositAddress, paysEscrowAmount, GEN2_ROLES, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
 import { gen2DepositOutpoint, gen2DepositRecordSigningRequest, gen2PolicyConfirmationSigningRequest, type Gen2Role } from './gen2-btc'
-import { gen2Network, GEN2_SPEND_CONFIRMATIONS } from './gen2-gate'
+import { gen2Network, GEN2_SPEND_CONFIRMATIONS, REFUNDABLE_STATUSES } from './gen2-gate'
 import { btcDecimalToSats } from './btc-amount'
 import { fetchAddressUtxos, fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionExistence, fetchTransactionHex } from './multisig.provider'
 
@@ -55,7 +55,7 @@ const TERMINAL = ['COMPLETED', 'REFUNDED', 'SPLIT']
  * sent; FUNDS_LOCKED, EXPIRED or DISPUTED); null for anyone else (an operator) and for a plan of another outpoint.
  */
 async function refundSigningFor(escrowId: string, status: string, funded: { txid: string; vout: number } | null, sent: boolean, mine: Gen2Role[]) {
-  if (!funded || sent || !['FUNDS_LOCKED', 'EXPIRED', 'DISPUTED'].includes(status) || !mine.some(isParty)) return null
+  if (!funded || sent || !REFUNDABLE_STATUSES.includes(status) || !mine.some(isParty)) return null
   const [plan] = await prisma.gen2SpendPlan.findMany({ where: { escrowId, path: 'BILATERAL', kind: 'REFUND' }, select: { txid: true, psbt: true } })
   if (!plan) return null
   let input: { hash: Uint8Array; index: number } | undefined
@@ -141,7 +141,8 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   const roles = mine.map((role) => {
     const destination = destinations.find((d) => d.role === role)
     const signed = myPlans.filter((p) => leafRoles(p.path).includes(role) && signatures.some((s) => s.role === role && s.txid === p.txid))
-    const pending = myPlans.filter((p) => leafRoles(p.path).includes(role) && !signed.includes(p))
+    // A refund is still to sign only while the escrow can refund (the payment mark closes it): the node refuses the rest.
+    const pending = myPlans.filter((p) => leafRoles(p.path).includes(role) && !signed.includes(p) && (p.kind !== 'REFUND' || REFUNDABLE_STATUSES.includes(escrow.status)))
     let next: Gen2NextStep
     if (TERMINAL.includes(escrow.status)) next = 'done'
     else if (broadcast) next = 'wait-for-confirmations'

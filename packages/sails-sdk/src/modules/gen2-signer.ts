@@ -12,6 +12,12 @@
  * - The fee-rate cap is the signer's own setting; a decision cannot raise it.
  * - Signs only the decision's leaf, only with the key of that leaf, 64-byte SIGHASH_DEFAULT.
  * - An arbiter operator signs one decision per escrow output: the same transaction again, never another one.
+ *
+ * Every write to an escrow's record goes through the store's update(): a read-modify-write that the store makes atomic
+ * for EVERY user of the same storage (calls in one page, other tabs or workers on the same origin, other processes on
+ * the same file). The rules above hold exactly as far as that guarantee does: a store that cannot give it must not be
+ * built. A second device, another browser, or a restore into empty storage is another store; it does not see this one's
+ * decisions.
  */
 import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
@@ -71,8 +77,13 @@ export interface Gen2Registration {
 /** The signer's own storage of registered escrows (encrypted at rest by the page). */
 export interface Gen2RegistryStore {
   get(escrowId: string): Promise<Gen2Registration | undefined>
-  put(r: Gen2Registration): Promise<void>
   list(): Promise<Gen2Registration[]>
+  /**
+   * The only write: `f` receives the escrow's record as stored at this moment and returns the record to store; if `f`
+   * throws, nothing is stored. Atomic for every user of the same storage (no other write to this escrow's record can
+   * land between the read `f` sees and the write), and resolved only once the write is stored. `f` is synchronous.
+   */
+  update(escrowId: string, f: (current: Gen2Registration | undefined) => Gen2Registration): Promise<Gen2Registration>
 }
 
 export interface Gen2Decision {
@@ -129,7 +140,18 @@ export class Gen2Signer {
   constructor(seed: Uint8Array, private readonly store: Gen2RegistryStore, private readonly settings: { maxFeeRateSatPerVb: number }) {
     if (!(seed instanceof Uint8Array) || seed.length < 16 || seed.length > 64) throw new Error('gen2 signer: bad seed')
     if (!Number.isFinite(settings.maxFeeRateSatPerVb) || settings.maxFeeRateSatPerVb <= 0) throw new Error('gen2 signer: a finite, positive fee-rate cap is required')
+    if (typeof (store as Partial<Gen2RegistryStore> | null)?.update !== 'function') throw new Error('gen2 signer: the registry store must provide an atomic update()')
     this.master = HDKey.fromMasterSeed(seed)
+  }
+
+  /** Registers `fresh` unless the escrow already has a record: the same policy again returns it, another is refused. */
+  private async registerOnce(escrowId: string, network: Gen2Net, role: Gen2Role, fresh: Gen2Registration): Promise<Gen2Registration> {
+    if ((await this.store.list()).some((r) => r.escrowId !== escrowId && r.accountPath === fresh.accountPath && r.network === netOf(network))) throw new Error('gen2 signer: account collision with another escrow')
+    return this.store.update(escrowId, (current) => {
+      if (!current) return fresh
+      if (current.outputScript === fresh.outputScript && current.role === role && current.network === netOf(network)) return current
+      throw new Error('gen2 signer: another policy is already registered for this escrow; it is never replaced')
+    })
   }
 
   /** Hex fingerprint of the master key: shown after a backup restore test to confirm it is the same seed. */
@@ -170,16 +192,8 @@ export class Gen2Signer {
     if (!String(policy?.policyVersion).startsWith(GEN2_PUBLIC_POLICY_V2)) throw new Error('gen2 signer: this policy is not built from leaf keys')
     const check = verifyGen2PublicPolicy(policy, network, { role, xpub: this.account(network, role, escrowId).publicExtendedKey })
     if (!check.ok) throw new Error(`gen2 signer: ${check.reason}`)
-    const existing = await this.store.get(escrowId)
-    if (existing) {
-      if (existing.outputScript === policy.outputScript && existing.role === role && existing.network === netOf(network)) return existing
-      throw new Error('gen2 signer: another policy is already registered for this escrow; it is never replaced')
-    }
     const path = gen2AccountPath(network, role, escrowId)
-    if ((await this.store.list()).some((r) => r.accountPath === path && r.network === netOf(network))) throw new Error('gen2 signer: account collision with another escrow')
-    const r: Gen2Registration = { escrowId, network: netOf(network), role, accountPath: path, policy: JSON.parse(JSON.stringify(policy)), address: policy.address, outputScript: policy.outputScript }
-    await this.store.put(r)
-    return r
+    return this.registerOnce(escrowId, network, role, { escrowId, network: netOf(network), role, accountPath: path, policy: JSON.parse(JSON.stringify(policy)), address: policy.address, outputScript: policy.outputScript })
   }
 
   /**
@@ -191,16 +205,8 @@ export class Gen2Signer {
     const check = verifyGen2Policy(policy, network, { role, xpub: own })
     if (!check.ok) throw new Error(`gen2 signer: ${check.reason}`)
     const escrow = gen2EscrowFromPolicy(policy, network)
-    const existing = await this.store.get(escrowId)
-    if (existing) {
-      if (existing.outputScript === escrow.outputScript && existing.role === role && existing.network === netOf(network)) return existing
-      throw new Error('gen2 signer: another policy is already registered for this escrow; it is never replaced')
-    }
     const path = gen2AccountPath(network, role, escrowId)
-    if ((await this.store.list()).some((r) => r.accountPath === path && r.network === netOf(network))) throw new Error('gen2 signer: account collision with another escrow')
-    const r: Gen2Registration = { escrowId, network: netOf(network), role, accountPath: path, policy: { template: policy.template, keys: [...policy.keys] }, address: escrow.address, outputScript: escrow.outputScript }
-    await this.store.put(r)
-    return r
+    return this.registerOnce(escrowId, network, role, { escrowId, network: netOf(network), role, accountPath: path, policy: { template: policy.template, keys: [...policy.keys] }, address: escrow.address, outputScript: escrow.outputScript })
   }
 
   private async registered(escrowId: string): Promise<{ r: Gen2Registration; escrow: EscrowView }> {
@@ -245,9 +251,13 @@ export class Gen2Signer {
     if (r.role.startsWith('ARBITER')) {
       const outpoint = `${d.funded.txid}:${d.funded.vout}`
       const txid = decisionKey(d.path, review.psbt, r.network)
-      const done = r.decided?.[outpoint]
-      if (done && done !== txid) throw new Error('gen2 signer: another decision was already signed for this escrow output')
-      if (!done) await this.store.put({ ...r, decided: { ...r.decided, [outpoint]: txid } })
+      // Claimed in the store before any signature exists: of two conflicting decisions, only the first stored is signed.
+      await this.store.update(r.escrowId, (current) => {
+        if (!current || current.outputScript !== r.outputScript) throw new Error('gen2 signer: this escrow is not registered here')
+        const done = current.decided?.[outpoint]
+        if (done && done !== txid) throw new Error('gen2 signer: another decision was already signed for this escrow output')
+        return done ? current : { ...current, decided: { ...current.decided, [outpoint]: txid } }
+      })
     }
     const leafHash = gen2TapleafHash(hexToBytes(escrow.leaves[LEAF_OF[d.path]]))
     const tx = bitcoin.Transaction.fromBuffer(psbt.data.getTransaction())
@@ -268,8 +278,11 @@ export class Gen2Signer {
     const outs = tx.outs.map((o, vout) => ({ vout, o })).filter(({ o }) => bytesToHex(o.script) === escrow.outputScript)
     if (outs.length !== 1) throw new Error(outs.length ? 'gen2 signer: the transaction pays this escrow more than once' : 'gen2 signer: the transaction does not pay this escrow')
     const funded: Gen2Funded = { txid: tx.getId(), vout: outs[0].vout, amountSats: BigInt(outs[0].o.value) }
-    if (r.funded && (r.funded.txid !== funded.txid || r.funded.vout !== funded.vout)) throw new Error('gen2 signer: another deposit is already recorded for this escrow')
-    await this.store.put({ ...r, funded: { txid: funded.txid, vout: funded.vout, amountSats: funded.amountSats.toString() } })
+    await this.store.update(escrowId, (current) => {
+      if (!current || current.outputScript !== r.outputScript) throw new Error('gen2 signer: this escrow is not registered here')
+      if (current.funded && (current.funded.txid !== funded.txid || current.funded.vout !== funded.vout)) throw new Error('gen2 signer: another deposit is already recorded for this escrow')
+      return { ...current, funded: { txid: funded.txid, vout: funded.vout, amountSats: funded.amountSats.toString() } }
+    })
     return { funded, recoveryFile: isV2(r.policy) ? gen2RecoveryFileV3(r.policy, r.network, r.role, funded, escrowId) : gen2RecoveryFile(r.policy, r.network, r.role, funded, escrowId) }
   }
 
@@ -277,15 +290,15 @@ export class Gen2Signer {
   async restore(text: string, depositTxHex: string, network: Gen2Net): Promise<Gen2Registration> {
     const open = await this.openRecovery(text, depositTxHex, network)
     if (!open.ok) throw new Error(`gen2 signer: ${open.reason}`)
-    const existing = await this.store.get(open.escrowId)
-    if (existing && existing.outputScript !== open.escrow.outputScript) throw new Error('gen2 signer: another policy is already registered for this escrow; it is never replaced')
-    const r: Gen2Registration = existing ?? {
+    const fresh: Gen2Registration = {
       escrowId: open.escrowId, network: netOf(network), role: open.role, accountPath: gen2AccountPath(network, open.role, open.escrowId),
       policy: open.policy, address: open.escrow.address, outputScript: open.escrow.outputScript,
     }
-    const done: Gen2Registration = { ...r, funded: { txid: open.funded.txid, vout: open.funded.vout, amountSats: open.funded.amountSats.toString() } }
-    await this.store.put(done)
-    return done
+    // An escrow already here keeps its record, operator decisions included; only the deposit is set from the file.
+    return this.store.update(open.escrowId, (current) => {
+      if (current && current.outputScript !== open.escrow.outputScript) throw new Error('gen2 signer: another policy is already registered for this escrow; it is never replaced')
+      return { ...(current ?? fresh), funded: { txid: open.funded.txid, vout: open.funded.vout, amountSats: open.funded.amountSats.toString() } }
+    })
   }
 
   /**

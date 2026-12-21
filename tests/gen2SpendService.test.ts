@@ -211,7 +211,7 @@ describe("gen-2 cooperative spend (both parties)", () => {
   })
 
   it("with real signers: the spend request reaches each party's signer, and an answer counts only for its own operation, network, escrow and round", async () => {
-    const store = (): Gen2RegistryStore => { const m = new Map<string, any>(); return { get: async (id) => m.get(id), put: async (x) => { m.set(x.escrowId, x) }, list: async () => [...m.values()] } }
+    const store = (): Gen2RegistryStore => { const m = new Map<string, any>(); return { get: async (id) => m.get(id), update: async (id, f) => { const x = f(m.get(id)); m.set(id, x); return x }, list: async () => [...m.values()] } }
     const signerOf = (role: 'BUYER' | 'SELLER') => new Gen2Signer(new Uint8Array(32).fill(ROLES.indexOf(role) + 1), store(), { maxFeeRateSatPerVb: 25 })
     registerBitcoinEscrowChain()
     const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')
@@ -431,7 +431,7 @@ describe("gen-2 spend after a ruling (favoured party + 2 of 3 operators)", () =>
     ['REFUND', 'seller-1', 'SELLER', 'BUYER', 'SELLER_WITH_QUORUM', 'REFUNDED'],
   ] as const)("%s by ruling through the Market request: the favoured party's real signer answers the node's own request (no kind, as the screen asks), the loser's signer refuses, two operators complete it", async (kind, favoured, role, loser, path, terminal) => {
     disputeRow = ruling(kind)
-    const store = (): Gen2RegistryStore => { const m = new Map<string, any>(); return { get: async (id) => m.get(id), put: async (x) => { m.set(x.escrowId, x) }, list: async () => [...m.values()] } }
+    const store = (): Gen2RegistryStore => { const m = new Map<string, any>(); return { get: async (id) => m.get(id), update: async (id, f) => { const x = f(m.get(id)); m.set(id, x); return x }, list: async () => [...m.values()] } }
     const signerOf = (r: 'BUYER' | 'SELLER') => new Gen2Signer(new Uint8Array(32).fill(ROLES.indexOf(r) + 1), store(), { maxFeeRateSatPerVb: 25 })
     registerBitcoinEscrowChain()
     const r = await gen2SpendRequestFor(ESCROW_ID, favoured)

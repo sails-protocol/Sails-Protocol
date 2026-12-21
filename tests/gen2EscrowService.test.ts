@@ -649,7 +649,7 @@ describe("gen-2 policy version 2: each role registers two leaf keys with registr
   })
 
   it("with real signers: each node request reaches the signer, and an answer counts only for its own operation, network, escrow and round", async () => {
-    const store = (): Gen2RegistryStore => { const m = new Map<string, any>(); return { get: async (id) => m.get(id), put: async (r) => { m.set(r.escrowId, r) }, list: async () => [...m.values()] } }
+    const store = (): Gen2RegistryStore => { const m = new Map<string, any>(); return { get: async (id) => m.get(id), update: async (id, f) => { const r = f(m.get(id)); m.set(id, r); return r }, list: async () => [...m.values()] } }
     const signers = Object.fromEntries(ROLES.map((role, i) => [role, new Gen2Signer(new Uint8Array(32).fill(i + 11), store(), { maxFeeRateSatPerVb: 10 })]))
     registerBitcoinEscrowChain()
     // The keys come from the signers themselves, through the node's key round.
