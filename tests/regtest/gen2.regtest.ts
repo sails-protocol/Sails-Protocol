@@ -255,7 +255,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     expect(swept.stillPending).toContain(e.escrowId)
     expect(swept.requiresManualReview.map((x: { escrowId: string }) => x.escrowId)).not.toContain(e.escrowId)
     expect(await inNewProcess('reconcile', e.escrowId, e.ids.BUYER)).toMatchObject({ txid: done.txid })
-    expect(await inNewProcess('refund', e.escrowId, e.ids.SELLER)).toMatchObject({ refused: true, by: 'EscrowError' }) // refused by the escrow rules, not by an outage
+    expect(await inNewProcess('refund', e.escrowId, e.ids.SELLER)).toMatchObject({ refused: true, by: 'AppError', code: 'GEN2_REFUND_SIGNATURE_NOT_RECORDED' }) // refused by the escrow rules (409, the escrow is closed), not by an outage
     expect(await prisma.gen2SpendBroadcast.count({ where: { escrowId: e.escrowId } })).toBe(1)
     expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId } })).status).toBe('COMPLETED')
     expect(await prisma.escrowEvent.count({ where: { escrowId: e.escrowId } })).toBe(events)
@@ -362,7 +362,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     cli('invalidateblock', block)
     await waitFor('the spend back in the mempool', async () => (JSON.parse(await esplora(`/tx/${sent.txid}/status`)).confirmed === false ? true : undefined))
     expect(await inNewProcess('reconcile', e.escrowId, e.ids.SELLER)).toMatchObject({ complete: false, txid: sent.txid, confirmations: 0 })
-    expect(await inNewProcess('refund', e.escrowId, e.ids.SELLER)).toMatchObject({ refused: true, by: 'EscrowError' }) // refused by the escrow rules, not by an outage
+    expect(await inNewProcess('refund', e.escrowId, e.ids.SELLER)).toMatchObject({ refused: true, by: 'AppError', code: 'GEN2_REFUND_SIGNATURE_NOT_RECORDED' }) // refused by the escrow rules (409, the escrow is closed), not by an outage
     expect(await counts()).toEqual(before)
     expect(JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))).toMatchObject({ spent: true, txid: sent.txid }) // no other spend
 
@@ -382,7 +382,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     expect(await prisma.eventProjectionClaim.count({ where: { projectionKey: 'transition.projected', subjectId: closing.id } })).toBe(1)
     // After 3 confirmations: one more new process returns the same txid and refuses the refund; nothing repeated.
     expect(await inNewProcess('reconcile', e.escrowId, e.ids.SELLER)).toMatchObject({ txid: sent.txid })
-    expect(await inNewProcess('refund', e.escrowId, e.ids.SELLER)).toMatchObject({ refused: true, by: 'EscrowError' })
+    expect(await inNewProcess('refund', e.escrowId, e.ids.SELLER)).toMatchObject({ refused: true, by: 'AppError', code: 'GEN2_REFUND_SIGNATURE_NOT_RECORDED' })
     expect(await counts()).toEqual({ status: 'COMPLETED', events: before.events + 1, broadcasts: 1 })
     expect(await prisma.eventProjectionClaim.count({ where: { projectionKey: 'transition.projected', subjectId: closing.id } })).toBe(1)
     expect(JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))).toMatchObject({ spent: true, txid: sent.txid })
@@ -503,7 +503,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     expect(await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).toMatchObject({ status: 'RESOLVED', ruling: 'RELEASE', resolution: 'RULING' })
 
     expect(await inNewProcess('reconcile', e.escrowId, e.ids.BUYER)).toMatchObject({ txid: sent.txid }) // a signer of this path; the seller is not one
-    expect(await inNewProcess('refund', e.escrowId, e.ids.SELLER)).toMatchObject({ refused: true, by: 'EscrowError' })
+    expect(await inNewProcess('refund', e.escrowId, e.ids.SELLER)).toMatchObject({ refused: true, by: 'AppError', code: 'GEN2_REFUND_SIGNATURE_NOT_RECORDED' })
     expect(await counts()).toEqual({ status: 'COMPLETED', events: before.events + 1, broadcasts: 1 })
     expect(JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))).toMatchObject({ spent: true, txid: sent.txid })
     await confirmedPayout(sent.txid, r)

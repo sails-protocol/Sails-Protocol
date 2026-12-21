@@ -30,7 +30,7 @@ async function run(): Promise<unknown> {
     case 'close-and-stop':
       return spend.submitGen2SpendSignature(escrowId, participantId, 'new process')
     case 'refund':
-      return spend.gen2SpendRequestFor(escrowId, participantId, 'REFUND', true).then(() => ({ refused: false }), (e: Error) => ({ refused: true, by: e.constructor.name, error: e.message }))
+      return spend.gen2SpendRequestFor(escrowId, participantId, 'REFUND', true).then(() => ({ refused: false }), (e: Error & { code?: string }) => ({ refused: true, by: e.constructor.name, code: e.code, error: e.message }))
     case 'sweep':
       return require('../../src/modules/open-settlement/multisig-release-reorg-sweep').sweepMultisigReleaseReorgs()
     case 'tick': {
