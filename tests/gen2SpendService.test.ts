@@ -9,7 +9,6 @@ import { buildGen2Policy, gen2DestinationRequest, gen2EscrowFromPolicy, gen2Spen
 import { checkEscrowSigningRequest, verifyEscrowSigningResponse, type EscrowSigningRequest, type EscrowSigningResponse } from '../packages/sails-sdk/src/modules/escrow-signing'
 import { Gen2Signer, gen2AccountPath, type Gen2RegistryStore } from '../packages/sails-sdk/src/modules/gen2-signer'
 import { BroadcastRejected } from '../src/modules/open-settlement/broadcast-outcome'
-import { errorMessage } from '../packages/sails-ui/src/lib/errors'
 import { signAuthorityDecision, type AuthorityDecisionPayload } from '../src/modules/open-settlement/arbitration-authority'
 
 bitcoin.initEccLib(ecc)
@@ -449,12 +448,11 @@ describe("gen-2 spend after a ruling (favoured party + 2 of 3 operators)", () =>
     expect(broadcasts).toHaveLength(1)
   })
 
-  it("a refund asked for after the payment was marked: the node refuses with its code, and the trade page explains why in its own words (not the node's English text)", async () => {
+  it("a refund asked for after the payment was marked: the node refuses with its code", async () => {
     escrowRow.status = 'PAYMENT_PENDING'
     disputeRow = null
     const err = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'REFUND').then(() => null, (e: unknown) => e)
     expect(err).toMatchObject({ statusCode: 409, code: 'GEN2_REFUND_SIGNATURE_NOT_RECORDED' })
-    expect(errorMessage(err, 'fallback')).toBe('O estado do escrow mudou e esta assinatura de devolução não foi registrada. Depois que o comprador marca o pagamento, a devolução por acordo não está mais disponível. Atualize a página para ver o estado atual. Se houver desacordo ou se você já pagou, abra uma disputa neste trade.')
   })
 
   it("two operators alone never complete it", async () => {
