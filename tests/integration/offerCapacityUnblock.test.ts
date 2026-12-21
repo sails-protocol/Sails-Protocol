@@ -55,12 +55,13 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
   const code = async (p: Promise<unknown>) => { try { await p; return null } catch (e: any) { return String(e?.code ?? e?.message) } }
   const rawAdmin = (sql: string, params: unknown[] = []) => admin.query(sql, params)
 
-  /** A released L3 reservation whose release evidence is then REORGED: the evidence trigger inserts the block itself. */
+  /** A released L3 reservation whose release evidence is then REORGED: the evidence trigger inserts the block itself. The escrow is
+   *  REFUNDED because only a refund can release by L3 (migration 20261222130000); the unblock criterion reads it exactly as before. */
   async function blocked(seed: number) {
     const fx = await createCommitmentFixture(prisma, { seed })
     const c = await fx.committedPair()
     const esc = await fx.createTestEscrow({ type: 'MULTISIG', status: 'CREATED', multisigAddr: `tb1qfunded-${randomUUID()}`, txLockId: `lock-${seed}`, txLockVout: 0 }, { tradeId: c.tradeId, pairId: c.pairId })
-    await rawAdmin(`UPDATE escrows SET status='COMPLETED'::"EscrowStatus", "feePolicyVersionId"=(SELECT "feePolicyVersionId" FROM commitment_pairs WHERE id=$1) WHERE id=$2`, [c.pairId, esc.id])
+    await rawAdmin(`UPDATE escrows SET status='REFUNDED'::"EscrowStatus", "feePolicyVersionId"=(SELECT "feePolicyVersionId" FROM commitment_pairs WHERE id=$1) WHERE id=$2`, [c.pairId, esc.id])
     const ev = (table: string, kind: string, h: number | null, tip: number | null, at: string, client: Client = admin) => client.query(
       table === 'f'
         ? `INSERT INTO escrow_funding_evidence (id,"escrowId",kind,"recordedAt") VALUES ($1,$2,$3::"EscrowFundingEvidenceKind",$4)`
@@ -100,7 +101,7 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
     const fx = await createCommitmentFixture(prisma, { seed: 0xc6 })
     const c = await fx.committedPair()
     const esc = await fx.createTestEscrow({ type: 'MULTISIG', status: 'CREATED', multisigAddr: `tb1qfunded-${randomUUID()}`, txLockId: 'lock-c6', txLockVout: 0 }, { tradeId: c.tradeId, pairId: c.pairId })
-    await rawAdmin(`UPDATE escrows SET status='COMPLETED'::"EscrowStatus", "feePolicyVersionId"=(SELECT "feePolicyVersionId" FROM commitment_pairs WHERE id=$1) WHERE id=$2`, [c.pairId, esc.id])
+    await rawAdmin(`UPDATE escrows SET status='REFUNDED'::"EscrowStatus", "feePolicyVersionId"=(SELECT "feePolicyVersionId" FROM commitment_pairs WHERE id=$1) WHERE id=$2`, [c.pairId, esc.id])
     await rawAdmin(`INSERT INTO escrow_funding_evidence (id,"escrowId",kind,"recordedAt") VALUES ($1,$2,'OBSERVED_CONFIRMED',$3)`, [randomUUID(), esc.id, T(1)])
     await rawAdmin(`INSERT INTO escrow_release_evidence (id,"escrowId",kind,txid,"observedAtHeight","tipHeightAtObservation","recordedAt") VALUES ($1,$2,'OBSERVED_CONFIRMED','tx1',100,101,$3)`, [randomUUID(), esc.id, T(2)])
     expect((await rawAdmin(`SELECT offer_capacity_try_release($1) AS r`, [c.anchorRef])).rows[0].r).toBe('RELEASED:L3_FINALIZED_SETTLEMENT')

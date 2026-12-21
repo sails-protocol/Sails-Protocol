@@ -50,6 +50,7 @@ import { sweepMultisigFeeReorgs } from './modules/open-settlement/multisig-fee-r
 import { sweepEntitlementAllocations } from './modules/open-settlement/entitlement-allocation-sweep'
 import { sweepMultisigFundingReorgs } from './modules/open-settlement/multisig-funding-reorg-sweep'
 import { sweepMultisigReleaseReorgs } from './modules/open-settlement/multisig-release-reorg-sweep'
+import { sweepCancelledTradeCapacity } from './modules/open-liquidity/offer-capacity-release'
 import { metricsRegistry, httpRequestsTotal, httpRequestDurationSeconds } from './common/metrics'
 import { recordSuspiciousActivity } from './common/security/suspicious-activity'
 import type { AuthenticatedRequest } from './common/middleware/auth'
@@ -691,6 +692,12 @@ export async function startServer() {
           }
         })
         .catch((err) => app.log.error({ msg: 'MULTISIG release-leg reorg sweep failed', module: 'multisig-release-reorg-sweeper', err: err instanceof Error ? err.message : err }))
+        // Offer capacity safety net for cancellations (L1/L5), on the same schedule, after the reorg sweep.
+        .then(() => sweepCancelledTradeCapacity())
+        .then(({ released, failed }) => {
+          if (released.length || failed.length) app.log.info({ msg: 'Cancelled-trade capacity sweep completed', module: 'offer-capacity-release', released: released.length, failed: failed.length })
+        })
+        .catch((err) => app.log.error({ msg: 'Cancelled-trade capacity sweep failed', module: 'offer-capacity-release', err: err instanceof Error ? err.message : err }))
     }, config.trade.multisigReleaseReorgSweepIntervalMs)
     releaseReorgInterval.unref()
   }

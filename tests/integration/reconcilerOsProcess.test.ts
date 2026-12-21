@@ -319,4 +319,51 @@ describe('Issue #253 - independent OS-process reconcilers, Redis off, SIGKILL (r
       await fx.verify(buyer.id, seeded, { label: `O5 pool ${poolMax} recovered`, excused: sync.rolledBackNotices(`O5 pool ${poolMax}`, ['p0', 'p1', 'h']) })
     })
   }
+
+  // O6 - offer capacity of a Gen-2 refund (REFUND_GEN2: a real committed pair reserves AMOUNT, the refund is confirmed at depth 3).
+  // The refunded projection gives it back inside the transaction of its own claim, 'offer-capacity.release'. A kill inside that
+  // transaction must leave the reservation RESERVED and no claim; the restart gives it back once, by the amount reserved; a later
+  // delivery of the same event gives nothing back again.
+  it('O6 baseline: with no crash a Gen-2 refund gives its offer capacity back once, by the amount it reserved', async () => {
+    pg.requirePostgres('O6 baseline')
+    const buyer = await fx.keyedUser()
+    const seeded = [await fx.seedGen2Refund(buyer)]
+    expect(await fx.capacityOf(seeded[0])).toMatchObject({ state: 'RESERVED', releaseKind: null, releasedAt: null, amountSats: AMOUNT_SATS, openSats: AMOUNT_SATS })
+    exited(await startWorker({ label: 'r', escrowIds: ids(seeded), sync }).done)
+    await fx.verify(buyer.id, seeded, { label: 'O6 baseline', maxRepeatedNotifications: 0 })
+  })
+
+  it('O6 SIGKILL inside offer-capacity.release: at death the reservation is RESERVED and the claim absent; the restart gives the capacity back once; a redelivery gives nothing back again', async () => {
+    pg.requirePostgres('O6 kill')
+    const buyer = await fx.keyedUser()
+    const s = await fx.seedGen2Refund(buyer)
+    const seeded = [s]
+    const reserved = { state: 'RESERVED', releaseKind: null, releasedAt: null, amountSats: AMOUNT_SATS, openSats: AMOUNT_SATS }
+    expect(await fx.capacityOf(s)).toEqual(reserved)
+
+    const victim = startWorker({ label: 'v', escrowIds: ids(seeded), sync, killAt: `offer-capacity.release:1:inside:${s.transitionId}`, killGate: true })
+    const [held] = await sync.allArrived('kill', ['v'])
+    expect({ key: held.key, eventId: held.eventId, subject: held.subject }).toEqual({ key: 'offer-capacity.release', eventId: s.transitionId, subject: s.capacity!.anchorRef })
+    await quiesced(prisma, 'v', 1)
+    // The give-back already ran inside the open claim transaction; nothing of it may be visible: the reservation and the claim commit together or not at all.
+    const atDeath = { claim: await claimCount(s.transitionId, 'offer-capacity.release'), ...(await fx.capacityOf(s)) }
+    process.stdout.write(`[evidence] ${JSON.stringify({ label: 'O6 state at death', ...atDeath, amountSats: String(atDeath.amountSats), openSats: String(atDeath.openSats) })}\n`)
+    expect(atDeath).toEqual({ claim: 0, ...reserved })
+    sync.release('kill', 'v')
+    died(await victim.done)
+    expect({ claim: await claimCount(s.transitionId, 'offer-capacity.release'), ...(await fx.capacityOf(s)) }).toEqual({ claim: 0, ...reserved })
+
+    exited(await startWorker({ label: 'r', escrowIds: ids(seeded), sync }).done)
+    await fx.verify(buyer.id, seeded, { label: 'O6 after restart', maxRepeatedNotifications: 0 })
+    const released = await fx.capacityOf(s)
+
+    // Another process redelivers the durable refund event (the worker loop does, every pass): the claim is not applied again and the
+    // reservation is untouched (same releasedAt); the database itself answers NOOP to a direct ask.
+    exited(await startWorker({ label: 'again', escrowIds: ids(seeded), sync }).done)
+    expect(await claimCount(s.transitionId, 'offer-capacity.release')).toBe(1)
+    expect(await fx.capacityOf(s)).toEqual(released)
+    const { tryReleaseOfferCapacity } = require('../../src/modules/open-liquidity/offer-capacity-release')
+    expect(await tryReleaseOfferCapacity(s.capacity!.anchorRef)).toBe('NOOP:already_released')
+    await fx.verify(buyer.id, seeded, { label: 'O6 after redelivery', maxRepeatedNotifications: 0 })
+  })
 })

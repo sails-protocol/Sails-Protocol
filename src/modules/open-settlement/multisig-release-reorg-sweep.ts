@@ -60,6 +60,7 @@ import { config } from '../../config'
 import { childLogger } from '../../common/logger'
 import { escrowReleaseEvidenceRepository } from './escrow-release-evidence-repository'
 import { fetchTransactionExistence, fetchTransactionConfirmationStatus, fetchChainTipHeight, fetchOutpointSpendStatus } from './multisig.provider'
+import { releaseOfferCapacityForEscrow } from '../open-liquidity/offer-capacity-release'
 
 const log = childLogger('multisig-release-reorg-sweep')
 
@@ -73,11 +74,13 @@ export interface ReleaseReorgSweepResult {
   buriedEnough: string[]
   requiresManualReview: Array<{ escrowId: string; reason: string }>
   failed: Array<{ escrowId: string; error: string }>
+  /** Offer capacity asked back for a REFUNDED escrow whose release leg this pass saw confirmed (null = the call failed; next pass). */
+  capacity: Array<{ escrowId: string; outcome: string | null }>
 }
 
 export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepResult> {
   const result: ReleaseReorgSweepResult = {
-    observedBaseline: [], reconfirmed: [], stillGood: [], stillPending: [], buriedEnough: [], requiresManualReview: [], failed: [],
+    observedBaseline: [], reconfirmed: [], stillGood: [], stillPending: [], buriedEnough: [], requiresManualReview: [], failed: [], capacity: [],
   }
 
   const escrows = await prisma.escrow.findMany({
@@ -90,6 +93,11 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
 
   for (const escrow of escrows) {
     const txReleaseId = escrow.txReleaseId! // query guarantees non-null
+    // Capacity L3/L4: this sweep records the depth evidence the release proof reads, so it is the main path that asks for a
+    // confirmed refund's capacity back. Never for COMPLETED/SPLIT (kept by rule); idempotent; a failure never stops the pass.
+    const giveBackCapacity = async () => {
+      if (escrow.status === 'REFUNDED') result.capacity.push({ escrowId: escrow.id, outcome: await releaseOfferCapacityForEscrow(escrow.id) })
+    }
     try {
       const history = await escrowReleaseEvidenceRepository.listForEscrow(escrow.id)
       const last = history[history.length - 1]
@@ -108,6 +116,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
         const depth = tipHeight - last!.observedAtHeight! + 1
         if (depth > config.trade.multisigReorgSafetyWindowBlocks) {
           result.buriedEnough.push(escrow.id)
+          await giveBackCapacity()
           continue
         }
       }
@@ -153,6 +162,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
             tipHeightAtObservation: tipHeight,
           })
           result.observedBaseline.push(escrow.id)
+          await giveBackCapacity()
         } else if (last.kind === 'REORGED_INVALIDATED' || last.kind === 'AMBIGUOUS') {
           // The SAME (or, per World F, a re-appeared) txid is confirmed
           // again after previously being flagged — a real, new fact,
@@ -165,8 +175,10 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
             tipHeightAtObservation: tipHeight,
           })
           result.reconfirmed.push(escrow.id)
+          await giveBackCapacity()
         } else {
           result.stillGood.push(escrow.id)
+          await giveBackCapacity()
         }
         continue
       }
@@ -204,6 +216,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
         // indexing lag, not a genuine reorg. Converges without recording
         // a spurious REORGED_INVALIDATED fact.
         result.stillGood.push(escrow.id)
+        await giveBackCapacity()
       } else {
         // World D — the funding outpoint was spent by something OTHER
         // than the escrow's own authorized release transaction. A real

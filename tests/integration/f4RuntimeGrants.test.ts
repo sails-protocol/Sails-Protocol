@@ -191,4 +191,23 @@ describe('F4 S1 - runtime track (sails_runtime, column-level grants)', () => {
     expect(await code(rt.query(`DELETE FROM gen2_recovery_file_records`))).toBe('42501')
     await expect(su.query(`TRUNCATE gen2_recovery_file_records`)).rejects.toThrow() // the append-only trigger binds the superuser too
   })
+
+  it("9. capacity L5 (migration 20261222130000, classified 'read'): the runtime reads deposit absence facts and writes them ONLY through gen2_record_deposit_absence (DEFINER, fixed search_path); release_proof is for nobody", async () => {
+    const tbl = async (p: string) => (await su.query(`SELECT has_table_privilege('sails_runtime', 'public.gen2_deposit_absence_checks', $1) AS ok`, [p])).rows[0].ok as boolean
+    expect([await tbl('SELECT'), await tbl('INSERT'), await tbl('UPDATE'), await tbl('DELETE'), await tbl('TRUNCATE')]).toEqual([true, false, false, false, false])
+    expect(await code(rt.query(`INSERT INTO gen2_deposit_absence_checks (id,"escrowId",address,"chainTxCount","mempoolTxCount","tipHeight",source) VALUES ('x','e','a',0,0,1,'s')`))).toBe('42501')
+    const can = async (role: string, fn: string) => (await su.query(`SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok`, [role, fn])).rows[0].ok as boolean
+    const record = 'gen2_record_deposit_absence(text, text, integer, integer, integer, text)'
+    expect(await can('sails_runtime', record)).toBe(true)
+    for (const fn of ['offer_capacity_release_proof(text)', 'gen2_deposit_absence_checks_stamp()']) expect([fn, await can('sails_runtime', fn)]).toEqual([fn, false])
+    for (const fn of ['gen2_record_deposit_absence', 'offer_capacity_release_proof', 'gen2_deposit_absence_checks_stamp']) {
+      const publicCan = (await su.query(`SELECT EXISTS (SELECT 1 FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a WHERE p.proname = $1 AND a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS ok`, [fn])).rows[0].ok as boolean
+      expect([fn, publicCan]).toEqual([fn, false])
+    }
+    const meta = async (fn: string) => (await su.query(`SELECT prosecdef, proconfig FROM pg_proc WHERE proname = $1`, [fn])).rows[0]
+    expect(await meta('gen2_record_deposit_absence')).toEqual({ prosecdef: true, proconfig: ['search_path=pg_catalog, public'] })
+    expect((await meta('offer_capacity_release_proof')).prosecdef).toBe(false)
+    // the runtime really reaches the function, and the function validates: an unknown escrow is refused
+    expect(await code(rt.query(`SELECT gen2_record_deposit_absence('no-such-escrow','a',0,0,1,'s')`))).toBe('23514')
+  })
 })

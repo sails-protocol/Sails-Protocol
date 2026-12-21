@@ -1,0 +1,90 @@
+/**
+ * Calls of offer_capacity_try_release, the database's only path that gives offer capacity back. The function re-derives every
+ * fact under its own locks, so these callers only decide WHEN to ask: always after the closing transaction committed, never
+ * inside an escrow lock. 'RELEASED:', 'KEEP:' and 'NOOP:' are outcomes; only a database error is a failure, and a failure never
+ * undoes a closure: the reorg sweep and the cancelled-trade sweep ask again on their next pass.
+ *
+ * Who asks: a confirmed refund (L3/L4) mainly through the release-leg reorg sweep, which records the depth evidence the proof
+ * needs; the settlement.escrow.refunded projection as a second path; a cancellation (L1/L5) right after it commits and again
+ * through sweepCancelledTradeCapacity. A completed sale or a split never asks: their reservation is kept by rule.
+ */
+import type { Prisma } from '@prisma/client'
+import { prisma } from '../../common/database'
+import { childLogger } from '../../common/logger'
+
+const log = childLogger('offer-capacity-release')
+
+type Db = Pick<Prisma.TransactionClient, '$queryRaw'>
+
+/** offer_capacity_try_release for one trade anchor. A database error throws. */
+export async function tryReleaseOfferCapacity(tradeIntentId: string, db: Db = prisma): Promise<string> {
+  const rows = await db.$queryRaw<Array<{ r: string }>>`SELECT offer_capacity_try_release(${tradeIntentId}) AS r`
+  return rows[0].r
+}
+
+/** The same for the trade of an escrow (sweeps): never throws; null when the escrow has no trade anchor or the call failed. */
+export async function releaseOfferCapacityForEscrow(escrowId: string): Promise<string | null> {
+  try {
+    const rows = await prisma.$queryRaw<Array<{ r: string }>>`
+      SELECT offer_capacity_try_release(t."tradeIntentId") AS r FROM "escrows" e JOIN "trades" t ON t."id" = e."tradeId"
+       WHERE e."id" = ${escrowId} AND t."tradeIntentId" IS NOT NULL`
+    return rows[0]?.r ?? null
+  } catch (err) {
+    log.warn({ msg: 'offer capacity release failed; the next sweep pass asks again', escrowId, err: err instanceof Error ? err.message : String(err) })
+    return null
+  }
+}
+
+/**
+ * After a cancellation committed: a Gen-2 escrow still CREATED first gets its deposit absence fact (L5), then the release is asked.
+ * Never throws: an inconclusive explorer read records nothing and the reservation stays until a later pass proves the absence.
+ */
+export async function releaseOfferCapacityAfterCancel(tradeId: string): Promise<string | null> {
+  try {
+    const trade = await prisma.trade.findUnique({ where: { id: tradeId }, select: { tradeIntentId: true } })
+    if (!trade?.tradeIntentId) return null
+    const escrow = await prisma.escrow.findFirst({ where: { tradeId }, select: { id: true, type: true, status: true } })
+    if (escrow && escrow.type === 'MULTISIG_TAPROOT' && escrow.status === 'CREATED') {
+      // Lazy: only a cancelled Gen-2 trade needs the explorer and the provider module.
+      const { recordGen2DepositAbsence } = await import('../open-settlement/gen2-deposit-absence')
+      try {
+        await recordGen2DepositAbsence(escrow.id)
+      } catch (err) {
+        log.warn({ msg: 'deposit absence not proven; the reservation stays', escrowId: escrow.id, err: err instanceof Error ? err.message : String(err) })
+      }
+    }
+    return await tryReleaseOfferCapacity(trade.tradeIntentId)
+  } catch (err) {
+    log.warn({ msg: 'offer capacity release after cancel failed; the cancelled-trade sweep asks again', tradeId, err: err instanceof Error ? err.message : String(err) })
+    return null
+  }
+}
+
+export interface CancelledCapacitySweepResult {
+  released: string[]
+  kept: Array<{ tradeId: string; outcome: string }>
+  failed: string[]
+}
+
+/**
+ * Safety net for cancellations: every CANCELLED trade whose reservation is still RESERVED is asked again. A Gen-2 escrow whose
+ * latest absence fact already saw a transaction is skipped: an address history does not lose transactions, so it cannot become
+ * absent again (its late deposit follows the existing recovery path).
+ */
+export async function sweepCancelledTradeCapacity(): Promise<CancelledCapacitySweepResult> {
+  const result: CancelledCapacitySweepResult = { released: [], kept: [], failed: [] }
+  const rows = await prisma.$queryRaw<Array<{ tradeId: string; seen: boolean }>>`
+    SELECT t."id" AS "tradeId",
+           coalesce((SELECT a."chainTxCount" + a."mempoolTxCount" > 0 FROM "gen2_deposit_absence_checks" a JOIN "escrows" e ON e."id" = a."escrowId"
+                      WHERE e."tradeId" = t."id" ORDER BY a."checkedAt" DESC, a."id" DESC LIMIT 1), false) AS seen
+      FROM "offer_capacity_reservations" r JOIN "trades" t ON t."tradeIntentId" = r."tradeIntentId"
+     WHERE r."state" = 'RESERVED' AND t."status" = 'CANCELLED'`
+  for (const row of rows) {
+    if (row.seen) { result.kept.push({ tradeId: row.tradeId, outcome: 'KEEP:gen2_deposit_seen' }); continue }
+    const outcome = await releaseOfferCapacityAfterCancel(row.tradeId)
+    if (outcome === null) result.failed.push(row.tradeId)
+    else if (outcome.startsWith('RELEASED:')) result.released.push(row.tradeId)
+    else result.kept.push({ tradeId: row.tradeId, outcome })
+  }
+  return result
+}
