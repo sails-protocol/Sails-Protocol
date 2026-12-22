@@ -91,6 +91,7 @@ const mockTransaction = jest.fn(async (callback: (tx: any) => Promise<unknown>) 
     // Issue #298 - emitEscrowTransition() records the 'transition.claimed' marker in the same transaction as the claim.
     eventProjectionClaim: { create: jest.fn().mockResolvedValue({}), createMany: jest.fn().mockResolvedValue({ count: 1 }), findMany: jest.fn().mockResolvedValue([]) },
     $executeRaw: jest.fn().mockResolvedValue(0),
+    trade: { findUnique: async () => ({ status: 'PENDING' }) }, // #403: assertTradeNotCancelled() reads the trade under the escrow lock
   })
 )
 

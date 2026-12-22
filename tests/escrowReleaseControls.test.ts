@@ -117,6 +117,7 @@ const mockEscrowFundingEvidenceFindMany = jest.fn().mockResolvedValue([])
 // top-level prisma mock below uses, so existing assertions on
 // mockEscrowUpdateMany etc. see the call regardless of which path it
 // went through, exactly like a real Prisma transaction would.
+const mockTxTradeFindUnique = jest.fn().mockResolvedValue({ status: 'PENDING' })
 const mockTransaction = jest.fn(async (callback: (tx: unknown) => Promise<unknown>) =>
   callback({
     escrow: {
@@ -136,6 +137,7 @@ const mockTransaction = jest.fn(async (callback: (tx: unknown) => Promise<unknow
     // Issue #298 - emitEscrowTransition() records the 'transition.claimed' marker in the same transaction as the claim.
     eventProjectionClaim: { create: jest.fn().mockResolvedValue({}), createMany: jest.fn().mockResolvedValue({ count: 1 }), findMany: jest.fn().mockResolvedValue([]) },
     $executeRaw: jest.fn().mockResolvedValue(0),
+    trade: { findUnique: (...args: unknown[]) => mockTxTradeFindUnique(...args) }, // #403: assertTradeNotCancelled() reads the trade under the escrow lock
   })
 )
 
@@ -465,6 +467,13 @@ describe('escrowService — ownership/IDOR checks (gap audit)', () => {
 
     it('rejects a caller who is not the trade\'s seller', async () => {
       await expect(escrowService.lockFunds('escrow-1', 'buyer-1')).rejects.toThrow(/not the seller/)
+      expect(mockEscrowUpdate).not.toHaveBeenCalled()
+    })
+
+    it('#403: a CANCELLED trade cannot lock funds: refused under the escrow lock, nothing claimed, provider never called', async () => {
+      mockTxTradeFindUnique.mockResolvedValueOnce({ status: 'CANCELLED' })
+      await expect(escrowService.lockFunds('escrow-1', 'seller-1')).rejects.toMatchObject({ code: 'TRADE_CANCELLED' })
+      expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
       expect(mockEscrowUpdate).not.toHaveBeenCalled()
     })
 
