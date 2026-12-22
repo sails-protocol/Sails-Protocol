@@ -61,6 +61,7 @@ import { childLogger } from '../../common/logger'
 import { escrowReleaseEvidenceRepository } from './escrow-release-evidence-repository'
 import { fetchTransactionExistence, fetchTransactionConfirmationStatus, fetchChainTipHeight, fetchOutpointSpendStatus } from './multisig.provider'
 import { releaseOfferCapacityForEscrow } from '../open-liquidity/offer-capacity-release'
+import { GEN2_SPEND_CONFIRMATIONS } from './gen2-gate'
 
 const log = childLogger('multisig-release-reorg-sweep')
 
@@ -98,6 +99,21 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
     const giveBackCapacity = async () => {
       if (escrow.status === 'REFUNDED') result.capacity.push({ escrowId: escrow.id, outcome: await releaseOfferCapacityForEscrow(escrow.id) })
     }
+    // Capacity L4 reads the depth of the LATEST release evidence. A Gen-2 refund first seen shallower than
+    // GEN2_SPEND_CONFIRMATIONS is observed once more, append-only, when the same spend in the same block (same height) has
+    // reached that depth: never for Gen-1, never twice (the new row is deep enough), and nothing when the spend is gone,
+    // unconfirmed or in another block (the reorg branches of this sweep decide those).
+    const deepenGen2Refund = async (last: { kind: string; txid: string | null; observedAtHeight: number | null; tipHeightAtObservation: number | null } | undefined) => {
+      if (escrow.type !== 'MULTISIG_TAPROOT' || escrow.status !== 'REFUNDED' || !last) return
+      if ((last.kind !== 'OBSERVED_CONFIRMED' && last.kind !== 'RECONFIRMED') || last.txid !== txReleaseId) return
+      if (last.observedAtHeight === null || last.tipHeightAtObservation === null) return
+      if (last.tipHeightAtObservation - last.observedAtHeight + 1 >= GEN2_SPEND_CONFIRMATIONS) return
+      const status = await fetchTransactionConfirmationStatus(txReleaseId)
+      if (!status.confirmed || status.blockHeight !== last.observedAtHeight) return
+      const tipHeight = await fetchChainTipHeight()
+      if (tipHeight - status.blockHeight + 1 < GEN2_SPEND_CONFIRMATIONS) return
+      await escrowReleaseEvidenceRepository.record({ escrowId: escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txReleaseId, observedAtHeight: status.blockHeight, tipHeightAtObservation: tipHeight })
+    }
     try {
       const history = await escrowReleaseEvidenceRepository.listForEscrow(escrow.id)
       const last = history[history.length - 1]
@@ -116,6 +132,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
         const depth = tipHeight - last!.observedAtHeight! + 1
         if (depth > config.trade.multisigReorgSafetyWindowBlocks) {
           result.buriedEnough.push(escrow.id)
+          await deepenGen2Refund(last)
           await giveBackCapacity()
           continue
         }
@@ -178,6 +195,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
           await giveBackCapacity()
         } else {
           result.stillGood.push(escrow.id)
+          await deepenGen2Refund(last)
           await giveBackCapacity()
         }
         continue
@@ -216,6 +234,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
         // indexing lag, not a genuine reorg. Converges without recording
         // a spurious REORGED_INVALIDATED fact.
         result.stillGood.push(escrow.id)
+        await deepenGen2Refund(last)
         await giveBackCapacity()
       } else {
         // World D — the funding outpoint was spent by something OTHER

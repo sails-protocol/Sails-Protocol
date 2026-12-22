@@ -55,9 +55,17 @@ const listed = (): boolean => {
   try { gen2Network(); return true } catch { return false }
 }
 
-/** Open only with GEN2_TAPROOT_ESCROW=true on a listed network. Existing escrows never pass through here. */
+/**
+ * A refunded Gen-2 escrow gives its offer capacity back only on the depth evidence the release reorg sweeper records (L4), and
+ * that sweeper is also what sees a closed escrow's spend leave the chain. New Gen-2 escrows are therefore admitted only with
+ * MULTISIG_RELEASE_REORG_SWEEPER=true. Admission only: escrows that already exist keep their whole lifecycle (spend, refund,
+ * recovery, exit) whatever this says.
+ */
+export const gen2ReleaseSweeperOn = (): boolean => config.features?.multisigReleaseReorgSweeper === true
+
+/** Open only with GEN2_TAPROOT_ESCROW=true and the release reorg sweeper on, on a listed network. Existing escrows never pass through here. */
 export function gen2CreationOpen(): boolean {
-  return config.features?.gen2TaprootEscrow === true && listed()
+  return config.features?.gen2TaprootEscrow === true && gen2ReleaseSweeperOn() && listed()
 }
 
 /**
@@ -71,6 +79,9 @@ export function assertGen2Network(): void {
 export function assertGen2CreationOpen(): void {
   if (config.features?.gen2TaprootEscrow !== true) {
     throw new EscrowError('Gen-2 Taproot escrow creation is turned off on this node (GEN2_TAPROOT_ESCROW).', 'DISABLED')
+  }
+  if (!gen2ReleaseSweeperOn()) {
+    throw new EscrowError('Gen-2 Taproot escrow creation needs the release reorg sweeper on this node (MULTISIG_RELEASE_REORG_SWEEPER=true).', 'DISABLED')
   }
   gen2Network()
 }

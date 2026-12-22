@@ -14,12 +14,15 @@
 --       offer capacity only, never the state of any funds.
 --   COMPLETED -> KEEP:sale_consumes_capacity; SPLIT -> KEEP:split_retained_until_rule.
 --
--- offer_capacity_settlement_proof is NOT recreated: the reorg-unblock reviewer (20261122133000) keeps exactly its criterion.
--- The new wrapper offer_capacity_release_proof decides by outcome and calls it for L3. Nothing existing is rewritten: no UPDATE
+-- offer_capacity_settlement_proof is NOT recreated. The reorg-unblock reviewer (20261122133000) keeps exactly its criterion
+-- for every rail but Gen-2; a Gen-2 block is judged by the L4 proof, the same one its release used. The new wrapper
+-- offer_capacity_release_proof decides by outcome and calls offer_capacity_settlement_proof for L3.
+-- A later invalidation blocks an L4 release (the unchanged block trigger); an L5 release is not blocked by this migration. Nothing existing is rewritten: no UPDATE
 -- of any reservation (no retroactive release), and every earlier migration stays as it is.
 --
 -- Reversal (manual, not applied automatically):
 --   recreate offer_capacity_try_release and offer_capacity_reservations_guard from 20261122132000_offer_capacity_release;
+--   recreate offer_capacity_block_on_evidence and offer_capacity_execute_unblock from 20261122133000_offer_capacity_block_unblock;
 --   DROP FUNCTION offer_capacity_release_proof(text);
 --   DROP FUNCTION gen2_record_deposit_absence(text, text, integer, integer, integer, text);
 --   DROP TABLE gen2_deposit_absence_checks; DROP FUNCTION gen2_deposit_absence_checks_stamp();
@@ -141,6 +144,30 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- Invalidation evidence after a release blocks the Offer's capacity (20261122133000), now also for L4: a confirmed Gen-2
+-- refund later reorged, replaced or ambiguous. L1 has no escrow and so no evidence; L5 is not added here. Body, triggers and
+-- privileges otherwise unchanged.
+CREATE OR REPLACE FUNCTION offer_capacity_block_on_evidence()
+RETURNS TRIGGER AS $$
+DECLARE
+  cap record;
+BEGIN
+  FOR cap IN
+    SELECT DISTINCT r."ownerPublicKey", r."logicalOfferId"
+      FROM "offer_capacity_reservations" r
+      JOIN "trades" t ON t."tradeIntentId" = r."tradeIntentId"
+      JOIN "escrows" e ON e."tradeId" = t."id"
+     WHERE e."id" = NEW."escrowId" AND r."state" = 'RELEASED'
+       AND r."releaseKind" IN ('L2_NEVER_FUNDED_REFUND', 'L3_FINALIZED_SETTLEMENT', 'L4_GEN2_CONFIRMED_REFUND')
+  LOOP
+    INSERT INTO "offer_capacity_blocks" ("id", "ownerPublicKey", "logicalOfferId", "escrowId", "reason")
+      VALUES (gen_random_uuid()::text, cap."ownerPublicKey", cap."logicalOfferId", NEW."escrowId", 'EVIDENCE_' || NEW."kind"::text)
+      ON CONFLICT ("ownerPublicKey", "logicalOfferId", "escrowId") WHERE "clearedAt" IS NULL DO NOTHING;
+  END LOOP;
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public;
+
 -- The release proof by outcome, wrapping the unchanged L3 proof. Returns 'FINAL:<json>' or 'KEEP:<reason>'. Not SECURITY DEFINER:
 -- it runs with the rights of offer_capacity_try_release (its only caller); EXECUTE is revoked from PUBLIC and never granted.
 CREATE OR REPLACE FUNCTION offer_capacity_release_proof(p_escrow_id text)
@@ -189,6 +216,75 @@ BEGIN
         e."id", b."planId", b."txid", rel."id", rel."observedAtHeight", rel."tipHeightAtObservation");
 END;
 $$ LANGUAGE plpgsql SET search_path = pg_catalog, public;
+
+-- The reorg unblock (20261122133000) judges a Gen-2 block by the L4 proof. Only that branch changes; independence, digest,
+-- staleness and the Offer-scope evidence check are unchanged, and the unblock still needs a request and an independent reviewer.
+CREATE OR REPLACE FUNCTION offer_capacity_execute_unblock(p_request_id text, p_reviewer_key text, p_signature text)
+RETURNS text AS $$
+DECLARE
+  q record;
+  b record;
+  v text;
+  bad record;
+BEGIN
+  IF NOT pg_has_role(session_user, 'sails_capacity_reviewer', 'member') THEN
+    RAISE EXCEPTION 'E25_UNBLOCK_NOT_REVIEWER: only the reviewer role may execute an unblock' USING ERRCODE = 'E2512';
+  END IF;
+  IF p_reviewer_key IS NULL OR p_reviewer_key !~ '^[0-9a-f]{64}$' OR p_signature IS NULL OR p_signature !~ '^[0-9a-f]{128}$' THEN
+    RAISE EXCEPTION 'E25_UNBLOCK_BAD_SIGNATURE_SHAPE: reviewer key (64 hex) and signature (128 hex) are required' USING ERRCODE = 'E2513';
+  END IF;
+
+  SELECT x."id", x."blockId", x."ownerPublicKey", x."logicalOfferId", x."evidence", x."requesterKey", x."requestedBySession", x."digest", x."executedAt"
+    INTO q FROM "offer_capacity_unblock_requests" x WHERE x."id" = p_request_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'E25_UNBLOCK_NO_REQUEST: unknown request' USING ERRCODE = 'E2514'; END IF;
+  IF q."executedAt" IS NOT NULL THEN RETURN 'NOOP:already_executed'; END IF;
+
+  -- independence: A and B can never be the same effective principal. A requester session role that no longer exists FAILS CLOSED.
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = q."requestedBySession") THEN
+    RAISE EXCEPTION 'E25_UNBLOCK_SAME_PRINCIPAL: the requester session role cannot be resolved; independence cannot be proven' USING ERRCODE = 'E2515';
+  END IF;
+  IF q."requestedBySession" = session_user OR pg_has_role(session_user, q."requestedBySession", 'member') OR pg_has_role(q."requestedBySession", session_user, 'member')
+     OR q."requesterKey" = p_reviewer_key THEN
+    RAISE EXCEPTION 'E25_UNBLOCK_SAME_PRINCIPAL: the reviewer must be independent of the requester' USING ERRCODE = 'E2515';
+  END IF;
+
+  SELECT x."escrowId", x."blockedAt", x."clearedAt" INTO b FROM "offer_capacity_blocks" x WHERE x."id" = q."blockId" FOR UPDATE;
+  IF q."digest" IS DISTINCT FROM offer_capacity_unblock_digest(q."id", q."blockId", q."ownerPublicKey", q."logicalOfferId", b."blockedAt", q."evidence", q."requesterKey") THEN
+    RAISE EXCEPTION 'E25_UNBLOCK_DIGEST_MISMATCH: the stored request does not match its canonical digest' USING ERRCODE = 'E2516';
+  END IF;
+  IF b."clearedAt" IS NOT NULL THEN
+    RAISE EXCEPTION 'E25_UNBLOCK_STALE: the block of this request is already cleared' USING ERRCODE = 'E2517';
+  END IF;
+
+  -- the same standard the release used, re-derived now from persisted facts on the blocking escrow: L4 for a Gen-2 escrow,
+  -- the unchanged L3 criterion for every other rail
+  IF EXISTS (SELECT 1 FROM "escrows" es WHERE es."id" = b."escrowId" AND es."type"::text = 'MULTISIG_TAPROOT') THEN
+    v := offer_capacity_release_proof(b."escrowId");
+  ELSE
+    v := offer_capacity_settlement_proof(b."escrowId");
+  END IF;
+  IF v LIKE 'KEEP:%' THEN
+    RAISE EXCEPTION 'E25_UNBLOCK_EVIDENCE_INSUFFICIENT: %', v USING ERRCODE = 'E2518';
+  END IF;
+  -- any unreconciled evidence (reorg, replacement, ambiguity) anywhere in the Offer's scope refuses the unblock
+  SELECT e."id" INTO bad
+    FROM "offer_capacity_reservations" r
+    JOIN "trades" t ON t."tradeIntentId" = r."tradeIntentId"
+    JOIN "escrows" e ON e."tradeId" = t."id"
+   WHERE r."ownerPublicKey" = q."ownerPublicKey" AND r."logicalOfferId" = q."logicalOfferId"
+     AND ( (SELECT f."kind"::text FROM "escrow_funding_evidence" f WHERE f."escrowId" = e."id" ORDER BY f."recordedAt" DESC, f."id" DESC LIMIT 1) IN ('REORGED_INVALIDATED', 'REPLACEMENT_OBSERVED', 'AMBIGUOUS')
+        OR (SELECT x."kind"::text FROM "escrow_release_evidence" x WHERE x."escrowId" = e."id" ORDER BY x."recordedAt" DESC, x."id" DESC LIMIT 1) IN ('REORGED_INVALIDATED', 'REPLACEMENT_OBSERVED', 'AMBIGUOUS') )
+   LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'E25_UNBLOCK_SCOPE_AMBIGUOUS: unreconciled evidence remains in the Offer scope (escrow %)', bad."id" USING ERRCODE = 'E2519';
+  END IF;
+
+  UPDATE "offer_capacity_unblock_requests" SET "reviewerKey" = p_reviewer_key, "reviewerSession" = session_user, "reviewerSignature" = p_signature, "executedAt" = clock_timestamp()
+   WHERE "id" = q."id" AND "executedAt" IS NULL;
+  UPDATE "offer_capacity_blocks" SET "clearedAt" = clock_timestamp(), "clearedByRequestId" = q."id" WHERE "id" = q."blockId" AND "clearedAt" IS NULL;
+  RETURN 'EXECUTED';
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public;
 
 CREATE OR REPLACE FUNCTION offer_capacity_try_release(p_trade_intent_id text)
 RETURNS text AS $$

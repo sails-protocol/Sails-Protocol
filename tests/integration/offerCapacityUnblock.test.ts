@@ -7,7 +7,7 @@
  * the trails are append-only; EXECUTE is not PUBLIC. The Ed25519 signature is stored (the database cannot verify it: declared residual).
  */
 import { Client } from 'pg'
-import { randomUUID } from 'crypto'
+import { randomUUID, randomBytes } from 'crypto'
 import { createPostgresIntegrationHarness } from './postgresTestHarness'
 import { createCommitmentFixture } from './helpers/committedPairFixture'
 
@@ -232,4 +232,56 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
     expect(await code(execute(rev1, id, K('b')))).toBe('E2516')
     expect(await s.openBlocks()).toHaveLength(1)
   })
+
+  // ── Gen-2 (L4): the block of a confirmed refund that was later invalidated is cleared only on a new valid L4 proof ──────────
+  const hex32 = () => randomBytes(32).toString('hex')
+  /** A Gen-2 refund released by L4 (recorded plan, broadcast and transition; release evidence 3 deep), then invalidated: blocked. */
+  async function gen2Blocked(seed: number) {
+    const fx = await createCommitmentFixture(prisma, { seed, rail: 'MULTISIG_TAPROOT' })
+    const c = await fx.committedPair()
+    const esc = await fx.createTestEscrow({ type: 'MULTISIG_TAPROOT', status: 'CREATED' }, { tradeId: c.tradeId, pairId: c.pairId })
+    const txid = hex32()
+    await rawAdmin(`INSERT INTO gen2_escrow_public_policies ("escrowId",network,"internalXpub","leafKeys",descriptor,"policyVersion",address,"outputScript") VALUES ($1,'regtest',$2,array_fill('k'::text, ARRAY[10]),'tr(test)','pk2-qpzry9x8',$3,$4)`,
+      [esc.id, `xpub-${randomUUID()}`, `bcrt1p${randomBytes(20).toString('hex')}`, `5120${hex32()}`])
+    await rawAdmin(`UPDATE escrows SET status='REFUNDED'::"EscrowStatus", "txLockId"=$2, "txLockVout"=0, "txReleaseId"=$3 WHERE id=$1`, [esc.id, hex32(), txid])
+    const planId = randomUUID()
+    await rawAdmin(`INSERT INTO gen2_spend_plans (id,"escrowId",kind,path,payee,address,"valueSats","feeSats","maxFeeRateSatPerVb",txid,psbt) VALUES ($1,$2,'REFUND','BILATERAL','SELLER','bcrt1qpayee',1000,100,5,$3,'psbt')`, [planId, esc.id, txid])
+    await rawAdmin(`INSERT INTO gen2_spend_broadcasts (id,"escrowId","planId",txid,"rawHex") VALUES ($1,$2,$3,$4,'00')`, [randomUUID(), esc.id, planId, txid])
+    await rawAdmin(`INSERT INTO escrow_events (id,"escrowId","fromStatus","toStatus","triggeredBy") VALUES ($1,$2,'FUNDS_LOCKED','REFUNDED'::"EscrowStatus",'test')`, [randomUUID(), esc.id])
+    const rel = (kind: string, tx: string | null, h: number | null, tip: number | null, at: string) => rawAdmin(
+      `INSERT INTO escrow_release_evidence (id,"escrowId",kind,txid,"observedAtHeight","tipHeightAtObservation","recordedAt") VALUES ($1,$2,$3::"EscrowFundingEvidenceKind",$4,$5,$6,$7)`,
+      [randomUUID(), esc.id, kind, tx, h, tip, at])
+    await rel('OBSERVED_CONFIRMED', txid, 100, 102, T(2))
+    expect((await rawAdmin(`SELECT offer_capacity_try_release($1) AS r`, [c.anchorRef])).rows[0].r).toBe('RELEASED:L4_GEN2_CONFIRMED_REFUND')
+    await rel('REORGED_INVALIDATED', txid, null, null, T(3))
+    const owner = fx.envelopeRow.ownerPublicKey as string
+    const openBlocks = async () => (await rawAdmin(`SELECT id, reason FROM offer_capacity_blocks WHERE "ownerPublicKey"=$1 AND "logicalOfferId"=$2 AND "clearedAt" IS NULL`, [owner, fx.logicalOfferId])).rows
+    const reservation = async () => (await rawAdmin(`SELECT state, "releaseKind", "releaseProof" FROM offer_capacity_reservations WHERE "tradeIntentId"=$1`, [c.anchorRef])).rows[0]
+    return { fx, c, esc, txid, rel, openBlocks, reservation }
+  }
+
+  run("Gen-2 L4: release -> invalidation -> block; a still invalid, ambiguous, shallow or other-txid proof is refused (E2518); valid evidence alone clears nothing; a new 3-deep proof of the same refund lets an independent reviewer clear it once", async () => {
+    const s = await gen2Blocked(0xc8)
+    const [b] = await s.openBlocks()
+    expect(b.reason).toBe('EVIDENCE_REORGED_INVALIDATED')
+    const before = await s.reservation()
+    const id = await request(op, b.id, s.esc.id)
+    expect(await code(execute(rev1, id))).toBe('E2518') // still reorged
+    await s.rel('RECONFIRMED', s.txid, 104, 104, T(4)) // mined again, only 1 deep
+    expect(await code(execute(rev1, id))).toBe('E2518')
+    await s.rel('RECONFIRMED', hex32(), 104, 110, T(5)) // deep, but another transaction
+    expect(await code(execute(rev1, id))).toBe('E2518')
+    await s.rel('AMBIGUOUS', null, null, null, T(6))
+    expect(await code(execute(rev1, id))).toBe('E2518')
+    expect(await s.openBlocks()).toHaveLength(1)
+    await s.rel('OBSERVED_CONFIRMED', s.txid, 104, 106, T(7)) // the same refund, 3 deep again
+    expect(await s.openBlocks()).toHaveLength(1) // a valid proof never clears a block by itself
+    const results = await Promise.all([execute(rev1, id, K('b')), execute(rev2, id, K('d'), 'cd'.repeat(64))])
+    expect(results.sort()).toEqual(['EXECUTED', 'NOOP:already_executed'])
+    expect(await s.openBlocks()).toHaveLength(0)
+    expect(await s.reservation()).toEqual(before) // the unblock reopens the Offer; it never touches the reservation
+    const t = await s.fx.admitTrade('PENDING'), p = await s.fx.proposePartialPair(t.anchorRef)
+    expect((await p.signMaker()).state).toBe('COMMITTED')
+  })
+
 })

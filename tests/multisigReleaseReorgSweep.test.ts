@@ -137,6 +137,45 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
     expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ kind: 'RECONFIRMED', txid: TXID }))
   })
 
+  describe("capacity L4: a Gen-2 refund first seen shallow is observed once more when it reaches the spend depth", () => {
+    const shallow = (o: Record<string, any> = {}) => confirmedEvidence({ observedAtHeight: 800_000, tipHeightAtObservation: 800_000, ...o }) // depth 1
+
+    it("Gen-2 REFUNDED, same spend in the same block, now at depth >= 3: one new OBSERVED_CONFIRMED with the current tip", async () => {
+      mockEscrowFindMany.mockResolvedValue([escrowFixture({ type: 'MULTISIG_TAPROOT', status: 'REFUNDED' })])
+      mockListForEscrow.mockResolvedValue([shallow()])
+      mockChain({ tipHeight: 800_002, existence: { exists: true, confirmed: true }, confirmedStatus: { confirmed: true, block_height: 800_000 } })
+      const result = await sweepMultisigReleaseReorgs()
+      expect(result.stillGood).toEqual(['escrow-1'])
+      expect(mockRecord).toHaveBeenCalledTimes(1)
+      expect(mockRecord).toHaveBeenCalledWith({ escrowId: 'escrow-1', kind: 'OBSERVED_CONFIRMED', txid: TXID, observedAtHeight: 800_000, tipHeightAtObservation: 800_002 })
+    })
+
+    it("the same through the buriedEnough branch (past the safety window)", async () => {
+      mockEscrowFindMany.mockResolvedValue([escrowFixture({ type: 'MULTISIG_TAPROOT', status: 'REFUNDED' })])
+      mockListForEscrow.mockResolvedValue([shallow()])
+      mockChain({ tipHeight: 800_500, confirmedStatus: { confirmed: true, block_height: 800_000 } })
+      const result = await sweepMultisigReleaseReorgs()
+      expect(result.buriedEnough).toEqual(['escrow-1'])
+      expect(mockRecord).toHaveBeenCalledWith({ escrowId: 'escrow-1', kind: 'OBSERVED_CONFIRMED', txid: TXID, observedAtHeight: 800_000, tipHeightAtObservation: 800_500 })
+    })
+
+    it.each([
+      ["still below the depth (tip one block up)", { type: 'MULTISIG_TAPROOT', status: 'REFUNDED' }, {}, 800_001, { confirmed: true, block_height: 800_000 }],
+      ["the spend now sits in another block (reorg: the reorg branches decide)", { type: 'MULTISIG_TAPROOT', status: 'REFUNDED' }, {}, 800_010, { confirmed: true, block_height: 800_004 }],
+      ["the spend is no longer confirmed", { type: 'MULTISIG_TAPROOT', status: 'REFUNDED' }, {}, 800_010, { confirmed: false }],
+      ["the last observation is already deep enough (never twice)", { type: 'MULTISIG_TAPROOT', status: 'REFUNDED' }, { tipHeightAtObservation: 800_002 }, 800_010, { confirmed: true, block_height: 800_000 }],
+      ["the last observation is of another txid", { type: 'MULTISIG_TAPROOT', status: 'REFUNDED' }, { txid: CONFLICT_TXID }, 800_010, { confirmed: true, block_height: 800_000 }],
+      ["Gen-1 (MULTISIG) refund: unchanged", { status: 'REFUNDED' }, {}, 800_010, { confirmed: true, block_height: 800_000 }],
+      ["Gen-2 completed sale: capacity is never asked, nothing recorded", { type: 'MULTISIG_TAPROOT', status: 'COMPLETED' }, {}, 800_010, { confirmed: true, block_height: 800_000 }],
+    ])("records nothing new: %s", async (_label, escrow, last, tipHeight, confirmedStatus) => {
+      mockEscrowFindMany.mockResolvedValue([escrowFixture(escrow)])
+      mockListForEscrow.mockResolvedValue([shallow(last)])
+      mockChain({ tipHeight, existence: { exists: true, confirmed: true }, confirmedStatus })
+      await sweepMultisigReleaseReorgs()
+      expect(mockRecord).not.toHaveBeenCalled()
+    })
+  })
+
   it('World B: mempool-only (exists but not confirmed) — waits, records nothing yet', async () => {
     mockEscrowFindMany.mockResolvedValue([escrowFixture()])
     mockListForEscrow.mockResolvedValue([])

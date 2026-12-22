@@ -17,7 +17,9 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
   const pg = createPostgresIntegrationHarness()
   let prisma: any, db: Client, db2: Client
   let realFetch: typeof fetch
+  const savedNetwork = process.env.MULTISIG_NETWORK
   beforeAll(async () => {
+    process.env.MULTISIG_NETWORK = 'regtest' // the Gen-2 escrows here are regtest policies; the absence writer checks this node runs Gen-2 on that network
     await pg.probe()
     if (!pg.isAvailable()) return
     ;({ prisma } = require('../../src/common/database'))
@@ -26,7 +28,7 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
     // the absence writer refuses a height behind the highest one already recorded in this (reused) database
     tip = 900_000 + Number((await db.query(`SELECT greatest(coalesce((SELECT max("tipHeight") FROM gen2_deposit_absence_checks),0), coalesce((SELECT max("tipHeightAtObservation") FROM escrow_release_evidence),0), coalesce((SELECT max("tipHeightAtObservation") FROM escrow_funding_evidence),0))::int AS m`)).rows[0].m)
   })
-  afterAll(async () => { for (const c of [db, db2]) if (c) await c.end().catch(() => undefined); if (prisma) await prisma.$disconnect() })
+  afterAll(async () => { if (savedNetwork === undefined) delete process.env.MULTISIG_NETWORK; else process.env.MULTISIG_NETWORK = savedNetwork; for (const c of [db, db2]) if (c) await c.end().catch(() => undefined); if (prisma) await prisma.$disconnect() })
   beforeEach(() => { realFetch = global.fetch })
   afterEach(() => { global.fetch = realFetch })
   const run = (name: string, fn: () => Promise<void>) => it(name, async () => { if (!pg.isAvailable()) return; await fn() })
@@ -87,9 +89,9 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
 
   /** A Gen-2 escrow funded, then closed (REFUNDED by default) through a recorded plan/broadcast and transition; evidence added per case.
    *  The terminal status is set once: the database freezes it as soon as the settlement result exists. */
-  async function gen2Refunded(seed: number, opts: { kind?: string; path?: string; planTxid?: string; event?: boolean; status?: string } = {}) {
+  async function gen2Refunded(seed: number, opts: { kind?: string; path?: string; planTxid?: string; event?: boolean; status?: string; txid?: string } = {}) {
     const s = await scenario(seed, 'MULTISIG_TAPROOT')
-    const txid = hex32()
+    const txid = opts.txid ?? hex32()
     await publicPolicy(s.escrow.id)
     const status = opts.status ?? 'REFUNDED'
     await setEscrow(s.escrow.id, `status='${status}'::"EscrowStatus", "txLockId"='${hex32()}', "txLockVout"=0, "txReleaseId"='${txid}'`)
@@ -381,6 +383,107 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
     expect(salePass.observedBaseline).toContain(sale.escrow.id)
     expect(salePass.capacity.map((c: any) => c.escrowId)).not.toContain(sale.escrow.id) // a sale is never asked
     expect((await state(sale.anchorRef)).state).toBe('RESERVED')
+  })
+
+  // ── 10b. a Gen-2 refund first seen shallow is observed once more at the spend depth, then given back ───────────
+  run("10b. the reorg sweep: a Gen-2 refund first seen at depth 1 is KEEP; once the same spend in the same block is 3 deep, one new observation and RELEASED:L4; no third row; a spend moved to another block records nothing", async () => {
+    const { sweepMultisigReleaseReorgs } = require('../../src/modules/open-settlement/multisig-release-reorg-sweep')
+    const rows = async (escrowId: string) => (await db.query(`SELECT kind::text, "observedAtHeight", "tipHeightAtObservation" FROM escrow_release_evidence WHERE "escrowId"=$1 ORDER BY "recordedAt", id`, [escrowId])).rows
+    const s = await gen2Refunded(0xd5)
+    mockChain(s.txid, 100, 100) // first seen in the tip block: depth 1
+    const first = await sweepMultisigReleaseReorgs()
+    expect(first.observedBaseline).toContain(s.escrow.id)
+    expect(first.capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'KEEP:release_not_deep_enough' })
+    mockChain(s.txid, 102, 100) // same block, now 3 deep
+    const second = await sweepMultisigReleaseReorgs()
+    expect(second.capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'RELEASED:L4_GEN2_CONFIRMED_REFUND' })
+    expect(await rows(s.escrow.id)).toEqual([
+      { kind: 'OBSERVED_CONFIRMED', observedAtHeight: 100, tipHeightAtObservation: 100 },
+      { kind: 'OBSERVED_CONFIRMED', observedAtHeight: 100, tipHeightAtObservation: 102 },
+    ])
+    mockChain(s.txid, 110, 100)
+    const third = await sweepMultisigReleaseReorgs()
+    expect(third.capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'NOOP:already_released' })
+    expect(await rows(s.escrow.id)).toHaveLength(2)
+
+    const moved = await gen2Refunded(0xd6)
+    await releaseEv(moved.escrow.id, 'OBSERVED_CONFIRMED', moved.txid, 100, 100, T(2))
+    mockChain(moved.txid, 110, 104) // the spend now sits in block 104: not the observed context, the reorg branches decide
+    const pass = await sweepMultisigReleaseReorgs()
+    expect(pass.capacity).toContainEqual({ escrowId: moved.escrow.id, outcome: 'KEEP:release_not_deep_enough' })
+    expect(await rows(moved.escrow.id)).toHaveLength(1)
+  })
+
+  // ── 10c. invalidation evidence after a real L4 or L5 release blocks the Offer's capacity ─────────────────────
+  const openBlocks = async (escrowId: string) => (await db.query(`SELECT reason FROM offer_capacity_blocks WHERE "escrowId"=$1 AND "clearedAt" IS NULL`, [escrowId])).rows.map((r) => r.reason)
+  const refusedPair = (fx: any) => fx.committedPair().then(() => 'COMMITTED', (e: any) => `${e?.code ?? ''} ${e?.message ?? e}`)
+
+  run("10c-L4. a real L4 release by the sweep, then the sweep itself sees the refund back in the mempool and records REORGED_INVALIDATED: the Offer is blocked and a new pair is refused; AMBIGUOUS blocks too", async () => {
+    const { sweepMultisigReleaseReorgs } = require('../../src/modules/open-settlement/multisig-release-reorg-sweep')
+    const bitcoin = require('bitcoinjs-lib')
+    const refund = new bitcoin.Transaction(); const prev = hex32()
+    refund.addInput(Buffer.from(prev, 'hex').reverse(), 0); refund.addOutput(Buffer.from(`0014${'22'.repeat(20)}`, 'hex'), 1000n)
+    const s = await gen2Refunded(0xd1, { txid: refund.getId() })
+    mockChain(s.txid, 102, 100)
+    expect((await sweepMultisigReleaseReorgs()).capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'RELEASED:L4_GEN2_CONFIRMED_REFUND' })
+    expect(await openBlocks(s.escrow.id)).toEqual([])
+    // World B for Gen-2 through the real explorer reads: the refund's bytes exist, it is unconfirmed, and its input is spent by it
+    global.fetch = jest.fn(async (url: string) => {
+      if (url.includes('/blocks/tip/height')) return { ok: true, status: 200, text: async () => '103' } as any
+      if (url.endsWith(`/tx/${s.txid}/hex`)) return { ok: true, status: 200, text: async () => refund.toHex() } as any
+      if (url.endsWith(`/tx/${s.txid}/status`)) return { ok: true, status: 200, json: async () => ({ confirmed: false }) } as any
+      if (url.endsWith(`/tx/${prev}/outspend/0`)) return { ok: true, status: 200, json: async () => ({ spent: true, txid: s.txid }) } as any
+      return { ok: false, status: 400, json: async () => ({}), text: async () => '' } as any
+    }) as any
+    expect((await sweepMultisigReleaseReorgs()).requiresManualReview.map((r: any) => r.escrowId)).toContain(s.escrow.id)
+    expect((await db.query(`SELECT kind::text FROM escrow_release_evidence WHERE "escrowId"=$1 ORDER BY "recordedAt" DESC, id DESC LIMIT 1`, [s.escrow.id])).rows[0].kind).toBe('REORGED_INVALIDATED')
+    expect(await openBlocks(s.escrow.id)).toEqual(['EVIDENCE_REORGED_INVALIDATED'])
+    expect(await refusedPair(s.fx)).toContain('E25_OFFER_CAPACITY_BLOCKED')
+
+    const amb = await gen2Refunded(0xd2)
+    mockChain(amb.txid, 102, 100)
+    expect((await sweepMultisigReleaseReorgs()).capacity).toContainEqual({ escrowId: amb.escrow.id, outcome: 'RELEASED:L4_GEN2_CONFIRMED_REFUND' })
+    // World D through the real reads: the refund is gone (404) and the deposit outpoint was spent by another transaction
+    const lock = (await db.query(`SELECT "txLockId" FROM escrows WHERE id=$1`, [amb.escrow.id])).rows[0].txLockId as string
+    const other = hex32()
+    global.fetch = jest.fn(async (url: string) => {
+      if (url.includes('/blocks/tip/height')) return { ok: true, status: 200, text: async () => '103' } as any
+      if (url.endsWith(`/tx/${amb.txid}/hex`)) return { ok: false, status: 404, text: async () => '' } as any
+      if (url.endsWith(`/tx/${lock}/outspend/0`)) return { ok: true, status: 200, json: async () => ({ spent: true, txid: other }) } as any
+      return { ok: false, status: 400, json: async () => ({}), text: async () => '' } as any
+    }) as any
+    expect((await sweepMultisigReleaseReorgs()).requiresManualReview.map((r: any) => r.escrowId)).toContain(amb.escrow.id)
+    expect(await openBlocks(amb.escrow.id)).toEqual(['EVIDENCE_AMBIGUOUS'])
+  })
+
+  run("10c-L5. an L5 release is NOT blocked by later evidence on its escrow (L5 stays outside the block trigger): no block, a new pair is still accepted", async () => {
+    const s = await scenario(0xd3, 'MULTISIG_TAPROOT')
+    await cancel(s.tradeId)
+    expect(await release(db, s.anchorRef)).toBe('RELEASED:L5_GEN2_CANCELLED_NO_DEPOSIT')
+    await fundingEv(s.escrow.id, 'AMBIGUOUS', new Date().toISOString())
+    expect(await openBlocks(s.escrow.id)).toEqual([])
+    expect(await refusedPair(s.fx)).toBe('COMMITTED')
+  })
+
+  run("10c-controls. unchanged: an L3 release is still blocked by invalidation; a kept (COMPLETED) sale and a confirmation are never blocked", async () => {
+    const l3 = await gen1Final(0xd7, 'REFUNDED')
+    await releaseEv(l3.escrow.id, 'OBSERVED_CONFIRMED', 'tx1', 100, 101, T(2))
+    expect(await release(db, l3.anchorRef)).toBe('RELEASED:L3_FINALIZED_SETTLEMENT')
+    await releaseEv(l3.escrow.id, 'REORGED_INVALIDATED', 'tx1', null, null, T(3))
+    expect(await openBlocks(l3.escrow.id)).toEqual(['EVIDENCE_REORGED_INVALIDATED'])
+
+    const sale = await gen2Refunded(0xd8, { kind: 'RELEASE', status: 'COMPLETED' })
+    await releaseEv(sale.escrow.id, 'OBSERVED_CONFIRMED', sale.txid, 100, 102, T(2))
+    expect(await release(db, sale.anchorRef)).toBe('KEEP:sale_consumes_capacity')
+    await releaseEv(sale.escrow.id, 'REORGED_INVALIDATED', sale.txid, null, null, T(3))
+    expect(await openBlocks(sale.escrow.id)).toEqual([]) // nothing was given back, so nothing to block
+
+    const ok = await gen2Refunded(0xd9)
+    mockChain(ok.txid, 102, 100)
+    const { sweepMultisigReleaseReorgs } = require('../../src/modules/open-settlement/multisig-release-reorg-sweep')
+    await sweepMultisigReleaseReorgs()
+    await releaseEv(ok.escrow.id, 'RECONFIRMED', ok.txid, 100, 103, new Date().toISOString()) // a confirmation is not invalidation
+    expect(await openBlocks(ok.escrow.id)).toEqual([])
   })
 
   // ── 11. failure never loses the closure; the app callers never throw ───────────────────────────────────────────

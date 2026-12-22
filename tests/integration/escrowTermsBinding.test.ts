@@ -5,7 +5,7 @@
 process.env.MOCK_ESCROW = 'false'
 process.env.MULTISIG_SEED = process.env.MULTISIG_SEED || 'escrow-terms-binding-test-seed'
 const OPERATORS = ['terms-int-op-1', 'terms-int-op-2', 'terms-int-op-3']
-Object.assign(process.env, { GEN2_TAPROOT_ESCROW: 'true', MULTISIG_NETWORK: 'regtest', TRUSTED_ARBITRATORS: OPERATORS.join(',') })
+Object.assign(process.env, { GEN2_TAPROOT_ESCROW: 'true', MULTISIG_RELEASE_REORG_SWEEPER: 'true', MULTISIG_NETWORK: 'regtest', TRUSTED_ARBITRATORS: OPERATORS.join(',') })
 
 import { PrismaClient, Prisma } from '@prisma/client'
 import nacl from 'tweetnacl'

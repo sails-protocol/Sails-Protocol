@@ -340,10 +340,10 @@ flowchart TD
     I --> J[Trade lifecycle]
     J --> K{Valid release evidence}
     K -->|Insufficient| L[Capacity remains reserved]
-    K -->|L1 / L2 / L3 proven| M[Capacity released]
+    K -->|L1 to L5 proven| M[Capacity released]
 ```
 
-Release conditions: L1, cancelled trade without escrow; L2, proven never-funded MULTISIG refund; or L3, finalized MULTISIG settlement under the implemented release-proof checks. L2 and L3 are MULTISIG-only in the current release function. A nominal terminal state or insufficient evidence does not release capacity; other rails do not gain automatic L3 release. See `prisma/migrations/20261122132000_offer_capacity_release/migration.sql`. Independent-operator inventory behavior remains subject to [ADR-001](adr/ADR-001-day0-multi-operator-network.md) and [Issue #105](https://github.com/sails-protocol/Sails-Protocol/issues/105). Implementation references: `src/modules/open-liquidity/offer-capacity.service.ts`, `src/modules/open-p2p/commitment-pair.service.ts`, and the M-1b capacity migrations (2026-11-22).
+Release conditions, by trade outcome: L1, cancelled trade without escrow; L2, proven never-funded MULTISIG refund; L3, MULTISIG refund whose settlement is proven final; L4, Gen-2 (MULTISIG_TAPROOT) refund whose recorded spend is confirmed at depth 3 or more; L5, cancelled Gen-2 trade whose deposit is proven absent. A completed sale consumes its capacity and a split keeps it reserved. A nominal terminal state or insufficient evidence does not release capacity; other rails have no automatic release. Invalidation evidence recorded after an L2, L3 or L4 release blocks the Offer until an independent reviewer clears it on a new valid proof. See `prisma/migrations/20261122132000_offer_capacity_release/migration.sql` and `prisma/migrations/20261222130000_offer_capacity_outcome_rule/migration.sql`. Independent-operator inventory behavior remains subject to [ADR-001](adr/ADR-001-day0-multi-operator-network.md) and [Issue #105](https://github.com/sails-protocol/Sails-Protocol/issues/105). Implementation references: `src/modules/open-liquidity/offer-capacity.service.ts`, `src/modules/open-p2p/commitment-pair.service.ts`, and the M-1b capacity migrations (2026-11-22).
 
 **Liquidity availability.** The current router registers only InternalOrderBook. Provider errors can be logged and represented as empty results or no match; aggregation also exposes source names, so responses need not be identical. The required availability distinction below is not an implemented API contract.
 

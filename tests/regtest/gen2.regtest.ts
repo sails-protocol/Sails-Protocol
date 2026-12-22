@@ -63,7 +63,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     explorer = await startExplorer()
     // Set before the product is loaded: its config is read at import time.
     Object.assign(process.env, {
-      MULTISIG_EXPLORER_API_URL: explorer.url, MULTISIG_NETWORK: 'regtest', MOCK_ESCROW: 'false', GEN2_TAPROOT_ESCROW: 'true',
+      MULTISIG_EXPLORER_API_URL: explorer.url, MULTISIG_NETWORK: 'regtest', MOCK_ESCROW: 'false', GEN2_TAPROOT_ESCROW: 'true', MULTISIG_RELEASE_REORG_SWEEPER: 'true',
       FUNDING_OPEN: 'true', TRUSTED_ARBITRATORS: OPERATORS.join(','), MULTISIG_SEED: randomBytes(32).toString('hex'),
     })
     ;({ prisma } = require('../../src/common/database'))

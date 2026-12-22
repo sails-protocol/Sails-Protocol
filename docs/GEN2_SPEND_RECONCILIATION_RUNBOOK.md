@@ -82,12 +82,14 @@ npx ts-node --transpile-only scripts/resolve-held-settlement-provenance.ts --eff
   `MOCK_ESCROW=false`.
   On signet, the explorer's genesis block must be the public signet's before any operation; otherwise nothing is done.
   An address never tells signet from testnet: proofs, destinations and recovery files name the network. `GEN2_TAPROOT_ESCROW` gates creation
-  only: with it off, escrows already created keep their whole lifecycle (keys, proofs, deposit, destination, spend,
+  only, and creation also needs `MULTISIG_RELEASE_REORG_SWEEPER=true` (below; without it the node logs an error at
+  boot and refuses new Gen-2 escrows): with it off, escrows already created keep their whole lifecycle (keys, proofs, deposit, destination, spend,
   reconciliation) under the same authorizations.
 - The escrow moves after 3 confirmations of the spend. A reorganization before that leaves it open ("waiting for
   confirmation"): the recorded spend stays the only one, and it closes once that spend reaches 3 confirmations again.
 - A reorganization after that is detected by the release reorg sweeper (`MULTISIG_RELEASE_REORG_SWEEPER`, off by
-  default: enable it for Gen-2). For a Gen-2 escrow whose payout falls back to the mempool, it records the payout as
+  default; required for Gen-2 creation). It is also what gives a refunded escrow's offer capacity back, once the refund
+  is 3 deep. For a Gen-2 escrow whose payout falls back to the mempool, it records the payout as
   no longer confirmed (`REORGED_INVALIDATED`), logs a warning for manual review, and records `RECONFIRMED` once the
   payout is mined again. It never moves the escrow or authorizes another spend. The recorded transaction stays the
   outpoint's only valid spend, and re-broadcasting it (a re-drive) is the recovery. Gen-1 (`MULTISIG`) escrows keep

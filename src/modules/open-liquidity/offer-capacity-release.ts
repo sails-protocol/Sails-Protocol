@@ -88,3 +88,26 @@ export async function sweepCancelledTradeCapacity(): Promise<CancelledCapacitySw
   }
   return result
 }
+
+interface SweepLogger { info: (o: Record<string, unknown>) => void; error: (o: Record<string, unknown>) => void }
+
+/**
+ * The cancelled-trade safety net on its own timer, whatever the release reorg sweeper's flag says: L1/L5 need no chain depth,
+ * and a cancellation whose first ask failed must be asked again. unref()'d, never overlaps itself, never throws (it logs).
+ * Returns the timer: clearInterval stops it.
+ */
+export function startCancelledCapacitySweep(log: SweepLogger, intervalMs: number, sweep: () => Promise<CancelledCapacitySweepResult> = sweepCancelledTradeCapacity): NodeJS.Timeout {
+  let running = false
+  const timer = setInterval(() => {
+    if (running) return
+    running = true
+    sweep()
+      .then(({ released, failed }) => {
+        if (released.length || failed.length) log.info({ msg: 'Cancelled-trade capacity sweep completed', module: 'offer-capacity-release', released: released.length, failed: failed.length })
+      })
+      .catch((err) => log.error({ msg: 'Cancelled-trade capacity sweep failed', module: 'offer-capacity-release', err: err instanceof Error ? err.message : String(err) }))
+      .finally(() => { running = false })
+  }, intervalMs)
+  timer.unref()
+  return timer
+}

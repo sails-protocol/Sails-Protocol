@@ -50,7 +50,8 @@ import { sweepMultisigFeeReorgs } from './modules/open-settlement/multisig-fee-r
 import { sweepEntitlementAllocations } from './modules/open-settlement/entitlement-allocation-sweep'
 import { sweepMultisigFundingReorgs } from './modules/open-settlement/multisig-funding-reorg-sweep'
 import { sweepMultisigReleaseReorgs } from './modules/open-settlement/multisig-release-reorg-sweep'
-import { sweepCancelledTradeCapacity } from './modules/open-liquidity/offer-capacity-release'
+import { startCancelledCapacitySweep } from './modules/open-liquidity/offer-capacity-release'
+import { gen2ReleaseSweeperOn } from './modules/open-settlement/gen2-gate'
 import { metricsRegistry, httpRequestsTotal, httpRequestDurationSeconds } from './common/metrics'
 import { recordSuspiciousActivity } from './common/security/suspicious-activity'
 import type { AuthenticatedRequest } from './common/middleware/auth'
@@ -554,6 +555,12 @@ export async function startServer() {
     )
   }
 
+  // Gen-2 admission depends on the release reorg sweeper (gen2-gate.ts gen2CreationOpen). The same check closes creation on every
+  // request; this line makes the closed state visible at boot. Existing Gen-2 escrows keep their whole lifecycle either way.
+  if (config.features.gen2TaprootEscrow && !gen2ReleaseSweeperOn()) {
+    app.log.error({ msg: 'Gen-2 creation stays closed: GEN2_TAPROOT_ESCROW=true needs MULTISIG_RELEASE_REORG_SWEEPER=true (existing Gen-2 escrows are not affected)', module: 'gen2-gate' })
+  }
+
   // BACKLOG.md P0, "Escrow timelock proactive sweeper" — off by default,
   // see config/index.ts's own comment for why. `unref()`'d so a running
   // sweeper never keeps the process alive on its own; the process's
@@ -692,15 +699,12 @@ export async function startServer() {
           }
         })
         .catch((err) => app.log.error({ msg: 'MULTISIG release-leg reorg sweep failed', module: 'multisig-release-reorg-sweeper', err: err instanceof Error ? err.message : err }))
-        // Offer capacity safety net for cancellations (L1/L5), on the same schedule, after the reorg sweep.
-        .then(() => sweepCancelledTradeCapacity())
-        .then(({ released, failed }) => {
-          if (released.length || failed.length) app.log.info({ msg: 'Cancelled-trade capacity sweep completed', module: 'offer-capacity-release', released: released.length, failed: failed.length })
-        })
-        .catch((err) => app.log.error({ msg: 'Cancelled-trade capacity sweep failed', module: 'offer-capacity-release', err: err instanceof Error ? err.message : err }))
     }, config.trade.multisigReleaseReorgSweepIntervalMs)
     releaseReorgInterval.unref()
   }
+
+  // Offer capacity safety net for cancellations (L1/L5): always on, on its own timer, independent of the flag above.
+  startCancelledCapacitySweep(app.log, config.trade.multisigReleaseReorgSweepIntervalMs)
 
   return app
 }
