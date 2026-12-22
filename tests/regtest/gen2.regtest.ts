@@ -133,7 +133,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     const btcAmount = (sats / 1e8).toFixed(8)
     const seller = await identity.registerTestParticipantWithKey(identityService, 'Seller')
     const buyer = await identity.registerTestParticipantWithKey(identityService, 'Buyer')
-    const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: btcAmount, maxAmount: btcAmount, paymentMethod: 'OTHER' })
+    const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: btcAmount, maxAmount: btcAmount, paymentMethod: 'PIX' })
     const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: buyer.id, amount: btcAmount, acceptedEnvelopeId: await fixtures.acceptedEnvelopeFor(prisma, seller, offer) })
     const set = await gate.currentGen2OperatorSet()
     await gate.recordGen2OperatorSet(set)
