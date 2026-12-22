@@ -17,7 +17,7 @@
  *   const escrow = await fx.createTestEscrow({ type: 'MULTISIG', lockedAmount: '0.005', asset: 'BTC' })  // bound to a fresh pair
  */
 import nacl from 'tweetnacl'
-import { randomUUID } from 'crypto'
+import { randomBytes, randomUUID } from 'crypto'
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
 const kp = (byte: number) => nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(byte))
@@ -35,6 +35,8 @@ export interface CommitmentFixtureOptions {
   amount?: string
   /** The Offer's minimum (default 0.00100000), for suites whose trade is below it. */
   minAmount?: string
+  /** Gen-2 (MULTISIG_TAPROOT) pairs are V3 terms: the payment window both parties sign (default 30). */
+  paymentWindowMinutes?: number
   /** Commit to this EXISTING fee policy (e.g. the rail's live one) instead of a fresh fixture policy of its own rail scope. */
   feePolicyVersionId?: string
   /** Sign this arbitration policy (e.g. a Gen-2 quorum version) instead of the fixture's generic one. */
@@ -100,19 +102,35 @@ export async function createCommitmentFixture(prisma: any, opts: CommitmentFixtu
     return { tradeId: trade.id as string, anchorRef: intent.id as string }
   }
 
+  /** The payment destination (salt + instruction) behind each Gen-2 pair's signed digest, by pairId. */
+  const paymentDestinations = new Map<string, { salt: string; instruction: { method: string; fields: Record<string, string> } }>()
+
   /** A real PARTIALLY_SIGNED pair for `anchorRef` (taker proposed) plus `signMaker()`, the maker's COMMITTED transition (one call, once). */
   async function proposePartialPair(anchorRef: string) {
     const t = Date.now()
+    // A Gen-2 (V3) pair signs the digest of a real payment destination: a valid instruction for the envelope's method and a fresh
+    // salt (spec §3), as the seller's SDK builds it. A method without a destination schema fails here, on purpose.
+    const destination = rail === 'MULTISIG_TAPROOT' ? { salt: hex(randomBytes(32)), instruction: { method: env.paymentMethod, fields: { keyType: 'EVP', key: randomUUID() } } } : undefined
+    if (destination) {
+      const shape = tc.validatePaymentInstruction(destination.instruction)
+      if (!shape.ok) throw new Error(`fixture: no valid payment destination for method ${env.paymentMethod} (${shape.field})`)
+    }
     const commitment = {
       anchorRef, offerEnvelopeDigest: env.digest, offerLogicalId: env.logicalOfferId, offerRevision: env.revision,
       makerPublicKey: hex(maker.publicKey), takerPublicKey: hex(taker.publicKey), side: env.side, asset, rail, network: 'bitcoin-testnet',
       amount, priceUsd: env.priceUsd, paymentMethod: env.paymentMethod, feePolicyVersionId: fee.id, feePolicyDigest,
       proposedAt: iso(t - 5_000), expiresAt: iso(t + 1_800_000),
+      // A Gen-2 pair is V3 (the node refuses a Gen-2 escrow on anything else); other rails keep this fixture's V1 terms.
+      ...(rail === 'MULTISIG_TAPROOT' ? { commitmentVersion: 3, paymentDestinationDigest: tc.paymentDestinationDigestV1(destination!.salt, destination!.instruction), paymentWindowMinutes: opts.paymentWindowMinutes ?? 30 } : {}),
+    }
+    if (destination) {
+      const check = tc.verifyPaymentDestination(commitment, destination.salt, destination.instruction)
+      if (!check.ok) throw new Error(`fixture: the payment destination does not match the signed digest (${check.code})`)
     }
     const policy = opts.policy ?? { policyVersion: '1', capability: 'FIXED_ARBITER_COMMITMENT', rail, hosting: 'PARTIES_HOLD_COPIES_HOST_CONVENIENCE_FAILOVER_OPEN', mode: 'trusted-list', arbiterSelection: 'fixed', appeal: 'NONE_SCRIPT_FIXED', liveness: 'NONE_UNDER_CURRENT_SCRIPT' }
     const cd = tc.hashTradeCommitment(commitment)
     const arbitration = {
-      commitmentDigest: cd, commitmentDomainTag: 'sails-trade-commitment-v1', anchorRef, makerPublicKey: commitment.makerPublicKey, takerPublicKey: commitment.takerPublicKey, rail,
+      commitmentDigest: cd, commitmentDomainTag: tc.tradeCommitmentDomainTag(commitment), anchorRef, makerPublicKey: commitment.makerPublicKey, takerPublicKey: commitment.takerPublicKey, rail,
       arbitrationCapability: 'FIXED_ARBITER_COMMITMENT', arbitrationPolicyDigest: ac.hashArbitrationPolicy(policy), arbiterRef: hex(arbiter.publicKey), proposedAt: commitment.proposedAt, expiresAt: commitment.expiresAt,
     }
     const ad = ac.hashArbitrationCommitment(arbitration)
@@ -122,7 +140,8 @@ export async function createCommitmentFixture(prisma: any, opts: CommitmentFixtu
       arbitration: { commitment: arbitration, declaredDigest: ad, policy, takerSignature: sign(ad, taker) },
     })
     const pairId = proposed.pairId as string
-    return { pairId, makerSignatures: { trade: sign(cd, maker), arbitration: sign(ad, maker) }, signMaker: () => service.signPair({ participantId: makerId, idempotencyKey: randomUUID(), pairId, role: 'maker', tradeSignature: sign(cd, maker), arbitrationSignature: sign(ad, maker) }) }
+    if (destination) paymentDestinations.set(pairId, destination)
+    return { pairId, destination, makerSignatures: { trade: sign(cd, maker), arbitration: sign(ad, maker) }, signMaker: () => service.signPair({ participantId: makerId, idempotencyKey: randomUUID(), pairId, role: 'maker', tradeSignature: sign(cd, maker), arbitrationSignature: sign(ad, maker) }) }
   }
 
   /**
@@ -133,7 +152,14 @@ export async function createCommitmentFixture(prisma: any, opts: CommitmentFixtu
   async function declareCapacity(total = '1000000.00000000'): Promise<void> {
     const cap = require('../../../src/modules/open-liquidity/offer-capacity-declaration')
     const owner = hex(maker.publicKey)
-    const content = { ownerPublicKey: owner, logicalOfferId: env.logicalOfferId, asset, capacityTotal: total, capacityRevision: 1, networkId: 'testnet', issuedAt: iso(Date.now()) }
+    // A bound (V2) declaration declares exactly the envelope's maximum, as the service checks.
+    if (rail === 'MULTISIG_TAPROOT') {
+      const e = await prisma.offerEnvelope.findFirstOrThrow({ where: { ownerPublicKey: owner, logicalOfferId: env.logicalOfferId, revision: env.revision } })
+      total = Number(e.maxAmount).toFixed(8)
+    }
+    const content = { ownerPublicKey: owner, logicalOfferId: env.logicalOfferId, asset, capacityTotal: total, capacityRevision: 1, networkId: 'testnet', issuedAt: iso(Date.now()),
+      // A V2/V3 pair (the Gen-2 rail) reserves only a declaration bound to the envelope revision it names.
+      ...(rail === 'MULTISIG_TAPROOT' ? { offerEnvelopeDigest: env.digest, offerRevision: env.revision } : {}) }
     const signature = cap.signOfferCapacity(content, hex(maker.secretKey))
     await prisma.$executeRaw`INSERT INTO "offer_capacity" ("ownerPublicKey","logicalOfferId","capacityTotal","capacityRevision","declaredAt","declaration","declarationSignature")
       VALUES (${owner}, ${env.logicalOfferId}, ${total}::numeric, 1, ${new Date(content.issuedAt)}, ${JSON.stringify(content)}::jsonb, ${signature}) ON CONFLICT DO NOTHING`
@@ -150,7 +176,7 @@ export async function createCommitmentFixture(prisma: any, opts: CommitmentFixtu
 
   return {
     makerId, takerId, legacyOfferId: legacyOffer.id as string, feePolicyVersionId: fee.id as string, logicalOfferId, envelopeRow,
-    admitTrade, proposePartialPair, declareCapacity,
+    admitTrade, proposePartialPair, declareCapacity, paymentDestinations,
     /** The COMMITTED pair of a trade that already exists and is admitted (its tradeIntentId is the anchor), e.g. one made by tradeService.createTrade. */
     async commitExistingTrade(tradeId: string): Promise<string> {
       const t = await prisma.trade.findUniqueOrThrow({ where: { id: tradeId } })
@@ -209,9 +235,9 @@ export async function commitTradePair(
   tradeId: string,
   seller: { id: string; secretKey: string },
   buyer: { id: string; secretKey: string },
-  opts: { asset?: string; rail?: string; amount?: string; minAmount?: string; feePolicyVersionId?: string; policy?: Record<string, string> } = {}
+  opts: { asset?: string; rail?: string; amount?: string; minAmount?: string; feePolicyVersionId?: string; policy?: Record<string, string>; paymentWindowMinutes?: number } = {}
 ): Promise<string> {
-  const fx = await createCommitmentFixture(prisma, { asset: opts.asset ?? 'BTC', rail: opts.rail ?? 'MULTISIG', amount: opts.amount ?? '0.00100000', minAmount: opts.minAmount, feePolicyVersionId: opts.feePolicyVersionId, policy: opts.policy, maker: seller, taker: buyer })
+  const fx = await createCommitmentFixture(prisma, { asset: opts.asset ?? 'BTC', rail: opts.rail ?? 'MULTISIG', amount: opts.amount ?? '0.00100000', minAmount: opts.minAmount, feePolicyVersionId: opts.feePolicyVersionId, policy: opts.policy, paymentWindowMinutes: opts.paymentWindowMinutes, maker: seller, taker: buyer })
   return fx.commitExistingTrade(tradeId)
 }
 

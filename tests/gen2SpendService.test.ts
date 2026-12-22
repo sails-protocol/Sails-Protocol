@@ -67,6 +67,7 @@ const mockDb: any = {
       return { count: data.length }
     },
     findMany: async ({ where }: any) => signatures.filter((s) => s.txid === where.txid && (where.path === undefined || s.path === where.path)),
+    count: async ({ where }: any) => signatures.filter((s) => s.txid === where.txid && s.role === where.role && (where.path === undefined || s.path === where.path)).length,
   },
   gen2SpendPlan: {
     findUnique: async ({ where }: any) => plans.find((p) => p.path === where.escrowId_path_kind.path && p.kind === where.escrowId_path_kind.kind) ?? null,
@@ -115,6 +116,9 @@ jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
   fetchOutpointSpendStatus: async () => { if (outspendDown) throw new Error('explorer API returned 503'); return { spent: spentBy !== null, spendingTxid: spentBy } },
   fetchAddressUtxos: async () => [], fetchTransactionOutput: async () => null, outpointsClaimedByOtherEscrows: async () => new Set(),
 }))
+// The payment window (gen2-window.ts): none unless a test opens one.
+let mockWindow: { minutes: number; startsAt: Date; endsAt: Date; open: boolean } | null = null
+jest.mock('../src/modules/open-settlement/gen2-window', () => ({ gen2PaymentWindow: async () => mockWindow }))
 jest.mock('../src/modules/open-settlement/escrow-lifecycle', () => ({
   claimEscrowTransition: async (id: string, from: string, to: string) => {
     if (escrowRow.status !== from) throw new Error(`already transitioned (${escrowRow.status})`)
@@ -186,6 +190,7 @@ beforeEach(() => {
   spendHeight = 99 // three confirmations at tip 101
   feeEstimate = 10
   published.length = 0
+  mockWindow = null
 })
 
 describe("gen-2 cooperative spend (both parties)", () => {
@@ -760,5 +765,51 @@ describe("gen2SpendSeen: the one rule for \"sent\" (prazos v6 4.1-16 a-c)", () =
     spentBy = recordedTxid
     outspendDown = true
     expect(await gen2SpendSeen(ESCROW_ID)).toEqual({ txid: recordedTxid, seen: false, unavailable: true })
+  })
+})
+
+describe("the payment window guards the seller's refund signature (prazos v6 §1.5; 4.1-1, 5, 6, 8)", () => {
+  const open = () => ({ minutes: 30, startsAt: new Date('2026-12-19T10:00:00.000Z'), endsAt: new Date('2026-12-19T10:30:00.000Z'), open: true })
+  beforeEach(() => { escrowRow.status = 'FUNDS_LOCKED' })
+
+  it("window open, the buyer has not signed the refund: the seller's signature is refused 409 GEN2_PAYMENT_WINDOW_OPEN, nothing recorded or sent", async () => {
+    mockWindow = open()
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'REFUND') // the request itself is not guarded (v6 §1.5)
+    await expect(submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'REFUND')).rejects.toMatchObject({ statusCode: 409, code: 'GEN2_PAYMENT_WINDOW_OPEN', details: { endsAt: '2026-12-19T10:30:00.000Z' } })
+    expect(signatures).toHaveLength(0)
+    expect(broadcasts).toHaveLength(0)
+    expect(escrowRow.status).toBe('FUNDS_LOCKED')
+  })
+
+  it("window open but the buyer signed the refund first (the buyer gave up): the seller's signature is accepted and the refund is sent (4.1-6)", async () => {
+    mockWindow = open()
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'REFUND')
+    await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'REFUND')
+    await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'REFUND')
+    expect(signatures.map((x) => x.role).sort()).toEqual(['BUYER', 'SELLER'])
+    expect(broadcasts).toHaveLength(1)
+  })
+
+  it.each<[string, unknown]>([['no window (V2 terms, an authorization missing: today\'s behaviour, 4.1-1/2)', null], ['the window ended (4.1-5 at the end, 4.1-8)', { minutes: 30, startsAt: new Date(0), endsAt: new Date(1800000), open: false }]])("%s: the seller's signature is recorded", async (_n, w) => {
+    mockWindow = w as typeof mockWindow
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'REFUND')
+    await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'REFUND')
+    expect(signatures.map((x) => x.role)).toEqual(['SELLER'])
+    expect(broadcasts).toHaveLength(0) // a seller signature alone never completes the cooperative refund
+  })
+
+  it("the buyer's own refund signature is never guarded by the window (giving up is always possible)", async () => {
+    mockWindow = open()
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'buyer-1', 'REFUND')
+    await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'REFUND')
+    expect(signatures.map((x) => x.role)).toEqual(['BUYER'])
+  })
+
+  it("the cooperative release is never guarded by the window", async () => {
+    mockWindow = open()
+    escrowRow.status = 'PAYMENT_PENDING'
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')
+    await submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'RELEASE')
+    expect(signatures.map((x) => x.role)).toEqual(['SELLER'])
   })
 })

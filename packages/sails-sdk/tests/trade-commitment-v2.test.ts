@@ -57,7 +57,7 @@ describe("TradeCommitmentV2 / PaymentDestinationDigestV1 (SDK) - golden vectors"
 })
 
 describe("TradeCommitmentV2 (SDK) - versions and the buyer's checks", () => {
-  it.each<[string, unknown]>([['the string "2"', '2'], ['1', 1], ['3', 3]])("commitmentVersion %s is refused as an unknown version", (_n, v) => {
+  it.each<[string, unknown]>([['the string "2"', '2'], ['1', 1], ['4', 4]])("commitmentVersion %s is refused as an unknown version", (_n, v) => {
     expect(validateTradeCommitmentFields({ ...c2, commitmentVersion: v } as any)).toEqual({ ok: false, code: 'E25_NONCANONICAL_FIELD', field: 'commitmentVersion' })
   })
 

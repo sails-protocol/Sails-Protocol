@@ -129,15 +129,15 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
   }
 
   /** An escrow funded on chain and bound by the node, with every proof the deposit needs. */
-  async function fundedEscrow(sats = SATS) {
+  async function fundedEscrow(sats = SATS, paymentWindowMinutes?: number) {
     const btcAmount = (sats / 1e8).toFixed(8)
     const seller = await identity.registerTestParticipantWithKey(identityService, 'Seller')
     const buyer = await identity.registerTestParticipantWithKey(identityService, 'Buyer')
-    const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: btcAmount, maxAmount: btcAmount, paymentMethod: 'OTHER' })
+    const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: btcAmount, maxAmount: btcAmount, paymentMethod: 'PIX' })
     const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: buyer.id, amount: btcAmount, acceptedEnvelopeId: await fixtures.acceptedEnvelopeFor(prisma, seller, offer) })
     const set = await gate.currentGen2OperatorSet()
     await gate.recordGen2OperatorSet(set)
-    await fixtures.commitTradePair(prisma, trade.id, seller, buyer, { rail: 'MULTISIG_TAPROOT', amount: btcAmount, minAmount: btcAmount, feePolicyVersionId: zeroFeePolicyId, policy: { ...terms.gen2ArbitrationPolicy(set.digest) } })
+    await fixtures.commitTradePair(prisma, trade.id, seller, buyer, { rail: 'MULTISIG_TAPROOT', amount: btcAmount, minAmount: btcAmount, feePolicyVersionId: zeroFeePolicyId, policy: { ...terms.gen2ArbitrationPolicy(set.digest) }, ...(paymentWindowMinutes ? { paymentWindowMinutes } : {}) })
     const created = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG_TAPROOT', lockedAmount: btcAmount, asset: 'BTC' }, seller.id)
     await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: created.id } })
     const ids: Record<Role, string> = { BUYER: buyer.id, SELLER: seller.id, ARBITER_1: OPERATORS[0], ARBITER_2: OPERATORS[1], ARBITER_3: OPERATORS[2] }
@@ -232,6 +232,23 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
   const backInChain = async (what: string, e: Funded, txid: string) => { await seenAs(what, e, txid, true); await synced() }
   const unspent = async (e: { funded: { txid: string; vout: number } }) =>
     expect(JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))).toMatchObject({ spent: false })
+
+  // G2-J needs the payment window CLOSED: the seller asks for the refund once the buyer's time to pay ran out (while it is open
+  // the seller's refund signature is refused, G2-W). The window is real time on the database clock, at least 15 minutes, and
+  // nothing in the product moves it, so G2-J's three escrows are funded and authorized here, first, and their window runs out
+  // while the other scenarios run; G2-J, last in the file, waits only for what is left.
+  const lateRefund: { e: Awaited<ReturnType<typeof fundedEscrow>>; payout: string }[] = []
+  it('G2-J setup: three escrows with the minimum payment window (15 min), both payout addresses authorized, the window open', async () => {
+    const { gen2PaymentWindow } = require('../../src/modules/open-settlement/gen2-window')
+    for (let i = 0; i < 3; i++) {
+      const e = await fundedEscrow(SATS, 15)
+      const payout = freshAddress()
+      await authorize(e, 'SELLER', payout)
+      await authorize(e, 'BUYER', freshAddress()) // both, so the mark itself is allowed; the window starts at the later one
+      expect(await gen2PaymentWindow(e.escrowId)).toMatchObject({ minutes: 15, open: true })
+      lateRefund.push({ e, payout })
+    }
+  })
 
   it('G2-C: cooperative release, both parties sign, mined', async () => {
     const e = await fundedEscrow()
@@ -541,56 +558,6 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     await confirmedPayout(sent.txid, r)
     console.log(`[gen2] one escrow, dispute to payout: ruling RELEASE -> ${sent.txid}, closed once at 3, its lost projection recovered by a new process`)
     console.log('REGTEST GEN2 SAME ESCROW DISPUTE TO PAYOUT: PASS')
-  })
-
-  it("G2-J: a cooperative refund and the buyer's payment mark on the same deposit: exactly one wins, in either order and concurrently", async () => {
-    const setup = async () => {
-      const e = await fundedEscrow()
-      const payout = freshAddress()
-      await authorize(e, 'SELLER', payout)
-      await authorize(e, 'BUYER', freshAddress()) // both, so the mark itself is allowed
-      const r = await spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'REFUND', true)
-      expect(r).toMatchObject({ kind: 'REFUND', path: 'BILATERAL', destination: { role: 'SELLER', address: payout } })
-      expect(await spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'REFUND', true)).toMatchObject({ complete: false })
-      return { e, r, buyerSigns: () => spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, signSpend(r.psbt, r.path, e.accounts, 'BUYER'), 'REFUND', true) }
-    }
-    const status = async (id: string) => (await prisma.escrow.findUniqueOrThrow({ where: { id } })).status
-    const recorded = (id: string) => prisma.gen2SpendBroadcast.count({ where: { escrowId: id } })
-
-    // 1) The refund is recorded first: the mark is refused while the spend waits for its confirmations, then it closes REFUNDED.
-    const a = await setup()
-    const sent = await a.buyerSigns()
-    expect(sent).toMatchObject({ complete: false, sent: true })
-    await expect(escrowService.markPaymentSent(a.e.escrowId, a.e.ids.BUYER)).rejects.toThrow(/complete spend recorded/)
-    expect(await status(a.e.escrowId)).toBe('FUNDS_LOCKED')
-    await minedPayout(a.e, Promise.resolve(sent), a.e.ids.SELLER, 'REFUNDED', a.r)
-
-    // 2) The mark comes first: the buyer's refund signature is refused, nothing is recorded or sent, the deposit stays unspent.
-    const b = await setup()
-    await escrowService.markPaymentSent(b.e.escrowId, b.e.ids.BUYER)
-    await expect(b.buyerSigns()).rejects.toThrow(/cooperative REFUND needs escrow/)
-    await expect(b.buyerSigns()).rejects.toMatchObject({ statusCode: 409, code: 'GEN2_REFUND_SIGNATURE_NOT_RECORDED' })
-    expect(await status(b.e.escrowId)).toBe('PAYMENT_PENDING')
-    expect(await prisma.gen2SpendSignature.count({ where: { escrowId: b.e.escrowId, role: 'BUYER' } })).toBe(0) // refused, not recorded
-    expect(await recorded(b.e.escrowId)).toBe(0)
-    await unspent(b.e)
-
-    // 3) Both at once (Promise.all): exactly one wins and the escrow's state matches the winner.
-    const c = await setup()
-    const [mark, refund] = await Promise.allSettled([escrowService.markPaymentSent(c.e.escrowId, c.e.ids.BUYER), c.buyerSigns()])
-    console.log(`[gen2] G2-J race: mark ${mark.status}, refund ${refund.status}`)
-    expect([mark.status, refund.status].filter((x) => x === 'fulfilled')).toHaveLength(1)
-    if (mark.status === 'fulfilled') {
-      expect(await status(c.e.escrowId)).toBe('PAYMENT_PENDING')
-      expect(await recorded(c.e.escrowId)).toBe(0)
-      expect(await prisma.gen2SpendSignature.count({ where: { escrowId: c.e.escrowId, role: 'BUYER' } })).toBe(0) // the losing signature is not recorded
-      await unspent(c.e)
-    } else {
-      expect(await status(c.e.escrowId)).toBe('FUNDS_LOCKED')
-      expect(await recorded(c.e.escrowId)).toBe(1)
-      await minedPayout(c.e, Promise.resolve((refund as PromiseFulfilledResult<any>).value), c.e.ids.SELLER, 'REFUNDED', c.r)
-    }
-    console.log('REGTEST GEN2 REFUND VS PAYMENT MARK: PASS')
   })
 
   it("G2-L: a buyer who signed the deposit's refund cannot mark the payment (409, nothing written); concurrently exactly one of the two is recorded", async () => {
@@ -943,4 +910,84 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     expect(JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))).toMatchObject({ spent: true, txid })
     console.log('REGTEST GEN2 RECOVERY WITHOUT NODE (G2-REC): PASS')
   })
+
+  it("G2-W: while the payment window is open, the seller's signature on the cooperative refund is refused (409 GEN2_PAYMENT_WINDOW_OPEN) and nothing is written", async () => {
+    const { gen2PaymentWindow } = require('../../src/modules/open-settlement/gen2-window')
+    const e = await fundedEscrow()
+    const payout = freshAddress()
+    await authorize(e, 'SELLER', payout)
+    await authorize(e, 'BUYER', freshAddress()) // both: the window starts
+    const win = await gen2PaymentWindow(e.escrowId)
+    expect(win).toMatchObject({ minutes: 30, open: true })
+    const r = await spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'REFUND', true)
+    expect(r).toMatchObject({ kind: 'REFUND', path: 'BILATERAL', destination: { role: 'SELLER', address: payout } })
+    const written = async () => ({
+      signatures: await prisma.gen2SpendSignature.count({ where: { escrowId: e.escrowId } }),
+      broadcasts: await prisma.gen2SpendBroadcast.count({ where: { escrowId: e.escrowId } }),
+      events: await prisma.escrowEvent.count({ where: { escrowId: e.escrowId } }),
+    })
+    const before = await written()
+    expect(before).toMatchObject({ signatures: 0, broadcasts: 0 })
+    await expect(spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'REFUND', true))
+      .rejects.toMatchObject({ statusCode: 409, code: 'GEN2_PAYMENT_WINDOW_OPEN', details: { endsAt: win.endsAt.toISOString() } })
+    expect(await written()).toEqual(before) // refused, nothing recorded
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId } })).status).toBe('FUNDS_LOCKED')
+    await unspent(e)
+    console.log('REGTEST GEN2 SELLER REFUND REFUSED WHILE THE WINDOW IS OPEN (G2-W): PASS')
+  })
+
+  // Own timeout: it may wait for the rest of the 15-minute window "G2-J setup" opened, beyond jest.setTimeout's 10 minutes.
+  it("G2-J: once the payment window ran out, a cooperative refund and the buyer's late payment mark on the same deposit: exactly one wins, in either order and concurrently", async () => {
+    expect(lateRefund).toHaveLength(3) // "G2-J setup" ran
+    const { gen2PaymentWindow } = require('../../src/modules/open-settlement/gen2-window')
+    const dbNow = async () => ((await prisma.$queryRaw`SELECT clock_timestamp() AS t`) as { t: Date }[])[0].t.getTime()
+    const ends = Math.max(...(await Promise.all(lateRefund.map(async ({ e }) => (await gen2PaymentWindow(e.escrowId)).endsAt.getTime() as number))))
+    const left = ends - (await dbNow())
+    console.log(`[gen2] G2-J: waiting ${Math.max(0, Math.ceil(left / 1000))} s for the payment windows to run out`)
+    if (left > 0) await new Promise((r) => setTimeout(r, left + 2_000))
+    for (const { e } of lateRefund) expect(await gen2PaymentWindow(e.escrowId)).toMatchObject({ minutes: 15, open: false })
+    const setup = async ({ e, payout }: (typeof lateRefund)[number]) => {
+      const r = await spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'REFUND', true)
+      expect(r).toMatchObject({ kind: 'REFUND', path: 'BILATERAL', destination: { role: 'SELLER', address: payout } })
+      expect(await spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'REFUND', true)).toMatchObject({ complete: false })
+      return { e, r, buyerSigns: () => spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, signSpend(r.psbt, r.path, e.accounts, 'BUYER'), 'REFUND', true) }
+    }
+    const status = async (id: string) => (await prisma.escrow.findUniqueOrThrow({ where: { id } })).status
+    const recorded = (id: string) => prisma.gen2SpendBroadcast.count({ where: { escrowId: id } })
+
+    // 1) The refund is recorded first: the mark is refused while the spend waits for its confirmations, then it closes REFUNDED.
+    const a = await setup(lateRefund[0])
+    const sent = await a.buyerSigns()
+    expect(sent).toMatchObject({ complete: false, sent: true })
+    await expect(escrowService.markPaymentSent(a.e.escrowId, a.e.ids.BUYER)).rejects.toThrow(/complete spend recorded/)
+    expect(await status(a.e.escrowId)).toBe('FUNDS_LOCKED')
+    await minedPayout(a.e, Promise.resolve(sent), a.e.ids.SELLER, 'REFUNDED', a.r)
+
+    // 2) The mark comes first: the buyer's refund signature is refused, nothing is recorded or sent, the deposit stays unspent.
+    const b = await setup(lateRefund[1])
+    await escrowService.markPaymentSent(b.e.escrowId, b.e.ids.BUYER)
+    await expect(b.buyerSigns()).rejects.toThrow(/cooperative REFUND needs escrow/)
+    await expect(b.buyerSigns()).rejects.toMatchObject({ statusCode: 409, code: 'GEN2_REFUND_SIGNATURE_NOT_RECORDED' })
+    expect(await status(b.e.escrowId)).toBe('PAYMENT_PENDING')
+    expect(await prisma.gen2SpendSignature.count({ where: { escrowId: b.e.escrowId, role: 'BUYER' } })).toBe(0) // refused, not recorded
+    expect(await recorded(b.e.escrowId)).toBe(0)
+    await unspent(b.e)
+
+    // 3) Both at once (Promise.all): exactly one wins and the escrow's state matches the winner.
+    const c = await setup(lateRefund[2])
+    const [mark, refund] = await Promise.allSettled([escrowService.markPaymentSent(c.e.escrowId, c.e.ids.BUYER), c.buyerSigns()])
+    console.log(`[gen2] G2-J race: mark ${mark.status}, refund ${refund.status}`)
+    expect([mark.status, refund.status].filter((x) => x === 'fulfilled')).toHaveLength(1)
+    if (mark.status === 'fulfilled') {
+      expect(await status(c.e.escrowId)).toBe('PAYMENT_PENDING')
+      expect(await recorded(c.e.escrowId)).toBe(0)
+      expect(await prisma.gen2SpendSignature.count({ where: { escrowId: c.e.escrowId, role: 'BUYER' } })).toBe(0) // the losing signature is not recorded
+      await unspent(c.e)
+    } else {
+      expect(await status(c.e.escrowId)).toBe('FUNDS_LOCKED')
+      expect(await recorded(c.e.escrowId)).toBe(1)
+      await minedPayout(c.e, Promise.resolve((refund as PromiseFulfilledResult<any>).value), c.e.ids.SELLER, 'REFUNDED', c.r)
+    }
+    console.log('REGTEST GEN2 REFUND VS PAYMENT MARK: PASS')
+  }, 1_200_000)
 })

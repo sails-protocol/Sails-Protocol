@@ -300,7 +300,8 @@ import * as path from 'path'
 // The trade row (and, when the test expects creation, its COMMITTED pair on `rail`) carry the createEscrow() input's own asset/amount.
 function mockCommittedTrade(id: string, terms: { asset: string; amount: string; rail?: string }) {
   mockTradeFindUnique.mockResolvedValue({ id, buyerId: 'buyer-1', sellerId: 'seller-1', escrowId: null, tradeIntentId: 'anchor-1', asset: terms.asset, amount: terms.amount })
-  if (terms.rail) mockLockPair.mockResolvedValue({ row: { id: 'pair-1', rail: terms.rail, trade: { asset: terms.asset, amount: terms.amount } }, readiness: { ok: true }, t: new Date() })
+  // A Gen-2 pair carries V3 terms (the payment window); escrow.service refuses a V2 pair on that rail.
+  if (terms.rail) mockLockPair.mockResolvedValue({ row: { id: 'pair-1', rail: terms.rail, trade: { asset: terms.asset, amount: terms.amount, ...(terms.rail === 'MULTISIG_TAPROOT' ? { commitmentVersion: 3 } : {}) } }, readiness: { ok: true }, t: new Date() })
   mockCommittedPairFindUnique.mockResolvedValue(terms.rail ? { rail: terms.rail, state: 'COMMITTED' } : null)
 }
 

@@ -125,6 +125,11 @@ export {
   checkCommitmentVersionPolicy, verifyPaymentDestination, validatePaymentInstruction, paymentDestinationDigestV1, newPaymentDestinationSalt,
   type TradeCommitmentV2, type PaymentInstruction,
 } from './modules/trade-commitment'
+// TradeCommitmentV3: the payment window both parties sign (docs/TRADE_COMMITMENT_V3.md). Additive.
+export {
+  isTradeCommitmentV3, TRADE_COMMITMENT_V3_DOMAIN_TAG, PAYMENT_WINDOW_MIN_MINUTES, PAYMENT_WINDOW_MAX_MINUTES, DEFAULT_PAYMENT_WINDOW_MINUTES,
+  PAYMENT_WINDOW_RAILS, type TradeCommitmentV3,
+} from './modules/trade-commitment'
 // E25/E26 commitment pair: complete the node's terms and sign both digests with the identity key (never a Bitcoin key).
 export {
   prepareCommitmentPair, signCommitmentDigest, withdrawProofDigest,

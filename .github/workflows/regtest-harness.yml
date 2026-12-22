@@ -31,7 +31,7 @@ permissions:
 jobs:
   harness:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       DATABASE_URL: postgresql://postgres:password@127.0.0.1:5432/sails_protocol
       REDIS_URL: redis://127.0.0.1:6379
@@ -82,12 +82,14 @@ jobs:
       - name: Mutant without mining must fail
         run: |
           set +e
-          HARNESS_MUTANT=no-mine npx jest --runInBand --testMatch '**/tests/regtest/**/*.regtest.ts' tests/regtest >mutant.log 2>&1
+          # Only the file the mutant changes (harness.regtest.ts reads HARNESS_MUTANT); every file runs unmutated in Smoke.
+          HARNESS_MUTANT=no-mine npx jest --runInBand --testMatch '**/tests/regtest/harness.regtest.ts' >mutant.log 2>&1
           rc=$?
           cat mutant.log
           echo "mutant rc=$rc"
           [ "$rc" -ne 0 ] || { echo 'REGTEST MUTANT: FAIL (the run passed without mining)'; exit 1; }
           grep -q 'No funding UTXO of EXACTLY 100000 sats' mutant.log || { echo 'REGTEST MUTANT: FAIL (failed for another reason)'; exit 1; }
+          grep -q '● BTC regtest harness › reads an exact external deposit through the real provider' mutant.log && grep -Eq 'Tests: +1 failed, 1 total' mutant.log || { echo 'REGTEST MUTANT: FAIL (not the deposit test that failed)'; exit 1; }
           if grep -q 'REGTEST HARNESS: PASS' mutant.log; then echo 'REGTEST MUTANT: FAIL (PASS line printed)'; exit 1; fi
           echo 'REGTEST MUTANT no-mine: FAILED AS REQUIRED'
       - name: Payout destination, decision v2 and protocol fee mutants must be killed

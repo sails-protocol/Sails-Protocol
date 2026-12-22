@@ -15,7 +15,10 @@ import { arbitrationCapabilityFor } from '../open-settlement/arbitration-policy'
 import { GEN2_POLICY_VERSION_PREFIX, GEN2_RAIL, currentGen2OperatorSet, gen2CreationOpen, recordGen2OperatorSet } from '../open-settlement/gen2-gate'
 import { hashArbitrationPolicy, type ArbitrationCommitmentV1, type ArbitrationPolicyV1 } from './arbitration-commitment'
 import { CommitmentPairRefused, CommitmentPairService, loadFeePolicy, type PairRole } from './commitment-pair.service'
-import { feePolicyDigest, isTradeCommitmentV2, TRADE_COMMITMENT_V2_DOMAIN_TAG, type TradeCommitmentV1, type TradeCommitmentV2 } from './trade-commitment'
+import {
+  DEFAULT_PAYMENT_WINDOW_MINUTES, feePolicyDigest, isTradeCommitmentV2, PAYMENT_WINDOW_RAILS, tradeCommitmentDomainTag,
+  type TradeCommitmentV1, type TradeCommitmentV2, type TradeCommitmentV3,
+} from './trade-commitment'
 
 /** A pending pair must be completed within this window (database clock); after it, the parties sign a new pair. */
 export const COMMITMENT_PENDING_MS = 15 * 60 * 1000
@@ -150,14 +153,19 @@ export async function commitmentTerms(tradeId: string, participantId: string, re
   const expiresAt = new Date(Math.min(t.getTime() + COMMITMENT_PENDING_MS, envelope.expiresAt.getTime())).toISOString()
   const { policy, operators } = await arbitrationPolicyFor(rail)
   const signed = offerEnvelopeRepository.reconstructSignedEnvelope(envelope)
-  const tradeTerms: Omit<TradeCommitmentV2, 'paymentDestinationDigest'> = {
-    commitmentVersion: 2, anchorRef: trade.tradeIntentId!, offerEnvelopeDigest: envelope.contentDigest, offerLogicalId: envelope.logicalOfferId,
+  // A rail with a payment window gets V3 terms (the window both parties sign); the others keep V2, unchanged.
+  const windowed = PAYMENT_WINDOW_RAILS.includes(rail)
+  const base = {
+    anchorRef: trade.tradeIntentId!, offerEnvelopeDigest: envelope.contentDigest, offerLogicalId: envelope.logicalOfferId,
     offerRevision: envelope.revision, makerPublicKey: envelope.ownerPublicKey, takerPublicKey: taker.publicKey, side: signed.side,
     asset: trade.asset, rail, network: config.multisig.network, amount: trade.amount.toFixed(8), priceUsd: signed.priceUsd,
     paymentMethod: signed.paymentMethod, feePolicyVersionId, feePolicyDigest: feePolicyDigest(feePolicy)!, proposedAt, expiresAt,
   }
+  const tradeTerms: Omit<TradeCommitmentV2, 'paymentDestinationDigest'> | Omit<TradeCommitmentV3, 'paymentDestinationDigest'> = windowed
+    ? { commitmentVersion: 3, ...base, paymentWindowMinutes: DEFAULT_PAYMENT_WINDOW_MINUTES }
+    : { commitmentVersion: 2, ...base }
   const arbitration: Omit<ArbitrationCommitmentV1, 'commitmentDigest'> = {
-    commitmentDomainTag: TRADE_COMMITMENT_V2_DOMAIN_TAG, anchorRef: tradeTerms.anchorRef, makerPublicKey: tradeTerms.makerPublicKey,
+    commitmentDomainTag: tradeCommitmentDomainTag(tradeTerms as unknown as TradeCommitmentV1), anchorRef: tradeTerms.anchorRef, makerPublicKey: tradeTerms.makerPublicKey,
     takerPublicKey: tradeTerms.takerPublicKey, rail, arbitrationCapability: policy.capability, arbitrationPolicyDigest: hashArbitrationPolicy(policy),
     arbiterRef: config.settlement.arbiterRulingPublicKey!, proposedAt, expiresAt,
   }
@@ -177,7 +185,11 @@ export async function proposeCommitmentPair(tradeId: string, participantId: stri
   const trade = await tradeForParty(tradeId, participantId)
   const c = body.trade.commitment
   const rail = enabledRailFor(trade.asset, c?.rail)
-  if (!isTradeCommitmentV2(c) || c.commitmentVersion !== 2) throw new CommitmentPairRefused('E25_COMMITMENT_VERSION_REQUIRED', { field: 'commitmentVersion' })
+  if (!isTradeCommitmentV2(c)) throw new CommitmentPairRefused('E25_COMMITMENT_VERSION_REQUIRED', { field: 'commitmentVersion' })
+  // V3 on a rail with a payment window, V2 on the others: a mismatch is refused here, before any escrow or deposit
+  // address exists, and never accepted as the other version.
+  const v3Rail = PAYMENT_WINDOW_RAILS.includes(c.rail)
+  if (c.commitmentVersion !== (v3Rail ? 3 : 2) as number) throw new CommitmentPairRefused('E25_COMMITMENT_VERSION_REQUIRED', { field: 'commitmentVersion' })
   if (c.anchorRef !== trade.tradeIntentId) throw new CommitmentPairRefused('E25_ANCHOR_MISMATCH')
   if (c.rail !== rail) throw new CommitmentPairRefused('E25_RAIL_NOT_ENABLED')
   if (c.network !== config.multisig.network) throw new CommitmentPairRefused('E25_NONCANONICAL_FIELD', { field: 'network' })

@@ -76,6 +76,7 @@ describe("gen-2 Taproot escrow type sentinel", () => {
   it("MULTISIG_TAPROOT is named only where it is gated, refused or handled on purpose", () => {
     expect(countPerFile(/MULTISIG_TAPROOT/g)).toEqual({
       'common/types/trade.ts': 1,
+      'modules/open-p2p/trade-commitment.ts': 1, // PAYMENT_WINDOW_RAILS: new commitments on this rail must be V3 (pure module, shared rule with the SDK)
       'modules/open-settlement/gen2-gate.ts': 1, // GEN2_RAIL: the rail commitment-terms.ts names by constant
       'modules/open-settlement/gen2-escrow.service.ts': 1, // its own escrows only
       'modules/open-settlement/gen1-creation.ts': 1, // the refusal names the open rail; Gen-1 is never switched to it

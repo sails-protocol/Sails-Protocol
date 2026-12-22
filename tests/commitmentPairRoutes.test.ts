@@ -199,4 +199,22 @@ describe('gen-2 commitment terms: zero-fee policy and the operator set in the si
     expect(terms.arbitration.commitment.arbiterRef).toBe(RULING)
     expect(terms.feePolicy).toEqual(FEE_POLICY)
   })
+
+  it("Gen-2 terms are V3: the payment window (30 by default) is in the terms both parties sign, and the arbitration binds the V3 tag", async () => {
+    const terms = await load({ id: '11111111-1111-4111-8111-111111111111' }).commitmentTerms('t1', 'u1', 'MULTISIG_TAPROOT')
+    expect(terms.trade).toMatchObject({ commitmentVersion: 3, paymentWindowMinutes: 30, rail: 'MULTISIG_TAPROOT' })
+    expect(terms.arbitration.commitment.commitmentDomainTag).toBe('sails-trade-commitment-v3')
+  })
+
+  it("the legacy rail keeps V2 terms, unchanged (no window)", async () => {
+    const terms = await load({ id: '11111111-1111-4111-8111-111111111111' }).commitmentTerms('t1', 'u1', 'MULTISIG')
+    expect(terms.trade.commitmentVersion).toBe(2)
+    expect('paymentWindowMinutes' in terms.trade).toBe(false)
+    expect(terms.arbitration.commitment.commitmentDomainTag).toBe('sails-trade-commitment-v2')
+  })
+
+  it.each<[string, string, number]>([['a V2 proposal on Gen-2', 'MULTISIG_TAPROOT', 2], ['a V3 proposal on the legacy rail', 'MULTISIG', 3]])("%s is refused (E25_COMMITMENT_VERSION_REQUIRED) before any pair, escrow or deposit address exists: no fallback", async (_n, rail, version) => {
+    const body = { idempotencyKey: 'k', trade: { commitment: { rail, commitmentVersion: version, anchorRef: 'i1' }, declaredDigest: 'd', takerSignature: 's' }, arbitration: { commitment: {}, declaredDigest: 'd', takerSignature: 's' } }
+    await expect(load({ id: '11111111-1111-4111-8111-111111111111' }).proposeCommitmentPair('t1', 'u1', body)).rejects.toMatchObject({ statusCode: 409, code: 'E25_COMMITMENT_VERSION_REQUIRED' })
+  })
 })
