@@ -21,6 +21,7 @@ import { MULTISIG_CAPABILITY_PROFILE_V1 } from '@satsails/p2p-schemas'
 import { createPostgresIntegrationHarness } from './postgresTestHarness'
 import { createBoundTrade } from './helpers/committedPairFixture'
 import { offCurvePubkeyHex, NOT_BELOW_PRIME_PUBKEY_HEX } from '../helpers/offCurvePubkey'
+import { insertGen1Escrow } from './helpers/gen1EscrowFixture' // new Gen-1 creation is closed by code: an existing Gen-1 escrow row
 
 bitcoin.initEccLib(ecc)
 const ECPair = ECPairFactory(ecc)
@@ -54,7 +55,7 @@ describe('Participant public-key validation (DEP-065, real PostgreSQL, real Mult
     const bound = await createBoundTrade(prisma, { amount: '0.00100000' })
     const { buyer, seller, trade } = bound
     await bound.commit()
-    const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG' as any, lockedAmount: '0.001', asset: 'BTC' as any }, buyer.id)
+    const escrow = await insertGen1Escrow(prisma, { tradeId: trade.id, lockedAmount: '0.001' })
     return { buyer, seller, trade, escrow }
   }
 

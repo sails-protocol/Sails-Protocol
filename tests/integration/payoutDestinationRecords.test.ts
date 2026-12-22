@@ -12,6 +12,7 @@ import { MULTISIG_CAPABILITY_PROFILE_V1 } from '@satsails/p2p-schemas'
 import { participantKeys, testnetAddress } from './pendingRoundLifecycleHarness'
 import { signPayoutDestination } from '../../packages/sails-sdk/src/modules/payout-destination'
 import type { AuthorityDecisionPayload } from '../../src/modules/open-settlement/arbitration-authority'
+import { insertGen1Escrow } from './helpers/gen1EscrowFixture' // new Gen-1 creation is closed by code: an existing Gen-1 escrow row
 
 describe('party-signed payout destinations and decision v2 on new MULTISIG escrows (real PostgreSQL)', () => {
   jest.setTimeout(120_000)
@@ -58,7 +59,7 @@ describe('party-signed payout destinations and decision v2 on new MULTISIG escro
     const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: '0.001', maxAmount: '0.001', paymentMethod: 'OTHER' })
     const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: buyer.id, amount: '0.001', acceptedEnvelopeId: await acceptedEnvelopeFor(prisma, seller, offer) })
     await commitTradePair(prisma, trade.id, seller, buyer)
-    const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' }, seller.id)
+    const escrow = await insertGen1Escrow(prisma, { tradeId: trade.id, lockedAmount: '0.001' })
     await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: escrow.id } })
     const pair = await prisma.commitmentPair.findUniqueOrThrow({ where: { id: escrow.commitmentPairId! } })
     const keys = participantKeys()

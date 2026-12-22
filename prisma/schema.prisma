@@ -541,12 +541,15 @@ model Escrow {
   payoutDestinations EscrowPayoutDestination[]
   gen2Keys           Gen2EscrowKey[]
   gen2Policy         Gen2EscrowPolicy?
+  gen2LeafKeys       Gen2EscrowLeafKey[]
+  gen2PublicPolicy   Gen2EscrowPublicPolicy?
   gen2Possessions    Gen2KeyPossession[]
   gen2Destinations   Gen2DestinationAuthorization[]
   gen2SpendSignatures Gen2SpendSignature[]
   gen2SpendPlans      Gen2SpendPlan[]
   gen2SpendBroadcast  Gen2SpendBroadcast?
   gen2Confirmations  Gen2DescriptorConfirmation[]
+  gen2RecoveryFiles  Gen2RecoveryFileRecord[]
   pendingTransaction EscrowPendingTransaction?
   // Missão 11 Fase 9.1 §1 — the durable funding-evidence trail (see that
   // model's own header comment).
@@ -2954,6 +2957,41 @@ model Gen2EscrowPolicy {
   @@map("gen2_escrow_policies")
 }
 
+// Policy version 2: one x-only leaf key per (escrow, role, slot 0|2), recorded only with its verified registration
+// proof. A key never serves two escrows, roles or slots.
+model Gen2EscrowLeafKey {
+  id            String   @id @default(uuid())
+  escrowId      String
+  escrow        Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role          String
+  slot          Int
+  participantId String
+  key           String   @unique
+  challenge     String   @unique
+  signature     String
+  createdAt     DateTime @default(now())
+
+  @@unique([escrowId, role, slot])
+  @@map("gen2_escrow_leaf_keys")
+}
+
+// The version-2 policy the node built from the ten leaf keys (@5 computed from them), and what it derives. An escrow has
+// this or a Gen2EscrowPolicy (version 1), never both.
+model Gen2EscrowPublicPolicy {
+  escrowId      String   @id
+  escrow        Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  network       String
+  internalXpub  String
+  leafKeys      String[]
+  descriptor    String
+  policyVersion String
+  address       String   @unique
+  outputScript  String   @unique
+  createdAt     DateTime @default(now())
+
+  @@map("gen2_escrow_public_policies")
+}
+
 // A party's verified key possession proof (BUYER, SELLER), against the escrow's policy.
 model Gen2KeyPossession {
   id         String   @id @default(uuid())
@@ -2996,7 +3034,7 @@ model Gen2SpendSignature {
   signature String
   createdAt DateTime @default(now())
 
-  @@unique([escrowId, txid, role])
+  @@unique([escrowId, txid, path, role])
   @@map("gen2_spend_signatures")
 }
 
@@ -3044,6 +3082,21 @@ model Gen2DescriptorConfirmation {
 
   @@unique([escrowId, role])
   @@map("gen2_descriptor_confirmations")
+}
+
+// A party's signer confirmed it generated the escrow recovery file for the bound deposit (append-only). The node never
+// receives the file and does not record that the person saved it; nothing waits for this record.
+model Gen2RecoveryFileRecord {
+  id          String   @id @default(uuid())
+  escrowId    String
+  escrow      Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role        String
+  fundingTxid String
+  fundingVout Int
+  createdAt   DateTime @default(now())
+
+  @@unique([escrowId, role])
+  @@map("gen2_recovery_file_records")
 }
 
 // The operator set a Gen-2 arbitration policy version names (policyVersion suffix = digest). Append-only, content-addressed.

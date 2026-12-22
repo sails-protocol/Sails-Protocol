@@ -82,14 +82,25 @@ describe('SailsLiquidityModule', () => {
 })
 
 describe('SailsSettlementModule', () => {
-  it('create() resolves an omitted type via recommendedEscrowType and sends it to the server', async () => {
-    const fetchImpl = fakeFetch(201, { success: true, data: { id: 'escrow-1', type: 'MULTISIG' } })
+  it("create() leaves an omitted BTC type to the node (it reads the committed pair's rail), and still fills the other assets' recommended type", async () => {
+    // Expectation changed on purpose: the SDK used to send 'MULTISIG' for an omitted BTC type, which the node now refuses (Gen-1 closed).
+    const fetchImpl = fakeFetch(201, { success: true, data: { id: 'escrow-1', type: 'MULTISIG_TAPROOT' } })
     const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
 
     await settlement.create({ tradeId: 'trade-1', lockedAmount: '0.001', asset: 'BTC' })
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({ tradeId: 'trade-1', lockedAmount: '0.001', asset: 'BTC' })
 
-    const [, init] = fetchImpl.mock.calls[0]
-    expect(JSON.parse(init.body)).toEqual({ tradeId: 'trade-1', lockedAmount: '0.001', asset: 'BTC', type: 'MULTISIG' })
+    await settlement.create({ tradeId: 'trade-2', lockedAmount: '5', asset: 'USDT_ERC20' })
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({ tradeId: 'trade-2', lockedAmount: '5', asset: 'USDT_ERC20', type: 'WDK_USDT_EVM' })
+  })
+
+  it("create() sends an explicit MULTISIG as given: the SDK never switches it to MULTISIG_TAPROOT", async () => {
+    const fetchImpl = fakeFetch(201, { success: true, data: {} })
+    const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
+
+    await settlement.create({ tradeId: 'trade-1', lockedAmount: '0.001', asset: 'BTC', type: 'MULTISIG' })
+
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body).type).toBe('MULTISIG')
   })
 
   it('create() never overrides an explicitly passed type, even for an asset with a different recommendation', async () => {
@@ -100,6 +111,15 @@ describe('SailsSettlementModule', () => {
 
     const [, init] = fetchImpl.mock.calls[0]
     expect(JSON.parse(init.body).type).toBe('MOCK')
+  })
+
+  it("create() sends the policy escrow type when asked for by name (the node's creation guard decides)", async () => {
+    const fetchImpl = fakeFetch(201, { success: true, data: { id: 'escrow-1', type: 'MULTISIG_TAPROOT' } })
+    const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
+
+    await settlement.create({ tradeId: 'trade-1', lockedAmount: '0.001', asset: 'BTC', type: 'MULTISIG_TAPROOT' })
+
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body).type).toBe('MULTISIG_TAPROOT')
   })
 
   it('create() throws client-side, before any network call, for an asset with no real SettlementProvider yet', async () => {
@@ -341,6 +361,18 @@ describe('SailsOpenP2PModule', () => {
     await openp2p.trade('offer-1', '0.1', 'key-1', 'env-1')
 
     expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({ offerId: 'offer-1', amount: '0.1', idempotencyKey: 'key-1', acceptedEnvelopeId: 'env-1' })
+  })
+
+  it("getCommitmentTerms() asks for a rail by name when given, and for the asset's default otherwise", async () => {
+    const fetchImpl = fakeFetch(200, { success: true, data: {} })
+    const openp2p = new SailsOpenP2PModule(authedTransport(fetchImpl))
+
+    await openp2p.getCommitmentTerms('trade-1', 'MULTISIG_TAPROOT')
+    await openp2p.getCommitmentTerms('trade-1')
+
+    expect(fetchImpl.mock.calls[0][0]).toBe('http://localhost:3000/v1/openp2p/trades/trade-1/commitment-terms?rail=MULTISIG_TAPROOT')
+    expect(fetchImpl.mock.calls[0][1].headers.authorization).toBe('Bearer session-abc')
+    expect(fetchImpl.mock.calls[1][0]).toBe('http://localhost:3000/v1/openp2p/trades/trade-1/commitment-terms')
   })
 
   it('chat() throws if called before authenticate() (no session token)', () => {
@@ -855,6 +887,74 @@ describe('SailsSettlementModule — RFC-021 settlement gaps', () => {
     const [url, init] = fetchImpl.mock.calls[0]
     expect(url).toBe('http://localhost:3000/v1/settlement/escrow/escrow-1/deposits')
     expect(init.headers.authorization).toBe('Bearer session-abc')
+  })
+
+  it("getSteps() hits GET /v1/settlement/gen2/escrows/:id/steps WITH auth and returns the server's view as is", async () => {
+    const view = { escrowId: 'escrow-1', status: 'CREATED', policyReady: false, funded: null, spend: null, roles: [{ role: 'BUYER', keyRegistered: false, possessionVerified: false, descriptorConfirmed: false, destination: null, signed: [], pending: [], next: 'register-key' }], depositChain: null, release: { state: 'not-broadcast', txid: null, confirmations: 0, required: 2 } }
+    const fetchImpl = fakeFetch(200, { success: true, data: view })
+    const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
+
+    expect(await settlement.getSteps('escrow-1')).toEqual(view)
+    const [url, init] = fetchImpl.mock.calls[0]
+    expect(url).toBe('http://localhost:3000/v1/settlement/gen2/escrows/escrow-1/steps')
+    expect(init.headers.authorization).toBe('Bearer session-abc')
+  })
+
+  it("getMinimumAmount() hits GET /v1/settlement/gen2/minimum-amount WITHOUT a session and returns the node's minimum as is", async () => {
+    const view = { asset: 'BTC', state: 'ok', minAmount: '0.00016000', fetchedAt: '2026-12-13T00:00:00.000Z', serverTime: '2026-12-13T00:00:30.000Z', chain: { minAmountSats: '16000' } }
+    const fetchImpl = fakeFetch(200, { success: true, data: view })
+    const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
+
+    expect(await settlement.getMinimumAmount()).toEqual(view)
+    const [url, init] = fetchImpl.mock.calls[0]
+    expect(url).toBe('http://localhost:3000/v1/settlement/gen2/minimum-amount')
+    expect(init.headers.authorization).toBeUndefined()
+  })
+
+  it("gen2 calls hit each policy escrow route with its method, body and the session, and return the server's data as is", async () => {
+    const data = { escrowId: 'escrow-1', role: 'SELLER', request: 'req' }
+    const fetchImpl = fakeFetch(200, { success: true, data })
+    const { gen2 } = new SailsSettlementModule(authedTransport(fetchImpl))
+    const hex = (c: string, n: number) => c.repeat(n)
+    const round = { role: 'SELLER' as const, challenges: [hex('a', 64), hex('b', 64)] as [string, string] }
+    // Each signer answer is forwarded unread; the round's own role and challenges win over anything inside it.
+    const answer = { keys: [hex('c', 64), hex('d', 64)], signatures: [hex('e', 128), hex('f', 128)], role: 'BUYER' }
+
+    expect(await gen2.keyRound('escrow-1', 'SELLER')).toEqual(data)
+    await gen2.answerKeyRound('escrow-1', round, answer)
+    await gen2.possessionRequest('escrow-1', 'ARBITER_1')
+    await gen2.proveKeyPossession('escrow-1', { role: 'ARBITER_1', challenge: hex('a', 64) }, { psbt: 'cHNidP8C', challenge: hex('9', 64) })
+    await gen2.destinationRequest('escrow-1', { role: 'BUYER', address: 'bcrt1qpayout' })
+    await gen2.authorizeDestination('escrow-1', { role: 'BUYER', address: 'bcrt1qpayout' }, { psbt: 'cHNidP8D', address: 'bcrt1qother' })
+    await gen2.policyConfirmationRequest('escrow-1')
+    await gen2.confirmPolicy('escrow-1', 'SELLER', { publicDescriptorChecksum: 'abcd1234', role: 'BUYER' })
+    await gen2.depositRecordRequest('escrow-1')
+    await gen2.depositTransaction('escrow-1')
+    await gen2.spendRequest('escrow-1')
+    await gen2.spendRequest('escrow-1', { kind: 'REFUND', cooperative: true })
+    await gen2.submitSpend('escrow-1', { psbt: 'cHNidP8B' }, { kind: 'RELEASE' })
+
+    const base = 'http://localhost:3000/v1/settlement/gen2/escrows/escrow-1/'
+    const calls = fetchImpl.mock.calls.map(([url, init]) => [String(url).slice(base.length), init.method ?? 'GET', init.body === undefined ? undefined : JSON.parse(init.body)])
+    expect(calls).toEqual([
+      ['leaf-key-round', 'POST', { role: 'SELLER' }],
+      ['leaf-key-round/answer', 'POST', { ...answer, ...round }],
+      ['possession-challenge', 'POST', { role: 'ARBITER_1' }],
+      ['possession', 'POST', { psbt: 'cHNidP8C', role: 'ARBITER_1', challenge: hex('a', 64) }],
+      ['destination-request', 'POST', { role: 'BUYER', address: 'bcrt1qpayout' }],
+      ['destination', 'POST', { psbt: 'cHNidP8D', role: 'BUYER', address: 'bcrt1qpayout' }],
+      ['policy-confirmation-request', 'GET', undefined],
+      ['descriptor-confirmation', 'POST', { publicDescriptorChecksum: 'abcd1234', role: 'SELLER' }],
+      ['deposit-record-request', 'GET', undefined],
+      ['deposit-tx', 'GET', undefined],
+      ['spend-request', 'POST', {}],
+      ['spend-request', 'POST', { kind: 'REFUND', cooperative: true }],
+      ['spend-signature', 'POST', { psbt: 'cHNidP8B', kind: 'RELEASE' }],
+    ])
+    for (const [url, init] of fetchImpl.mock.calls) {
+      expect(String(url).startsWith(base)).toBe(true)
+      expect(init.headers.authorization).toBe('Bearer session-abc')
+    }
   })
 
   it('getFeeStatement() hits GET /v1/settlement/fee-statement WITH auth and the requested page', async () => {

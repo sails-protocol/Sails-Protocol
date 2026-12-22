@@ -13,6 +13,7 @@ import { qvacDetectionInvocationsTotal, qvacDetectionFailuresTotal } from '../..
 import { withIdempotency, isUniqueConstraintError } from '../../common/idempotency'
 import { assertRailOpen } from '../../common/day0-closed-rails'
 import { signedOfferRequired } from './signed-offer-policy'
+import { assertOfferAmounts } from './offer-amounts'
 
 const log = childLogger('liquidity')
 
@@ -524,6 +525,8 @@ export class LiquidityRouter {
   // handles the residual, genuinely-concurrent case the same way R4's
   // Intent-side reconciliation does.
   private async persistOffer(input: CreateOfferInput, claimId: string | null) {
+    // Checked before anything is written; a replay of an offer already created recovers it without this check.
+    await assertOfferAmounts(input.asset, input.minAmount, input.maxAmount)
     let intentId: string
     if (!claimId) {
       const intent = await intentEngine.create('TradeIntent', buildTradeIntentPayload(input), input.userId)

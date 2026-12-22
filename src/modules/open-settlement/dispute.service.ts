@@ -1387,6 +1387,11 @@ export class DisputeService {
     // against that script, appeal panel or not. This is a cryptographic
     // fact, not an arbitration-mode setting, so it is checked before (and
     // independently of) the assignAppealPanel/market-mode check below.
+    // Gen-2: the arbiter is fixed by the commitment pair both parties signed (appeal NONE_SCRIPT_FIXED); refused by the
+    // escrow type, whether or not a user holds the ruling key, before anything is written.
+    if (await this.arbiterIsFixedByPair(dispute.escrowId)) {
+      throw new ValidationError(`Dispute ${disputeId}'s escrow has its arbiter fixed by the signed commitment pair: it has no appeal.`)
+    }
     const committedArbiterId = await this.findCommittedArbiterId(dispute.escrowId)
     if (committedArbiterId) {
       throw new ValidationError(

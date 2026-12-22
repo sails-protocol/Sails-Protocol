@@ -324,6 +324,9 @@ export const config = {
     // lived: a ticket that leaks into a log is worthless within seconds
     // and can never be replayed a second time even before it expires.
     wsTicketTtlSeconds: requiredInt('AUTH_WS_TICKET_TTL', 30),
+    // The Market's own origin, the only one a cookie session is accepted from (the Market reaches the node through its
+    // own host). Unset: no cookie sessions at all; Bearer sessions are unaffected.
+    marketOrigin: process.env.MARKET_ORIGIN?.trim() || undefined,
   },
 
   pear: {
@@ -484,6 +487,9 @@ export const config = {
     // Gen-2 Taproot escrow (MULTISIG_TAPROOT): only the literal "true" lets new ones be created, and only on regtest
     // (gen2-escrow.service.ts assertGen2CreationOpen()). It never affects an escrow that already exists.
     gen2TaprootEscrow: process.env.GEN2_TAPROOT_ESCROW === 'true',
+    // Gen-2 rehearsal on signet only: GEN2_REHEARSAL_NETWORK=signet with MULTISIG_NETWORK=testnet (testnet's address
+    // format) and an explorer on signet, checked by its genesis block before any Gen-2 operation. Unset: regtest only.
+    gen2RehearsalNetwork: process.env.GEN2_REHEARSAL_NETWORK,
     // RFC-014: capability-registry.ts (real since RFC-013) had zero real
     // callers anywhere in the money-moving path — a working permission
     // system nothing ever consults. This flag turns on the two real
@@ -935,6 +941,19 @@ if (config.multisig.network === 'mainnet' && config.multisig.explorerApiUrl.toLo
     'still looks like a testnet explorer endpoint. Refusing to boot with a contradictory Bitcoin network ' +
     'configuration — see Missão 11 Fase 8.1 LB-01. Set MULTISIG_EXPLORER_API_URL to a real mainnet explorer.'
   )
+}
+
+// The Gen-2 signet rehearsal boots only with its required pairs: the mock escrow skips the commitment pair, and any
+// other value or node network would leave a rehearsal setting that the Gen-2 gate then refuses at each call.
+if (config.features.gen2RehearsalNetwork !== undefined) {
+  const r = config.features.gen2RehearsalNetwork
+  if (r !== 'signet' || config.multisig.network !== 'testnet' || config.features.mockEscrow) {
+    throw new Error(
+      `FATAL: GEN2_REHEARSAL_NETWORK='${r}' needs GEN2_REHEARSAL_NETWORK=signet, MULTISIG_NETWORK=testnet and MOCK_ESCROW=false ` +
+      `(got MULTISIG_NETWORK=${config.multisig.network ?? 'unset'}, MOCK_ESCROW ${config.features.mockEscrow ? 'on' : 'false'}). ` +
+      'Refusing to boot the signet rehearsal without its required settings. Unset GEN2_REHEARSAL_NETWORK to run on regtest.'
+    )
+  }
 }
 
 // Missão 11 Fase 9.1.1 §4 — CTO decision, frozen: WDK_USDT_EVM

@@ -23,6 +23,7 @@ import { registerTestParticipant, registerTestParticipantWithKey, closeTestRedis
 import { commitTradePair, acceptedEnvelopeFor } from './helpers/committedPairFixture'
 import { MULTISIG_CAPABILITY_PROFILE_V1 } from '@satsails/p2p-schemas'
 import { participantKeys } from './pendingRoundLifecycleHarness'
+import { insertGen1Escrow } from './helpers/gen1EscrowFixture' // new Gen-1 creation is closed by code: an existing Gen-1 escrow row
 
 describe('MULTISIG dust policy — rejection happens before any pending transaction (real Postgres, Missão 10)', () => {
   jest.setTimeout(30_000)
@@ -94,7 +95,7 @@ describe('MULTISIG dust policy — rejection happens before any pending transact
     const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: '0.00000457', maxAmount: '0.00000457', paymentMethod: 'OTHER' })
     const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: buyer.id, amount: '0.00000457', acceptedEnvelopeId: await acceptedEnvelopeFor(prisma, seller, offer) })
     await commitTradePair(prisma, trade.id, seller, buyer, { amount: '0.00000457' }) // F4 deny-by-default: the COMMITTED pair of this trade
-    const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.00000457', asset: 'BTC' }, seller.id)
+    const escrow = await insertGen1Escrow(prisma, { tradeId: trade.id, lockedAmount: '0.00000457' })
     // Missão 11 Fase 9.1.1 — fail-closed capability declaration required.
     const keys = participantKeys() // one MULTISIG address per escrow
     await escrowService.submitParticipantKey(escrow.id, buyer.id, keys.BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)

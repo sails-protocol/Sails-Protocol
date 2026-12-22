@@ -1,11 +1,9 @@
-import * as fs from 'fs'
-import * as path from 'path'
 import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { HDKey } from '@scure/bip32'
-import { buildGen2Policy, deviceAddressMatchesGen2Escrow, gen2DestinationRequest, gen2EscrowFromPolicy, gen2PossessionRequest, gen2TapleafHash, type Gen2Role } from '../src/modules/gen2-escrow'
+import { buildGen2Policy, deviceAddressMatchesGen2Escrow, gen2DestinationRequest, gen2EscrowFromPolicy, gen2PossessionRequest, gen2PublicPolicy, gen2PublicPolicyV2, gen2TapleafHash, type Gen2Role } from '../src/modules/gen2-escrow'
 import {
-  checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFee, gen2SpendPsbt, gen2SpendSummary, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2SpendRequest,
+  canonicalJson, gen2PublicSpendSummary, gen2RecoveryFile, openGen2RecoveryFile, gen2RecoveryFileV3, openGen2RecoveryFileV3, checkGen2SignedPsbt, finalizeGen2Psbt, gen2SpendFee, gen2SpendPsbt, gen2SpendSummary, GEN2_MAX_FEE_PROPORTION_BPS, GEN2_MAX_FEE_RATE_SAT_PER_VB, type Gen2SpendRequest,
 } from '../src/modules/gen2-spend'
 
 bitcoin.initEccLib(ecc)
@@ -236,10 +234,141 @@ describe("a proof signature never serves a real spend", () => {
   })
 })
 
-describe("SDK public entry", () => {
-  it("exposes nothing of the Gen-2 escrow (an integrating wallet never builds policies or PSBTs)", () => {
-    const index = fs.readFileSync(path.join(__dirname, '../src/index.ts'), 'utf8')
-    const exported = index.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')
-    expect(exported).not.toMatch(/gen2|Gen2|GEN2/)
+describe("gen2 escrow recovery file", () => {
+  const text = gen2RecoveryFile(policy, 'regtest', 'SELLER', funded, 'esc_test_1')
+  const own = accounts[1].publicExtendedKey
+  const chain = (over: Partial<{ scriptHex: string; valueSats: bigint; spent: boolean }> | null = {}) => async () =>
+    over === null ? null : { scriptHex: escrow.outputScript, valueSats: funded.amountSats, spent: false, ...over }
+
+  it("canonical JSON digest excludes itself (fixed vector)", () => {
+    expect(canonicalJson({ b: 1, a: [{ d: 'x', c: true }] })).toBe('{"a":[{"c":true,"d":"x"}],"b":1}')
+    const parsed = JSON.parse(text)
+    expect(Object.keys(parsed)).toEqual([...Object.keys(parsed)].sort())
+    expect(text).not.toMatch(/prv/)
+  })
+
+  it("opens with the person's own key and an unspent funded output from their own source", async () => {
+    const r = await openGen2RecoveryFile(text, { network: 'regtest', ownXpub: own, readOutput: chain() })
+    expect(r).toMatchObject({ ok: true, escrowId: 'esc_test_1', role: 'SELLER', funded })
+  })
+
+  it("refuses corrupted, another network, another escrow, already spent, not found, and someone else's key", async () => {
+    const env = { network: 'regtest' as const, ownXpub: own }
+    const corrupted = text.replace('"vout":1', '"vout":2')
+    expect(await openGen2RecoveryFile(corrupted, { ...env, readOutput: chain() })).toEqual({ ok: false, reason: 'the file is corrupted' })
+    expect(await openGen2RecoveryFile(text, { ...env, network: 'testnet', readOutput: chain() })).toMatchObject({ ok: false, reason: 'the file is for regtest, not testnet' })
+    expect(await openGen2RecoveryFile(text, { ...env, readOutput: chain({ scriptHex: '5120' + '00'.repeat(32) }) })).toEqual({ ok: false, reason: 'the file is for another escrow' })
+    expect(await openGen2RecoveryFile(text, { ...env, readOutput: chain({ spent: true }) })).toEqual({ ok: false, reason: 'this escrow was already spent' })
+    expect(await openGen2RecoveryFile(text, { ...env, readOutput: chain(null) })).toEqual({ ok: false, reason: 'the escrow output was not found' })
+    expect(await openGen2RecoveryFile(text, { ...env, ownXpub: accounts[0].publicExtendedKey, readOutput: chain() })).toEqual({ ok: false, reason: 'your key is not at your role in this policy' })
+    expect(await openGen2RecoveryFile('{"hello":1}', { ...env, readOutput: chain() })).toEqual({ ok: false, reason: 'this is not an escrow recovery file' })
+  })
+
+  // Rewrites the file's content and recomputes its digest, as someone editing it on purpose would.
+  const rewrite = (f: (c: Record<string, unknown>) => void) => {
+    const { digest, ...c } = JSON.parse(text)
+    void digest
+    f(c)
+    return canonicalJson({ ...c, digest: require('crypto').createHash('sha256').update(canonicalJson(c)).digest('hex') })
+  }
+
+  it("is version 2 with the escrow's address; a version 1 file is refused, never read as 2", async () => {
+    expect(JSON.parse(text)).toMatchObject({ version: 2, address: escrow.address })
+    expect(escrow.address).toMatch(/^bcrt1p/)
+    const v1 = rewrite((c) => { c.version = 1; delete c.address })
+    expect(await openGen2RecoveryFile(v1, { network: 'regtest', ownXpub: own, readOutput: chain() })).toEqual({ ok: false, reason: 'this recovery file version is not supported' })
+  })
+
+  it("compares the address by script and checks the network apart: another escrow's address or another network's prefix is refused", async () => {
+    const env = { network: 'regtest' as const, ownXpub: own, readOutput: chain() }
+    const otherScript = Buffer.from('5120' + '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798', 'hex') // a valid key that is not this escrow's
+    const otherEscrow = rewrite((c) => { c.address = bitcoin.address.fromOutputScript(otherScript, bitcoin.networks.regtest) })
+    expect(await openGen2RecoveryFile(otherEscrow, env)).toEqual({ ok: false, reason: 'the address in the file does not match the policy' })
+    // Same script, mainnet prefix: one script does not prove the network.
+    const mainnetPrefix = rewrite((c) => { c.address = bitcoin.address.fromOutputScript(Buffer.from(escrow.outputScript, 'hex'), bitcoin.networks.bitcoin) })
+    expect(await openGen2RecoveryFile(mainnetPrefix, env)).toEqual({ ok: false, reason: 'the address in the file does not match the policy' })
+    // The network field itself is checked on its own, before the address.
+    const otherNetwork = rewrite((c) => { c.network = 'testnet' })
+    expect(await openGen2RecoveryFile(otherNetwork, env)).toMatchObject({ ok: false, reason: 'the file is for testnet, not regtest' })
+    // A hardware signer shows a regtest escrow as tb1: same script, accepted for regtest only.
+    const tb1 = rewrite((c) => { c.address = bitcoin.address.fromOutputScript(Buffer.from(escrow.outputScript, 'hex'), bitcoin.networks.testnet) })
+    expect(await openGen2RecoveryFile(tb1, env)).toMatchObject({ ok: true })
+  })
+})
+
+describe("gen2 spend under a version-2 public policy (ten leaf keys, no xpub)", () => {
+  const { internal: _i, ...keys } = escrow.derivedKeys
+  void _i
+  const v2 = gen2PublicPolicyV2('regtest', keys)
+  const signV2 = (b64: string, r: Gen2SpendRequest, roles: Gen2Role[]) => {
+    const psbt = bitcoin.Psbt.fromBase64(b64, { network: bitcoin.networks.regtest })
+    const tx = bitcoin.Transaction.fromBuffer(psbt.data.getTransaction())
+    const leafHash = gen2TapleafHash(leafScript(r))
+    const sighash = tx.hashForWitnessV1(0, [Buffer.from(v2.outputScript, 'hex')], [r.funded.amountSats], bitcoin.Transaction.SIGHASH_DEFAULT, leafHash)
+    psbt.updateInput(0, { tapScriptSig: roles.map((role) => {
+      const k = accounts[ROLES.indexOf(role)].deriveChild(branchOf(role, r)).deriveChild(0)
+      return { pubkey: k.publicKey!.subarray(1), leafHash, signature: ecc.signSchnorr(sighash, k.privateKey!) }
+    }) })
+    return psbt.toBase64()
+  }
+
+  it("builds, checks and finalizes a cooperative release and a quorum spend on the version-2 output", () => {
+    for (const r of [req(), req({ path: 'BUYER_WITH_QUORUM' })]) {
+      const b64 = gen2SpendPsbt(v2, 'regtest', r)
+      const input = bitcoin.Psbt.fromBase64(b64).data.inputs[0]
+      expect(Buffer.from(input.witnessUtxo!.script).toString('hex')).toBe(v2.outputScript)
+      expect(input.tapBip32Derivation!.every((d) => Buffer.from(d.masterFingerprint).toString('hex') === '00000000')).toBe(true)
+      const roles: Gen2Role[] = r.path === 'BILATERAL' ? ['BUYER', 'SELLER'] : ['BUYER', 'ARBITER_1', 'ARBITER_3']
+      const signed = signV2(b64, r, roles)
+      expect(checkGen2SignedPsbt(signed, v2, 'regtest', r)).toMatchObject({ ok: true, complete: true, signers: roles })
+      const tx = bitcoin.Transaction.fromHex(finalizeGen2Psbt(signed, v2, 'regtest', r))
+      expect(tx.ins[0].witness.length).toBeGreaterThan(2)
+      expect(gen2PublicSpendSummary(b64, v2, 'regtest', r.path, funded).txid).toBe(tx.getId())
+    }
+    expect(gen2SpendFee(v2, 'regtest', { funded, path: 'BILATERAL', maxFeeRateSatPerVb: 10, address: PAYOUT, feeRateSatPerVb: 2 })).toBeGreaterThan(0n)
+  })
+
+  it("a signature made for the version-1 output of the same keys is refused; a version-1 public policy does not spend here", () => {
+    const r = req()
+    const b64 = gen2SpendPsbt(v2, 'regtest', r)
+    expect(checkGen2SignedPsbt(sign(b64, r, ['BUYER']), v2, 'regtest', r)).toEqual({ ok: false, reason: 'an invalid signature' })
+    expect(() => gen2SpendPsbt(gen2PublicPolicy(policy, 'regtest'), 'regtest', r)).toThrow('a public policy spends here only in version 2')
+    expect(() => gen2SpendPsbt({ ...v2, internalXpub: gen2PublicPolicy(policy, 'regtest').internalXpub }, 'regtest', r)).toThrow('the internal key is not the version-2 H')
+  })
+})
+
+describe("gen2 escrow recovery file, version 3 (version-2 public policy, no xpub)", () => {
+  const { internal: _i, ...keys } = escrow.derivedKeys
+  void _i
+  const v2 = gen2PublicPolicyV2('regtest', keys)
+  const v2funded = { txid: 'ef'.repeat(32), vout: 0, amountSats: 50_000n }
+  const text = gen2RecoveryFileV3(v2, 'regtest', 'SELLER', v2funded, 'esc_test_3')
+  const chain = (over: Partial<{ scriptHex: string; valueSats: bigint; spent: boolean }> | null = {}) => async () =>
+    over === null ? null : { scriptHex: v2.outputScript, valueSats: v2funded.amountSats, spent: false, ...over }
+  const env = { network: 'regtest' as const, ownKeys: keys.seller, readOutput: chain() }
+
+  it("carries the public policy whole and no extended key; opens with the person's own two keys alone", async () => {
+    expect(text).not.toMatch(/tprv|xprv/)
+    // The only extended key is @5, which is nobody's key.
+    expect(text.match(/tpub[1-9A-HJ-NP-Za-km-z]+/g)).toEqual([v2.internalXpub])
+    const parsed = JSON.parse(text)
+    expect(parsed).toMatchObject({ version: 3, role: 'SELLER', address: v2.address, outputScript: v2.outputScript })
+    expect(parsed.publicPolicy.derivedKeys).toEqual(keys)
+    expect(JSON.stringify(parsed)).not.toContain(accounts[1].publicExtendedKey)
+    await expect(openGen2RecoveryFileV3(text, env)).resolves.toMatchObject({ ok: true, escrowId: 'esc_test_3', role: 'SELLER', funded: v2funded })
+  })
+
+  it("refuses another version, a corrupted file, someone else's keys, another output, a spent or missing output", async () => {
+    expect(await openGen2RecoveryFileV3(gen2RecoveryFile(policy, 'regtest', 'SELLER', funded, 'esc_test_1'), env)).toEqual({ ok: false, reason: 'this recovery file version is not supported' })
+    expect(await openGen2RecoveryFile(text, { network: 'regtest', ownXpub: accounts[1].publicExtendedKey, readOutput: chain() })).toEqual({ ok: false, reason: 'this recovery file version is not supported' })
+    expect(await openGen2RecoveryFileV3(text.replace('"vout":0', '"vout":1'), env)).toEqual({ ok: false, reason: 'the file is corrupted' })
+    expect(await openGen2RecoveryFileV3(text, { ...env, ownKeys: keys.buyer })).toEqual({ ok: false, reason: 'your key is not at your role in this policy' })
+    expect(await openGen2RecoveryFileV3(text, { ...env, readOutput: chain({ scriptHex: '5120' + '00'.repeat(32) }) })).toEqual({ ok: false, reason: 'the file is for another escrow' })
+    expect(await openGen2RecoveryFileV3(text, { ...env, readOutput: chain({ spent: true }) })).toEqual({ ok: false, reason: 'this escrow was already spent' })
+    expect(await openGen2RecoveryFileV3(text, { ...env, readOutput: chain(null) })).toEqual({ ok: false, reason: 'the escrow output was not found' })
+  })
+
+  it("is written only for a version-2 policy", () => {
+    expect(() => gen2RecoveryFileV3(gen2PublicPolicy(policy, 'regtest'), 'regtest', 'SELLER', v2funded, 'esc_test_3')).toThrow('a version-3 file is for a version-2 policy')
   })
 })

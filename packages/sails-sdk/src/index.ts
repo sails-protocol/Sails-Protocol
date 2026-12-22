@@ -68,6 +68,10 @@ export {
   type ReleaseApproval,
   type ReleaseApprovalsResult,
   type EscrowDeposits,
+  type EscrowNextStep,
+  type EscrowStepPlan,
+  type EscrowStepsView,
+  type EscrowMinimumAmount,
   type FeeStatementEntry,
   type FeeStatement,
   MULTISIG_CAPABILITY_PROFILE_V1,
@@ -81,6 +85,22 @@ export {
   type DisputeRulingAttribution,
   type DisputeRulingSemanticRecord,
 } from './modules/settlement'
+export {
+  SailsSettlementGen2Calls,
+  type PolicyEscrowRole,
+  type PolicyEscrowPartyRole,
+  type PolicyEscrowSpendKind,
+  type PolicyEscrowSignerRequest,
+  type KeyRound,
+  type PossessionRequest,
+  type DestinationRequest,
+  type ChainFields,
+  type SignerAnswer,
+  type DepositTransaction,
+  type SpendSelection,
+  type SpendRequest,
+  type SpendSubmission,
+} from './modules/settlement-gen2'
 export { SailsProofModule, EVIDENCE_SIGNATURE_DOMAIN_V2, evidenceSignatureMessageV2, type EvidenceBundle, type AssertClaimInput, type SubmitProofInput, type VerifyProofInput } from './modules/proof'
 export {
   SailsAgentsModule,
@@ -279,11 +299,16 @@ export type {
 // chain's format.
 export {
   ESCROW_OPERATIONS,
+  ESCROW_SPEND_OPERATIONS,
+  ESCROW_PROOF_OPERATIONS,
+  ESCROW_SETUP_OPERATIONS,
   registerEscrowChain,
   checkEscrowSigningRequest,
   escrowSigningRequestDigest,
   verifyEscrowSigningResponse,
   cancelEscrowSigningRequest,
+  checkEscrowSigningReturn,
+  type EscrowSigningReturnExpectation,
   type EscrowChainVerifier,
   type EscrowSigningRequest,
   type EscrowSigningResponse,

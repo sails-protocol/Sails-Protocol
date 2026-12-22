@@ -127,6 +127,10 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   BINANCE_PAY: 'Binance Pay',
 }
 
+/** Catalog name of a payment method; an unknown code (or a prototype key such as toString) falls back to the code itself. */
+export const paymentMethodLabel = (method: string): string =>
+  Object.prototype.hasOwnProperty.call(PAYMENT_METHOD_LABELS, method) ? PAYMENT_METHOD_LABELS[method as PaymentMethod] : method
+
 // De-duplicated 2026-08-11 — Disputes.tsx and TradeDisputePanel.tsx
 // each had their own identical copy of this map.
 export const DISPUTE_RULING_LABEL: Record<DisputeRuling, string> = {
@@ -147,6 +151,7 @@ export const DISPUTE_STATUS_LABEL: Record<DisputeStatus, string> = {
 /** Escrow.type in words (the settlement rail of the escrow); the code stays the stored value. */
 export const ESCROW_TYPE_LABEL: Record<EscrowType, string> = {
   get MULTISIG() { return t('labels.escrowType.multisig') },
+  get MULTISIG_TAPROOT() { return t('labels.escrowType.multisigTaproot') },
   get LIGHTNING_HODL() { return t('labels.escrowType.lightningHodl') },
   get LIQUID_COVENANT() { return t('labels.escrowType.liquidCovenant') },
   get WDK_USDT_EVM() { return t('labels.escrowType.wdkUsdtEvm') },

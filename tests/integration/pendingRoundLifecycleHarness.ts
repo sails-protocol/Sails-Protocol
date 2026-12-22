@@ -8,6 +8,7 @@ import * as bitcoin from 'bitcoinjs-lib'
 import * as ecc from '@bitcoinerlab/secp256k1'
 import { ECPairFactory } from 'ecpair'
 import { createHash } from 'crypto'
+import { insertGen1Escrow } from './helpers/gen1EscrowFixture' // new Gen-1 creation is closed by code: an existing Gen-1 escrow row
 
 bitcoin.initEccLib(ecc)
 const ECPair = ECPairFactory(ecc)
@@ -111,7 +112,7 @@ export async function buildCooperative(
   // F4 deny-by-default: a MULTISIG escrow needs the COMMITTED pair of its trade, signed by the real seller (maker) and buyer (taker).
   const fx = await createCommitmentFixture(prisma, { asset: 'BTC', rail: 'MULTISIG', amount: '0.00100000', maker: seller, taker: buyer })
   await fx.commitExistingTrade(trade.id)
-  const created = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC' }, seller.id)
+  const created = await insertGen1Escrow(prisma, { tradeId: trade.id, lockedAmount: '0.001' })
   await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: created.id } })
   const { buyerKey, sellerKey, BUYER_PUBKEY, SELLER_PUBKEY } = participantKeys()
   await escrowService.submitParticipantKey(created.id, buyer.id, BUYER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)

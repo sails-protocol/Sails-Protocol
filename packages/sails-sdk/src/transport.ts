@@ -60,6 +60,13 @@ export interface SailsTransportOptions {
   // never from a later, possibly-mutated read of the transport's current
   // token — see `request()`'s own `dispatchedWithSessionToken` comment.
   onSessionExpired?: (err: SailsAuthError) => void
+  /**
+   * 'token' (default): the session token is kept in memory and sent as a Bearer header. 'cookie': for a web page on
+   * the node's own origin (for example behind a same-host proxy); the session lives in a cookie the page's scripts
+   * cannot read, sent by the browser on same-origin requests only. No token is held or sent, and every
+   * state-changing request is JSON.
+   */
+  session?: 'token' | 'cookie'
 }
 
 // 502/503/504 are the transient, infrastructure-level failures worth
@@ -94,6 +101,7 @@ export class SailsTransport {
   private readonly maxRetries: number
   private readonly retryDelayMs: number
   private onSessionExpired?: (err: SailsAuthError) => void
+  readonly session: 'token' | 'cookie'
 
   constructor(options: SailsTransportOptions) {
     this.baseUrl = options.baseUrl.replace(/\/$/, '')
@@ -101,6 +109,7 @@ export class SailsTransport {
     this.maxRetries = options.maxRetries ?? 2
     this.retryDelayMs = options.retryDelayMs ?? 300
     this.onSessionExpired = options.onSessionExpired
+    this.session = options.session ?? 'token'
     // Falls back to the global fetch — present in every modern browser
     // and Node 18+ — rather than bundling a polyfill this package
     // doesn't need in either target environment. Bound to globalThis,
@@ -164,8 +173,11 @@ export class SailsTransport {
       if (qs) fullPath += `?${qs}`
     }
 
-    const headers: Record<string, string> = {}
-    if (opts.body !== undefined) headers['content-type'] = 'application/json'
+    const cookie = this.session === 'cookie'
+    // The node accepts a cookie-session change only as JSON, so even a body-less one carries {}.
+    const body = cookie && method !== 'GET' && opts.body === undefined ? {} : opts.body
+    const headers: Record<string, string> = cookie ? { 'x-sails-session': 'cookie' } : {}
+    if (body !== undefined) headers['content-type'] = 'application/json'
     // Mission 3 R1 — captured HERE, once, synchronously, at the exact
     // point this specific request's auth header is (or isn't) built.
     // `onSessionExpired` (below) reasons from THIS captured value, never
@@ -181,7 +193,9 @@ export class SailsTransport {
     // `!this.sessionToken` branch just below can be — and already is —
     // reached with `opts.auth === true` and no token at all).
     let dispatchedWithSessionToken = false
-    if (opts.auth) {
+    if (opts.auth && cookie) {
+      dispatchedWithSessionToken = true // the browser sends the cookie; a 401 still means the session ended
+    } else if (opts.auth) {
       if (!this.sessionToken) {
         throw new SailsTransportError(
           `${method} ${path} requires authentication — call identity.authenticate() first (or client.setSessionToken()).`
@@ -224,8 +238,9 @@ export class SailsTransport {
         response = await this.fetchImpl(this.url(fullPath), {
           method,
           headers,
-          body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+          body: body !== undefined ? JSON.stringify(body) : undefined,
           signal: controller?.signal,
+          ...(cookie ? { credentials: 'same-origin' as const } : {}),
         })
       } catch (err) {
         if (timer) clearTimeout(timer)

@@ -61,6 +61,7 @@ import { ECPairFactory } from 'ecpair'
 import { createHash } from 'crypto'
 import { MULTISIG_CAPABILITY_PROFILE_V1 } from '@satsails/p2p-schemas'
 import { createBoundTrade } from './helpers/committedPairFixture'
+import { insertGen1Escrow } from './helpers/gen1EscrowFixture' // new Gen-1 creation is closed by code: an existing Gen-1 escrow row
 
 bitcoin.initEccLib(ecc)
 const ECPair = ECPairFactory(ecc)
@@ -114,7 +115,7 @@ describe('Escrow arbiter public-key commitment — real lifecycle + DB-native im
     const buyerPubkeyHex = Buffer.from(buyerKey.publicKey).toString('hex')
     const sellerPubkeyHex = Buffer.from(sellerKey.publicKey).toString('hex')
 
-    const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG' as any, lockedAmount: '0.001', asset: 'BTC' as any }, buyer.id)
+    const escrow = await insertGen1Escrow(prisma, { tradeId: trade.id, lockedAmount: '0.001' })
     expect(escrow.multisigAddr).toBeNull() // client-held-keys pass — no address until both pubkeys arrive
 
     // Missão 11 Fase 9.1.1 — fail-closed capability declaration required.
@@ -248,7 +249,7 @@ describe('Signature-collection path — real triggeredBy/arbiter-context defense
     const buyerPubkeyHex = Buffer.from(buyerKey.publicKey).toString('hex')
     const sellerPubkeyHex = Buffer.from(sellerKey.publicKey).toString('hex')
 
-    const escrow = await svc.createEscrow({ tradeId: trade.id, type: 'MULTISIG' as any, lockedAmount: '0.001', asset: 'BTC' as any }, buyer.id)
+    const escrow = await insertGen1Escrow(prisma, { tradeId: trade.id, lockedAmount: '0.001' })
     // Missão 11 Fase 9.1.1 — fail-closed capability declaration required.
     await svc.submitParticipantKey(escrow.id, buyer.id, buyerPubkeyHex, MULTISIG_CAPABILITY_PROFILE_V1)
     await svc.submitParticipantKey(escrow.id, seller.id, sellerPubkeyHex, MULTISIG_CAPABILITY_PROFILE_V1)
@@ -357,7 +358,7 @@ describe('Signature-collection path — real triggeredBy/arbiter-context defense
     const buyerPubkeyHex = Buffer.from(buyerKey.publicKey).toString('hex')
     const sellerPubkeyHex = Buffer.from(sellerKey.publicKey).toString('hex')
 
-    const escrow = await escrowService.createEscrow({ tradeId: trade.id, type: 'MULTISIG' as any, lockedAmount: '0.001', asset: 'BTC' as any }, buyer.id)
+    const escrow = await insertGen1Escrow(prisma, { tradeId: trade.id, lockedAmount: '0.001' })
     // Missão 11 Fase 9.1.1 — fail-closed capability declaration required.
     await escrowService.submitParticipantKey(escrow.id, buyer.id, buyerPubkeyHex, MULTISIG_CAPABILITY_PROFILE_V1)
     await escrowService.submitParticipantKey(escrow.id, seller.id, sellerPubkeyHex, MULTISIG_CAPABILITY_PROFILE_V1)

@@ -5,6 +5,7 @@
 import { spawn } from 'child_process'
 import path from 'path'
 import { Client } from 'pg'
+import { randomUUID } from 'crypto'
 import { createPostgresIntegrationHarness } from './postgresTestHarness'
 import { createCommitmentFixture } from './helpers/committedPairFixture'
 
@@ -89,9 +90,43 @@ describe('M-1b offer capacity: atomic reservation (real PG sessions)', () => {
     expect(states.filter((s) => s === 'COMMITTED')).toHaveLength(2)
   })
 
+  run("two concurrent accepts over a capacity for one: one COMMITTED, the other 409 E25_OFFER_CAPACITY_EXCEEDED with nothing partial", async () => {
+    const a = await offerWithPairs(2, 0x66)
+    await declare(a.owner, a.offer, '0.00500000') // exactly one 0.005 trade fits
+    // Same deterministic barrier as the N=5 case: both transitions are queued on a lock before either can reserve.
+    const barrier = new Client({ connectionString: process.env.DATABASE_URL }); await barrier.connect()
+    let out: Array<{ ok: boolean; statusCode?: number; code?: string; msg: string }>
+    try {
+      await barrier.query('BEGIN'); await barrier.query('LOCK TABLE offer_capacity_reservations IN SHARE MODE')
+      const barrierPid = (await barrier.query('SELECT pg_backend_pid() AS p')).rows[0].p
+      const fired = a.pairs.map((p) => p.signMaker().then(() => ({ ok: true, msg: '' }), (e: any) => ({ ok: false, statusCode: e?.statusCode, code: e?.code, msg: String(e?.message ?? e) })))
+      let waiting = 0
+      for (let i = 0; i < 600 && waiting < 2; i++) {
+        waiting = Number((await db.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND pid <> $1 AND wait_event_type = 'Lock'`, [barrierPid])).rows[0].n)
+        if (waiting < 2) await new Promise((r) => setTimeout(r, 50))
+      }
+      if (waiting < 2) throw new Error(`barrier not real: only ${waiting} of 2 backends waiting on a lock after 30 s`)
+      await barrier.query('COMMIT')
+      out = await Promise.all(fired)
+    } finally { await barrier.query('ROLLBACK').catch(() => undefined); await barrier.end().catch(() => undefined) }
+
+    expect(out.filter((o) => o.ok)).toHaveLength(1)
+    const lost = out.findIndex((o) => !o.ok)
+    expect(out[lost]).toMatchObject({ statusCode: 409, code: 'E25_OFFER_CAPACITY_EXCEEDED' })
+    const won = a.pairs[1 - lost], loser = a.pairs[lost]
+    expect(await pairState(won.pairId)).toBe('COMMITTED')
+    expect(await pairState(loser.pairId)).toBe('PARTIALLY_SIGNED')
+    const res = await reservations(a.offer)
+    expect(res.map((r) => r.tradeIntentId)).toEqual([won.anchorRef])
+    // The loser's trade carries nothing from the refused transition: no escrow, no reference to one.
+    const loserTrade = (await db.query(`SELECT id, "escrowId" FROM trades WHERE "tradeIntentId"=$1`, [loser.anchorRef])).rows[0]
+    expect(loserTrade.escrowId).toBeNull()
+    expect(Number((await db.query(`SELECT count(*)::int AS n FROM escrows WHERE "tradeId"=$1`, [loserTrade.id])).rows[0].n)).toBe(0)
+  })
+
   run('capacity is per LOGICAL Offer: a row for another Offer gives nothing; a second row for the same Offer is refused (PK)', async () => {
     const a = await offerWithPairs(1, 0x63)
-    await declare(a.owner, 'some-other-offer', '10')
+    await declare(a.owner, `some-other-offer-${randomUUID()}`, '10') // unique per run: the maker key is seed-fixed, so a reused database keeps the last run's row
     expect((await settle(a.pairs[0].signMaker())).msg).toContain('E25_OFFER_CAPACITY_NOT_CONFIGURED')
     await declare(a.owner, a.offer, '1')
     expect((await settle(declare(a.owner, a.offer, '5', 2))).ok).toBe(false)
