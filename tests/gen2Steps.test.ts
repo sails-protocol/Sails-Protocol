@@ -331,6 +331,30 @@ describe("gen-2 steps: deposit, binding and the payment mark", () => {
     expect(s.allowed).toEqual({ canPay: false, canMark: false, canRequestRefund: false, canSignRefund: false, canDispute: true })
   })
 
+  it("allowed offers the mark and the refund only with the payout authorizations those actions require, for the funded outpoint", async () => {
+    readyForDeposit()
+    Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 0 })
+    const allowed = async (who: string) => (await gen2StepsFor(ESCROW_ID, who)).allowed
+    // No authorization: markPaymentSent (GEN2_PAYOUT_ADDRESSES_REQUIRED) and the refund's facts() would refuse.
+    expect(await allowed('buyer-1')).toEqual({ canPay: false, canMark: false, canRequestRefund: false, canSignRefund: false, canDispute: true })
+    expect(await nextOf('buyer-1')).toBe('authorize-destination')
+    // Only the seller (the refund's payee): the refund is offered, the mark is not.
+    tables.destinations.push(row('SELLER', { address: SELLER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }))
+    expect(await allowed('seller-1')).toEqual({ canPay: false, canMark: false, canRequestRefund: true, canSignRefund: true, canDispute: true })
+    // The buyer's authorization for another outpoint of the deposit counts for nothing.
+    tables.destinations.push(row('BUYER', { address: BUYER_ADDR, fundingTxid: FUNDED, fundingVout: 1 }))
+    expect(await allowed('buyer-1')).toMatchObject({ canPay: false, canMark: false })
+    expect(await nextOf('buyer-1')).toBe('wait-for-other-destination')
+    // The seller's authorization for another outpoint, with the buyer's for this one: no refund, no mark.
+    tables.destinations.length = 0
+    tables.destinations.push(row('BUYER', { address: BUYER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }), row('SELLER', { address: SELLER_ADDR, fundingTxid: FUNDED, fundingVout: 1 }))
+    expect(await allowed('seller-1')).toEqual({ canPay: false, canMark: false, canRequestRefund: false, canSignRefund: false, canDispute: true })
+    // Both for the funded outpoint: everything the actions accept.
+    tables.destinations.length = 0
+    tables.destinations.push(row('BUYER', { address: BUYER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }), row('SELLER', { address: SELLER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }))
+    expect(await allowed('buyer-1')).toEqual({ canPay: true, canMark: true, canRequestRefund: true, canSignRefund: true, canDispute: true })
+  })
+
   it("request-spend: the seller for the due cooperative release, the favoured party after a ruling; never the buyer, the loser or an operator; never while the fee is refused", async () => {
     readyForDeposit()
     Object.assign(escrowRow!, { status: 'PAYMENT_PENDING', txLockId: FUNDED, txLockVout: 0 })

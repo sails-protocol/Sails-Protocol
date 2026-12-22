@@ -104,7 +104,7 @@ must produce the same digest. The V2 vectors file is unchanged.
 ## 8. Storage, upgrade and rollback
 
 The pair already stores the commitment as JSON. The only change is the database CHECK that binds a pair's version to its
-arbitration domain tag (`commitment_pairs_k4_binding_check`). Migration `20261219120000_commitment_pairs_v3_tag` adds one
+arbitration domain tag (`commitment_pairs_k4_binding_check`). Migration `20261222120000_commitment_pairs_v3_tag` adds one
 arm: version 3 with tag `sails-trade-commitment-v3`.
 - The V1 and V2 combinations accepted before stay exactly the same.
 - A wrong pairing is still refused: V3 with the V2 tag, V2 with the V3 tag, V1 with the V3 tag, an unknown version, or

@@ -1,5 +1,5 @@
 /**
- * Migration 20261219120000 (commitment_pairs_k4_binding_check accepts V3) against real PostgreSQL, in a scratch database:
+ * Migration 20261222120000 (commitment_pairs_k4_binding_check accepts V3) against real PostgreSQL, in a scratch database:
  *   1. migrated with `prisma migrate deploy` up to the migration BEFORE it, with V1 and V2 pairs committed by the service;
  *      that schema refuses a V3 pair;
  *   2. the migration's RAW SQL file replayed on that database: the V1/V2 rows are byte-for-byte unchanged and a V3 pair commits;
@@ -19,7 +19,7 @@ import { createPostgresIntegrationHarness } from './postgresTestHarness'
 
 const ROOT = path.join(__dirname, '..', '..')
 const MIG_DIR = path.join(ROOT, 'prisma', 'migrations')
-const V3 = '20261219120000_commitment_pairs_v3_tag'
+const V3 = '20261222120000_commitment_pairs_v3_tag'
 const V2 = '20261207120000_commitment_pairs_v2_tag'
 const fwd = (p: string) => p.replace(/\\/g, '/')
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')

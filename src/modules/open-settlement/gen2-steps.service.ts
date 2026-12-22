@@ -97,8 +97,8 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     prisma.gen2DestinationAuthorization.findMany({ where: own, select: { role: true, address: true, fundingTxid: true, fundingVout: true } }),
     prisma.gen2SpendPlan.findMany({ where: { escrowId }, select: { kind: true, path: true, txid: true } }),
     prisma.gen2SpendBroadcast.findUnique({ where: { escrowId }, select: { txid: true } }),
-    // Which parties authorized a payout address, as roles only (never another party's address).
-    prisma.gen2DestinationAuthorization.findMany({ where: { escrowId }, select: { role: true } }),
+    // Which parties authorized a payout address, as roles and outpoints only (never another party's address).
+    prisma.gen2DestinationAuthorization.findMany({ where: { escrowId }, select: { role: true, fundingTxid: true, fundingVout: true } }),
     prisma.gen2RecoveryFileRecord.findMany({ where: own, select: { role: true } }),
   ])
   const signatures = await prisma.gen2SpendSignature.findMany({ where: own, select: { role: true, txid: true, path: true } })
@@ -114,7 +114,9 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   const depositAddress = policy !== null ? await gen2DepositAddress(escrowId) : null
   const ready = depositAddress ? { address: depositAddress, amount: new Prisma.Decimal(String(escrow.lockedAmount)).toFixed(8), asset: String(escrow.asset) } : null
   // Both spend paths can be signed before the payment outside the escrow: both parties' payout addresses come first.
-  const bothDestinations = has(partyDestinations, 'BUYER') && has(partyDestinations, 'SELLER')
+  // Authorized for THIS funded outpoint: what markPaymentSent and the spend's facts() require.
+  const authorizedFor = (role: 'BUYER' | 'SELLER') => !!funded && partyDestinations.some((r) => r.role === role && r.fundingTxid === funded.txid && r.fundingVout === funded.vout)
+  const bothDestinations = authorizedFor('BUYER') && authorizedFor('SELLER')
   // What pays the address before the deposit is bound: 'detected' = an output of exactly the escrow amount, not yet
   // confirmed; 'confirmed' = such an output confirmed (the seller binds it; binding still checks amount, script and
   // depth). Confirmed outputs of another value are reported to the seller (expected and seen, in sats), not offered for binding.
@@ -213,10 +215,11 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   const allowed = {
     // Pay outside the escrow now: never with a refund signature recorded, uncertain funding or a closed window.
     canPay: lockedCertain && bothDestinations && !broadcast && refundSigners.length === 0 && (win ? win.open : true),
-    canMark: lockedCertain && !broadcast && !refundSigners.includes('BUYER'),
+    canMark: lockedCertain && bothDestinations && !broadcast && !refundSigners.includes('BUYER'),
     // The seller's refund: not while the window is open, unless the buyer already signed it (the buyer gave up).
-    canRequestRefund: refundOpen && !win?.open,
-    canSignRefund: refundOpen && (!win?.open || refundSigners.includes('BUYER')),
+    // Both refund actions need the seller's (the payee's) authorization for the funded outpoint.
+    canRequestRefund: refundOpen && authorizedFor('SELLER') && !win?.open,
+    canSignRefund: refundOpen && authorizedFor('SELLER') && (!win?.open || refundSigners.includes('BUYER')),
     canDispute: ['FUNDS_LOCKED', 'PAYMENT_PENDING', 'EXPIRED'].includes(escrow.status) && !spend?.seen,
   }
   // v6 §5 `deadlines`: the window both parties signed, as the node derives it (no payment fact is read or claimed).
