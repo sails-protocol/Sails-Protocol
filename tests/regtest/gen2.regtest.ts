@@ -325,28 +325,43 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     console.log('REGTEST GEN2 DISPUTE: PASS')
   })
 
-  it('G2-E: both parties agree on a refund during a dispute, before any ruling, mined; the dispute closes without a ruling', async () => {
+  it('G2-E: during a dispute no cooperative spend is accepted: a refund the buyer signed before it never completes, nothing is spent before the ruling, the ruling executes, mined', async () => {
     const e = await fundedEscrow()
     const { getDisputeService } = require('../../src/modules/open-settlement/dispute.service')
-    const dispute = await getDisputeService().raiseDispute(e.tradeId, e.ids.BUYER, 'gen-2 regtest agreement during a dispute')
+    const { signAuthorityDecision } = require('../../src/modules/open-settlement/arbitration-authority')
+    const pair = await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrowId }, include: { commitmentPair: true } })
+    const arbiterRef = (pair.commitmentPair.arbitration as { arbiterRef: string }).arbiterRef
+    const rulingKey = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(0x53)) // the fixture's deterministic ruling key (test only)
+    const ruler = (await prisma.user.findUnique({ where: { publicKey: arbiterRef } })) ?? (await prisma.user.create({ data: { id: `gen2-regtest-ruler-${randomBytes(4).toString('hex')}`, publicKey: arbiterRef, displayName: 'Gen-2 Regtest Authority' } }))
     const payout = freshAddress()
     await authorize(e, 'SELLER', payout)
-    await expect(spend.gen2SpendRequestFor(e.escrowId, OPERATORS[0])).rejects.toThrow(/only a cooperative spend of both parties/)
-    const r = await spend.gen2SpendRequestFor(e.escrowId, e.ids.BUYER, 'REFUND', true)
-    expect(r).toMatchObject({ kind: 'REFUND', path: 'BILATERAL', destination: { role: 'SELLER', address: payout } })
-    const scores = async () => (await prisma.user.findMany({ where: { id: { in: [e.ids.BUYER, e.ids.SELLER] } }, orderBy: { id: 'asc' }, select: { id: true, reputationScore: true } }))
-    const scoresBefore = await scores()
-    await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, signSpend(r.psbt, r.path, e.accounts, 'BUYER'), 'REFUND', true)
-    const done = await minedPayout(e, spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'REFUND', true), e.ids.SELLER, 'REFUNDED', r)
-    expect(await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).toMatchObject({ status: 'RESOLVED', ruling: null, resolution: 'AGREEMENT' })
-    // Reputation waits for a human decision: held, nobody's score moves automatically, and the escrow and trade close.
-    const closing = await prisma.escrowEvent.findFirstOrThrow({ where: { escrowId: e.escrowId, toStatus: 'REFUNDED' } })
-    await waitFor('the settlement held for review', async () => ((await prisma.eventProjectionClaim.count({ where: { eventId: closing.id, projectionKey: 'settlement.provenance-held' } })) === 1 ? true : undefined))
-    expect(await prisma.eventProjectionClaim.count({ where: { eventId: closing.id, projectionKey: 'reputation.outcome' } })).toBe(0)
-    expect(await scores()).toEqual(scoresBefore)
-    expect((await prisma.trade.findUniqueOrThrow({ where: { id: e.tradeId } })).status).toBe('CANCELLED')
-    console.log(`[gen2] agreement ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
-    console.log('REGTEST GEN2 AGREEMENT DURING DISPUTE: PASS')
+    // Before the dispute, the buyer signs the deposit's cooperative refund.
+    const coop = await spend.gen2SpendRequestFor(e.escrowId, e.ids.BUYER, 'REFUND', true)
+    expect(coop).toMatchObject({ kind: 'REFUND', path: 'BILATERAL', destination: { role: 'SELLER', address: payout } })
+    await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, signSpend(coop.psbt, coop.path, e.accounts, 'BUYER'), 'REFUND', true)
+    const dispute = await getDisputeService().raiseDispute(e.tradeId, e.ids.BUYER, 'gen-2 regtest: no agreement during a dispute')
+    const disputed = { statusCode: 409, code: 'GEN2_COOPERATIVE_SPEND_DISPUTED' }
+    const sellerCoop = () => spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(coop.psbt, coop.path, e.accounts, 'SELLER'), 'REFUND', true)
+    await expect(spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'REFUND', true)).rejects.toMatchObject(disputed)
+    await expect(sellerCoop()).rejects.toMatchObject(disputed)
+    await expect(spend.gen2SpendRequestFor(e.escrowId, OPERATORS[0])).rejects.toThrow(/nothing can be spent before the ruling/)
+    expect(await prisma.gen2SpendBroadcast.count({ where: { escrowId: e.escrowId } })).toBe(0)
+    await unspent(e)
+
+    const issuedAt = new Date().toISOString()
+    const decision = signAuthorityDecision({ disputeId: dispute.id, escrowId: e.escrowId, appealRound: 0, authorityId: ruler.id, outcome: 'REFUND', buyerBps: null, issuedAt, version: 2, outpoint: `${e.funded.txid}:${e.funded.vout}` }, rulingKey.secretKey)
+    await getDisputeService().resolveDispute(dispute.id, ruler.id, 'REFUND', undefined, undefined, undefined, decision, issuedAt, 2)
+    await expect(sellerCoop()).rejects.toMatchObject(disputed) // the old agreement stays refused after the ruling too
+    const r = await spend.gen2SpendRequestFor(e.escrowId, OPERATORS[0])
+    expect(r).toMatchObject({ kind: 'REFUND', path: 'SELLER_WITH_QUORUM', destination: { role: 'SELLER', address: payout }, decision: { arbiterRef } })
+    await spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'))
+    expect(await spend.submitGen2SpendSignature(e.escrowId, OPERATORS[0], signSpend(r.psbt, r.path, e.accounts, 'ARBITER_1'))).toMatchObject({ complete: false })
+    await unspent(e)
+    const done = await minedPayout(e, spend.submitGen2SpendSignature(e.escrowId, OPERATORS[2], signSpend(r.psbt, r.path, e.accounts, 'ARBITER_3')), e.ids.SELLER, 'REFUNDED', r)
+    expect(await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).toMatchObject({ status: 'RESOLVED', ruling: 'REFUND', resolution: 'RULING' })
+    expect(await prisma.gen2SpendSignature.findMany({ where: { escrowId: e.escrowId, path: 'BILATERAL' }, select: { role: true } })).toEqual([{ role: 'BUYER' }]) // only the signature from before the dispute
+    console.log(`[gen2] ruling after a refused agreement ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
+    console.log('REGTEST GEN2 NO AGREEMENT DURING DISPUTE: PASS')
   })
 
   it('G2-F: the spend loses its block before 3 confirmations; the escrow stays open, nothing is spent again, a restarted node decides the same; it closes once at 3', async () => {
@@ -470,7 +485,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     const e = await fundedEscrow()
     const payout = freshAddress()
     await authorize(e, 'BUYER', payout)
-    // The seller authorizes its own address too, so a refund attempt reaches the outpoint's one-spend rule.
+    // The seller authorizes its own address too, so a refund attempt is refused by the dispute rule, not by a missing address.
     await authorize(e, 'SELLER', freshAddress())
     // The payment is marked only after both parties authorized their payout address for the funded deposit.
     await escrowService.markPaymentSent(e.escrowId, e.ids.BUYER)
@@ -497,7 +512,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     })
     const before = await counts()
     expect(before).toMatchObject({ status: 'DISPUTED', broadcasts: 0 })
-    const refundRefused = { refused: true, by: 'EscrowError', error: expect.stringMatching(/no other spend is accepted/) }
+    const refundRefused = { refused: true, by: 'AppError', code: 'GEN2_COOPERATIVE_SPEND_DISPUTED' } // no cooperative spend during a dispute
 
     // From the last signature on, every node step runs in its own process that starts from nothing and exits.
     const sent = await inNewProcess('sign', e.escrowId, OPERATORS[2], signSpend(r.psbt, r.path, e.accounts, 'ARBITER_3'))

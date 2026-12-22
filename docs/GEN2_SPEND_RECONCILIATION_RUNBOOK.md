@@ -57,11 +57,17 @@ The escrow stays where it is. The outpoint stays locked to that one transaction.
   Treat it as a defect and escalate with the escrow id, the plan id and the node's reject reason. Any way out needs
   reviewed code. It never comes from a manual database change.
 
-### A cooperative agreement during a dispute
+### No cooperative agreement during a dispute
 
-The agreement closes the dispute without a ruling (status `RESOLVED`, `ruling` empty). Its escrow event carries no
-dispute, so the settlement's reputation outcomes are **held** for a human decision instead of punishing either party.
-List and decide them with the existing tool:
+While an escrow is disputed the node accepts no cooperative spend: the request, a signature and the completion are each
+refused with `409 GEN2_COOPERATIVE_SPEND_DISPUTED`, even for a signature given before the dispute. Only the ruling's spend
+is accepted, and nothing is spent before the ruling.
+
+One case still closes a dispute without a ruling: a cooperative spend that was already complete and recorded before the
+dispute opened (sent, not yet seen on the network). It stays the outpoint's only spend; once it confirms, the dispute
+closes as an agreement (status `RESOLVED`, `ruling` empty). Its escrow event carries no dispute, so the settlement's
+reputation outcomes are **held** for a human decision instead of punishing either party. List and decide them with the
+existing tool:
 
 ```
 npx ts-node --transpile-only scripts/resolve-held-settlement-provenance.ts

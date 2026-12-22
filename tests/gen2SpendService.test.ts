@@ -530,6 +530,20 @@ describe("the recorded plan, one spend per outpoint, and the recorded broadcast"
     expect(broadcasts).toHaveLength(0)
   })
 
+  it('a complete cooperative spend recorded before the dispute, re-driven while the dispute is open, closes it as an agreement: no ruling, no new signature', async () => {
+    network = 'unknown' // recorded, its send's outcome unknown: not seen yet, so a dispute can still open
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')
+    await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'RELEASE')
+    await expect(submitGen2SpendSignature(ESCROW_ID, 'seller-1', sign(r.psbt, 'BILATERAL', 'SELLER'), 'RELEASE')).rejects.toThrow(/timeout/)
+    escrowRow.status = 'DISPUTED'
+    disputeRow = { id: 'd-1', status: 'OPEN', ruling: null }
+    network = 'accept'
+    expect(await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'))).toMatchObject({ complete: true, status: 'COMPLETED', txid: r.txid })
+    expect(transitions).toEqual(['DISPUTED->COMPLETED'])
+    expect(disputeRow).toMatchObject({ status: 'RESOLVED', ruling: null, resolution: 'AGREEMENT' })
+    expect(spends).toHaveLength(1)
+  })
+
   it("the spend is recorded before it is sent: an unknown outcome moves nothing, a retry re-sends the same transaction and moves the escrow once seen", async () => {
     const r = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')
     await submitGen2SpendSignature(ESCROW_ID, 'buyer-1', sign(r.psbt, 'BILATERAL', 'BUYER'), 'RELEASE')
