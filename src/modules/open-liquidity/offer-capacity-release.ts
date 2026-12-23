@@ -57,14 +57,20 @@ export async function releaseOfferCapacityAfterCancel(tradeId: string): Promise<
   }
 }
 
-/** The capacity reservation of this escrow's trade (still RESERVED, or RELEASED) and whether the escrow has an open capacity block (read only). */
-export async function offerCapacityStateForEscrow(escrowId: string): Promise<{ reserved: boolean; released: boolean; blocked: boolean }> {
-  const rows = await prisma.$queryRaw<Array<{ reserved: boolean; released: boolean; blocked: boolean }>>`
+/**
+ * The capacity reservation of this escrow's trade (still RESERVED, or RELEASED), whether the escrow has an open capacity block, and
+ * whether that block has an unexecuted unblock request less than 24 hours old, by the database clock (read only).
+ */
+export async function offerCapacityStateForEscrow(escrowId: string): Promise<{ reserved: boolean; released: boolean; blocked: boolean; reviewPending: boolean }> {
+  const rows = await prisma.$queryRaw<Array<{ reserved: boolean; released: boolean; blocked: boolean; reviewPending: boolean }>>`
     SELECT r."state" = 'RESERVED' AS reserved, r."state" = 'RELEASED' AS released,
-           EXISTS (SELECT 1 FROM "offer_capacity_blocks" b WHERE b."escrowId" = e."id" AND b."clearedAt" IS NULL) AS blocked
+           EXISTS (SELECT 1 FROM "offer_capacity_blocks" b WHERE b."escrowId" = e."id" AND b."clearedAt" IS NULL) AS blocked,
+           EXISTS (SELECT 1 FROM "offer_capacity_blocks" b JOIN "offer_capacity_unblock_requests" q ON q."blockId" = b."id"
+                    WHERE b."escrowId" = e."id" AND b."clearedAt" IS NULL AND q."executedAt" IS NULL
+                      AND q."requestedAt" > clock_timestamp() - interval '24 hours') AS "reviewPending"
       FROM "offer_capacity_reservations" r JOIN "trades" t ON t."tradeIntentId" = r."tradeIntentId" JOIN "escrows" e ON e."tradeId" = t."id"
      WHERE e."id" = ${escrowId}`
-  return rows[0] ?? { reserved: false, released: false, blocked: false }
+  return rows[0] ?? { reserved: false, released: false, blocked: false, reviewPending: false }
 }
 
 export interface CancelledCapacitySweepResult {

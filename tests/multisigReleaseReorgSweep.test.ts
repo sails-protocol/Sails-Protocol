@@ -305,6 +305,18 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
       expect(giveBack).toHaveBeenCalledTimes(1)
     })
 
+    it.each([
+      ["request pending, nothing else recorded this pass: one new observation, still deep", 'row-1', true, 1],
+      ["request pending, but this pass (or another node) already recorded one: no second row", 'row-2', true, 0],
+      ["no request pending: nothing recorded", 'row-1', false, 0],
+    ])("an open block, %s", async (_label, latestId, reviewPending, rows) => {
+      refund(); reserved.mockResolvedValue({ reserved: false, released: true, blocked: true, reviewPending })
+      mockListForEscrow.mockResolvedValueOnce([deep({ id: 'row-1' })]).mockResolvedValue([deep({ id: latestId })])
+      chain({ tip: 800_010, status: [at(800_000)] })
+      await sweepMultisigReleaseReorgs()
+      expect(mockRecord.mock.calls).toEqual(Array(rows).fill([{ escrowId: 'escrow-1', kind: 'OBSERVED_CONFIRMED', txid: TXID, observedAtHeight: 800_000, tipHeightAtObservation: 800_010 }]))
+    })
+
     it("KEEP when the reservation read itself fails", async () => {
       refund(); mockListForEscrow.mockResolvedValue([deep()])
       reserved.mockRejectedValue(new Error('db down'))

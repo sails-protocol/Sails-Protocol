@@ -1,6 +1,6 @@
 /**
  * M-1b slice 4 (CTO 048, A1 + A3; GK B7): the durable reorg BLOCK (an append-only table, no lock on the capacity row) and the two-role,
- * evidence-bound UNBLOCK, real Postgres with real LOGIN roles (an operator in sails_runtime, reviewers in sails_capacity_reviewer).
+ * evidence-bound UNBLOCK, real Postgres with real LOGIN roles (a requester with its own login, outside sails_runtime; reviewers in sails_capacity_reviewer).
  * Covers: block written in the evidence's own transaction WITHOUT locking the capacity row (held FOR UPDATE by another session);
  * the runtime cannot touch the block tables; no reviewer role / A = B (same session, same key) / bad shape / unknown or stale request /
  * insufficient evidence / reorg still open are all refused; consumption is idempotent and atomic under a concurrent double execution;
@@ -32,8 +32,8 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
     // sails_runtime is a cluster role normally created by bootstrap-roles.js; a shard that does not run a bootstrap suite first (CI sharding) has none:
     // create it idempotently, without login and without privileges (bootstrap-roles.js upserts an existing role, so it stays compatible)
     await admin.query(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sails_runtime') THEN CREATE ROLE sails_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; END IF; END $$`)
-    await admin.query(`CREATE ROLE ${roles.op} LOGIN PASSWORD 'p' IN ROLE sails_runtime`)
-    // the CI PG lane runs with the legacy single credential, so runtime-grants.sql is not applied: grant the runtime's one EXECUTE explicitly (as runtime-grants.sql does)
+    // the requester as docs/DEPLOYMENT.md 6.3 creates it: its own login, in no role, with this one EXECUTE
+    await admin.query(`CREATE ROLE ${roles.op} LOGIN PASSWORD 'p'`)
     await admin.query(`GRANT EXECUTE ON FUNCTION offer_capacity_request_unblock(text, jsonb, text) TO ${roles.op}`)
     await admin.query(`CREATE ROLE ${roles.rev1} LOGIN PASSWORD 'p' IN ROLE sails_capacity_reviewer`)
     // rev1 also files a request itself in the A = B test (one principal holding both EXECUTEs): the independence check must refuse it. In production the reviewer has no request EXECUTE.
@@ -46,7 +46,7 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
     for (const c of [op, rev1, rev2, admin2, admin]) if (c) await c.end().catch(() => undefined)
     if (pg.isAvailable()) {
       const a3 = new Client({ connectionString: process.env.DATABASE_URL }); await a3.connect()
-      for (const r of Object.values(roles)) await a3.query(`DROP ROLE IF EXISTS ${r}`).catch(() => undefined)
+      for (const r of Object.values(roles)) { await a3.query(`DROP OWNED BY ${r}`).catch(() => undefined); await a3.query(`DROP ROLE IF EXISTS ${r}`).catch(() => undefined) }
       await a3.end()
     }
     if (prisma) await prisma.$disconnect()
@@ -54,6 +54,8 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
   const run = (name: string, fn: () => Promise<void>) => it(name, async () => { if (!pg.isAvailable()) return; await fn() })
   const code = async (p: Promise<unknown>) => { try { await p; return null } catch (e: any) { return String(e?.code ?? e?.message) } }
   const rawAdmin = (sql: string, params: unknown[] = []) => admin.query(sql, params)
+  // the database stamps each observation in milliseconds, and one stamped in the same ms as the request (or as another row) does not count
+  const apart = (c: Client) => c.query('SELECT pg_sleep(0.003)')
 
   /** A released L3 reservation whose release evidence is then REORGED: the evidence trigger inserts the block itself. The escrow is
    *  REFUNDED because only a refund can release by L3 (migration 20261222130000); the unblock criterion reads it exactly as before. */
@@ -62,11 +64,11 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
     const c = await fx.committedPair()
     const esc = await fx.createTestEscrow({ type: 'MULTISIG', status: 'CREATED', multisigAddr: `tb1qfunded-${randomUUID()}`, txLockId: `lock-${seed}`, txLockVout: 0 }, { tradeId: c.tradeId, pairId: c.pairId })
     await rawAdmin(`UPDATE escrows SET status='REFUNDED'::"EscrowStatus", "feePolicyVersionId"=(SELECT "feePolicyVersionId" FROM commitment_pairs WHERE id=$1) WHERE id=$2`, [c.pairId, esc.id])
-    const ev = (table: string, kind: string, h: number | null, tip: number | null, at: string, client: Client = admin) => client.query(
+    const ev = async (table: string, kind: string, h: number | null, tip: number | null, at: string, client: Client = admin) => { await apart(client); return client.query(
       table === 'f'
         ? `INSERT INTO escrow_funding_evidence (id,"escrowId",kind,"recordedAt") VALUES ($1,$2,$3::"EscrowFundingEvidenceKind",$4)`
         : `INSERT INTO escrow_release_evidence (id,"escrowId",kind,txid,"observedAtHeight","tipHeightAtObservation","recordedAt") VALUES ($1,$2,$3::"EscrowFundingEvidenceKind",'tx1',$5,$6,$4)`,
-      table === 'f' ? [randomUUID(), esc.id, kind, at] : [randomUUID(), esc.id, kind, at, h, tip])
+      table === 'f' ? [randomUUID(), esc.id, kind, at] : [randomUUID(), esc.id, kind, at, h, tip]) }
     await ev('f', 'OBSERVED_CONFIRMED', null, null, T(1))
     await ev('r', 'OBSERVED_CONFIRMED', 100, 101, T(2))
     expect((await rawAdmin(`SELECT offer_capacity_try_release($1) AS r`, [c.anchorRef])).rows[0].r).toBe('RELEASED:L3_FINALIZED_SETTLEMENT')
@@ -95,6 +97,7 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
     }
     await expect(op.query(`UPDATE offer_capacity_blocks SET "clearedAt"=now(), "clearedByRequestId"='x' WHERE id=$1`, [bl[0].id])).rejects.toThrow(/permission denied/)
     expect(await code(op.query(`SELECT offer_capacity_execute_unblock('x',$1,$2)`, [K('b'), SIG]))).toBe('42501') // EXECUTE only for the reviewer role
+    expect((await rawAdmin(`SELECT has_function_privilege('sails_runtime', 'offer_capacity_execute_unblock(text, text, text)', 'EXECUTE') AS ok`)).rows[0].ok).toBe(false)
   })
 
   run('B7: the block trigger does NOT lock the capacity row (it is held FOR UPDATE by another session and the evidence INSERT still commits at once)', async () => {
@@ -140,6 +143,9 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
     await s.ev('r', 'RECONFIRMED', 100, 101, T(5))
     const [b] = await s.openBlocks()
     const id = await request(op, b.id, s.esc.id)
+    expect(await code(execute(rev1, id, K('b')))).toBe('E2520') // final, but not observed since the request
+    expect(await s.openBlocks()).toHaveLength(1)
+    await s.ev('r', 'OBSERVED_CONFIRMED', 100, 101, T(6))
     const results = await Promise.all([execute(rev1, id, K('b')), execute(rev2, id, K('d'), 'cd'.repeat(64))])
     expect(results.filter((r) => r === 'EXECUTED')).toHaveLength(1)
     expect(results.filter((r) => r === 'NOOP:already_executed')).toHaveLength(1)
@@ -160,6 +166,7 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
     await s.ev('r', 'RECONFIRMED', 100, 101, T(5))
     const [first] = await s.openBlocks()
     const req = await request(op, first.id, s.esc.id)
+    await s.ev('r', 'OBSERVED_CONFIRMED', 100, 101, T(6))
     expect(await execute(rev1, req, K('b'))).toBe('EXECUTED')
     await s.ev('r', 'REORGED_INVALIDATED', null, null, T(8)) // second reorg => a NEW open block
     const open = await s.openBlocks()
@@ -192,6 +199,7 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
     const [b] = await s.openBlocks()
     const r1 = await request(op, b.id, s.esc.id, K('a'))
     const r2 = await request(op, b.id, s.esc.id, K('e'))
+    await s.ev('r', 'OBSERVED_CONFIRMED', 100, 101, T(6))
     expect(await execute(rev1, r1, K('b'))).toBe('EXECUTED')
     expect(await code(execute(rev2, r2, K('d'), 'cd'.repeat(64)))).toBe('E2517')
     const row = (await rawAdmin(`SELECT "executedAt" FROM offer_capacity_unblock_requests WHERE id=$1`, [r2])).rows[0]
@@ -248,9 +256,9 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
     await rawAdmin(`INSERT INTO gen2_spend_plans (id,"escrowId",kind,path,payee,address,"valueSats","feeSats","maxFeeRateSatPerVb",txid,psbt) VALUES ($1,$2,'REFUND','BILATERAL','SELLER','bcrt1qpayee',1000,100,5,$3,'psbt')`, [planId, esc.id, txid])
     await rawAdmin(`INSERT INTO gen2_spend_broadcasts (id,"escrowId","planId",txid,"rawHex") VALUES ($1,$2,$3,$4,'00')`, [randomUUID(), esc.id, planId, txid])
     await rawAdmin(`INSERT INTO escrow_events (id,"escrowId","fromStatus","toStatus","triggeredBy") VALUES ($1,$2,'FUNDS_LOCKED','REFUNDED'::"EscrowStatus",'test')`, [randomUUID(), esc.id])
-    const rel = (kind: string, tx: string | null, h: number | null, tip: number | null, at: string, client: Client = admin) => client.query(
+    const rel = async (kind: string, tx: string | null, h: number | null, tip: number | null, at: string, client: Client = admin) => { await apart(client); return client.query(
       `INSERT INTO escrow_release_evidence (id,"escrowId",kind,txid,"observedAtHeight","tipHeightAtObservation","recordedAt") VALUES ($1,$2,$3::"EscrowFundingEvidenceKind",$4,$5,$6,$7)`,
-      [randomUUID(), esc.id, kind, tx, h, tip, at])
+      [randomUUID(), esc.id, kind, tx, h, tip, at]) }
     await rel('OBSERVED_CONFIRMED', txid, 100, 102, T(2))
     expect((await rawAdmin(`SELECT offer_capacity_try_release($1) AS r`, [c.anchorRef])).rows[0].r).toBe('RELEASED:L4_GEN2_CONFIRMED_REFUND')
     await rel('REORGED_INVALIDATED', txid, null, null, T(3))
@@ -306,12 +314,14 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
     } },
   ]
   for (const { rail, seeds, make } of rails) {
-    /** Blocked, reconfirmed deep, and an unblock request filed: the next execute would clear the block. */
+    /** Blocked, reconfirmed deep, an unblock request filed and the refund observed again: the next execute would clear the block. */
     const ready = async (seed: number) => {
       const s = await make(seed)
       await s.put('RECONFIRMED', 104, 110, T(4))
       const [b] = await s.openBlocks()
-      return { s, block: b.id as string, id: await request(op, b.id, s.esc.id) }
+      const id = await request(op, b.id, s.esc.id)
+      await s.put('OBSERVED_CONFIRMED', 104, 110, T(5))
+      return { s, block: b.id as string, id }
     }
     const refusedPair = async (s: any) => {
       const t = await s.fx.admitTrade('PENDING'), p = await s.fx.proposePartialPair(t.anchorRef)
@@ -323,7 +333,7 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
       await admin2.query('BEGIN')
       let outcome: Promise<string | null>
       try {
-        await s.put('REORGED_INVALIDATED', null, null, T(5), admin2)
+        await s.put('REORGED_INVALIDATED', null, null, T(6), admin2)
         const reviewer = await pidOf(rev1)
         outcome = code(execute(rev1, id))
         await waitsFor(reviewer, await pidOf(admin2))
@@ -340,7 +350,7 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
       try {
         expect(await execute(rev1, id)).toBe('EXECUTED')
         const writer = await pidOf(admin2)
-        write = s.put('REORGED_INVALIDATED', null, null, T(5), admin2)
+        write = s.put('REORGED_INVALIDATED', null, null, T(6), admin2)
         await waitsFor(writer, await pidOf(rev1))
       } finally { await rev1.query('COMMIT') }
       await write!
@@ -359,7 +369,7 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
         const reviewer = await pidOf(rev1)
         outcome = code(execute(rev1, id))
         await waitsFor(reviewer, await pidOf(admin2))
-        await s.put('REORGED_INVALIDATED', null, null, T(5)) // commits meanwhile, and opens no second block
+        await s.put('REORGED_INVALIDATED', null, null, T(6)) // commits meanwhile, and opens no second block
         expect((await s.openBlocks()).map((b: any) => b.id)).toEqual([block])
       } finally { await admin2.query('COMMIT') }
       expect(await outcome!).toBe('E2518')

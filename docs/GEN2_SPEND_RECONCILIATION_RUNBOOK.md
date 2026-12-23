@@ -102,6 +102,9 @@ npx ts-node --transpile-only scripts/resolve-held-settlement-provenance.ts --eff
   (`REORGED_INVALIDATED`), logged for manual review, and blocks its Offer for new trades until an independent reviewer
   clears it; existing trades, refunds and exits are not affected. The check runs once per pass, within the reorg safety
   window, against one explorer: it is not a finality guarantee.
-  While an Offer is blocked after such a release, the sweeper keeps following that refund's block: review an unblock only
-  with the sweeper on and after a recent pass.
+  While an Offer is blocked after such a release, the sweeper keeps following that refund's block. To unblock: the requester
+  files the request, the next sweeper pass observes the refund again, and the reviewer executes within 15 minutes of that
+  observation. Otherwise the unblock answers `E2520` and nothing changes: wait for the next pass and execute again. A request
+  older than 24 hours no longer triggers new observations: file a new one. Keep `MULTISIG_RELEASE_REORG_SWEEP_INTERVAL_MS` well
+  below 15 minutes (default 5) and the clocks of the database and of the node synchronized.
 - A recorded spend that the network refuses for good (a defect) keeps the outpoint locked until reviewed code resolves it.

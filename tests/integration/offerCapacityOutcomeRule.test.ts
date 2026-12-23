@@ -729,8 +729,15 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
       try {
         await db.query(`GRANT EXECUTE ON FUNCTION offer_capacity_request_unblock(text, jsonb, text) TO ${roles[0]}`)
         const blockId = (await db.query(`SELECT id FROM offer_capacity_blocks WHERE "escrowId"=$1 AND "clearedAt" IS NULL`, [s.escrow.id])).rows[0].id
-        const id = await as(roles[0], `SELECT offer_capacity_request_unblock($1,$2::jsonb,$3) AS r`, [blockId, JSON.stringify({ escrowId: s.escrow.id }), 'a'.repeat(64)])
-        expect(await as(roles[1], `SELECT offer_capacity_execute_unblock($1,$2,$3) AS r`, [id, 'b'.repeat(64), 'ab'.repeat(64)])).toBe('EXECUTED')
+        const file = () => as(roles[0], `SELECT offer_capacity_request_unblock($1,$2::jsonb,$3) AS r`, [blockId, JSON.stringify({ escrowId: s.escrow.id }), 'a'.repeat(64)])
+        const id = await file(); await file() // the second one is never executed
+        const execute = () => as(roles[1], `SELECT offer_capacity_execute_unblock($1,$2,$3) AS r`, [id, 'b'.repeat(64), 'ab'.repeat(64)])
+        await expect(execute()).rejects.toMatchObject({ code: 'E2520' }) // deep enough, but not observed since the request
+        await reorgSweep()
+        expect(await execute()).toBe('EXECUTED')
+        const rows = await evidenceRows(s.escrow.id)
+        await reorgSweep() // the block is cleared: the request left over asks for no observation
+        expect(await evidenceRows(s.escrow.id)).toEqual(rows)
       } finally {
         for (const role of roles) { await db.query(`DROP OWNED BY ${role}`); await db.query(`DROP ROLE ${role}`) }
       }
@@ -786,6 +793,78 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
       mockChain(both.txid, 104 + need - 2, 104)
       await Promise.all([reorgSweep(), reorgSweep()])
       expect(await openBlocks(both.escrow.id)).toEqual(BLOCKED)
+    })
+  }
+
+  // ── 15. a pending unblock request makes the sweep record the refund it has just seen again ─────────────────────────
+  for (const { rail, make, need, seeds } of [{ ...refunds[0], seeds: [0x99, 0x92, 0x93, 0x94] }, { ...refunds[1], seeds: [0x95, 0x96, 0x97, 0x98] }]) {
+    /** Blocked after its release, then observed again at height 104, `depth` deep. */
+    const blockedAt104 = async (seed: number, depth: number) => {
+      const s = await make(seed)
+      await releaseEv(s.escrow.id, 'OBSERVED_CONFIRMED', s.txid, 100, 102, T(2))
+      expect(await release(db, s.anchorRef)).toMatch(/^RELEASED:/)
+      await releaseEv(s.escrow.id, 'REORGED_INVALIDATED', s.txid, null, null, T(3))
+      await releaseEv(s.escrow.id, 'RECONFIRMED', s.txid, 104, 104 + depth - 1, T(4))
+      return s
+    }
+    /** A request of the given age: a plain INSERT by the table's owner (no trigger stamps "requestedAt"). */
+    const requestAged = (escrowId: string, age: string) => db.query(
+      `INSERT INTO offer_capacity_unblock_requests (id,"blockId","ownerPublicKey","logicalOfferId",evidence,"requesterKey","requestedBySession",digest,"requestedAt")
+       SELECT $1, b.id, b."ownerPublicKey", b."logicalOfferId", '{}'::jsonb, $2, session_user, $2, clock_timestamp() - $3::interval FROM offer_capacity_blocks b WHERE b."escrowId"=$4 AND b."clearedAt" IS NULL`,
+      [randomUUID(), 'a'.repeat(64), age, escrowId])
+    const added = async (escrowId: string) => (await evidenceRows(escrowId)).slice(3)
+
+    run(`15a. ${rail}, request pending: a failed, unconfirmed, non-canonical or shallow read records nothing; a complete one records exactly one observation per pass`, async () => {
+      const s = await blockedAt104(seeds[0], need)
+      await requestAged(s.escrow.id, '1 minute')
+      const deep = 104 + need - 1
+      mockChain(s.txid, deep, 104, () => 'cd'.repeat(32)); await reorgSweep()
+      mockChain(s.txid, deep - 1, 104); await reorgSweep()
+      for (const answer of [{ ok: false, status: 400, json: async () => ({}) }, { ok: true, status: 200, json: async () => ({ confirmed: false }) }]) {
+        mockChain(s.txid, 10_104, 104) // past the safety window: the re-observation is the only read of the refund
+        const chain = global.fetch
+        global.fetch = jest.fn(async (url: string) => (url.includes(`/tx/${s.txid}/status`) ? answer : chain(url))) as any
+        await reorgSweep()
+      }
+      expect(await added(s.escrow.id)).toEqual([])
+      mockChain(s.txid, deep, 104)
+      await reorgSweep()
+      expect(await added(s.escrow.id)).toEqual([{ kind: 'OBSERVED_CONFIRMED', observedAtHeight: 104, tipHeightAtObservation: deep }])
+      expect(await openBlocks(s.escrow.id)).toHaveLength(1) // an observation never clears a block
+    })
+
+    run(`15b. ${rail}: only an open block with a request younger than 24 hours asks for it`, async () => {
+      const s = await blockedAt104(seeds[1], need)
+      mockChain(s.txid, 104 + need - 1, 104)
+      await reorgSweep() // no request
+      await requestAged(s.escrow.id, '24 hours 1 minute'); await reorgSweep()
+      expect(await added(s.escrow.id)).toEqual([])
+      await requestAged(s.escrow.id, '23 hours 59 minutes'); await reorgSweep()
+      expect(await added(s.escrow.id)).toHaveLength(1)
+    })
+
+    run(`15c. ${rail}: a request filed after the pass started reading records nothing in that pass, and one in the next`, async () => {
+      const s = await blockedAt104(seeds[2], need)
+      mockChain(s.txid, 104 + need - 1, 104)
+      const chain = global.fetch; let filed = false
+      global.fetch = jest.fn(async (url: string) => {
+        if (url.includes('/block-height/') && !filed) { filed = true; await requestAged(s.escrow.id, '0 seconds') }
+        return chain(url)
+      }) as any
+      await reorgSweep()
+      expect(filed).toBe(true)
+      expect(await added(s.escrow.id)).toEqual([])
+      await reorgSweep()
+      expect(await added(s.escrow.id)).toHaveLength(1)
+    })
+
+    run(`15d. ${rail}: a shallow observation is deepened only in the canonical block, and that row is the only one of the pass`, async () => {
+      const s = await blockedAt104(seeds[3], 1)
+      await requestAged(s.escrow.id, '1 minute')
+      mockChain(s.txid, 104 + need - 1, 104, () => 'cd'.repeat(32)); await reorgSweep()
+      expect(await added(s.escrow.id)).toEqual([])
+      mockChain(s.txid, 104 + need - 1, 104); await reorgSweep()
+      expect(await added(s.escrow.id)).toHaveLength(1)
     })
   }
 

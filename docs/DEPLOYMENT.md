@@ -704,6 +704,18 @@ roles, never shared:
 | `sails_migrator` | login; no superuser, CREATEDB, CREATEROLE, REPLICATION or BYPASSRLS; owns the database, schema `public` and every object | `prisma migrate deploy` and `scripts/db/runtime-grants.sql` (`MIGRATION_DATABASE_URL`) |
 | `sails_runtime` | login, NOINHERIT; no elevated attribute; owns nothing; member of no role | the application (`DATABASE_URL`) |
 
+Two people clear an Offer's capacity block, each with their own login, created by the cluster administrator and never shared
+with the application. The reviewer's login is a member of `sails_capacity_reviewer`. The requester's login is a member of no
+role and gets one permission, granted directly to it after the migrations ran:
+
+```sql
+CREATE ROLE <requester> LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<secret>';
+GRANT CONNECT ON DATABASE <database> TO <requester>;
+GRANT EXECUTE ON FUNCTION public.offer_capacity_request_unblock(text, jsonb, text) TO <requester>;
+```
+
+It reads no table: whoever operates the node gives it the block's id. Procedure: `docs/GEN2_SPEND_RECONCILIATION_RUNBOOK.md`.
+
 Runtime privileges are per table, from the explicit classification in
 `scripts/db/runtime-grants.sql`: `read` (SELECT), `append` (SELECT, INSERT),
 `mutable` (+UPDATE), `append_delete` (SELECT, INSERT, DELETE) or `mutable_delete`
