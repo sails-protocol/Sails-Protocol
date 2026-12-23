@@ -156,8 +156,12 @@ describe("offer capacity unblock: the refund is observed again after the request
 
   it("4. an invalidation stored later is not hidden by an earlier recordedAt of a node with a late clock", async () => {
     pg.requirePostgres('late clock')
-    const s = await blocked(0x23), id = await file(s)
-    await s.ev('OBSERVED_CONFIRMED', T(9))
+    const s = await blocked(0x23)
+    await s.ev('OBSERVED_CONFIRMED', T(9)) // the row the proof reads, stored before the request
+    const id = await file(s)
+    await s.ev('OBSERVED_CONFIRMED', T(7), 100, 100) // a later, shallow one does not lend it its stamp
+    expect(await execute(id)).toBe('E2520')
+    await s.ev('OBSERVED_CONFIRMED', T(10))
     await s.ev('REORGED_INVALIDATED', T(8), null, null)
     expect(await execute(id)).toBe('E2520')
     expect(await s.open()).toEqual([s.block])
@@ -182,7 +186,7 @@ describe("offer capacity unblock: the refund is observed again after the request
     const MIN15 = 900_000
     expect(await Promise.all([MIN15 - 1, MIN15, MIN15 + 1].map((ms) => fresh(at, plus(-1), plus(ms))))).toEqual([true, true, false])
     expect([await fresh(at, at, plus(5)), await fresh(plus(1), at, plus(5)), await fresh(at, plus(-1), at), await fresh(plus(1), at, at)]).toEqual([false, true, true, false])
-    for (const args of [[null, at, at], [at, null, at], [at, plus(-1), null]] as const) expect(await fresh(...args)).not.toBe(true)
+    expect([await fresh(null, at, at), await fresh(at, null, at), await fresh(at, plus(-1), null)]).not.toContain(true)
     const latest = async (stamp: string | null, others: Array<string | null> | null) => (await db.query(`SELECT offer_capacity_observation_is_latest($1,$2::timestamptz[]) AS r`, [stamp, others])).rows[0].r
     expect([await latest(at, [plus(-1)]), await latest(at, [plus(-1), at]), await latest(at, [plus(1), null]), await latest(at, null), await latest(at, [null])]).toEqual([true, false, false, true, true])
     expect(await latest(null, null)).not.toBe(true)
