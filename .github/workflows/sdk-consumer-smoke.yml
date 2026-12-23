@@ -1,0 +1,58 @@
+name: SDK consumer smoke
+
+# Packs the three public SDK packages and installs them into an empty consumer outside the repository:
+# exports (including ./bitcoin), types and no internal imports. It proves installation only.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'packages/sails-p2p-schemas/**'
+      - 'packages/sails-sdk/**'
+      - 'packages/sdk-react/**'
+      - 'scripts/sdk-consumer-smoke.mjs'
+      - '.github/workflows/sdk-consumer-smoke.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Pack and install outside the repo
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Build the three packages
+        run: |
+          npm run build -w @satsails/p2p-schemas
+          npm run build -w @satsails/p2p-trading-sdk
+          npm run build -w @satsails/sdk-react
+
+      - name: Pack without scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sdk-tgz"
+          for d in packages/sails-p2p-schemas packages/sails-sdk packages/sdk-react; do
+            (cd "$d" && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/sdk-tgz")
+            tar -tzf "$RUNNER_TEMP"/sdk-tgz/*"$(node -p "require('./$d/package.json').name.split('/')[1]")"-*.tgz > "$RUNNER_TEMP/contents.txt"
+            ! grep -E '(^|/)(src|tests|node_modules|\.git)(/|$)|(^|/)\.env($|/)|\.(pem|key)$' "$RUNNER_TEMP/contents.txt"
+          done
+
+      - name: Consumer smoke
+        run: node scripts/sdk-consumer-smoke.mjs "$RUNNER_TEMP/sdk-tgz" "$RUNNER_TEMP/consumer"

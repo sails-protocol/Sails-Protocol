@@ -37,7 +37,7 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/alan-schramm/Sails-Protocol.git",
+    "url": "git+https://github.com/sails-protocol/Sails-Protocol.git",
     "directory": "packages/sails-sdk"
   },
   "keywords": [
