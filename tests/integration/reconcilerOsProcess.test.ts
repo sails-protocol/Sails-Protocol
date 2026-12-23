@@ -320,14 +320,14 @@ describe('Issue #253 - independent OS-process reconcilers, Redis off, SIGKILL (r
     })
   }
 
-  // O6 - offer capacity of a Gen-2 refund (REFUND_GEN2: a real committed pair reserves AMOUNT, the refund is confirmed at depth 3).
+  // O6 - offer capacity of a refund that was never funded (REFUND_NEVER_FUNDED: a real committed pair reserves AMOUNT).
   // The refunded projection gives it back inside the transaction of its own claim, 'offer-capacity.release'. A kill inside that
   // transaction must leave the reservation RESERVED and no claim; the restart gives it back once, by the amount reserved; a later
   // delivery of the same event gives nothing back again.
-  it('O6 baseline: with no crash a Gen-2 refund gives its offer capacity back once, by the amount it reserved', async () => {
+  it('O6 baseline: with no crash a never-funded refund gives its offer capacity back once, by the amount it reserved', async () => {
     pg.requirePostgres('O6 baseline')
     const buyer = await fx.keyedUser()
-    const seeded = [await fx.seedGen2Refund(buyer)]
+    const seeded = [await fx.seedNeverFundedRefund(buyer)]
     expect(await fx.capacityOf(seeded[0])).toMatchObject({ state: 'RESERVED', releaseKind: null, releasedAt: null, amountSats: AMOUNT_SATS, openSats: AMOUNT_SATS })
     exited(await startWorker({ label: 'r', escrowIds: ids(seeded), sync }).done)
     await fx.verify(buyer.id, seeded, { label: 'O6 baseline', maxRepeatedNotifications: 0 })
@@ -336,7 +336,7 @@ describe('Issue #253 - independent OS-process reconcilers, Redis off, SIGKILL (r
   it('O6 SIGKILL inside offer-capacity.release: at death the reservation is RESERVED and the claim absent; the restart gives the capacity back once; a redelivery gives nothing back again', async () => {
     pg.requirePostgres('O6 kill')
     const buyer = await fx.keyedUser()
-    const s = await fx.seedGen2Refund(buyer)
+    const s = await fx.seedNeverFundedRefund(buyer)
     const seeded = [s]
     const reserved = { state: 'RESERVED', releaseKind: null, releasedAt: null, amountSats: AMOUNT_SATS, openSats: AMOUNT_SATS }
     expect(await fx.capacityOf(s)).toEqual(reserved)
@@ -365,5 +365,13 @@ describe('Issue #253 - independent OS-process reconcilers, Redis off, SIGKILL (r
     const { tryReleaseOfferCapacity } = require('../../src/modules/open-liquidity/offer-capacity-release')
     expect(await tryReleaseOfferCapacity(s.capacity!.anchorRef)).toBe('NOOP:already_released')
     await fx.verify(buyer.id, seeded, { label: 'O6 after redelivery', maxRepeatedNotifications: 0 })
+  })
+
+  it('O6 recorded refund: the real refunded handler keeps the capacity of a Gen-2 refund even with recorded depth-3 evidence, and still records its projection', async () => {
+    pg.requirePostgres('O6 recorded refund')
+    const buyer = await fx.keyedUser()
+    const s = await fx.seedGen2Refund(buyer)
+    exited(await startWorker({ label: 'r', escrowIds: ids([s]), sync }).done)
+    await fx.verify(buyer.id, [s], { label: 'O6 recorded refund', maxRepeatedNotifications: 0 }) // RESERVED, with the claim taken
   })
 })

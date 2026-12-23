@@ -37,14 +37,15 @@ export const AMOUNT_SATS = SATS(AMOUNT)
 export const FEE_SATS = SATS(FEE)
 export const CROSS_INSTANCE_CHANNEL = 'sails:cross-instance-events'
 
-// REFUND_GEN2 is never in CYCLE: only seedGen2Refund() makes one (a real committed pair, so a real capacity reservation).
-export type Kind = 'RELEASE_RULED' | 'REFUND_CLEAN' | 'SPLIT' | 'REFUND_GEN2'
+// REFUND_GEN2 and REFUND_NEVER_FUNDED are never in CYCLE: only their own seed makes one (a real committed pair, so a real capacity reservation).
+export type Kind = 'RELEASE_RULED' | 'REFUND_CLEAN' | 'SPLIT' | 'REFUND_GEN2' | 'REFUND_NEVER_FUNDED'
 export const CYCLE: Kind[] = ['RELEASE_RULED', 'REFUND_CLEAN', 'SPLIT']
-export const isRefund = (k: Kind) => k === 'REFUND_CLEAN' || k === 'REFUND_GEN2'
+export const isRefund = (k: Kind) => k === 'REFUND_CLEAN' || k === 'REFUND_GEN2' || k === 'REFUND_NEVER_FUNDED'
 export const SPEC = {
   RELEASE_RULED: { from: 'DISPUTED', to: 'COMPLETED', eventName: 'settlement.escrow.released' },
   REFUND_CLEAN: { from: 'FUNDS_LOCKED', to: 'REFUNDED', eventName: 'settlement.escrow.refunded' },
   REFUND_GEN2: { from: 'FUNDS_LOCKED', to: 'REFUNDED', eventName: 'settlement.escrow.refunded' },
+  REFUND_NEVER_FUNDED: { from: 'CREATED', to: 'REFUNDED', eventName: 'settlement.escrow.refunded' },
   SPLIT: { from: 'DISPUTED', to: 'SPLIT', eventName: 'settlement.escrow.split' },
 } as const
 
@@ -57,8 +58,11 @@ export const EXPECTED_CLAIMS: Record<Kind | 'RELEASE_HELD', string[]> = {
   // record no commitment pair, so no reservation exists and the answer is NOOP:no_reservation: the claim is checked, not a give-back.
   REFUND_CLEAN: ['offer-capacity.release', 'reputation.outcome', 'reputation.outcome', 'trade.status', 'transition.claimed', 'transition.projected'],
   SPLIT: ['reputation.outcome', 'reputation.outcome', 'trade.completed-notification', 'trade.completion-counters', 'trade.status', 'transition.claimed', 'transition.projected'],
-  // The same refund on the Gen-2 rail, with a real reservation and depth-3 refund evidence: the same claim answers RELEASED:L4.
+  // The same refund on the Gen-2 rail, with a real reservation and depth-3 refund evidence: the claim is taken and answers KEEP (only the
+  // reorg sweep, which observes the spend again, gives a recorded refund back).
   REFUND_GEN2: ['offer-capacity.release', 'reputation.outcome', 'reputation.outcome', 'trade.status', 'transition.claimed', 'transition.projected'],
+  // A refund of an escrow that never had an address or a deposit, with a real reservation: the same claim answers RELEASED:L2.
+  REFUND_NEVER_FUNDED: ['offer-capacity.release', 'reputation.outcome', 'reputation.outcome', 'trade.status', 'transition.claimed', 'transition.projected'],
 }
 
 export interface Seeded {
@@ -71,7 +75,7 @@ export interface Seeded {
   transitionId: string
   mode: SeedMode
   live: { escrowId: string; tradeId: string; from: string; to: string; triggeredBy: string; eventName: string; disputeId?: string }
-  /** REFUND_GEN2 only: the trade anchor of its capacity reservation and the logical Offer it reserves. */
+  /** REFUND_GEN2 and REFUND_NEVER_FUNDED only: the trade anchor of its capacity reservation and the logical Offer it reserves. */
   capacity?: { anchorRef: string; logicalOfferId: string }
 }
 export type SeedMode = 'claimed' | 'published-twice' | 'unclaimed'
@@ -395,9 +399,26 @@ export class Fixtures {
   }
 
   /**
-   * One Gen-2 refund whose capacity really comes back: an admitted trade with a REAL committed pair (the commitment_pairs trigger
+   * One refund of an escrow that was never funded (no address, no deposit, no evidence), with a REAL committed pair and its capacity
+   * reservation: offer_capacity_try_release answers RELEASED:L2_NEVER_FUNDED_REFUND, and the refunded projection is what asks.
+   */
+  async seedNeverFundedRefund(buyer: { id: string; secretKey: string }, mode: SeedMode = 'claimed'): Promise<Seeded> {
+    const seller = await this.keyedUser()
+    const { createCommitmentFixture } = require('./helpers/committedPairFixture')
+    const cfx = await createCommitmentFixture(this.prisma, { amount: '0.00100000', minAmount: '0.00100000', maker: seller, taker: buyer })
+    const { tradeId, anchorRef, pairId } = await cfx.committedPair('ACTIVE')
+    const escrow = await cfx.createTestEscrow({ type: 'MULTISIG', status: 'CREATED' }, { tradeId, pairId })
+    await this.prisma.trade.update({ where: { id: tradeId }, data: { escrowId: escrow.id } })
+    await this.prisma.intent.update({ where: { id: anchorRef }, data: { status: 'COMMITTED' } })
+    await this.prisma.$executeRawUnsafe(`UPDATE escrows SET status='REFUNDED'::"EscrowStatus" WHERE id=$1`, escrow.id)
+    const s = await this.recordTransition('REFUND_NEVER_FUNDED', mode, tradeId, escrow.id, seller.id, null)
+    return { ...s, capacity: { anchorRef, logicalOfferId: cfx.logicalOfferId } }
+  }
+
+  /**
+   * One Gen-2 refund whose capacity the database would give back: an admitted trade with a REAL committed pair (the commitment_pairs trigger
    * reserves AMOUNT of the seller's logical Offer), a MULTISIG_TAPROOT escrow REFUNDED through a recorded REFUND plan and broadcast,
-   * and confirmed refund evidence at depth 3, so offer_capacity_try_release answers RELEASED:L4_GEN2_CONFIRMED_REFUND (the same rows
+   * and confirmed refund evidence at depth 3, so offer_capacity_try_release itself would answer RELEASED:L4_GEN2_CONFIRMED_REFUND (the same rows
    * as gen2Refunded() in offerCapacityOutcomeRule.test.ts). The transition itself is seeded like every other kind.
    */
   async seedGen2Refund(buyer: { id: string; secretKey: string }, mode: SeedMode = 'claimed'): Promise<Seeded> {
@@ -425,7 +446,7 @@ export class Fixtures {
     return { ...s, capacity: { anchorRef, logicalOfferId: cfx.logicalOfferId } }
   }
 
-  /** The capacity reservation of a REFUND_GEN2 seed (asserted to be exactly one) and what its logical Offer still holds open. */
+  /** The capacity reservation of a seed that has one (asserted to be exactly one) and what its logical Offer still holds open. */
   async capacityOf(s: Seeded): Promise<{ state: string; releaseKind: string | null; releasedAt: Date | null; amountSats: bigint; openSats: bigint }> {
     const rows = await this.prisma.$queryRaw<Array<{ state: string; releaseKind: string | null; releasedAt: Date | null; amount: string }>>`
       SELECT state::text AS state, "releaseKind"::text AS "releaseKind", "releasedAt", amount::text AS amount
@@ -529,13 +550,14 @@ export class Fixtures {
       expect(trade.status).toBe(isRefund(s.kind) ? 'CANCELLED' : 'COMPLETED')
       const escrow = (await this.prisma.escrow.findUnique({ where: { id: s.escrowId } }))!
       expect({ type: escrow.type, status: escrow.status, locked: sats(escrow.lockedAmount), fee: sats(escrow.feeCharged) })
-        .toEqual({ type: s.kind === 'REFUND_GEN2' ? 'MULTISIG_TAPROOT' : 'MOCK', status: spec.to, locked: AMOUNT_SATS, fee: s.kind === 'RELEASE_RULED' ? FEE_SATS : null })
-      // A Gen-2 refund gives its offer capacity back exactly once, by the amount it reserved. Checked before the claim list, so a
-      // missing give-back fails here, by name.
-      if (s.kind === 'REFUND_GEN2') {
+        .toEqual({ type: s.kind === 'REFUND_GEN2' ? 'MULTISIG_TAPROOT' : s.kind === 'REFUND_NEVER_FUNDED' ? 'MULTISIG' : 'MOCK', status: spec.to, locked: AMOUNT_SATS, fee: s.kind === 'RELEASE_RULED' ? FEE_SATS : null })
+      // A refund that was never funded gives its offer capacity back exactly once, by the amount it reserved; a Gen-2 refund with a
+      // recorded spend keeps it here, whatever its evidence says. Checked before the claim list, so a wrong answer fails here, by name.
+      if (s.capacity) {
+        const kept = s.kind === 'REFUND_GEN2'
         const c = await this.capacityOf(s)
         expect({ tradeId: s.tradeId, state: c.state, releaseKind: c.releaseKind, released: c.releasedAt !== null, amountSats: c.amountSats, openSats: c.openSats })
-          .toEqual({ tradeId: s.tradeId, state: 'RELEASED', releaseKind: 'L4_GEN2_CONFIRMED_REFUND', released: true, amountSats: AMOUNT_SATS, openSats: 0n })
+          .toEqual({ tradeId: s.tradeId, state: kept ? 'RESERVED' : 'RELEASED', releaseKind: kept ? null : 'L2_NEVER_FUNDED_REFUND', released: !kept, amountSats: AMOUNT_SATS, openSats: kept ? AMOUNT_SATS : 0n })
       }
       const transitions = await this.prisma.escrowEvent.findMany({ where: { escrowId: s.escrowId } })
       expect(transitions).toHaveLength(1)

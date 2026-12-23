@@ -4,9 +4,10 @@
  * inside an escrow lock. 'RELEASED:', 'KEEP:' and 'NOOP:' are outcomes; only a database error is a failure, and a failure never
  * undoes a closure: the reorg sweep and the cancelled-trade sweep ask again on their next pass.
  *
- * Who asks: a confirmed refund (L3/L4) mainly through the release-leg reorg sweep, which records the depth evidence the proof
- * needs; the settlement.escrow.refunded projection as a second path; a cancellation (L1 (L5 disabled pending design)) right after it commits and again
- * through sweepCancelledTradeCapacity. A completed sale or a split never asks: their reservation is kept by rule.
+ * Who asks: a refund with a recorded spend (L3/L4) only through the release-leg reorg sweep, which observes the spend again
+ * before it asks; the settlement.escrow.refunded projection for a refund that was never funded (L2); a cancellation (L1 (L5
+ * disabled pending design)) right after it commits and again through sweepCancelledTradeCapacity. A completed sale or a split
+ * never asks: their reservation is kept by rule.
  */
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../../common/database'
@@ -16,13 +17,21 @@ const log = childLogger('offer-capacity-release')
 
 type Db = Pick<Prisma.TransactionClient, '$queryRaw'>
 
-/** offer_capacity_try_release for one trade anchor. A database error throws. */
+/**
+ * offer_capacity_try_release for one trade anchor. A database error throws. A refund with a recorded spend is not asked here:
+ * the function reads the last RECORDED observation, never the chain, so only the reorg sweep, which observes the spend again
+ * first, may ask for it (releaseOfferCapacityForEscrow).
+ */
 export async function tryReleaseOfferCapacity(tradeIntentId: string, db: Db = prisma): Promise<string> {
-  const rows = await db.$queryRaw<Array<{ r: string }>>`SELECT offer_capacity_try_release(${tradeIntentId}) AS r`
+  const rows = await db.$queryRaw<Array<{ r: string }>>`
+    SELECT CASE WHEN EXISTS (
+      SELECT 1 FROM "trades" t JOIN "escrows" e ON e."tradeId" = t."id"
+       WHERE t."tradeIntentId" = ${tradeIntentId} AND e."status" = 'REFUNDED' AND e."txReleaseId" IS NOT NULL
+    ) THEN 'KEEP:refund_released_only_by_reorg_sweep' ELSE offer_capacity_try_release(${tradeIntentId}) END AS r`
   return rows[0].r
 }
 
-/** The same for the trade of an escrow (sweeps): never throws; null when the escrow has no trade anchor or the call failed. */
+/** The same for the trade of an escrow, for the reorg sweep only (it has just observed the refund's spend): never throws; null when the escrow has no trade anchor or the call failed. */
 export async function releaseOfferCapacityForEscrow(escrowId: string): Promise<string | null> {
   try {
     const rows = await prisma.$queryRaw<Array<{ r: string }>>`
@@ -67,7 +76,8 @@ export interface CancelledCapacitySweepResult {
 }
 
 /**
- * Safety net for cancellations: every CANCELLED trade whose reservation is still RESERVED is asked again. A Gen-2 escrow whose
+ * Safety net for cancellations: every CANCELLED trade whose reservation is still RESERVED is asked again (a refund projects
+ * CANCELLED too: with a recorded spend it is kept for the reorg sweep, by tryReleaseOfferCapacity). A Gen-2 escrow whose
  * latest absence fact already saw a transaction is skipped: an address history does not lose transactions, so it cannot become
  * absent again (its late deposit follows the existing recovery path).
  */

@@ -87,6 +87,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
   const escrows = await prisma.escrow.findMany({
     // Gen-2 (MULTISIG_TAPROOT) too: its one recorded spend per outpoint already forbids any other spend.
     where: { type: { in: ['MULTISIG', 'MULTISIG_TAPROOT'] }, status: { in: [...TERMINAL_STATUSES] }, txReleaseId: { not: null } },
+    include: { feePolicyVersion: { select: { requiredConfirmations: true } } },
   })
 
   if (escrows.length === 0) return result
@@ -94,40 +95,42 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
 
   for (const escrow of escrows) {
     const txReleaseId = escrow.txReleaseId! // query guarantees non-null
-    // Capacity L3/L4: this sweep records the depth evidence the release proof reads, so it is the main path that asks for a
+    // Capacity L3/L4: this sweep records the depth evidence the release proof reads, so it is the only path that asks for a
     // confirmed refund's capacity back. Never for COMPLETED/SPLIT (kept by rule); idempotent; a failure never stops the pass.
-    // Every branch asks through here, so a Gen-2 refund is always observed again first (gen2StillDeep below).
+    // Every branch asks through here, so a refund is always observed again first (refundStillDeep below).
     const giveBackCapacity = async () => {
-      if (escrow.status === 'REFUNDED' && (await gen2StillDeep())) result.capacity.push({ escrowId: escrow.id, outcome: await releaseOfferCapacityForEscrow(escrow.id) })
+      if (escrow.status === 'REFUNDED' && (await refundStillDeep())) result.capacity.push({ escrowId: escrow.id, outcome: await releaseOfferCapacityForEscrow(escrow.id) })
     }
-    // Capacity L4 reads the depth of the LATEST release evidence. A Gen-2 refund first seen shallower than
-    // GEN2_SPEND_CONFIRMATIONS is observed once more, append-only, when the same spend in the same block (same height) has
-    // reached that depth: never for Gen-1, never twice (the new row is deep enough), and nothing when the spend is gone,
-    // unconfirmed or in another block (the reorg branches of this sweep decide those).
-    const deepenGen2Refund = async (last: { kind: string; txid: string | null; observedAtHeight: number | null; tipHeightAtObservation: number | null } | undefined) => {
-      if (escrow.type !== 'MULTISIG_TAPROOT' || escrow.status !== 'REFUNDED' || !last) return
+    // The depth the release proof requires: the pilot rule for Gen-2 (L4), the escrow's own fee policy for Gen-1 (L3). 0 = no
+    // policy: nothing is deepened and nothing is asked.
+    const need = escrow.type === 'MULTISIG_TAPROOT' ? GEN2_SPEND_CONFIRMATIONS : escrow.feePolicyVersion?.requiredConfirmations ?? 0
+    // The proof reads the depth of the LATEST release evidence. A refund first seen shallower than `need` is observed once more,
+    // append-only, when the same spend in the same block (same height) has reached that depth: never twice (the new row is deep
+    // enough), and nothing when the spend is gone, unconfirmed or in another block (the reorg branches of this sweep decide those).
+    const deepenRefund = async (last: { kind: string; txid: string | null; observedAtHeight: number | null; tipHeightAtObservation: number | null } | undefined) => {
+      if (escrow.status !== 'REFUNDED' || need < 1 || !last) return
       if ((last.kind !== 'OBSERVED_CONFIRMED' && last.kind !== 'RECONFIRMED') || last.txid !== txReleaseId) return
       if (last.observedAtHeight === null || last.tipHeightAtObservation === null) return
-      if (last.tipHeightAtObservation - last.observedAtHeight + 1 >= GEN2_SPEND_CONFIRMATIONS) return
+      if (last.tipHeightAtObservation - last.observedAtHeight + 1 >= need) return
       const status = await fetchTransactionConfirmationStatus(txReleaseId)
       if (!status.confirmed || status.blockHeight !== last.observedAtHeight) return
       const tipHeight = await fetchChainTipHeight()
-      if (tipHeight - status.blockHeight + 1 < GEN2_SPEND_CONFIRMATIONS) return
+      if (tipHeight - status.blockHeight + 1 < need) return
       await escrowReleaseEvidenceRepository.record({ escrowId: escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txReleaseId, observedAtHeight: status.blockHeight, tipHeightAtObservation: tipHeight })
     }
-    // Capacity L4 reads the latest RECORDED observation, never the chain. Before a Gen-2 refund whose capacity is still
-    // reserved is asked again, its spend is observed again: confirmed, in the block the canonical chain has at that height
-    // (same hash), and GEN2_SPEND_CONFIRMATIONS deep now. In another block: one new observation (append-only) and no
-    // give-back this pass. Not confirmed, an inconsistent block, or a failed read: no give-back (the reservation stays).
-    const gen2StillDeep = async (): Promise<boolean> => {
-      if (escrow.type !== 'MULTISIG_TAPROOT' || escrow.status !== 'REFUNDED') return true
+    // The proof reads the latest RECORDED observation, never the chain. Before a refund whose capacity is still reserved is
+    // asked, its spend is observed again: confirmed, in the block the canonical chain has at that height (same hash), and
+    // `need` deep now. In another block: one new observation (append-only) and no give-back this pass. No policy, not
+    // confirmed, an inconsistent block, or a failed read: no give-back (the reservation stays).
+    const refundStillDeep = async (): Promise<boolean> => {
+      if (need < 1) return false
       try {
         if (!(await offerCapacityReservedForEscrow(escrow.id))) return true // nothing left to give back: no explorer read
         const evidence = await escrowReleaseEvidenceRepository.listForEscrow(escrow.id)
         const latest = evidence[evidence.length - 1]
         if (!latest || (latest.kind !== 'OBSERVED_CONFIRMED' && latest.kind !== 'RECONFIRMED') || latest.txid !== txReleaseId) return false
         const block = await fetchTransactionBlock(txReleaseId)
-        const keep = (reason: string) => { log.warn({ msg: 'Gen-2 refund not where it was observed; its capacity stays reserved this pass', escrowId: escrow.id, reason }); return false }
+        const keep = (reason: string) => { log.warn({ msg: 'Refund not where it was observed; its capacity stays reserved this pass', escrowId: escrow.id, reason }); return false }
         if (!block.confirmed || block.blockHeight === null || block.blockHash === null) return keep('not confirmed now')
         if ((await fetchBlockHashAtHeight(block.blockHeight)) !== block.blockHash) return keep(`block at height ${block.blockHeight} is not the canonical one`)
         const tipHeight = await fetchChainTipHeight()
@@ -135,9 +138,9 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
           await escrowReleaseEvidenceRepository.record({ escrowId: escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txReleaseId, observedAtHeight: block.blockHeight, tipHeightAtObservation: tipHeight })
           return false
         }
-        return tipHeight - block.blockHeight + 1 >= GEN2_SPEND_CONFIRMATIONS
+        return tipHeight - block.blockHeight + 1 >= need
       } catch (err) {
-        log.warn({ msg: 'Gen-2 refund not observed again; its capacity stays reserved this pass', escrowId: escrow.id, err: err instanceof Error ? err.message : String(err) })
+        log.warn({ msg: 'Refund not observed again; its capacity stays reserved this pass', escrowId: escrow.id, err: err instanceof Error ? err.message : String(err) })
         return false
       }
     }
@@ -159,7 +162,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
         const depth = tipHeight - last!.observedAtHeight! + 1
         if (depth > config.trade.multisigReorgSafetyWindowBlocks) {
           result.buriedEnough.push(escrow.id)
-          await deepenGen2Refund(last)
+          await deepenRefund(last)
           await giveBackCapacity()
           continue
         }
@@ -222,7 +225,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
           await giveBackCapacity()
         } else {
           result.stillGood.push(escrow.id)
-          await deepenGen2Refund(last)
+          await deepenRefund(last)
           await giveBackCapacity()
         }
         continue
@@ -261,7 +264,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
         // indexing lag, not a genuine reorg. Converges without recording
         // a spurious REORGED_INVALIDATED fact.
         result.stillGood.push(escrow.id)
-        await deepenGen2Refund(last)
+        await deepenRefund(last)
         await giveBackCapacity()
       } else {
         // World D — the funding outpoint was spent by something OTHER

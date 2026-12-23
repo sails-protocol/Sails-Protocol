@@ -92,6 +92,10 @@ npx ts-node --transpile-only scripts/resolve-held-settlement-provenance.ts --eff
   is 3 deep. For a Gen-2 escrow whose payout falls back to the mempool, it records the payout as
   no longer confirmed (`REORGED_INVALIDATED`), logs a warning for manual review, and records `RECONFIRMED` once the
   payout is mined again. It never moves the escrow or authorizes another spend. The recorded transaction stays the
-  outpoint's only valid spend, and re-broadcasting it (a re-drive) is the recovery. Gen-1 (`MULTISIG`) escrows keep
-  the sweeper's existing behaviour.
+  outpoint's only valid spend, and re-broadcasting it (a re-drive) is the recovery. A Gen-1 (`MULTISIG`) payout that
+  falls back to the mempool is not recorded or flagged.
+- A refunded escrow's offer capacity comes back only through this sweeper, which observes the refund again first (3 deep
+  for Gen-2, the fee policy's confirmations for Gen-1). With the sweeper off, that capacity stays reserved, even if its
+  evidence was already recorded. To resume, set `MULTISIG_RELEASE_REORG_SWEEPER=true` and restart the node: the next pass
+  observes every refund still reserved and gives back what qualifies. No manual step.
 - A recorded spend that the network refuses for good (a defect) keeps the outpoint locked until reviewed code resolves it.
