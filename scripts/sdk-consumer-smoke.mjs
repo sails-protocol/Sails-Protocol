@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Installs the packed SDK tarballs into an empty consumer outside the repo and checks exports, types and imports.
 // Usage: node scripts/sdk-consumer-smoke.mjs <dir with the 3 .tgz> [consumer dir]. Proves installation only: not signing, resume or recovery.
-import { execSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 
 const repo = resolve(import.meta.dirname, '..')
@@ -21,15 +21,20 @@ const EXPECT = { // a few names per entry that an integrator uses; the full API 
 if (!process.env.npm_config_userconfig && !process.env.NPM_CONFIG_USERCONFIG) {
   process.env.npm_config_userconfig = join(mkdtempSync(join(tmpdir(), 'sdk-npmrc-')), 'empty.npmrc'); writeFileSync(process.env.npm_config_userconfig, '')
 }
-const run = (cmd, cwd = app) => execSync(cmd, { cwd, stdio: 'inherit', shell: true })
+// Argument lists only, never a shell. On Windows npm is a .cmd, which needs a shell, so its CLI file runs under this node.
+const node = (args, stdio = 'inherit') => execFileSync(process.execPath, args, { cwd: app, stdio })
+const npm = (args) => process.platform === 'win32'
+  ? node([join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'), ...args])
+  : execFileSync('npm', args, { cwd: app, stdio: 'inherit' })
 const fail = (msg) => { console.error(`FAIL ${msg}`); process.exitCode = 1 }
 
 const tgz = readdirSync(tgzDir).filter((f) => f.endsWith('.tgz'))
 if (tgz.length !== 3) throw new Error(`expected 3 tarballs in ${tgzDir}, found ${tgz.length}`)
+mkdirSync(app, { recursive: true }) // a consumer dir given as an argument may not exist yet
 if (!existsSync(join(app, 'package.json'))) writeFileSync(join(app, 'package.json'), '{"name":"sdk-consumer-smoke","version":"0.0.0","private":true}\n')
 console.log(`consumer: ${app}`)
 // Peers come from the registry; the SDK tarballs never do.
-run(`npm install --ignore-scripts --no-audit --no-fund ${tgz.map((f) => JSON.stringify(join(tgzDir, f))).join(' ')} react@19 react-dom@19 @tanstack/react-query@5 @types/react@19`)
+npm(['install', '--ignore-scripts', '--no-audit', '--no-fund', ...tgz.map((f) => join(tgzDir, f)), 'react@19', 'react-dom@19', '@tanstack/react-query@5', '@types/react@19'])
 
 const req = createRequire(join(app, 'package.json'))
 for (const pkg of PKGS) {
@@ -52,8 +57,8 @@ for (const pkg of PKGS) {
     const id = e === '.' ? pkg : `${pkg}/${e.slice(2)}`
     const cjs = req(id)
     // ESM through Node's own resolution of the package exports, from inside the consumer.
-    const esm = Object.fromEntries(JSON.parse(execSync(`node --input-type=module -e "const m=await import('${id}');console.log(JSON.stringify(Object.entries(m).map(([k,v])=>[k,typeof v])))"`, { cwd: app, shell: true }).toString()).map(([k, t]) => [k, t === 'function' ? () => {} : t]))
-    for (const n of EXPECT[id] ?? []) { if (typeof cjs[n] !== 'function') fail(`require('${id}').${n}`); if (typeof esm[n] !== 'function') fail(`import('${id}').${n}`) }
+    const esm = JSON.parse(node(['--input-type=module', '-e', `const m = await import('${id}'); console.log(JSON.stringify(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v]))))`], 'pipe').toString())
+    for (const n of EXPECT[id] ?? []) { if (typeof cjs[n] !== 'function') fail(`require('${id}').${n}`); if (esm[n] !== 'function') fail(`import('${id}').${n}`) }
     if (!Object.keys(cjs).length) fail(`require('${id}') is empty`)
   }
 }
@@ -70,7 +75,7 @@ writeFileSync(join(app, 'consumer.ts'), [
   'export const used: unknown[] = [SailsClient, generateKeypair, registerBitcoinEscrowChain, schemas, SailsProvider]',
   "export type Offer = OfferEnvelopeContent['asset']", ''].join('\n'))
 writeFileSync(join(app, 'tsconfig.json'), JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext', strict: true, noEmit: true, skipLibCheck: false, jsx: 'react-jsx', types: [] }, files: ['consumer.ts'] }))
-try { run(`node ${JSON.stringify(join(repo, 'node_modules', 'typescript', 'bin', 'tsc'))} -p tsconfig.json`) } catch { fail('consumer tsc') }
+try { node([join(repo, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'tsconfig.json']) } catch { fail('consumer tsc') }
 console.log(process.exitCode ? 'sdk consumer smoke: FAILED' : 'sdk consumer smoke: ok')
 
 function isBuiltin(n) { return createRequire(import.meta.url)('node:module').builtinModules.includes(n) }
