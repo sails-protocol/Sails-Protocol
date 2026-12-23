@@ -2,6 +2,7 @@
 // A temporary failure is retried on the next tick, a tick never overlaps the previous one, and clearInterval stops it.
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import * as ts from 'typescript'
 
 jest.mock('../src/common/database', () => ({ prisma: {} }))
 
@@ -54,14 +55,10 @@ describe("startCancelledCapacitySweep", () => {
     const starts = code.match(/startCancelledCapacitySweep\(/g) ?? []
     expect(starts).toHaveLength(1)
     expect(code).not.toMatch(/sweepCancelledTradeCapacity\(/)
-    // the flag's block ends before the start: the start is not inside `if (config.features.multisigReleaseReorgSweeper) { ... }`
-    const flagAt = code.indexOf('if (config.features.multisigReleaseReorgSweeper)')
-    expect(flagAt).toBeGreaterThan(-1)
-    let depth = 0, end = -1
-    for (let i = code.indexOf('{', flagAt); i < code.length; i++) {
-      if (code[i] === '{') depth++
-      else if (code[i] === '}' && --depth === 0) { end = i; break }
-    }
-    expect(code.indexOf('startCancelledCapacitySweep(app.log')).toBeGreaterThan(end)
+    // The start is a statement of startServer's own body: no `if`, `&&`, ternary or nested block can make it depend on a flag.
+    const file = ts.createSourceFile('app.ts', app, ts.ScriptTarget.Latest)
+    const startServer = file.statements.find((n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === 'startServer')
+    const direct = startServer!.body!.statements.filter((n) => ts.isExpressionStatement(n) && ts.isCallExpression(n.expression) && n.expression.expression.getText(file) === 'startCancelledCapacitySweep')
+    expect(direct).toHaveLength(1)
   })
 })

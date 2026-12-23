@@ -368,6 +368,13 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
         expect(mockRecord.mock.calls).toEqual([[{ escrowId: 'escrow-1', kind: 'OBSERVED_CONFIRMED', txid: TXID, observedAtHeight: 800_009, tipHeightAtObservation: 800_009 + need - 1 }]])
       })
 
+      it("in another block and shallow, Offer already blocked: its new position only, never a second invalidation", async () => {
+        reserved.mockResolvedValue({ ...GIVEN_BACK, blocked: true })
+        chain({ tip: 800_009 + need - 2, status: [at(800_009)] })
+        expect((await sweepMultisigReleaseReorgs()).requiresManualReview).toEqual([])
+        expect(mockRecord.mock.calls.map(([row]) => row.kind)).toEqual(['OBSERVED_CONFIRMED'])
+      })
+
       it("the latest observation is itself shallow, same block, still shallow: REORGED_INVALIDATED", async () => {
         mockListForEscrow.mockResolvedValue([deep(), deep({ observedAtHeight: 800_009, tipHeightAtObservation: 800_009 })])
         chain({ tip: 800_009 + need - 2, status: [at(800_009)] })
