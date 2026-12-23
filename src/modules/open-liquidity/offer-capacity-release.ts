@@ -60,17 +60,14 @@ export async function releaseOfferCapacityAfterCancel(tradeId: string): Promise<
   }
 }
 
-/**
- * Whether the reorg sweep must still observe this escrow's refund (read only): its trade holds a RESERVED reservation, or the
- * escrow has an open capacity block, whose review reads the latest recorded evidence.
- */
-export async function offerCapacityAwaitsEvidence(escrowId: string): Promise<boolean> {
-  const rows = await prisma.$queryRaw<Array<{ n: number }>>`
-    SELECT count(*)::int AS n
+/** The capacity reservation of this escrow's trade (still RESERVED, or RELEASED) and whether the escrow has an open capacity block (read only). */
+export async function offerCapacityStateForEscrow(escrowId: string): Promise<{ reserved: boolean; released: boolean; blocked: boolean }> {
+  const rows = await prisma.$queryRaw<Array<{ reserved: boolean; released: boolean; blocked: boolean }>>`
+    SELECT r."state" = 'RESERVED' AS reserved, r."state" = 'RELEASED' AS released,
+           EXISTS (SELECT 1 FROM "offer_capacity_blocks" b WHERE b."escrowId" = e."id" AND b."clearedAt" IS NULL) AS blocked
       FROM "offer_capacity_reservations" r JOIN "trades" t ON t."tradeIntentId" = r."tradeIntentId" JOIN "escrows" e ON e."tradeId" = t."id"
-     WHERE e."id" = ${escrowId}
-       AND (r."state" = 'RESERVED' OR EXISTS (SELECT 1 FROM "offer_capacity_blocks" b WHERE b."escrowId" = e."id" AND b."clearedAt" IS NULL))`
-  return (rows[0]?.n ?? 0) > 0
+     WHERE e."id" = ${escrowId}`
+  return rows[0] ?? { reserved: false, released: false, blocked: false }
 }
 
 export interface CancelledCapacitySweepResult {

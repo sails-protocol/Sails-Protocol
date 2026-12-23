@@ -60,7 +60,7 @@ import { config } from '../../config'
 import { childLogger } from '../../common/logger'
 import { escrowReleaseEvidenceRepository } from './escrow-release-evidence-repository'
 import { fetchTransactionExistence, fetchTransactionConfirmationStatus, fetchChainTipHeight, fetchOutpointSpendStatus, fetchTransactionBlock, fetchBlockHashAtHeight } from './multisig.provider'
-import { releaseOfferCapacityForEscrow, offerCapacityAwaitsEvidence } from '../open-liquidity/offer-capacity-release'
+import { releaseOfferCapacityForEscrow, offerCapacityStateForEscrow } from '../open-liquidity/offer-capacity-release'
 import { GEN2_SPEND_CONFIRMATIONS } from './gen2-gate'
 
 const log = childLogger('multisig-release-reorg-sweep')
@@ -91,15 +91,15 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
   })
 
   if (escrows.length === 0) return result
-  let backInMempool = 0
+  let payoutsReorged = 0
 
   for (const escrow of escrows) {
     const txReleaseId = escrow.txReleaseId! // query guarantees non-null
     // Capacity L3/L4: this sweep records the depth evidence the release proof reads, so it is the only path that asks for a
     // confirmed refund's capacity back. Never for COMPLETED/SPLIT (kept by rule); idempotent; a failure never stops the pass.
     // Every branch asks through here, so a refund is always observed again first (refundStillDeep below).
-    const giveBackCapacity = async () => {
-      if (escrow.status === 'REFUNDED' && (await refundStillDeep())) result.capacity.push({ escrowId: escrow.id, outcome: await releaseOfferCapacityForEscrow(escrow.id) })
+    const giveBackCapacity = async (pastSafetyWindow = false) => {
+      if (escrow.status === 'REFUNDED' && (await refundStillDeep(pastSafetyWindow))) result.capacity.push({ escrowId: escrow.id, outcome: await releaseOfferCapacityForEscrow(escrow.id) })
     }
     // The depth the release proof requires: the pilot rule for Gen-2 (L4), the escrow's own fee policy for Gen-1 (L3). 0 = no
     // policy: nothing is deepened and nothing is asked.
@@ -123,25 +123,42 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
     // `need` deep now. In another block: one new observation (append-only) and no give-back this pass. No policy, not
     // confirmed, an inconsistent block, or a failed read: no give-back (the reservation stays). A released refund whose Offer
     // is blocked is observed the same way, so the unblock review never reads a block the refund has left (the ask is a NOOP).
-    const refundStillDeep = async (): Promise<boolean> => {
+    // A released refund found in another block and shallower than `need` is recorded as REORGED_INVALIDATED: the evidence
+    // trigger blocks the Offer until a review. At the same height as a deep observation it is not (a chain that replaces that
+    // block ends higher, so the refund is still deep: a lower tip is a late explorer). Past the safety window, only a
+    // reservation still held or an open block is observed.
+    const refundStillDeep = async (pastSafetyWindow: boolean): Promise<boolean> => {
       if (need < 1) return false
       try {
-        if (!(await offerCapacityAwaitsEvidence(escrow.id))) return true // nothing left to give back, no block to review: no explorer read
+        const capacity = await offerCapacityStateForEscrow(escrow.id)
+        const givenBack = capacity.released && !capacity.blocked
+        if (!capacity.reserved && !capacity.blocked && (!givenBack || pastSafetyWindow)) return true // nothing to give back, watch or review: no explorer read
         const evidence = await escrowReleaseEvidenceRepository.listForEscrow(escrow.id)
         const latest = evidence[evidence.length - 1]
         if (!latest || (latest.kind !== 'OBSERVED_CONFIRMED' && latest.kind !== 'RECONFIRMED') || latest.txid !== txReleaseId) return false
         const block = await fetchTransactionBlock(txReleaseId)
-        const keep = (reason: string) => { log.warn({ msg: 'Refund not where it was observed; its capacity stays reserved this pass', escrowId: escrow.id, reason }); return false }
+        const keep = (reason: string) => { log.warn({ msg: 'Refund not where it was observed; no capacity is given back this pass', escrowId: escrow.id, reason }); return false }
         if (!block.confirmed || block.blockHeight === null || block.blockHash === null) return keep('not confirmed now')
         if ((await fetchBlockHashAtHeight(block.blockHeight)) !== block.blockHash) return keep(`block at height ${block.blockHeight} is not the canonical one`)
         const tipHeight = await fetchChainTipHeight()
+        const depth = tipHeight - block.blockHeight + 1
+        if (givenBack && depth < need) {
+          if (depth < 1) return keep(`tip ${tipHeight} is below its block ${block.blockHeight}`)
+          const recordedDepth = latest.observedAtHeight === null || latest.tipHeightAtObservation === null ? 0 : latest.tipHeightAtObservation - latest.observedAtHeight + 1
+          if (block.blockHeight === latest.observedAtHeight && recordedDepth >= need) return keep(`tip ${tipHeight} is below the one already observed`)
+          const reason = `Refund ${txReleaseId} changed block after its offer capacity was given back: observed at height ${latest.observedAtHeight}, now at height ${block.blockHeight} with ${depth} of ${need} confirmations.`
+          await escrowReleaseEvidenceRepository.record({ escrowId: escrow.id, kind: 'REORGED_INVALIDATED', txid: txReleaseId, note: `${reason} Manual review required.` })
+          result.requiresManualReview.push({ escrowId: escrow.id, reason })
+          payoutsReorged++
+          return false
+        }
         if (block.blockHeight !== latest.observedAtHeight) {
           await escrowReleaseEvidenceRepository.record({ escrowId: escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txReleaseId, observedAtHeight: block.blockHeight, tipHeightAtObservation: tipHeight })
           return false
         }
-        return tipHeight - block.blockHeight + 1 >= need
+        return depth >= need
       } catch (err) {
-        log.warn({ msg: 'Refund not observed again; its capacity stays reserved this pass', escrowId: escrow.id, err: err instanceof Error ? err.message : String(err) })
+        log.warn({ msg: 'Refund not observed again; no capacity is given back this pass', escrowId: escrow.id, err: err instanceof Error ? err.message : String(err) })
         return false
       }
     }
@@ -164,7 +181,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
         if (depth > config.trade.multisigReorgSafetyWindowBlocks) {
           result.buriedEnough.push(escrow.id)
           await deepenRefund(last)
-          await giveBackCapacity()
+          await giveBackCapacity(true)
           continue
         }
       }
@@ -185,7 +202,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
               note: 'Release transaction lost its confirmation and is back in the mempool after the escrow closed. Manual review required.',
             })
             result.requiresManualReview.push({ escrowId: escrow.id, reason: `Release transaction ${txReleaseId} was confirmed and is now unconfirmed (reorg): back in the mempool after the escrow closed.` })
-            backInMempool++
+            payoutsReorged++
             continue
           }
           result.stillPending.push(escrow.id)
@@ -288,8 +305,8 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
   }
 
   if (result.requiresManualReview.length || result.reconfirmed.length || result.failed.length) {
-    // A payout that left the active chain after its escrow closed is an alert, not routine output.
-    const write = backInMempool ? log.warn.bind(log) : log.info.bind(log)
+    // A payout that left the active chain, or the block it was final in, after its escrow closed is an alert, not routine output.
+    const write = payoutsReorged ? log.warn.bind(log) : log.info.bind(log)
     write({
       msg: 'MULTISIG release-leg reorg sweep completed',
       observedBaseline: result.observedBaseline.length,

@@ -199,7 +199,7 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
     let blockReads: string[]
     beforeEach(() => {
       giveBack = jest.spyOn(releaseMod, 'releaseOfferCapacityForEscrow').mockResolvedValue('RELEASED:L4_GEN2_CONFIRMED_REFUND')
-      reserved = jest.spyOn(releaseMod, 'offerCapacityAwaitsEvidence').mockResolvedValue(true)
+      reserved = jest.spyOn(releaseMod, 'offerCapacityStateForEscrow').mockResolvedValue({ reserved: true, released: false, blocked: false })
       blockReads = []
     })
     afterEach(() => { giveBack.mockRestore(); reserved.mockRestore() })
@@ -309,15 +309,58 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
       expect(mockRecord).not.toHaveBeenCalled()
     })
 
-    it("reservation already released: no re-observation and no second give-back effect (the release answers NOOP)", async () => {
-      refund(); mockListForEscrow.mockResolvedValue([deep()])
-      reserved.mockResolvedValue(false)
-      giveBack.mockResolvedValue('NOOP:already_released')
-      chain({ tip: 800_010, status: [at(800_009)] })
-      const result = await sweepMultisigReleaseReorgs()
-      expect(blockReads).toEqual([])
-      expect(mockRecord).not.toHaveBeenCalled()
-      expect(result.capacity).toEqual([{ escrowId: 'escrow-1', outcome: 'NOOP:already_released' }])
+    describe("already released", () => {
+      const GIVEN_BACK = { reserved: false, released: true, blocked: false }
+      beforeEach(() => { refund(); reserved.mockResolvedValue(GIVEN_BACK); giveBack.mockResolvedValue('NOOP:already_released'); mockListForEscrow.mockResolvedValue([deep()]) })
+
+      it("same block, within the safety window: observed, nothing recorded (the release answers NOOP)", async () => {
+        chain({ tip: 800_010, status: [at(800_000)] })
+        const result = await sweepMultisigReleaseReorgs()
+        expect(blockReads).toHaveLength(1)
+        expect(mockRecord).not.toHaveBeenCalled()
+        expect(result.capacity).toEqual([{ escrowId: 'escrow-1', outcome: 'NOOP:already_released' }])
+      })
+
+      it.each([["no open block", GIVEN_BACK, 0], ["an open block is still followed", { ...GIVEN_BACK, blocked: true }, 1]])("past the safety window: %s", async (_label, capacity, reads) => {
+        reserved.mockResolvedValue(capacity)
+        chain({ tip: 800_500, status: [at(800_000)] })
+        expect((await sweepMultisigReleaseReorgs()).buriedEnough).toEqual(['escrow-1'])
+        expect(blockReads).toHaveLength(reads)
+        expect(mockRecord).not.toHaveBeenCalled()
+      })
+
+      it("in another block and one short of the required depth: REORGED_INVALIDATED with both heights and the depth, flagged for review", async () => {
+        chain({ tip: 800_009 + need - 2, status: [at(800_009)] })
+        const result = await sweepMultisigReleaseReorgs()
+        const reason = `Refund ${TXID} changed block after its offer capacity was given back: observed at height 800000, now at height 800009 with ${need - 1} of ${need} confirmations.`
+        expect(mockRecord.mock.calls).toEqual([[{ escrowId: 'escrow-1', kind: 'REORGED_INVALIDATED', txid: TXID, note: `${reason} Manual review required.` }]])
+        expect(result.requiresManualReview).toEqual([{ escrowId: 'escrow-1', reason }])
+        expect(giveBack).not.toHaveBeenCalled()
+      })
+
+      it("in another block with exactly the required depth: its new position only", async () => {
+        chain({ tip: 800_009 + need - 1, status: [at(800_009)] })
+        expect((await sweepMultisigReleaseReorgs()).requiresManualReview).toEqual([])
+        expect(mockRecord.mock.calls).toEqual([[{ escrowId: 'escrow-1', kind: 'OBSERVED_CONFIRMED', txid: TXID, observedAtHeight: 800_009, tipHeightAtObservation: 800_009 + need - 1 }]])
+      })
+
+      it("the latest observation is itself shallow, same block, still shallow: REORGED_INVALIDATED", async () => {
+        mockListForEscrow.mockResolvedValue([deep(), deep({ observedAtHeight: 800_009, tipHeightAtObservation: 800_009 })])
+        chain({ tip: 800_009 + need - 2, status: [at(800_009)] })
+        await sweepMultisigReleaseReorgs()
+        expect(mockRecord.mock.calls.map(([row]) => row.kind)).toEqual(['REORGED_INVALIDATED'])
+      })
+
+      it.each([
+        ["same height as the deep observation, lower tip (a late explorer)", 800_000 + need - 2, 800_000, GIVEN_BACK],
+        ["the tip is below the refund's own block (inconsistent read)", 800_005, 800_009, GIVEN_BACK],
+        ["shallow in the block already recorded, Offer already blocked", 800_000 + need - 2, 800_000, { ...GIVEN_BACK, blocked: true }],
+      ])("nothing recorded: %s", async (_label, tip, height, capacity) => {
+        reserved.mockResolvedValue(capacity)
+        chain({ tip, status: [at(height)] })
+        expect((await sweepMultisigReleaseReorgs()).requiresManualReview).toEqual([])
+        expect(mockRecord).not.toHaveBeenCalled()
+      })
     })
 
     it("a completed sale is never asked: no reservation read, no block read", async () => {

@@ -98,6 +98,10 @@ npx ts-node --transpile-only scripts/resolve-held-settlement-provenance.ts --eff
   for Gen-2, the fee policy's confirmations for Gen-1). With the sweeper off, that capacity stays reserved, even if its
   evidence was already recorded. To resume, set `MULTISIG_RELEASE_REORG_SWEEPER=true` and restart the node: the next pass
   observes every refund still reserved and gives back what qualifies. No manual step.
+  A refund already given back that shows up in another block with fewer confirmations than that is recorded
+  (`REORGED_INVALIDATED`), logged for manual review, and blocks its Offer for new trades until an independent reviewer
+  clears it; existing trades, refunds and exits are not affected. The check runs once per pass, within the reorg safety
+  window, against one explorer: it is not a finality guarantee.
   While an Offer is blocked after such a release, the sweeper keeps following that refund's block: review an unblock only
   with the sweeper on and after a recent pass.
 - A recorded spend that the network refuses for good (a defect) keeps the outpoint locked until reviewed code resolves it.

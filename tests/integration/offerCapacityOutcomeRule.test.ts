@@ -396,7 +396,7 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
   })
 
   // ── 10d. a deep observation is not trusted after a failed give-back: the spend is observed again first ──────────
-  run("10d. the reorg sweep: the give-back fails with the refund 3 deep; the same refund is then mined in another block: KEEP with one new observation; once that block is 3 deep: RELEASED:L4 once; the next pass is NOOP with no explorer block read", async () => {
+  run("10d. the reorg sweep: the give-back fails with the refund 3 deep; the same refund is then mined in another block: KEEP with one new observation; once that block is 3 deep: RELEASED:L4 once; the next pass is NOOP with no new row and no block", async () => {
     const { sweepMultisigReleaseReorgs } = require('../../src/modules/open-settlement/multisig-release-reorg-sweep')
     const releaseMod = require('../../src/modules/open-liquidity/offer-capacity-release')
     const rows = async (escrowId: string) => (await db.query(`SELECT kind::text, "observedAtHeight", "tipHeightAtObservation" FROM escrow_release_evidence WHERE "escrowId"=$1 ORDER BY "recordedAt", id`, [escrowId])).rows
@@ -421,11 +421,11 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
     expect((await sweepMultisigReleaseReorgs()).capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'RELEASED:L4_GEN2_CONFIRMED_REFUND' })
     expect((await state(s.anchorRef)).state).toBe('RELEASED')
     expect(await rows(s.escrow.id)).toHaveLength(3)
-    // pass 4: already released: NOOP, no new row, no explorer block read for it
+    // pass 4: already released, same block, deep: NOOP, no new row and the Offer is not blocked
     mockChain(s.txid, 120, 104)
     expect((await sweepMultisigReleaseReorgs()).capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'NOOP:already_released' })
     expect(await rows(s.escrow.id)).toHaveLength(3)
-    expect((global.fetch as jest.Mock).mock.calls.map((c: any[]) => String(c[0])).filter((u: string) => u.includes('/block-height/104'))).toEqual([])
+    expect(await openBlocks(s.escrow.id)).toEqual([])
   })
 
   // ── 10e. same height, another block: the canonical chain has a different block at the height the spend names ────
@@ -712,6 +712,121 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
       expect(await proof(s.escrow.id)).toBe('KEEP:release_not_deep_enough')
     })
   }
+
+  // ── 14. a refund already given back that changes block: blocked while shallow, for a reviewer to clear ─────────────
+  for (const { rail, make, need, seeds, sale } of [
+    { ...refunds[0], seeds: 0xe2, sale: () => gen2Refunded(0xe9, { kind: 'RELEASE', status: 'COMPLETED' }) },
+    { ...refunds[1], seeds: 0xf2, sale: () => gen1Final(0xf9, 'COMPLETED') },
+  ]) {
+    /** Given back on a deep observation at height 100. */
+    const givenBack = async (seed: number) => {
+      const s = await make(seed)
+      await releaseEv(s.escrow.id, 'OBSERVED_CONFIRMED', s.txid, 100, 102, T(2))
+      expect(await release(db, s.anchorRef)).toMatch(/^RELEASED:/)
+      return s
+    }
+    const kinds = async (escrowId: string) => (await evidenceRows(escrowId)).map((r) => r.kind)
+    const BLOCKED = ['EVIDENCE_REORGED_INVALIDATED']
+
+    run(`14a. ${rail}, given back, then mined in another block one short of ${need}: recorded, flagged, the Offer is blocked and a new pair refused; the next passes follow it without a second block; at depth ${need} only an independent reviewer clears it; a later shallow move blocks again`, async () => {
+      const s = await givenBack(seeds)
+      mockChain(s.txid, 104 + need - 2, 104)
+      expect((await reorgSweep()).requiresManualReview.map((r: any) => r.escrowId)).toContain(s.escrow.id)
+      expect(await kinds(s.escrow.id)).toEqual(['OBSERVED_CONFIRMED', 'REORGED_INVALIDATED'])
+      expect((await db.query(`SELECT note FROM escrow_release_evidence WHERE "escrowId"=$1 AND kind='REORGED_INVALIDATED'`, [s.escrow.id])).rows[0].note)
+        .toContain(`observed at height 100, now at height 104 with ${need - 1} of ${need} confirmations`)
+      expect(await openBlocks(s.escrow.id)).toEqual(BLOCKED)
+      expect(await refusedPair(s.fx)).toContain('E25_OFFER_CAPACITY_BLOCKED')
+      await reorgSweep(); await reorgSweep()
+      expect(await kinds(s.escrow.id)).toEqual(['OBSERVED_CONFIRMED', 'REORGED_INVALIDATED', 'RECONFIRMED'])
+      mockChain(s.txid, 104 + need - 1, 104); await reorgSweep()
+      expect(await openBlocks(s.escrow.id)).toEqual(BLOCKED) // depth alone never clears it
+
+      const run8 = randomUUID().slice(0, 8), roles = [`d3_op_${run8}`, `d3_rev_${run8}`]
+      const as = async (role: string, sql: string, params: unknown[]) => {
+        const url = new URL(process.env.DATABASE_URL as string); url.username = role; url.password = 'p'
+        const c = new Client({ connectionString: url.toString() }); await c.connect()
+        try { return (await c.query(sql, params)).rows[0].r as string } finally { await c.end() }
+      }
+      await db.query(`CREATE ROLE ${roles[0]} LOGIN PASSWORD 'p'`)
+      await db.query(`CREATE ROLE ${roles[1]} LOGIN PASSWORD 'p' IN ROLE sails_capacity_reviewer`)
+      try {
+        await db.query(`GRANT EXECUTE ON FUNCTION offer_capacity_request_unblock(text, jsonb, text) TO ${roles[0]}`)
+        const blockId = (await db.query(`SELECT id FROM offer_capacity_blocks WHERE "escrowId"=$1 AND "clearedAt" IS NULL`, [s.escrow.id])).rows[0].id
+        const id = await as(roles[0], `SELECT offer_capacity_request_unblock($1,$2::jsonb,$3) AS r`, [blockId, JSON.stringify({ escrowId: s.escrow.id }), 'a'.repeat(64)])
+        expect(await as(roles[1], `SELECT offer_capacity_execute_unblock($1,$2,$3) AS r`, [id, 'b'.repeat(64), 'ab'.repeat(64)])).toBe('EXECUTED')
+      } finally {
+        for (const role of roles) { await db.query(`DROP OWNED BY ${role}`); await db.query(`DROP ROLE ${role}`) }
+      }
+      expect(await openBlocks(s.escrow.id)).toEqual([])
+      expect(await refusedPair(s.fx)).toBe('COMMITTED')
+      mockChain(s.txid, 108 + need - 2, 108); await reorgSweep()
+      expect(await openBlocks(s.escrow.id)).toEqual(BLOCKED)
+    })
+
+    run(`14b. ${rail}, no block: another block already ${need} deep (its position recorded once); still RESERVED and shallow (OBSERVED_CONFIRMED, kept); a completed sale`, async () => {
+      const deep = await givenBack(seeds + 1)
+      mockChain(deep.txid, 104 + need - 1, 104); await reorgSweep(); await reorgSweep()
+      expect(await kinds(deep.escrow.id)).toEqual(['OBSERVED_CONFIRMED', 'OBSERVED_CONFIRMED'])
+      expect(await openBlocks(deep.escrow.id)).toEqual([])
+
+      const held = await make(seeds + 2)
+      await releaseEv(held.escrow.id, 'OBSERVED_CONFIRMED', held.txid, 100, 102, T(2))
+      mockChain(held.txid, 104 + need - 2, 104); await reorgSweep()
+      expect(await kinds(held.escrow.id)).toEqual(['OBSERVED_CONFIRMED', 'OBSERVED_CONFIRMED'])
+      expect((await state(held.anchorRef)).state).toBe('RESERVED')
+      expect(await openBlocks(held.escrow.id)).toEqual([])
+
+      const sold = await sale()
+      await releaseEv(sold.escrow.id, 'OBSERVED_CONFIRMED', sold.txid, 100, 102, T(2))
+      mockChain(sold.txid, 104, 104); await reorgSweep()
+      expect(await evidenceRows(sold.escrow.id)).toHaveLength(1)
+      expect(await openBlocks(sold.escrow.id)).toEqual([])
+    })
+
+    run(`14c. ${rail}, given back, nothing recorded and no block: same height with a lower tip; a tip below its block; a failed re-observation; past the safety window (no explorer read)`, async () => {
+      const s = await givenBack(seeds + 3)
+      const untouched = async () => { expect(await evidenceRows(s.escrow.id)).toHaveLength(1); expect(await openBlocks(s.escrow.id)).toEqual([]) }
+      mockChain(s.txid, 100 + need - 2, 100); await reorgSweep(); await untouched()
+      mockChain(s.txid, 102, 104); await reorgSweep(); await untouched()
+      mockChain(s.txid, 104, 104)
+      const chain = global.fetch; let reads = 0
+      global.fetch = jest.fn(async (url: string) => (url.includes(`/tx/${s.txid}/status`) && ++reads > 1 ? { ok: false, status: 400, json: async () => ({}) } : chain(url))) as any
+      await reorgSweep(); expect(reads).toBeGreaterThan(1); await untouched()
+      mockChain(s.txid, 10_100, 10_100)
+      expect((await reorgSweep()).buriedEnough).toContain(s.escrow.id)
+      expect((global.fetch as jest.Mock).mock.calls.filter((c: any[]) => String(c[0]).includes(s.txid))).toEqual([])
+      await untouched()
+    })
+
+    run(`14d. ${rail}, given back while the latest observation is already shallow (another pass recorded it): the next pass blocks; two passes at once open one block`, async () => {
+      const s = await givenBack(seeds + 4)
+      await releaseEv(s.escrow.id, 'OBSERVED_CONFIRMED', s.txid, 104, 104, T(3))
+      expect(await openBlocks(s.escrow.id)).toEqual([])
+      mockChain(s.txid, 104 + need - 2, 104); await reorgSweep()
+      expect(await openBlocks(s.escrow.id)).toEqual(BLOCKED)
+
+      const both = await givenBack(seeds + 5)
+      mockChain(both.txid, 104 + need - 2, 104)
+      await Promise.all([reorgSweep(), reorgSweep()])
+      expect(await openBlocks(both.escrow.id)).toEqual(BLOCKED)
+    })
+  }
+
+  run("14e. with the Offer blocked by one refund, another trade of the same Offer still closes: its own refund is given back", async () => {
+    const s = await gen1Final(0xef, 'REFUNDED')
+    const other = await s.fx.committedPair()
+    const esc = await s.fx.createTestEscrow({ type: 'MULTISIG', status: 'CREATED' }, { tradeId: other.tradeId, pairId: other.pairId })
+    const txid = hex32()
+    await setEscrow(esc.id, `status='REFUNDED'::"EscrowStatus", "txReleaseId"='${txid}', "feePolicyVersionId"=(SELECT "feePolicyVersionId" FROM commitment_pairs WHERE id='${other.pairId}')`)
+    await fundingEv(esc.id, 'OBSERVED_CONFIRMED', T(1))
+    await releaseEv(s.escrow.id, 'OBSERVED_CONFIRMED', s.txid, 100, 102, T(2))
+    expect(await release(db, s.anchorRef)).toMatch(/^RELEASED:/)
+    mockChain(s.txid, 104, 104); await reorgSweep()
+    expect(await openBlocks(s.escrow.id)).toHaveLength(1)
+    mockChain(txid, 102, 100)
+    expect((await reorgSweep()).capacity).toContainEqual({ escrowId: esc.id, outcome: 'RELEASED:L3_FINALIZED_SETTLEMENT' })
+  })
 
   run("13e. with the reorg sweeper off, the real timer still gives back a cancellation without escrow (L1) and a never-funded refund (L2), reads no explorer, and keeps a refund with recorded evidence", async () => {
     const { config } = require('../../src/config')
