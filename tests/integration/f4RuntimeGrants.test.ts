@@ -184,7 +184,7 @@ describe('F4 S1 - runtime track (sails_runtime, column-level grants)', () => {
       VALUES (gen_random_uuid()::text,'o','l','a','p',0.00000001,1,1000000,1,'x')`))).toBe('42501')
   })
 
-  it("7b. filing an unblock request: the requester's own login only, directly granted; never the runtime (also on a database where it or PUBLIC held it before the grants file ran), the reviewer or PUBLIC, not even through a role", async () => {
+  it("7b. filing an unblock request: the requester's own login only, directly granted; never the runtime (also on a database where it or PUBLIC held it before the grants file ran), the reviewer or PUBLIC, not even through a role; the grants file leaves none of the five callable functions to PUBLIC", async () => {
     const FN = 'offer_capacity_request_unblock(text, jsonb, text)', requester = `f4_req_${NAME.slice(-8)}`
     const can = async (role: string, fn = FN) => (await su.query(`SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok`, [role, fn])).rows[0].ok as boolean
     const call = (c: Client) => code(c.query(`SELECT offer_capacity_request_unblock('no-such-block', '{}'::jsonb, 'k')`))
@@ -199,12 +199,19 @@ describe('F4 S1 - runtime track (sails_runtime, column-level grants)', () => {
       const req = new Client({ connectionString: urlFor(requester, 'p') }); await req.connect()
       try {
         expect(await call(req)).toBe('E2510') // the function itself answers: unknown block
-        // a database where the runtime and PUBLIC hold it, then the grants file again
-        await su.query(`GRANT EXECUTE ON FUNCTION ${FN} TO PUBLIC, sails_runtime`)
-        expect([await can('sails_runtime'), await can('sails_capacity_reviewer')]).toEqual([true, true])
+        // a database where PUBLIC holds the five callable functions and the runtime this one, then the grants file again
+        const EXEC = 'offer_capacity_execute_unblock(text, text, text)', RELEASE = 'offer_capacity_try_release(text)', PROOF = 'offer_capacity_settlement_proof(text)'
+        const ABSENCE = 'gen2_record_deposit_absence(text, text, integer, integer, integer, text)', FIVE = [FN, EXEC, RELEASE, PROOF, ABSENCE]
+        const allowed = async (role: string) => { const out: string[] = []; for (const f of FIVE) if (await can(role, f)) out.push(f); return out }
+        await su.query(`GRANT EXECUTE ON FUNCTION ${FIVE.join(', ')} TO PUBLIC`)
+        await su.query(`GRANT EXECUTE ON FUNCTION ${FN} TO sails_runtime`)
+        for (const role of ['public', 'sails_runtime', 'sails_capacity_reviewer', requester]) expect([role, await allowed(role)]).toEqual([role, FIVE])
         const mig = new Client({ connectionString: urlFor('sails_migrator', MIGRATOR_PW) }); await mig.connect()
         try { await mig.query(readFileSync(path.join(ROOT, 'scripts', 'db', 'runtime-grants.sql'), 'utf8')) } finally { await mig.end() }
-        expect([await can('sails_runtime'), await can('sails_capacity_reviewer')]).toEqual([false, false])
+        expect(await allowed('public')).toEqual([])
+        expect(await allowed('sails_runtime')).toEqual([RELEASE, ABSENCE])
+        expect(await allowed('sails_capacity_reviewer')).toEqual([EXEC])
+        expect(await allowed(requester)).toEqual([FN])
         expect(await call(rt)).toBe('42501')
         expect(await call(req)).toBe('E2510') // the requester's own grant stays
       } finally { await req.end() }

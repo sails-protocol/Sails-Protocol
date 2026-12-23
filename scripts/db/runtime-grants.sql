@@ -204,9 +204,11 @@ BEGIN
   EXECUTE format('GRANT USAGE ON SCHEMA sails_meta TO %I', runtime_role);
   EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA sails_meta FROM %I', runtime_role);
   EXECUTE format('GRANT SELECT ON sails_meta.runtime_table_class, sails_meta.runtime_column_update TO %I', runtime_role);
-  -- M-1b (GK B8): EXECUTE of the SECURITY DEFINER functions is revoked from PUBLIC by migration 20261122134000; the runtime gets try_release only.
-  -- An unblock is requested with the requester's own login (docs/DEPLOYMENT.md 6.3). The REVOKE leaves that login's direct grant alone.
-  EXECUTE format('REVOKE EXECUTE ON FUNCTION offer_capacity_request_unblock(text, jsonb, text) FROM PUBLIC, %I', runtime_role);
+  -- The callable SECURITY DEFINER functions belong to named roles only: the same state the migrations leave, set again on every run.
+  -- Direct grants stay (the requester's and the reviewer's, docs/DEPLOYMENT.md 6.3). Never ON ALL FUNCTIONS: triggers call some as the writer.
+  EXECUTE 'REVOKE EXECUTE ON FUNCTION offer_capacity_request_unblock(text, jsonb, text) FROM PUBLIC';
+  EXECUTE 'REVOKE EXECUTE ON FUNCTION offer_capacity_execute_unblock(text, text, text), offer_capacity_try_release(text), offer_capacity_settlement_proof(text), gen2_record_deposit_absence(text, text, integer, integer, integer, text) FROM PUBLIC';
+  EXECUTE format('REVOKE EXECUTE ON FUNCTION offer_capacity_request_unblock(text, jsonb, text) FROM %I', runtime_role);
   EXECUTE format('GRANT EXECUTE ON FUNCTION offer_capacity_try_release(text) TO %I', runtime_role);
   -- Capacity L5 (migration 20261222130000): the one writer of deposit absence facts; EXECUTE is revoked from PUBLIC by that migration.
   EXECUTE format('GRANT EXECUTE ON FUNCTION gen2_record_deposit_absence(text, text, integer, integer, integer, text) TO %I', runtime_role);
