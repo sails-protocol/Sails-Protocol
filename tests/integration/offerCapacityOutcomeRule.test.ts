@@ -316,14 +316,14 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
 
   // ── 10. the reorg sweep is the main path for a confirmed refund ────────────────────────────────────────────────
   const blockHashAt = (h: number) => h.toString(16).padStart(64, '0')
-  function mockChain(txid: string, tipHeight: number, blockHeight: number) {
+  function mockChain(txid: string, tipHeight: number, blockHeight: number, canonicalAt: (h: number) => string = blockHashAt) {
     const tx = new (require('bitcoinjs-lib').Transaction)()
     tx.addInput(Buffer.alloc(32, 0xee), 0); tx.addOutput(Buffer.from(`0014${'22'.repeat(20)}`, 'hex'), 1000n)
     global.fetch = jest.fn(async (url: string) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, status: 200, text: async () => String(tipHeight) } as any
       if (url.includes(`/tx/${txid}/hex`)) return { ok: true, status: 200, text: async () => tx.toHex() } as any
       if (url.includes(`/tx/${txid}/status`)) return { ok: true, status: 200, json: async () => ({ confirmed: true, block_height: blockHeight, block_hash: blockHashAt(blockHeight) }) } as any
-      if (url.includes('/block-height/')) return { ok: true, status: 200, text: async () => blockHashAt(Number(url.split('/block-height/')[1])) } as any // the canonical chain
+      if (url.includes('/block-height/')) return { ok: true, status: 200, text: async () => canonicalAt(Number(url.split('/block-height/')[1])) } as any // the canonical chain
       return { ok: false, status: 400, json: async () => ({}), text: async () => '' } as any // every other escrow of the shared database: a failed read
     }) as any
   }
@@ -420,6 +420,20 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
     expect((await sweepMultisigReleaseReorgs()).capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'NOOP:already_released' })
     expect(await rows(s.escrow.id)).toHaveLength(3)
     expect((global.fetch as jest.Mock).mock.calls.map((c: any[]) => String(c[0])).filter((u: string) => u.includes('/block-height/104'))).toEqual([])
+  })
+
+  // ── 10e. same height, another block: the canonical chain has a different block at the height the spend names ────
+  run("10e. the reorg sweep: a Gen-2 refund 3 deep whose block at that height is not the canonical one is KEEP, nothing is recorded and the reservation stays RESERVED; with the canonical block it is RELEASED:L4", async () => {
+    const { sweepMultisigReleaseReorgs } = require('../../src/modules/open-settlement/multisig-release-reorg-sweep')
+    const rows = async (escrowId: string) => (await db.query(`SELECT kind::text FROM escrow_release_evidence WHERE "escrowId"=$1`, [escrowId])).rows
+    const s = await gen2Refunded(0xd8)
+    await releaseEv(s.escrow.id, 'OBSERVED_CONFIRMED', s.txid, 100, 102, T(2)) // 3 deep when recorded
+    mockChain(s.txid, 104, 100, () => 'cd'.repeat(32)) // the spend says block 100, the canonical chain has another block there
+    expect((await sweepMultisigReleaseReorgs()).capacity.map((c: any) => c.escrowId)).not.toContain(s.escrow.id)
+    expect((await state(s.anchorRef)).state).toBe('RESERVED')
+    expect(await rows(s.escrow.id)).toHaveLength(1)
+    mockChain(s.txid, 104, 100) // the same spend in the canonical block
+    expect((await sweepMultisigReleaseReorgs()).capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'RELEASED:L4_GEN2_CONFIRMED_REFUND' })
   })
 
   // ── 10c. invalidation evidence after a real L4 or L5 release blocks the Offer's capacity ─────────────────────
