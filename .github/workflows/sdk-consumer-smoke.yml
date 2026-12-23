@@ -9,6 +9,7 @@ on:
       - 'packages/sails-p2p-schemas/**'
       - 'packages/sails-sdk/**'
       - 'packages/sdk-react/**'
+      - 'package-lock.json'
       - 'scripts/sdk-consumer-smoke.mjs'
       - '.github/workflows/sdk-consumer-smoke.yml'
 
@@ -51,7 +52,10 @@ jobs:
           for d in packages/sails-p2p-schemas packages/sails-sdk packages/sdk-react; do
             (cd "$d" && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/sdk-tgz")
             tar -tzf "$RUNNER_TEMP"/sdk-tgz/*"$(node -p "require('./$d/package.json').name.split('/')[1]")"-*.tgz > "$RUNNER_TEMP/contents.txt"
-            ! grep -E '(^|/)(src|tests|node_modules|\.git)(/|$)|(^|/)\.env($|/)|\.(pem|key)$' "$RUNNER_TEMP/contents.txt"
+            # `! grep` would not stop the step under set -e: fail explicitly on every package.
+            if grep -E '(^|/)(src|tests|node_modules|\.git)(/|$)|(^|/)\.env($|/)|\.(pem|key)$' "$RUNNER_TEMP/contents.txt"; then
+              echo "$d: unexpected file in the tarball" >&2; exit 1
+            fi
           done
 
       - name: Consumer smoke

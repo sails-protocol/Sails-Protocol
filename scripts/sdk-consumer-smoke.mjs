@@ -17,6 +17,10 @@ const EXPECT = { // a few names per entry that an integrator uses; the full API 
   '@satsails/p2p-trading-sdk/bitcoin': ['registerBitcoinEscrowChain'],
   '@satsails/sdk-react': ['SailsProvider', 'ReputationBadge', 'TradeCard'],
 }
+// Never inherit a user ~/.npmrc (it may hold a token): npm gets an empty user config unless one is given explicitly.
+if (!process.env.npm_config_userconfig && !process.env.NPM_CONFIG_USERCONFIG) {
+  process.env.npm_config_userconfig = join(mkdtempSync(join(tmpdir(), 'sdk-npmrc-')), 'empty.npmrc'); writeFileSync(process.env.npm_config_userconfig, '')
+}
 const run = (cmd, cwd = app) => execSync(cmd, { cwd, stdio: 'inherit', shell: true })
 const fail = (msg) => { console.error(`FAIL ${msg}`); process.exitCode = 1 }
 
