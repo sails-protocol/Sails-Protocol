@@ -60,7 +60,7 @@ import { config } from '../../config'
 import { childLogger } from '../../common/logger'
 import { escrowReleaseEvidenceRepository } from './escrow-release-evidence-repository'
 import { fetchTransactionExistence, fetchTransactionConfirmationStatus, fetchChainTipHeight, fetchOutpointSpendStatus, fetchTransactionBlock, fetchBlockHashAtHeight } from './multisig.provider'
-import { releaseOfferCapacityForEscrow, offerCapacityReservedForEscrow } from '../open-liquidity/offer-capacity-release'
+import { releaseOfferCapacityForEscrow, offerCapacityAwaitsEvidence } from '../open-liquidity/offer-capacity-release'
 import { GEN2_SPEND_CONFIRMATIONS } from './gen2-gate'
 
 const log = childLogger('multisig-release-reorg-sweep')
@@ -91,7 +91,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
   })
 
   if (escrows.length === 0) return result
-  let gen2BackInMempool = 0
+  let backInMempool = 0
 
   for (const escrow of escrows) {
     const txReleaseId = escrow.txReleaseId! // query guarantees non-null
@@ -121,11 +121,12 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
     // The proof reads the latest RECORDED observation, never the chain. Before a refund whose capacity is still reserved is
     // asked, its spend is observed again: confirmed, in the block the canonical chain has at that height (same hash), and
     // `need` deep now. In another block: one new observation (append-only) and no give-back this pass. No policy, not
-    // confirmed, an inconsistent block, or a failed read: no give-back (the reservation stays).
+    // confirmed, an inconsistent block, or a failed read: no give-back (the reservation stays). A released refund whose Offer
+    // is blocked is observed the same way, so the unblock review never reads a block the refund has left (the ask is a NOOP).
     const refundStillDeep = async (): Promise<boolean> => {
       if (need < 1) return false
       try {
-        if (!(await offerCapacityReservedForEscrow(escrow.id))) return true // nothing left to give back: no explorer read
+        if (!(await offerCapacityAwaitsEvidence(escrow.id))) return true // nothing left to give back, no block to review: no explorer read
         const evidence = await escrowReleaseEvidenceRepository.listForEscrow(escrow.id)
         const latest = evidence[evidence.length - 1]
         if (!latest || (latest.kind !== 'OBSERVED_CONFIRMED' && latest.kind !== 'RECONFIRMED') || latest.txid !== txReleaseId) return false
@@ -173,17 +174,18 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
         if (!existence.confirmed) {
           // World B — mempool-only. With no confirmed baseline, nothing was
           // ever confirmed to reorg away; nothing to record yet. For a Gen-2
-          // escrow with one, the confirmed payout lost its block and went back
+          // escrow, or a Gen-1 refund, with one, the confirmed payout lost its block and went back
           // to the mempool: the escrow closed on a spend that is no longer in
           // the active chain. Recorded once and flagged; RECONFIRMED below when
-          // it is mined again. Gen-1 (MULTISIG) keeps its existing behaviour.
-          if (escrow.type === 'MULTISIG_TAPROOT' && last && (last.kind === 'OBSERVED_CONFIRMED' || last.kind === 'RECONFIRMED')) {
+          // it is mined again. Other Gen-1 (MULTISIG) closures keep their
+          // existing behaviour.
+          if ((escrow.type === 'MULTISIG_TAPROOT' || escrow.status === 'REFUNDED') && last && (last.kind === 'OBSERVED_CONFIRMED' || last.kind === 'RECONFIRMED')) {
             await escrowReleaseEvidenceRepository.record({
               escrowId: escrow.id, kind: 'REORGED_INVALIDATED', txid: txReleaseId,
               note: 'Release transaction lost its confirmation and is back in the mempool after the escrow closed. Manual review required.',
             })
             result.requiresManualReview.push({ escrowId: escrow.id, reason: `Release transaction ${txReleaseId} was confirmed and is now unconfirmed (reorg): back in the mempool after the escrow closed.` })
-            gen2BackInMempool++
+            backInMempool++
             continue
           }
           result.stillPending.push(escrow.id)
@@ -286,8 +288,8 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
   }
 
   if (result.requiresManualReview.length || result.reconfirmed.length || result.failed.length) {
-    // A Gen-2 payout that left the active chain after its escrow closed is an alert, not routine output.
-    const write = gen2BackInMempool ? log.warn.bind(log) : log.info.bind(log)
+    // A payout that left the active chain after its escrow closed is an alert, not routine output.
+    const write = backInMempool ? log.warn.bind(log) : log.info.bind(log)
     write({
       msg: 'MULTISIG release-leg reorg sweep completed',
       observedBaseline: result.observedBaseline.length,

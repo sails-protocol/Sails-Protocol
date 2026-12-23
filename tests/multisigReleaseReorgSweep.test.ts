@@ -199,7 +199,7 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
     let blockReads: string[]
     beforeEach(() => {
       giveBack = jest.spyOn(releaseMod, 'releaseOfferCapacityForEscrow').mockResolvedValue('RELEASED:L4_GEN2_CONFIRMED_REFUND')
-      reserved = jest.spyOn(releaseMod, 'offerCapacityReservedForEscrow').mockResolvedValue(true)
+      reserved = jest.spyOn(releaseMod, 'offerCapacityAwaitsEvidence').mockResolvedValue(true)
       blockReads = []
     })
     afterEach(() => { giveBack.mockRestore(); reserved.mockRestore() })
@@ -353,7 +353,7 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
     expect(mockRecord).not.toHaveBeenCalled()
   })
 
-  it("World B after a confirmed baseline, Gen-1 (MULTISIG): unchanged, still pending and nothing recorded", async () => {
+  it("World B after a confirmed baseline, Gen-1 (MULTISIG) completed sale: unchanged, still pending and nothing recorded", async () => {
     mockEscrowFindMany.mockResolvedValue([escrowFixture()])
     mockListForEscrow.mockResolvedValue([confirmedEvidence()])
     mockChain({ tipHeight: 800_010, existence: { exists: true, confirmed: false }, outspend: { spent: true, txid: TXID } })
@@ -365,8 +365,11 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
     expect(mockRecord).not.toHaveBeenCalled()
   })
 
-  it("World B after a confirmed baseline, Gen-2: the closed escrow's payout lost its block and is back in the mempool — recorded once and flagged", async () => {
-    mockEscrowFindMany.mockResolvedValue([escrowFixture({ type: 'MULTISIG_TAPROOT' })])
+  it.each([
+    ["Gen-2 completed sale", { type: 'MULTISIG_TAPROOT' }],
+    ["Gen-1 refund", { status: 'REFUNDED' }],
+  ])("World B after a confirmed baseline, %s: the closed escrow's payout lost its block and is back in the mempool — recorded once and flagged", async (_label, escrow) => {
+    mockEscrowFindMany.mockResolvedValue([escrowFixture(escrow)])
     mockListForEscrow.mockResolvedValue([confirmedEvidence()])
     mockChain({ tipHeight: 800_010, existence: { exists: true, confirmed: false }, outspend: { spent: true, txid: TXID } })
 

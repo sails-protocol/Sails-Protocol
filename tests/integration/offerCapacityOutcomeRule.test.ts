@@ -103,9 +103,8 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
     return { ...s, txid }
   }
   /** A Gen-1 escrow funded and closed with a recorded payout (txid), in the given terminal status; the fixture policy depth is 2. */
-  async function gen1Final(seed: number, status: string, capacity?: string) {
+  async function gen1Final(seed: number, status: string, capacity?: string, txid = hex32()) {
     const s = await scenario(seed, 'MULTISIG', { status: 'CREATED', multisigAddr: `tb1qfunded-${randomUUID()}`, txLockId: `lock-${randomUUID()}`, txLockVout: 0 }, capacity)
-    const txid = hex32()
     await setEscrow(s.escrow.id, `status='${status}'::"EscrowStatus", "txReleaseId"='${txid}', "feePolicyVersionId"=(SELECT "feePolicyVersionId" FROM commitment_pairs WHERE id='${s.pairId}')`)
     await fundingEv(s.escrow.id, 'OBSERVED_CONFIRMED', T(1))
     return { ...s, txid }
@@ -646,6 +645,73 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
     expect((await evidenceRows(s.escrow.id))[1]).toEqual({ kind: 'OBSERVED_CONFIRMED', observedAtHeight: 10_090, tipHeightAtObservation: 10_100 })
     expect((await reorgSweep()).capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'RELEASED:L3_FINALIZED_SETTLEMENT' })
   })
+
+  run("13f. a Gen-1 refund given back, then back in the mempool: the sweep records it, the Offer is blocked and a new pair is refused; a Gen-1 completed sale in the same place records and blocks nothing", async () => {
+    const bitcoin = require('bitcoinjs-lib')
+    const payout = () => {
+      const tx = new bitcoin.Transaction(); const prev = hex32()
+      tx.addInput(Buffer.from(prev, 'hex').reverse(), 0); tx.addOutput(Buffer.from(`0014${'22'.repeat(20)}`, 'hex'), 1000n)
+      return { txid: tx.getId() as string, hex: tx.toHex() as string, prev }
+    }
+    const inMempool = (p: ReturnType<typeof payout>) => {
+      global.fetch = jest.fn(async (url: string) => {
+        if (url.includes('/blocks/tip/height')) return { ok: true, status: 200, text: async () => '103' } as any
+        if (url.endsWith(`/tx/${p.txid}/hex`)) return { ok: true, status: 200, text: async () => p.hex } as any
+        if (url.endsWith(`/tx/${p.txid}/status`)) return { ok: true, status: 200, json: async () => ({ confirmed: false }) } as any
+        if (url.endsWith(`/tx/${p.prev}/outspend/0`)) return { ok: true, status: 200, json: async () => ({ spent: true, txid: p.txid }) } as any
+        return { ok: false, status: 400, json: async () => ({}), text: async () => '' } as any
+      }) as any
+    }
+    const p = payout(); const s = await gen1Final(0xcc, 'REFUNDED', undefined, p.txid)
+    mockChain(s.txid, 102, 100)
+    expect((await reorgSweep()).capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'RELEASED:L3_FINALIZED_SETTLEMENT' })
+    inMempool(p)
+    expect((await reorgSweep()).requiresManualReview.map((r: any) => r.escrowId)).toContain(s.escrow.id)
+    expect((await evidenceRows(s.escrow.id)).map((r) => r.kind)).toEqual(['OBSERVED_CONFIRMED', 'REORGED_INVALIDATED'])
+    expect(await openBlocks(s.escrow.id)).toEqual(['EVIDENCE_REORGED_INVALIDATED'])
+    expect(await refusedPair(s.fx)).toContain('E25_OFFER_CAPACITY_BLOCKED')
+    await reorgSweep() // still unconfirmed: not recorded twice
+    expect(await evidenceRows(s.escrow.id)).toHaveLength(2)
+
+    const q = payout(); const sale = await gen1Final(0xcd, 'COMPLETED', undefined, q.txid)
+    await releaseEv(sale.escrow.id, 'OBSERVED_CONFIRMED', sale.txid, 100, 102, T(2))
+    inMempool(q)
+    expect((await reorgSweep()).stillPending).toContain(sale.escrow.id)
+    expect(await evidenceRows(sale.escrow.id)).toHaveLength(1)
+    expect(await openBlocks(sale.escrow.id)).toEqual([])
+  })
+
+  for (const { rail, make, need, seeds } of [{ ...refunds[0], seeds: [0xce, 0xcf] }, { ...refunds[1], seeds: [0xda, 0xdb] }]) {
+    // the criterion the reviewer's function reads for a blocked escrow of this rail
+    const proof = async (escrowId: string) => (await db.query(`SELECT ${rail === 'Gen-2' ? 'offer_capacity_release_proof' : 'offer_capacity_settlement_proof'}($1) AS r`, [escrowId])).rows[0].r as string
+    const blockedRefund = async (seed: number) => {
+      const s = await make(seed)
+      await releaseEv(s.escrow.id, 'OBSERVED_CONFIRMED', s.txid, 100, 102, T(2))
+      expect(await release(db, s.anchorRef)).toMatch(/^RELEASED:/)
+      await releaseEv(s.escrow.id, 'REORGED_INVALIDATED', s.txid, null, null, T(3))
+      expect(await openBlocks(s.escrow.id)).toEqual(['EVIDENCE_REORGED_INVALIDATED'])
+      return s
+    }
+
+    run(`13g. ${rail}, blocked after its release: mined again shallow, then in another block: the sweep follows it to depth ${need}, so the unblock proof is not stuck; the block itself stays`, async () => {
+      const s = await blockedRefund(seeds[0])
+      mockChain(s.txid, 104, 104); await reorgSweep() // RECONFIRMED, 1 deep
+      mockChain(s.txid, 106, 106); await reorgSweep() // moved, never seen unconfirmed
+      expect(await proof(s.escrow.id)).toBe('KEEP:release_not_deep_enough')
+      mockChain(s.txid, 106 + need - 1, 106); await reorgSweep()
+      expect(await proof(s.escrow.id)).toMatch(/^FINAL:/)
+      expect((await evidenceRows(s.escrow.id)).slice(-2).map((r) => [r.observedAtHeight, r.tipHeightAtObservation])).toEqual([[106, 106], [106, 106 + need - 1]])
+      expect(await openBlocks(s.escrow.id)).toHaveLength(1)
+    })
+
+    run(`13h. ${rail}, blocked after its release: a deep reconfirmation is not trusted once the refund moved to another block: the unblock proof becomes KEEP`, async () => {
+      const s = await blockedRefund(seeds[1])
+      mockChain(s.txid, 110, 104); await reorgSweep()
+      expect(await proof(s.escrow.id)).toMatch(/^FINAL:/)
+      mockChain(s.txid, 111, 111); await reorgSweep()
+      expect(await proof(s.escrow.id)).toBe('KEEP:release_not_deep_enough')
+    })
+  }
 
   run("13e. with the reorg sweeper off, the real timer still gives back a cancellation without escrow (L1) and a never-funded refund (L2), reads no explorer, and keeps a refund with recorded evidence", async () => {
     const { config } = require('../../src/config')
