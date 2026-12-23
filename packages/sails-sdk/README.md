@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/@satsails/p2p-trading-sdk.svg)](https://www.npmjs.com/package/@satsails/p2p-trading-sdk)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](../../LICENSE)
-[![CI](https://github.com/alan-schramm/Sails-Protocol/actions/workflows/ci.yml/badge.svg)](https://github.com/alan-schramm/Sails-Protocol/actions/workflows/ci.yml)
+[![CI](https://github.com/sails-protocol/Sails-Protocol/actions/workflows/ci.yml/badge.svg)](https://github.com/sails-protocol/Sails-Protocol/actions/workflows/ci.yml)
 
 The single typed client a wallet/fintech imports to reach every Sails
 Protocol module (OpenIdentity, OpenLiquidity, OpenP2P, OpenSettlement,
