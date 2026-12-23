@@ -641,7 +641,9 @@ comes; rehearsed above against a local instance via a throwaway
 4. Spot-check row counts against whatever monitoring/last-known-good
    numbers exist for the source (exact match is the expected outcome —
    `pg_dump`/`pg_restore` do not silently drop rows).
-5. Only then repoint the application's own `DATABASE_URL` at the
+5. Set the roles and permissions again (§6.3): `scripts/db/bootstrap-roles.js`,
+   then `scripts/db/runtime-grants.sql`, then the requester's `GRANT` statements.
+6. Only then repoint the application's own `DATABASE_URL` at the
    restored instance.
 
 ### Verification procedure (what "restore succeeded" actually means)
