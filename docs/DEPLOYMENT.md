@@ -643,11 +643,11 @@ comes; rehearsed above against a local instance via a throwaway
    `pg_dump`/`pg_restore` do not silently drop rows).
 5. Set the roles and permissions again (§6.3), in this order, with the
    application stopped: `DROP SCHEMA IF EXISTS sails_meta CASCADE;` in the
-   restored database (administrator; the grant step creates it again, owned by
-   the migrator), `scripts/db/bootstrap-roles.js` (administrator), then
+   restored database (administrator; it holds only the privilege classification,
+   and the grant step creates it again, owned by the migrator), `scripts/db/bootstrap-roles.js` (administrator), then
    `scripts/migrate-deploy-safe.sh` (migrator; it also applies
    `scripts/db/runtime-grants.sql`), then the requester's and the reviewer's
-   statements of §6.3.
+   statements of §6.3 (`CREATE ROLE` only for a login that does not exist yet).
 6. Check them with the query in §6.3.
 7. Only after that check, repoint the application's own `DATABASE_URL` at
    the restored instance and start it.
@@ -726,16 +726,21 @@ GRANT CONNECT ON DATABASE <database> TO <reviewer>;
 GRANT EXECUTE ON FUNCTION public.offer_capacity_execute_unblock(text, text, text) TO sails_capacity_reviewer; -- set by the migrations; repeat it after a restore (§6.2)
 ```
 
-Check (superusers and `sails_migrator`, the owner, aside): `request_unblock` lists only the requester, `execute_unblock` only the
-reviewer and `sails_capacity_reviewer`.
+Check (superusers and `sails_migrator`, the owner, aside). Expected: `request_unblock` only the requester; `execute_unblock` only
+the reviewer and `sails_capacity_reviewer`; `try_release` and `gen2_record_deposit_absence` only `sails_runtime`;
+`settlement_proof` nobody. On RDS the administrator is also listed, as a member of `sails_migrator`.
 
 ```sql
 SELECT p.proname, r.rolname FROM pg_proc p CROSS JOIN pg_roles r
- WHERE p.proname IN ('offer_capacity_request_unblock', 'offer_capacity_execute_unblock') AND NOT r.rolsuper
+ WHERE p.proname IN ('offer_capacity_request_unblock', 'offer_capacity_execute_unblock', 'offer_capacity_try_release',
+   'gen2_record_deposit_absence', 'offer_capacity_settlement_proof') AND NOT r.rolsuper
    AND r.rolname <> 'sails_migrator' AND has_function_privilege(r.oid, p.oid, 'EXECUTE') ORDER BY 1, 2;
 ```
 
-It reads no table: whoever operates the node gives it the block's id. Procedure: `docs/GEN2_SPEND_RECONCILIATION_RUNBOOK.md`.
+The self-host kit restores with the backup's own permissions and stops at the first error: on a new machine, create the
+requester's login (`CREATE ROLE` only) before restoring.
+
+The requester reads no table: whoever operates the node gives it the block's id. Procedure: `docs/GEN2_SPEND_RECONCILIATION_RUNBOOK.md`.
 
 Runtime privileges are per table, from the explicit classification in
 `scripts/db/runtime-grants.sql`: `read` (SELECT), `append` (SELECT, INSERT),
@@ -755,8 +760,8 @@ reads which migrations are applied only through `public.sails_migration_state()`
 the runtime role alone (`scripts/db/runtime-grants.sql`). The production boot check (`runtime-privileges.ts`) refuses
 to start if the function is missing, differently defined, owned by an elevated role or by the runtime, executable by
 PUBLIC, or not executable by the runtime. A function created by the administrator (for example by a restore run as a
-superuser) would execute as a superuser: after such a restore, run `scripts/db/bootstrap-roles.js`, which hands the
-ownership of the functions in schema `public` back to the migration role, and then the migration job.
+superuser) would execute as a superuser: after such a restore, follow §6.2 from step 5. `scripts/db/bootstrap-roles.js` hands the
+ownership of the functions in schema `public` back to the migration role before the migration job runs.
 
 **Behaviour change and deploy order.** A server of this version in production refuses to start when the function is missing
 (the code is new, the database is not migrated yet): run the migration job of the same version first. The kit's `update`
@@ -837,7 +842,7 @@ can stay in place: they do not change any row.
   trigger; from here on that is credential custody, not a technical control.
 - Restore (§6.2): `pg_restore --disable-triggers` needs a superuser and the
   write-once triggers can reject restored rows; restore as the administrator into
-  an empty database, then run step 1 and step 2 before pointing the runtime at it.
+  an empty database, then follow §6.2 from step 5 before pointing the runtime at it.
 - A runtime write path missing from the classification fails with SQLSTATE 42501
   (permission denied); the CI lane "Critical flows as the restricted runtime role"
   re-runs the critical real-Postgres suites as `sails_runtime` to catch it.
