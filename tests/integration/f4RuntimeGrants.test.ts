@@ -170,11 +170,10 @@ describe('F4 S1 - runtime track (sails_runtime, column-level grants)', () => {
     for (const p of ['INSERT', 'UPDATE', 'DELETE']) expect([p, await tbl(p)]).toEqual([p, false])
     expect(await colUpdate('offer_capacity', 'unblockProof')).toBe(false)
     for (const c of ['capacityTotal', 'capacityRevision', 'declaration', 'declarationSignature']) expect([c, await colUpdate('offer_capacity', c)]).toEqual([c, true])
-    // GK B8: the runtime may call only try_release and request_unblock (grants really applied here); the internals are for no application role
+    // GK B8: the runtime may call only try_release (grants really applied here); the internals are for no application role
     const can = async (fn: string) => (await su.query(`SELECT has_function_privilege('sails_runtime', $1, 'EXECUTE') AS ok`, [fn])).rows[0].ok as boolean
     expect(await can('offer_capacity_try_release(text)')).toBe(true)
-    expect(await can('offer_capacity_request_unblock(text, jsonb, text)')).toBe(true)
-    for (const fn of ['offer_capacity_settlement_proof(text)', 'offer_capacity_execute_unblock(text, text, text)', 'offer_capacity_block_on_evidence()',
+    for (const fn of ['offer_capacity_request_unblock(text, jsonb, text)', 'offer_capacity_settlement_proof(text)', 'offer_capacity_execute_unblock(text, text, text)', 'offer_capacity_block_on_evidence()',
       'offer_capacity_unblock_digest(text, text, text, text, timestamptz, jsonb, text)', 'commitment_pairs_reserve_capacity()']) expect([fn, await can(fn)]).toEqual([fn, false])
     // GK posterior: the reviewer role holds EXECUTE only on execute_unblock; it cannot file a request nor release (today only the migration guarantees it)
     const reviewerCan = async (fn: string) => (await su.query(`SELECT has_function_privilege('sails_capacity_reviewer', $1, 'EXECUTE') AS ok`, [fn])).rows[0].ok as boolean
@@ -183,6 +182,44 @@ describe('F4 S1 - runtime track (sails_runtime, column-level grants)', () => {
     // the privilege check precedes any constraint: a direct INSERT as the runtime is refused outright
     expect(await code(rt.query(`INSERT INTO offer_capacity_reservations ("id","ownerPublicKey","logicalOfferId","tradeIntentId","commitmentPairId","amount","capacityRevisionObserved","capacityTotalAtReservation","offerRevision","offerEnvelopeDigest")
       VALUES (gen_random_uuid()::text,'o','l','a','p',0.00000001,1,1000000,1,'x')`))).toBe('42501')
+  })
+
+  it("7b. filing an unblock request: the requester's own login only, directly granted; never the runtime (also on a database where an earlier grants file gave it), the reviewer or PUBLIC, not even through a role", async () => {
+    const FN = 'offer_capacity_request_unblock(text, jsonb, text)', requester = `f4_req_${NAME.slice(-8)}`
+    const can = async (role: string, fn = FN) => (await su.query(`SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok`, [role, fn])).rows[0].ok as boolean
+    const call = (c: Client) => code(c.query(`SELECT offer_capacity_request_unblock('no-such-block', '{}'::jsonb, 'k')`))
+    // a new database: the grants file ran once, in beforeAll
+    expect(await can('sails_runtime')).toBe(false)
+    expect(await call(rt)).toBe('42501')
+    // a database installed with the earlier file, then the current file again
+    await su.query(`GRANT EXECUTE ON FUNCTION ${FN} TO sails_runtime`)
+    expect(await can('sails_runtime')).toBe(true)
+    const mig = new Client({ connectionString: urlFor('sails_migrator', MIGRATOR_PW) }); await mig.connect()
+    try { await mig.query(readFileSync(path.join(ROOT, 'scripts', 'db', 'runtime-grants.sql'), 'utf8')) } finally { await mig.end() }
+    expect(await can('sails_runtime')).toBe(false)
+    expect(await call(rt)).toBe('42501')
+
+    await su.query(`CREATE ROLE ${requester} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'p'`)
+    try {
+      // as docs/DEPLOYMENT.md 6.3 creates it (bootstrap revoked every database privilege from PUBLIC: CONNECT is needed)
+      await su.query(`GRANT CONNECT ON DATABASE ${NAME} TO ${requester}`)
+      await su.query(`GRANT EXECUTE ON FUNCTION public.${FN} TO ${requester}`)
+      const req = new Client({ connectionString: urlFor(requester, 'p') }); await req.connect()
+      try { expect(await call(req)).toBe('E2510') } finally { await req.end() } // the function itself answers: unknown block
+      // effective privileges: nobody else, whatever the path (superusers aside; the owner is the migration role)
+      const holders = (await su.query(`SELECT rolname FROM pg_roles WHERE NOT rolsuper AND has_function_privilege(oid, $1::regprocedure, 'EXECUTE') ORDER BY 1`, [FN])).rows.map((r) => r.rolname)
+      expect(holders).toEqual([requester, 'sails_migrator'])
+      expect([await can('public'), await can('sails_capacity_reviewer')]).toEqual([false, false])
+      // no indirect path: neither login is a member of any role, so SET ROLE reaches nothing either
+      expect((await su.query(`SELECT count(*)::int AS n FROM pg_auth_members WHERE member IN ('sails_runtime'::regrole, $1::regrole)`, [requester])).rows[0].n).toBe(0)
+      await su.query('SET ROLE sails_capacity_reviewer')
+      try { expect(await call(su)).toBe('42501') } finally { await su.query('RESET ROLE') }
+    } finally {
+      await su.query(`DROP OWNED BY ${requester}`); await su.query(`DROP ROLE ${requester}`)
+    }
+    // what the node does need stays: it releases capacity, and its reorg sweep reads blocks and requests
+    expect((await rt.query(`SELECT offer_capacity_try_release('no-such-anchor') AS r`)).rows[0].r).toBe('NOOP:no_reservation')
+    expect((await rt.query(`SELECT (SELECT count(*) FROM offer_capacity_blocks)::int + (SELECT count(*) FROM offer_capacity_unblock_requests)::int AS n`)).rows[0].n).toBe(0)
   })
 
   it("8. the recovery-file records (raw replay of their migration, classified 'append'): the runtime reads and inserts only; nobody truncates them", async () => {

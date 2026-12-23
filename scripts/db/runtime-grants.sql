@@ -204,8 +204,10 @@ BEGIN
   EXECUTE format('GRANT USAGE ON SCHEMA sails_meta TO %I', runtime_role);
   EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA sails_meta FROM %I', runtime_role);
   EXECUTE format('GRANT SELECT ON sails_meta.runtime_table_class, sails_meta.runtime_column_update TO %I', runtime_role);
-  -- M-1b (GK B8): EXECUTE of the SECURITY DEFINER functions is revoked from PUBLIC by migration 20261122134000; the runtime gets exactly these two.
-  EXECUTE format('GRANT EXECUTE ON FUNCTION offer_capacity_try_release(text), offer_capacity_request_unblock(text, jsonb, text) TO %I', runtime_role);
+  -- M-1b (GK B8): EXECUTE of the SECURITY DEFINER functions is revoked from PUBLIC by migration 20261122134000; the runtime gets try_release only.
+  -- An unblock is requested with the requester's own login (docs/DEPLOYMENT.md 6.3). The REVOKE takes back what an earlier version of this file granted.
+  EXECUTE format('REVOKE EXECUTE ON FUNCTION offer_capacity_request_unblock(text, jsonb, text) FROM %I', runtime_role);
+  EXECUTE format('GRANT EXECUTE ON FUNCTION offer_capacity_try_release(text) TO %I', runtime_role);
   -- Capacity L5 (migration 20261222130000): the one writer of deposit absence facts; EXECUTE is revoked from PUBLIC by that migration.
   EXECUTE format('GRANT EXECUTE ON FUNCTION gen2_record_deposit_absence(text, text, integer, integer, integer, text) TO %I', runtime_role);
   -- R7 (CTO 31 CP079 D3): the runtime reads the migration bookkeeping ONLY through this function (migration 20261129120000); SELECT on _prisma_migrations stays ungranted.
