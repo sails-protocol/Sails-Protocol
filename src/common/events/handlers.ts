@@ -373,8 +373,8 @@ export function registerEventHandlers(): void {
       await ensureIntentCommitted(intentId, payload.escrowId)
       await advanceIntent(intentId, 'FAILED', 'intent.failed', { intentId, reason: resolvedRefund ? 'Escrow refunded per dispute ruling' : 'Escrow refunded' })
     }
-    // Offer capacity of a refund that was never funded (a refund with a recorded spend is KEEP here: only the release-leg reorg
-    // sweep, which observes the spend again, gives it back). After the projections above, so a failing release never holds them back;
+    // Offer capacity: KEEP here for a refund with a recorded spend (only the release-leg reorg sweep, which observes the spend
+    // again, gives it back), and projectTrade above refuses one without. After the projections above, so a failing ask never holds them back;
     // KEEP is an outcome and never throws, a database error throws and the event is delivered again.
     const tradeIntentId = trade.tradeIntentId
     if (tradeIntentId) {

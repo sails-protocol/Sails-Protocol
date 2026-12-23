@@ -5,9 +5,9 @@
  * undoes a closure: the reorg sweep and the cancelled-trade sweep ask again on their next pass.
  *
  * Who asks: a refund with a recorded spend (L3/L4) only through the release-leg reorg sweep, which observes the spend again
- * before it asks; the settlement.escrow.refunded projection for a refund that was never funded (L2); a cancellation (L1 (L5
- * disabled pending design)) right after it commits and again through sweepCancelledTradeCapacity. A completed sale or a split
- * never asks: their reservation is kept by rule.
+ * before it asks; a cancellation (L1 (L5 disabled pending design)) right after it commits and again through
+ * sweepCancelledTradeCapacity, which also covers a never-funded refund (L2) of a cancelled trade. The settlement.escrow.refunded
+ * projection asks too and is answered KEEP. A completed sale or a split never asks: their reservation is kept by rule.
  */
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../../common/database'

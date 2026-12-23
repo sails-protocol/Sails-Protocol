@@ -248,7 +248,7 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
     await rawAdmin(`INSERT INTO gen2_spend_plans (id,"escrowId",kind,path,payee,address,"valueSats","feeSats","maxFeeRateSatPerVb",txid,psbt) VALUES ($1,$2,'REFUND','BILATERAL','SELLER','bcrt1qpayee',1000,100,5,$3,'psbt')`, [planId, esc.id, txid])
     await rawAdmin(`INSERT INTO gen2_spend_broadcasts (id,"escrowId","planId",txid,"rawHex") VALUES ($1,$2,$3,$4,'00')`, [randomUUID(), esc.id, planId, txid])
     await rawAdmin(`INSERT INTO escrow_events (id,"escrowId","fromStatus","toStatus","triggeredBy") VALUES ($1,$2,'FUNDS_LOCKED','REFUNDED'::"EscrowStatus",'test')`, [randomUUID(), esc.id])
-    const rel = (kind: string, tx: string | null, h: number | null, tip: number | null, at: string) => rawAdmin(
+    const rel = (kind: string, tx: string | null, h: number | null, tip: number | null, at: string, client: Client = admin) => client.query(
       `INSERT INTO escrow_release_evidence (id,"escrowId",kind,txid,"observedAtHeight","tipHeightAtObservation","recordedAt") VALUES ($1,$2,$3::"EscrowFundingEvidenceKind",$4,$5,$6,$7)`,
       [randomUUID(), esc.id, kind, tx, h, tip, at])
     await rel('OBSERVED_CONFIRMED', txid, 100, 102, T(2))
@@ -284,4 +284,87 @@ describe('M-1b reorg block + two-role unblock (real PG, real login roles)', () =
     expect((await p.signMaker()).state).toBe('COMMITTED')
   })
 
+  // ── an unblock and an invalidating observation at the same time: the evidence INSERT takes KEY SHARE on the escrow (foreign key) and
+  // the proof takes it FOR UPDATE, so one always waits for the other and the Offer never ends open on invalid evidence ─────────────
+  const pidOf = async (c: Client) => (await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number
+  /** Resolves once `waiter` is blocked by `holder` (read from pg_blocking_pids, never assumed from a delay). */
+  async function waitsFor(waiter: number, holder: number) {
+    for (let i = 0; i < 200; i++) {
+      if ((await rawAdmin('SELECT $2::int = ANY(pg_blocking_pids($1::int)) AS ok', [waiter, holder])).rows[0].ok) return
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    throw new Error(`backend ${waiter} never waited for ${holder}`)
+  }
+  const rails = [
+    { rail: 'Gen-1', seeds: [0xe1, 0xe4, 0xe7], make: async (seed: number) => {
+      const s = await blocked(seed)
+      return { ...s, put: (kind: string, h: number | null, tip: number | null, at: string, c: Client = admin) => s.ev('r', kind, h, tip, at, c) }
+    } },
+    { rail: 'Gen-2', seeds: [0xea, 0xed, 0xf1], make: async (seed: number) => {
+      const s = await gen2Blocked(seed)
+      return { ...s, put: (kind: string, h: number | null, tip: number | null, at: string, c: Client = admin) => s.rel(kind, s.txid, h, tip, at, c) }
+    } },
+  ]
+  for (const { rail, seeds, make } of rails) {
+    /** Blocked, reconfirmed deep, and an unblock request filed: the next execute would clear the block. */
+    const ready = async (seed: number) => {
+      const s = await make(seed)
+      await s.put('RECONFIRMED', 104, 110, T(4))
+      const [b] = await s.openBlocks()
+      return { s, block: b.id as string, id: await request(op, b.id, s.esc.id) }
+    }
+    const refusedPair = async (s: any) => {
+      const t = await s.fx.admitTrade('PENDING'), p = await s.fx.proposePartialPair(t.anchorRef)
+      await expect(p.signMaker()).rejects.toMatchObject({ code: 'E25_OFFER_CAPACITY_BLOCKED' })
+    }
+
+    run(`RACE ${rail}, evidence first: the reviewer waits for the uncommitted invalidation, then refuses (E2518)`, async () => {
+      const { s, block, id } = await ready(seeds[0])
+      await admin2.query('BEGIN')
+      let outcome: Promise<string | null>
+      try {
+        await s.put('REORGED_INVALIDATED', null, null, T(5), admin2)
+        const reviewer = await pidOf(rev1)
+        outcome = code(execute(rev1, id))
+        await waitsFor(reviewer, await pidOf(admin2))
+      } finally { await admin2.query('COMMIT') }
+      expect(await outcome!).toBe('E2518')
+      expect((await s.openBlocks()).map((b: any) => b.id)).toEqual([block])
+      await refusedPair(s)
+    })
+
+    run(`RACE ${rail}, reviewer first: the invalidation waits for the unblock to commit, then opens a new block`, async () => {
+      const { s, block, id } = await ready(seeds[1])
+      await rev1.query('BEGIN')
+      let write: Promise<unknown>
+      try {
+        expect(await execute(rev1, id)).toBe('EXECUTED')
+        const writer = await pidOf(admin2)
+        write = s.put('REORGED_INVALIDATED', null, null, T(5), admin2)
+        await waitsFor(writer, await pidOf(rev1))
+      } finally { await rev1.query('COMMIT') }
+      await write!
+      const open = await s.openBlocks()
+      expect(open).toHaveLength(1)
+      expect(open[0].id).not.toBe(block)
+      await refusedPair(s)
+    })
+
+    run(`RACE ${rail}, evidence between the reviewer's block lock and its proof: refused (E2518), the same block stays`, async () => {
+      const { s, block, id } = await ready(seeds[2])
+      await admin2.query('BEGIN')
+      let outcome: Promise<string | null>
+      try {
+        await admin2.query(`SELECT 1 FROM escrows WHERE id=$1 FOR KEY SHARE`, [s.esc.id]) // stops the reviewer at the proof, block row already locked
+        const reviewer = await pidOf(rev1)
+        outcome = code(execute(rev1, id))
+        await waitsFor(reviewer, await pidOf(admin2))
+        await s.put('REORGED_INVALIDATED', null, null, T(5)) // commits meanwhile, and opens no second block
+        expect((await s.openBlocks()).map((b: any) => b.id)).toEqual([block])
+      } finally { await admin2.query('COMMIT') }
+      expect(await outcome!).toBe('E2518')
+      expect((await s.openBlocks()).map((b: any) => b.id)).toEqual([block])
+      await refusedPair(s)
+    })
+  }
 })
