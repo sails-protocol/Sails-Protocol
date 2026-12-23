@@ -14,7 +14,7 @@ const touched = new Set<string>()
 const mockRedis = new Map<string, string>()
 const mockConfig = { isProduction: false, auth: { sessionTtlSeconds: 600 }, rateLimit: { authMax: 1000, authWindowMs: 1000 }, multisig: { network: 'regtest' }, console: { rpId: 'example.test', origin: 'https://console.example.test' } }
 
-jest.mock('@simplewebauthn/server', () => ({}), { virtual: true })
+jest.mock('@simplewebauthn/server', () => ({}))
 jest.mock('../src/config', () => ({ config: mockConfig }))
 jest.mock('../src/common/middleware/redis-rate-limit', () => ({ createSharedRateLimit: () => async () => undefined }))
 jest.mock('../src/common/redis/atomic-consume', () => ({ atomicConsume: async (k: string) => { const v = mockRedis.get(k) ?? null; mockRedis.delete(k); return v } }))
