@@ -1,8 +1,8 @@
 /**
  * Offer capacity: the release rule by outcome (migration 20261222130000), real Postgres.
  * A completed sale consumes its capacity and a split stays retained (both rails); a cancellation without escrow (L1), a Gen-1 refund
- * proven final (L3), a Gen-2 refund confirmed at depth >= 3 by the reorg sweep's evidence (L4) and a cancelled Gen-2 trade whose
- * deposit is proven absent (L5) give it back. Repetition releases once; the unblock criterion (offer_capacity_settlement_proof) is
+ * proven final (L3) and a Gen-2 refund confirmed at depth >= 3 by the reorg sweep's evidence (L4) give it back; the L5 release
+ * (a cancelled Gen-2 trade whose escrow is still CREATED) is disabled pending design and keeps the reservation. Repetition releases once; the unblock criterion (offer_capacity_settlement_proof) is
  * untouched; the deposit absence fact is written only through gen2_record_deposit_absence; the app callers never throw.
  */
 import { Client } from 'pg'
@@ -197,96 +197,64 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
     expect(/"required":(\d+)/.exec(src)![1]).toBe(String(constant))
   })
 
-  // ── 6. Gen-2 cancelled without deposit (L5) ────────────────────────────────────────────────────────────────────
-  run("6a. Gen-2 cancelled, no policy in EITHER table (no address ever existed) => RELEASED:L5 with a null address", async () => {
-    const s = await scenario(0x61, 'MULTISIG_TAPROOT')
-    expect(await release(db, s.anchorRef)).toBe('KEEP:escrow_not_terminal_CREATED') // trade still live
-    await cancel(s.tradeId)
-    expect(await release(db, s.anchorRef)).toBe('RELEASED:L5_GEN2_CANCELLED_NO_DEPOSIT')
-    expect(JSON.parse((await db.query(`SELECT "releaseProof" FROM offer_capacity_reservations WHERE "tradeIntentId"=$1`, [s.anchorRef])).rows[0].releaseProof)).toMatchObject({ rule: 'L5', address: null, absenceCheckId: null })
-    expect(await open(s.offer)).toBe(0)
-  })
+  const refusedPair = (fx: any) => fx.committedPair().then(() => 'COMMITTED', (e: any) => `${e?.code ?? ''} ${e?.message ?? e}`)
+  // ── 6. L5 release disabled pending design: a cancelled Gen-2 trade with its escrow still CREATED keeps its reservation ──────
+  const DISABLED = 'KEEP:l5_release_disabled_pending_design'
 
-  run("6a'. Gen-2 v1 policy only: without a fact KEEP; a 0/0 fact on the v1 address => RELEASED:L5; a fact for another address is refused by the writer", async () => {
-    const s = await scenario(0x62, 'MULTISIG_TAPROOT')
-    const addr = await v1Policy(s.escrow.id)
-    await cancel(s.tradeId)
-    expect(await release(db, s.anchorRef)).toBe('KEEP:gen2_deposit_not_proven_absent')
-    await expect(absence(db, s.escrow.id, `bcrt1q${randomBytes(20).toString('hex')}`)).rejects.toThrow(/not the deposit address/)
-    await absence(db, s.escrow.id, addr)
-    expect(await release(db, s.anchorRef)).toBe('RELEASED:L5_GEN2_CANCELLED_NO_DEPOSIT')
-  })
+  run("6a. L5 disabled: every case that used to release (no address ever, a v1 0/0 fact, a v2 0/0 fact, a fact 9 minutes old) keeps the reservation; a live trade keeps its own reason; the writer still checks the address", async () => {
+    const noAddr = await scenario(0x61, 'MULTISIG_TAPROOT')
+    expect(await release(db, noAddr.anchorRef)).toBe('KEEP:escrow_not_terminal_CREATED') // trade still live
+    await cancel(noAddr.tradeId)
+    expect(await release(db, noAddr.anchorRef)).toBe(DISABLED)
 
-  run("6b-h. Gen-2 v2 policy: 0/0 after the cancel => L5; counts > 0, no fact, a fact before the cancel, a recorded deposit or spend/dispute traces, or a live trade => KEEP", async () => {
-    const ok = await scenario(0x63, 'MULTISIG_TAPROOT')
-    const okAddr = await publicPolicy(ok.escrow.id)
-    await cancel(ok.tradeId)
-    await absence(db, ok.escrow.id, okAddr)
-    expect(await release(db, ok.anchorRef)).toBe('RELEASED:L5_GEN2_CANCELLED_NO_DEPOSIT')
+    const v1 = await scenario(0x62, 'MULTISIG_TAPROOT'); const v1Addr = await v1Policy(v1.escrow.id)
+    await cancel(v1.tradeId)
+    await expect(absence(db, v1.escrow.id, `bcrt1q${randomBytes(20).toString('hex')}`)).rejects.toThrow(/not the deposit address/)
+    await absence(db, v1.escrow.id, v1Addr)
+    expect(await release(db, v1.anchorRef)).toBe(DISABLED)
 
-    const seen = await scenario(0x64, 'MULTISIG_TAPROOT'); const seenAddr = await publicPolicy(seen.escrow.id)
-    await cancel(seen.tradeId); await absence(db, seen.escrow.id, seenAddr, 1, 0)
-    expect(await release(db, seen.anchorRef)).toBe('KEEP:gen2_deposit_not_proven_absent')
-    const mem = await scenario(0x65, 'MULTISIG_TAPROOT'); const memAddr = await publicPolicy(mem.escrow.id)
-    await cancel(mem.tradeId); await absence(db, mem.escrow.id, memAddr, 0, 1)
-    expect(await release(db, mem.anchorRef)).toBe('KEEP:gen2_deposit_not_proven_absent')
+    const v2 = await scenario(0x63, 'MULTISIG_TAPROOT'); const v2Addr = await publicPolicy(v2.escrow.id)
+    await cancel(v2.tradeId); await absence(db, v2.escrow.id, v2Addr)
+    expect(await release(db, v2.anchorRef)).toBe(DISABLED)
 
-    const none = await scenario(0x66, 'MULTISIG_TAPROOT'); await publicPolicy(none.escrow.id); await cancel(none.tradeId)
-    expect(await release(db, none.anchorRef)).toBe('KEEP:gen2_deposit_not_proven_absent') // inconclusive read = no fact = kept
+    const older = await scenario(0x6d, 'MULTISIG_TAPROOT'); const olderAddr = await publicPolicy(older.escrow.id)
+    await db.query(`UPDATE trades SET status='CANCELLED', "cancelledAt"=$2 WHERE id=$1`, [older.tradeId, await utcMinus(30)])
+    await backdatedAbsence(older.escrow.id, olderAddr, await utcMinus(9))
+    expect(await release(db, older.anchorRef)).toBe(DISABLED)
 
-    const early = await scenario(0x67, 'MULTISIG_TAPROOT'); const earlyAddr = await publicPolicy(early.escrow.id)
-    await absence(db, early.escrow.id, earlyAddr) // before the cancellation
-    await cancel(early.tradeId)
-    expect(await release(db, early.anchorRef)).toBe('KEEP:gen2_deposit_not_proven_absent')
-
-    const traces: Array<[number, (s: any) => Promise<unknown>]> = [
-      [0x68, (s) => setEscrow(s.escrow.id, `"txLockId"='${hex32()}', "txLockVout"=0`)],
-      [0x69, (s) => db.query(`INSERT INTO gen2_destination_authorizations (id,"escrowId",role,"fundingTxid","fundingVout",address,signature) VALUES ($1,$2,'BUYER',$3,0,'bcrt1qdest',$4)`, [randomUUID(), s.escrow.id, hex32(), 'cd'.repeat(64)])],
-      [0x6a, (s) => db.query(`INSERT INTO gen2_spend_plans (id,"escrowId",kind,path,payee,address,"valueSats","feeSats","maxFeeRateSatPerVb",txid,psbt) VALUES ($1,$2,'REFUND','BILATERAL','SELLER','bcrt1qpayee',1000,100,5,$3,'psbt')`, [randomUUID(), s.escrow.id, hex32()])],
-      [0x6b, (s) => db.query(`INSERT INTO disputes (id,"tradeId","escrowId","openedBy",reason,"updatedAt") VALUES ($1,$2,$3,'buyer','test',now())`, [randomUUID(), s.tradeId, s.escrow.id])],
-    ]
-    for (const [seed, arrange] of traces) {
-      const s = await scenario(seed, 'MULTISIG_TAPROOT'); const addr = await publicPolicy(s.escrow.id)
-      await cancel(s.tradeId); await absence(db, s.escrow.id, addr); await arrange(s)
-      expect([seed, await release(db, s.anchorRef)]).toEqual([seed, 'KEEP:gen2_deposit_not_proven_absent'])
+    for (const s of [noAddr, v1, v2, older]) {
+      expect(await state(s.anchorRef)).toEqual({ state: 'RESERVED', releaseKind: null })
+      expect(await open(s.offer)).toBeGreaterThan(0)
     }
-
     const live = await scenario(0x6c, 'MULTISIG_TAPROOT'); const liveAddr = await publicPolicy(live.escrow.id)
     await absence(db, live.escrow.id, liveAddr)
     expect(await release(db, live.anchorRef)).toBe('KEEP:escrow_not_terminal_CREATED')
   })
 
-  run("6i. a fact older than 10 minutes => KEEP; two latest facts at the same instant => KEEP:absence_check_tie", async () => {
-    const stale = await scenario(0x6d, 'MULTISIG_TAPROOT'); const staleAddr = await publicPolicy(stale.escrow.id)
-    await db.query(`UPDATE trades SET status='CANCELLED', "cancelledAt"=$2 WHERE id=$1`, [stale.tradeId, await utcMinus(30)])
-    await backdatedAbsence(stale.escrow.id, staleAddr, await utcMinus(11))
-    expect(await release(db, stale.anchorRef)).toBe('KEEP:gen2_deposit_not_proven_absent')
-    await backdatedAbsence(stale.escrow.id, staleAddr, await utcMinus(9)) // a fresh one proves it
-    expect(await release(db, stale.anchorRef)).toBe('RELEASED:L5_GEN2_CANCELLED_NO_DEPOSIT')
-
-    const tie = await scenario(0x6e, 'MULTISIG_TAPROOT'); const tieAddr = await publicPolicy(tie.escrow.id)
-    await db.query(`UPDATE trades SET status='CANCELLED', "cancelledAt"=$2 WHERE id=$1`, [tie.tradeId, await utcMinus(30)])
-    const at = await utcMinus(2)
-    await backdatedAbsence(tie.escrow.id, tieAddr, at); await backdatedAbsence(tie.escrow.id, tieAddr, at)
-    expect(await release(db, tie.anchorRef)).toBe('KEEP:absence_check_tie')
-  })
-
-  run("6-CTO. a deposit observed or recorded AFTER the absence fact and BEFORE the release keeps the reservation, even with the fact under 10 minutes old", async () => {
-    const arrangements: Array<[number, (s: any, addr: string) => Promise<unknown>]> = [
-      [0x71, (s, addr) => absence(db, s.escrow.id, addr, 1, 0)], // observed: a later read sees a confirmed transaction
-      [0x72, (s, addr) => absence(db, s.escrow.id, addr, 0, 1)], // observed: a later read sees it in the mempool
-      [0x73, (s) => fundingEv(s.escrow.id, 'OBSERVED_CONFIRMED', new Date().toISOString())], // recorded: funding evidence
-      [0x74, (s) => setEscrow(s.escrow.id, `"txLockId"='${hex32()}', "txLockVout"=0`)], // recorded: the deposit outpoint is bound
-    ]
-    for (const [seed, depositAppears] of arrangements) {
-      const s = await scenario(seed, 'MULTISIG_TAPROOT'); const addr = await publicPolicy(s.escrow.id)
-      await cancel(s.tradeId)
-      await absence(db, s.escrow.id, addr) // 0/0, fresh
-      await new Promise((r) => setTimeout(r, 10)) // a later read, not the same millisecond (that would be KEEP:absence_check_tie, also kept)
-      await depositAppears(s, addr)
-      expect([seed, await release(db, s.anchorRef)]).toEqual([seed, 'KEEP:gen2_deposit_not_proven_absent'])
-      expect((await state(s.anchorRef)).state).toBe('RESERVED')
-    }
+  run("6b. L5 disabled: a reservation kept by the disabled rule stays RESERVED through every later escrow status of its trade (FUNDS_LOCKED, PAYMENT_PENDING, COMPLETED with release evidence at depth 3), and the Offer's reserved total does not change", async () => {
+    const s = await scenario(0x64, 'MULTISIG_TAPROOT')
+    const addr = await publicPolicy(s.escrow.id)
+    const before = await open(s.offer)
+    expect(before).toBeGreaterThan(0)
+    await cancel(s.tradeId)
+    await absence(db, s.escrow.id, addr)
+    expect(await release(db, s.anchorRef)).toBe(DISABLED)
+    // a later escrow status: FUNDS_LOCKED with its funding evidence
+    await setEscrow(s.escrow.id, `status='FUNDS_LOCKED'::"EscrowStatus", "txLockId"='${hex32()}', "txLockVout"=0`)
+    await fundingEv(s.escrow.id, 'OBSERVED_CONFIRMED', new Date().toISOString())
+    expect(await release(db, s.anchorRef)).toMatch(/^KEEP:/)
+    await setEscrow(s.escrow.id, `status='PAYMENT_PENDING'::"EscrowStatus"`)
+    expect(await release(db, s.anchorRef)).toMatch(/^KEEP:/)
+    // a later escrow status: COMPLETED with its recorded plan, broadcast, transition and evidence at depth 3
+    const txid = hex32(); const planId = randomUUID()
+    await setEscrow(s.escrow.id, `status='COMPLETED'::"EscrowStatus", "txReleaseId"='${txid}'`)
+    await db.query(`INSERT INTO gen2_spend_plans (id,"escrowId",kind,path,payee,address,"valueSats","feeSats","maxFeeRateSatPerVb",txid,psbt) VALUES ($1,$2,'RELEASE','BILATERAL','BUYER','bcrt1qpayee',1000,100,5,$3,'psbt')`, [planId, s.escrow.id, txid])
+    await db.query(`INSERT INTO gen2_spend_broadcasts (id,"escrowId","planId",txid,"rawHex") VALUES ($1,$2,$3,$4,'00')`, [randomUUID(), s.escrow.id, planId, txid])
+    await db.query(`INSERT INTO escrow_events (id,"escrowId","fromStatus","toStatus","triggeredBy") VALUES ($1,$2,'PAYMENT_PENDING','COMPLETED','test')`, [randomUUID(), s.escrow.id])
+    await releaseEv(s.escrow.id, 'OBSERVED_CONFIRMED', txid, 100, 102, new Date().toISOString())
+    expect(await release(db, s.anchorRef)).toBe('KEEP:sale_consumes_capacity')
+    expect(await state(s.anchorRef)).toEqual({ state: 'RESERVED', releaseKind: null })
+    expect(await open(s.offer)).toBe(before) // the reserved total is unchanged: the admission check counts it (test 1 shows the refusal)
   })
 
   run("6-writer. the absence writer: database clock only (an INSERT with another date is re-stamped), validation of escrow/rail/counts/height, append-only (UPDATE, DELETE, TRUNCATE refused)", async () => {
@@ -416,7 +384,6 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
 
   // ── 10c. invalidation evidence after a real L4 or L5 release blocks the Offer's capacity ─────────────────────
   const openBlocks = async (escrowId: string) => (await db.query(`SELECT reason FROM offer_capacity_blocks WHERE "escrowId"=$1 AND "clearedAt" IS NULL`, [escrowId])).rows.map((r) => r.reason)
-  const refusedPair = (fx: any) => fx.committedPair().then(() => 'COMMITTED', (e: any) => `${e?.code ?? ''} ${e?.message ?? e}`)
 
   run("10c-L4. a real L4 release by the sweep, then the sweep itself sees the refund back in the mempool and records REORGED_INVALIDATED: the Offer is blocked and a new pair is refused; AMBIGUOUS blocks too", async () => {
     const { sweepMultisigReleaseReorgs } = require('../../src/modules/open-settlement/multisig-release-reorg-sweep')
@@ -456,10 +423,10 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
     expect(await openBlocks(amb.escrow.id)).toEqual(['EVIDENCE_AMBIGUOUS'])
   })
 
-  run("10c-L5. an L5 release is NOT blocked by later evidence on its escrow (L5 stays outside the block trigger): no block, a new pair is still accepted", async () => {
+  run("10c-L5. with L5 disabled nothing is given back on a cancelled Gen-2 escrow, so later evidence on it blocks nothing: no block, a new pair is still accepted", async () => {
     const s = await scenario(0xd3, 'MULTISIG_TAPROOT')
     await cancel(s.tradeId)
-    expect(await release(db, s.anchorRef)).toBe('RELEASED:L5_GEN2_CANCELLED_NO_DEPOSIT')
+    expect(await release(db, s.anchorRef)).toBe(DISABLED)
     await fundingEv(s.escrow.id, 'AMBIGUOUS', new Date().toISOString())
     expect(await openBlocks(s.escrow.id)).toEqual([])
     expect(await refusedPair(s.fx)).toBe('COMMITTED')
@@ -508,36 +475,16 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
     expect(await releaseOfferCapacityForEscrow('no-such-escrow')).toBeNull()
   })
 
-  run("11b. after a cancel the app records the absence fact from a conclusive explorer read and releases (L5); an explorer failure or an answer for another address records nothing and keeps", async () => {
+  run("11b. after a cancel the app asks the release without reading the explorer (L5 disabled pending design): no absence fact is recorded and the reservation stays", async () => {
     const { releaseOfferCapacityAfterCancel } = require('../../src/modules/open-liquidity/offer-capacity-release')
-    const explorer = (addr: string, body: (a: string) => unknown, status = 200) => {
-      global.fetch = jest.fn(async (url: string) => {
-        if (url.includes('/blocks/tip/height')) return { ok: true, status: 200, text: async () => String(nextTip()) } as any
-        if (url.endsWith(`/address/${addr}`)) return { ok: status === 200, status, json: async () => body(addr) } as any
-        return { ok: false, status: 400, json: async () => ({}) } as any
-      }) as any
-    }
+    const fetchMock = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '0' }))
+    global.fetch = fetchMock as any
     const facts = async (escrowId: string) => Number((await db.query(`SELECT count(*)::int AS n FROM gen2_deposit_absence_checks WHERE "escrowId"=$1`, [escrowId])).rows[0].n)
-
-    const ok = await scenario(0xb2, 'MULTISIG_TAPROOT'); const okAddr = await publicPolicy(ok.escrow.id); await cancel(ok.tradeId)
-    explorer(okAddr, (a) => ({ address: a, chain_stats: { tx_count: 0 }, mempool_stats: { tx_count: 0 } }))
-    expect(await releaseOfferCapacityAfterCancel(ok.tradeId)).toBe('RELEASED:L5_GEN2_CANCELLED_NO_DEPOSIT')
-    expect(await facts(ok.escrow.id)).toBe(1)
-
-    const down = await scenario(0xb3, 'MULTISIG_TAPROOT'); const downAddr = await publicPolicy(down.escrow.id); await cancel(down.tradeId)
-    explorer(downAddr, () => ({}), 503)
-    expect(await releaseOfferCapacityAfterCancel(down.tradeId)).toBe('KEEP:gen2_deposit_not_proven_absent')
-    expect(await facts(down.escrow.id)).toBe(0)
-
-    const other = await scenario(0xb4, 'MULTISIG_TAPROOT'); const otherAddr = await publicPolicy(other.escrow.id); await cancel(other.tradeId)
-    explorer(otherAddr, () => ({ address: 'bcrt1qsomeoneelse', chain_stats: { tx_count: 0 }, mempool_stats: { tx_count: 0 } }))
-    expect(await releaseOfferCapacityAfterCancel(other.tradeId)).toBe('KEEP:gen2_deposit_not_proven_absent')
-    expect(await facts(other.escrow.id)).toBe(0)
-
-    const bad = await scenario(0xb5, 'MULTISIG_TAPROOT'); const badAddr = await publicPolicy(bad.escrow.id); await cancel(bad.tradeId)
-    explorer(badAddr, (a) => ({ address: a, chain_stats: { tx_count: -1 }, mempool_stats: {} }))
-    expect(await releaseOfferCapacityAfterCancel(bad.tradeId)).toBe('KEEP:gen2_deposit_not_proven_absent')
-    expect(await facts(bad.escrow.id)).toBe(0)
+    const s = await scenario(0xb2, 'MULTISIG_TAPROOT'); await publicPolicy(s.escrow.id); await cancel(s.tradeId)
+    expect(await releaseOfferCapacityAfterCancel(s.tradeId)).toBe(DISABLED)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(await facts(s.escrow.id)).toBe(0)
+    expect((await state(s.anchorRef)).state).toBe('RESERVED')
   })
 
   run("11c. the cancelled-trade sweep releases what qualifies and skips a Gen-2 address that already saw a transaction", async () => {
@@ -545,10 +492,14 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
     const noEscrow = await scenario(0xb6, 'MULTISIG', null); await cancel(noEscrow.tradeId)
     const seen = await scenario(0xb7, 'MULTISIG_TAPROOT'); const seenAddr = await publicPolicy(seen.escrow.id); await cancel(seen.tradeId)
     await absence(db, seen.escrow.id, seenAddr, 2, 0)
-    global.fetch = jest.fn(async () => ({ ok: false, status: 400, json: async () => ({}) })) as any // no explorer call should be needed
+    const created = await scenario(0xb8, 'MULTISIG_TAPROOT'); await publicPolicy(created.escrow.id); await cancel(created.tradeId)
+    const fetchMock = jest.fn(async () => ({ ok: false, status: 400, json: async () => ({}) }))
+    global.fetch = fetchMock as any // no explorer call should be made
     const r = await sweepCancelledTradeCapacity()
     expect(r.released).toContain(noEscrow.tradeId)
     expect(r.kept).toContainEqual({ tradeId: seen.tradeId, outcome: 'KEEP:gen2_deposit_seen' })
+    expect(r.kept).toContainEqual({ tradeId: created.tradeId, outcome: DISABLED })
+    expect(fetchMock).not.toHaveBeenCalled()
     expect((await state(noEscrow.anchorRef)).state).toBe('RELEASED')
     expect((await state(seen.anchorRef)).state).toBe('RESERVED')
   })

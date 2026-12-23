@@ -703,7 +703,7 @@ export async function startServer() {
     releaseReorgInterval.unref()
   }
 
-  // Offer capacity safety net for cancellations (L1/L5): always on, on its own timer, independent of the flag above.
+  // Offer capacity safety net for cancellations (L1 (L5 disabled pending design)): always on, on its own timer, independent of the flag above.
   startCancelledCapacitySweep(app.log, config.trade.multisigReleaseReorgSweepIntervalMs)
 
   return app

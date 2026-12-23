@@ -5,7 +5,7 @@
  * undoes a closure: the reorg sweep and the cancelled-trade sweep ask again on their next pass.
  *
  * Who asks: a confirmed refund (L3/L4) mainly through the release-leg reorg sweep, which records the depth evidence the proof
- * needs; the settlement.escrow.refunded projection as a second path; a cancellation (L1/L5) right after it commits and again
+ * needs; the settlement.escrow.refunded projection as a second path; a cancellation (L1 (L5 disabled pending design)) right after it commits and again
  * through sweepCancelledTradeCapacity. A completed sale or a split never asks: their reservation is kept by rule.
  */
 import type { Prisma } from '@prisma/client'
@@ -36,23 +36,14 @@ export async function releaseOfferCapacityForEscrow(escrowId: string): Promise<s
 }
 
 /**
- * After a cancellation committed: a Gen-2 escrow still CREATED first gets its deposit absence fact (L5), then the release is asked.
- * Never throws: an inconclusive explorer read records nothing and the reservation stays until a later pass proves the absence.
+ * After a cancellation committed, the release is asked (L1). L5 release disabled pending design: a cancelled trade whose Gen-2
+ * escrow is still CREATED keeps its reservation, so no deposit absence fact is read or recorded for it.
+ * Never throws: a failure leaves the reservation for the cancelled-trade sweep to ask again.
  */
 export async function releaseOfferCapacityAfterCancel(tradeId: string): Promise<string | null> {
   try {
     const trade = await prisma.trade.findUnique({ where: { id: tradeId }, select: { tradeIntentId: true } })
     if (!trade?.tradeIntentId) return null
-    const escrow = await prisma.escrow.findFirst({ where: { tradeId }, select: { id: true, type: true, status: true } })
-    if (escrow && escrow.type === 'MULTISIG_TAPROOT' && escrow.status === 'CREATED') {
-      // Lazy: only a cancelled Gen-2 trade needs the explorer and the provider module.
-      const { recordGen2DepositAbsence } = await import('../open-settlement/gen2-deposit-absence')
-      try {
-        await recordGen2DepositAbsence(escrow.id)
-      } catch (err) {
-        log.warn({ msg: 'deposit absence not proven; the reservation stays', escrowId: escrow.id, err: err instanceof Error ? err.message : String(err) })
-      }
-    }
     return await tryReleaseOfferCapacity(trade.tradeIntentId)
   } catch (err) {
     log.warn({ msg: 'offer capacity release after cancel failed; the cancelled-trade sweep asks again', tradeId, err: err instanceof Error ? err.message : String(err) })
@@ -92,7 +83,7 @@ export async function sweepCancelledTradeCapacity(): Promise<CancelledCapacitySw
 interface SweepLogger { info: (o: Record<string, unknown>) => void; error: (o: Record<string, unknown>) => void }
 
 /**
- * The cancelled-trade safety net on its own timer, whatever the release reorg sweeper's flag says: L1/L5 need no chain depth,
+ * The cancelled-trade safety net on its own timer, whatever the release reorg sweeper's flag says: L1 (L5 disabled pending design) need no chain depth,
  * and a cancellation whose first ask failed must be asked again. unref()'d, never overlaps itself, never throws (it logs).
  * Returns the timer: clearInterval stops it.
  */

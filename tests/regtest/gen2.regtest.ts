@@ -129,7 +129,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
   }
 
   /** An escrow funded on chain and bound by the node, with every proof the deposit needs. */
-  async function fundedEscrow(sats = SATS, paymentWindowMinutes?: number) {
+  async function fundedEscrow(sats = SATS, paymentWindowMinutes?: number, beforeDeposit?: (tradeId: string, sellerId: string) => Promise<void>) {
     const btcAmount = (sats / 1e8).toFixed(8)
     const seller = await identity.registerTestParticipantWithKey(identityService, 'Seller')
     const buyer = await identity.registerTestParticipantWithKey(identityService, 'Buyer')
@@ -152,6 +152,7 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     for (const role of ['BUYER', 'SELLER'] as const) await gen2.confirmGen2Descriptor(created.id, role, ids[role], checksum)
     const offerAddr = await gen2.gen2DepositOffer(created.id, ids.SELLER, escrow.address)
     expect(offerAddr.address).toBe(escrow.address)
+    if (beforeDeposit) await beforeDeposit(trade.id, seller.id)
 
     // One funding of the wallet does not cover every scenario's deposits: top it up when it runs short.
     if (!(await wallet.canPay(sats))) await wallet.fund('0.01')
@@ -748,6 +749,75 @@ describe('BTC regtest: Gen-2 Taproot escrow', () => {
     expect(JSON.parse(cli('getrawmempool'))).toEqual([]) // no other spend waiting either
     console.log(`[gen2] G2-R ${state}: ${e.funded.txid}:${e.funded.vout} -> ${done.txid} (fee ${r.feeSats}, net ${r.destination.amountSats})`)
     console.log(`REGTEST GEN2 REFUND (G2-R ${state}): PASS`)
+  })
+
+  /** The release reorg sweeper turned off on this node for the scenario, restored after it (the product reads the flag per call). */
+  async function withReleaseSweeperOff(fn: () => Promise<void>) {
+    const features = require('../../src/config').config.features
+    features.multisigReleaseReorgSweeper = false
+    try { await fn() } finally { features.multisigReleaseReorgSweeper = true }
+  }
+  const reservationOf = async (tradeId: string) => {
+    const t = await prisma.trade.findUniqueOrThrow({ where: { id: tradeId }, select: { tradeIntentId: true } })
+    return ((await prisma.$queryRaw`SELECT state, "releaseKind" FROM offer_capacity_reservations WHERE "tradeIntentId" = ${t.tradeIntentId}`) as unknown[])[0]
+  }
+
+  // G2-LATE (heavy window): a deposit that arrives after the trade closed. DECLARED: regtest, test keys, the fee from the shim.
+  // The trade closes while its escrow is still CREATED (the offer capacity stays reserved); with the release reorg sweeper off,
+  // the cooperative refund returns the deposit to the seller.
+  it('G2-LATE: a deposit sent after the trade closed returns to the seller through the cooperative refund with the release reorg sweeper off, mined, closed once; the offer capacity stays reserved', async () => {
+    market.feeRate = SHIM_FEE_SATS_PER_VBYTE
+    const e = await fundedEscrow(30_000, undefined, async (tradeId, sellerId) => {
+      await tradeService.updateStatus(tradeId, 'CANCELLED', sellerId)
+      expect(await reservationOf(tradeId)).toEqual({ state: 'RESERVED', releaseKind: null })
+    })
+    expect((await prisma.trade.findUniqueOrThrow({ where: { id: e.tradeId } })).status).toBe('CANCELLED')
+    expect(await reservationOf(e.tradeId)).toEqual({ state: 'RESERVED', releaseKind: null })
+    await withReleaseSweeperOff(async () => {
+      expect(gate.gen2CreationOpen()).toBe(false)
+      const payout = freshAddress()
+      await authorize(e, 'SELLER', payout)
+      const r = await spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'REFUND')
+      expect(r).toMatchObject({ kind: 'REFUND', path: 'BILATERAL', destination: { role: 'SELLER', address: payout } })
+      expect(await spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'REFUND')).toMatchObject({ complete: false })
+      await unspent(e)
+      const done = await minedPayout(e, spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, signSpend(r.psbt, r.path, e.accounts, 'BUYER'), 'REFUND'), e.ids.SELLER, 'REFUNDED', r)
+      expect(JSON.parse(await esplora(`/tx/${e.funded.txid}/outspend/${e.funded.vout}`))).toMatchObject({ spent: true, txid: done.txid })
+      expect(await prisma.gen2SpendBroadcast.count({ where: { escrowId: e.escrowId } })).toBe(1)
+      console.log(`[gen2] G2-LATE: ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
+    })
+    console.log('REGTEST GEN2 LATE DEPOSIT REFUND (G2-LATE): PASS')
+  })
+
+  // G2-OFF (heavy window): an escrow created while the release reorg sweeper was on keeps its exits once it is turned off.
+  // DECLARED: regtest, test keys, the fee from the shim. Only admission of NEW escrows closes.
+  it('G2-OFF: with the release reorg sweeper off, an existing escrow keeps its exits: admission is closed, the recovery files are produced and recorded for both parties, the cooperative release pays the buyer, mined, closed once', async () => {
+    market.feeRate = SHIM_FEE_SATS_PER_VBYTE
+    const e = await fundedEscrow(30_000)
+    await withReleaseSweeperOff(async () => {
+      expect(gate.gen2CreationOpen()).toBe(false)
+      expect(() => gate.assertGen2CreationOpen()).toThrow(/needs the release reorg sweeper/)
+      const sdk = require('../../packages/sails-sdk/src/modules/gen2-spend')
+      const steps = require('../../src/modules/open-settlement/gen2-steps.service')
+      const { policy } = await gen2.loadPolicyEscrow(e.escrowId)
+      const funded = { txid: e.funded.txid, vout: e.funded.vout, amountSats: 30_000n }
+      for (const role of ['BUYER', 'SELLER'] as const) {
+        expect(sdk.gen2RecoveryFile(policy, 'regtest', role, funded, e.escrowId)).toBeTruthy()
+        expect(await steps.recordGen2RecoveryFile(e.escrowId, role, e.ids[role], { txid: e.funded.txid, vout: e.funded.vout })).toMatchObject({ recoveryFile: 'generated', created: true })
+      }
+      const payout = freshAddress()
+      await authorize(e, 'BUYER', payout)
+      await authorize(e, 'SELLER', freshAddress())
+      await escrowService.markPaymentSent(e.escrowId, e.ids.BUYER)
+      const r = await spend.gen2SpendRequestFor(e.escrowId, e.ids.SELLER, 'RELEASE')
+      expect(r).toMatchObject({ path: 'BILATERAL', destination: { role: 'BUYER', address: payout } })
+      expect(await spend.submitGen2SpendSignature(e.escrowId, e.ids.BUYER, signSpend(r.psbt, r.path, e.accounts, 'BUYER'), 'RELEASE')).toMatchObject({ complete: false })
+      await unspent(e)
+      const done = await minedPayout(e, spend.submitGen2SpendSignature(e.escrowId, e.ids.SELLER, signSpend(r.psbt, r.path, e.accounts, 'SELLER'), 'RELEASE'), e.ids.BUYER, 'COMPLETED', r)
+      expect(await prisma.gen2SpendBroadcast.count({ where: { escrowId: e.escrowId } })).toBe(1)
+      console.log(`[gen2] G2-OFF: ${e.funded.txid}:${e.funded.vout} -> ${done.txid}`)
+    })
+    console.log('REGTEST GEN2 SWEEPER OFF EXITS (G2-OFF): PASS')
   })
 
   // G2-DH (heavy window): a dispute without cooperation, through the HTTP routes with sessions. DECLARED: regtest, test keys,

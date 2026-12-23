@@ -404,7 +404,7 @@ export class TradeService {
     // which one the Intent is actually in.
     if (status === 'CANCELLED') {
       await this.cancelLifecycleIntent(trade, triggeredBy)
-      // Offer capacity L1/L5, after the cancellation committed; never throws (the cancelled-trade sweep asks again).
+      // Offer capacity L1 (L5 disabled pending design), after the cancellation committed; never throws (the cancelled-trade sweep asks again).
       await releaseOfferCapacityAfterCancel(tradeId)
     }
 

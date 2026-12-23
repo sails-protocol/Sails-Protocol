@@ -12,6 +12,8 @@
 --       policy address saw 0/0 transactions, after the cancellation, at most 10 minutes ago. An unavailable or inconclusive
 --       explorer read records nothing, so the reservation stays. A late deposit keeps the existing recovery path: this changes
 --       offer capacity only, never the state of any funds.
+--       L5 RELEASE DISABLED PENDING DESIGN: offer_capacity_try_release returns KEEP:l5_release_disabled_pending_design for every
+--       cancelled trade whose Gen-2 escrow is still CREATED. The rule, the absence table and its writer stay, with no effect.
 --   COMPLETED -> KEEP:sale_consumes_capacity; SPLIT -> KEEP:split_retained_until_rule.
 --
 -- offer_capacity_settlement_proof is NOT recreated. The reorg-unblock reviewer (20261122133000) keeps exactly its criterion
@@ -333,6 +335,8 @@ BEGIN
   ELSIF e."type" = 'MULTISIG_TAPROOT' AND e."status" = 'CREATED' THEN
     -- L5: a cancelled Gen-2 trade whose escrow never received a deposit, recorded nor observed
     IF t."status" <> 'CANCELLED' THEN RETURN 'KEEP:escrow_not_terminal_CREATED'; END IF;
+    -- L5 release disabled pending design: the reservation stays. The rule below and the absence facts are kept, with no effect.
+    RETURN 'KEEP:l5_release_disabled_pending_design';
     IF e."txLockId" IS NOT NULL OR e."txReleaseId" IS NOT NULL
        OR EXISTS (SELECT 1 FROM "disputes" d WHERE d."escrowId" = e."id")
        OR EXISTS (SELECT 1 FROM "escrow_pending_transactions" p WHERE p."escrowId" = e."id")
