@@ -144,6 +144,7 @@ describe("offer capacity unblock: the refund is observed again after the request
   it("3. a RECONFIRMED row, however recent and deep, is refused; the next OBSERVED_CONFIRMED is accepted, in a session of any time zone", async () => {
     pg.requirePostgres('kind and time zone')
     const s = await blocked(0x22), id = await file(s)
+    expect(await execute(id)).toBe('E2520') // the last row is a confirmed one, but stored before the request
     await s.ev('RECONFIRMED', T(5))
     expect(await execute(id)).toBe('E2520')
     await rev.query(`SET TIME ZONE 'Pacific/Kiritimati'`)
