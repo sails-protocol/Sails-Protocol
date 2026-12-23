@@ -641,10 +641,14 @@ comes; rehearsed above against a local instance via a throwaway
 4. Spot-check row counts against whatever monitoring/last-known-good
    numbers exist for the source (exact match is the expected outcome —
    `pg_dump`/`pg_restore` do not silently drop rows).
-5. Set the roles and permissions again (§6.3): `scripts/db/bootstrap-roles.js`,
-   then `scripts/db/runtime-grants.sql`, then the requester's `GRANT` statements.
-6. Only then repoint the application's own `DATABASE_URL` at the
-   restored instance.
+5. Set the roles and permissions again (§6.3), in this order, with the
+   application stopped: `scripts/db/bootstrap-roles.js` (administrator), then
+   `scripts/migrate-deploy-safe.sh` (migrator; it also applies
+   `scripts/db/runtime-grants.sql`), then the requester's and the reviewer's
+   statements of §6.3.
+6. Check them with the query in §6.3.
+7. Only after that check, repoint the application's own `DATABASE_URL` at
+   the restored instance and start it.
 
 ### Verification procedure (what "restore succeeded" actually means)
 
@@ -714,6 +718,19 @@ role and gets one permission, granted directly to it after the migrations ran:
 CREATE ROLE <requester> LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<secret>';
 GRANT CONNECT ON DATABASE <database> TO <requester>;
 GRANT EXECUTE ON FUNCTION public.offer_capacity_request_unblock(text, jsonb, text) TO <requester>;
+
+CREATE ROLE <reviewer> LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<secret>' IN ROLE sails_capacity_reviewer;
+GRANT CONNECT ON DATABASE <database> TO <reviewer>;
+GRANT EXECUTE ON FUNCTION public.offer_capacity_execute_unblock(text, text, text) TO sails_capacity_reviewer; -- set by the migrations; repeat it after a restore (§6.2)
+```
+
+Check (superusers and `sails_migrator`, the owner, aside): `request_unblock` lists only the requester, `execute_unblock` only the
+reviewer and `sails_capacity_reviewer`.
+
+```sql
+SELECT p.proname, r.rolname FROM pg_proc p CROSS JOIN pg_roles r
+ WHERE p.proname IN ('offer_capacity_request_unblock', 'offer_capacity_execute_unblock') AND NOT r.rolsuper
+   AND r.rolname <> 'sails_migrator' AND has_function_privilege(r.oid, p.oid, 'EXECUTE') ORDER BY 1, 2;
 ```
 
 It reads no table: whoever operates the node gives it the block's id. Procedure: `docs/GEN2_SPEND_RECONCILIATION_RUNBOOK.md`.
