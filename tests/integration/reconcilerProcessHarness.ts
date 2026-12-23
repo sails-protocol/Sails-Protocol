@@ -53,13 +53,11 @@ export const EXPECTED_CLAIMS: Record<Kind | 'RELEASE_HELD', string[]> = {
   RELEASE_RULED: ['fee-floor', 'reputation.outcome', 'reputation.outcome', 'reputation.vouch-burn', 'reputation.vouch-burned-notification', 'trade.completed-notification', 'trade.completion-counters', 'trade.status', 'transition.claimed', 'transition.dispute-provenance', 'transition.projected'],
   // A ruled settlement the reconciler claimed before the live writer: no durable provenance, outcomes held (fail closed).
   RELEASE_HELD: ['fee-floor', 'settlement.provenance-held', 'trade.completed-notification', 'trade.completion-counters', 'trade.status', 'transition.claimed', 'transition.projected'],
-  // offer-capacity.release: the refunded projection asks the database for the offer capacity once per transition. These seeds
-  // record no commitment pair, so no reservation exists and the answer is NOOP:no_reservation: the claim is checked, not a give-back.
-  REFUND_CLEAN: ['offer-capacity.release', 'reputation.outcome', 'reputation.outcome', 'trade.status', 'transition.claimed', 'transition.projected'],
+  REFUND_CLEAN: ['reputation.outcome', 'reputation.outcome', 'trade.status', 'transition.claimed', 'transition.projected'],
   SPLIT: ['reputation.outcome', 'reputation.outcome', 'trade.completed-notification', 'trade.completion-counters', 'trade.status', 'transition.claimed', 'transition.projected'],
-  // The same refund on the Gen-2 rail, with a real reservation and depth-3 refund evidence: the claim is taken and answers KEEP (only the
-  // reorg sweep, which observes the spend again, gives a recorded refund back).
-  REFUND_GEN2: ['offer-capacity.release', 'reputation.outcome', 'reputation.outcome', 'trade.status', 'transition.claimed', 'transition.projected'],
+  // The same refund on the Gen-2 rail, with a real reservation and depth-3 refund evidence: no capacity projection (only the reorg
+  // sweep, which observes the spend again, gives a recorded refund back).
+  REFUND_GEN2: ['reputation.outcome', 'reputation.outcome', 'trade.status', 'transition.claimed', 'transition.projected'],
 }
 
 export interface Seeded {

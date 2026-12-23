@@ -7,23 +7,20 @@
  * Who asks: a refund with a recorded spend (L3/L4) only through the release-leg reorg sweep, which observes the spend again
  * before it asks; a cancellation (L1 (L5 disabled pending design)) right after it commits and again through
  * sweepCancelledTradeCapacity, which also covers a never-funded refund (L2) of a cancelled trade. The settlement.escrow.refunded
- * projection asks too and is answered KEEP. A completed sale or a split never asks: their reservation is kept by rule.
+ * projection does not ask. A completed sale or a split never asks: their reservation is kept by rule.
  */
-import type { Prisma } from '@prisma/client'
 import { prisma } from '../../common/database'
 import { childLogger } from '../../common/logger'
 
 const log = childLogger('offer-capacity-release')
-
-type Db = Pick<Prisma.TransactionClient, '$queryRaw'>
 
 /**
  * offer_capacity_try_release for one trade anchor. A database error throws. A refund with a recorded spend is not asked here:
  * the function reads the last RECORDED observation, never the chain, so only the reorg sweep, which observes the spend again
  * first, may ask for it (releaseOfferCapacityForEscrow).
  */
-export async function tryReleaseOfferCapacity(tradeIntentId: string, db: Db = prisma): Promise<string> {
-  const rows = await db.$queryRaw<Array<{ r: string }>>`
+export async function tryReleaseOfferCapacity(tradeIntentId: string): Promise<string> {
+  const rows = await prisma.$queryRaw<Array<{ r: string }>>`
     SELECT CASE WHEN EXISTS (
       SELECT 1 FROM "trades" t JOIN "escrows" e ON e."tradeId" = t."id"
        WHERE t."tradeIntentId" = ${tradeIntentId} AND e."status" = 'REFUNDED' AND e."txReleaseId" IS NOT NULL

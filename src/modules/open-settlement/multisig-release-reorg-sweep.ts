@@ -146,7 +146,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
           if (depth < 1) return keep(`tip ${tipHeight} is below its block ${block.blockHeight}`)
           const recordedDepth = latest.observedAtHeight === null || latest.tipHeightAtObservation === null ? 0 : latest.tipHeightAtObservation - latest.observedAtHeight + 1
           if (block.blockHeight === latest.observedAtHeight && recordedDepth >= need) return keep(`tip ${tipHeight} is below the one already observed`)
-          const reason = `Refund ${txReleaseId} changed block after its offer capacity was given back: observed at height ${latest.observedAtHeight}, now at height ${block.blockHeight} with ${depth} of ${need} confirmations.`
+          const reason = `Refund ${txReleaseId} is below its required depth after its offer capacity was given back: observed at height ${latest.observedAtHeight}, now at height ${block.blockHeight} with ${depth} of ${need} confirmations.`
           await escrowReleaseEvidenceRepository.record({ escrowId: escrow.id, kind: 'REORGED_INVALIDATED', txid: txReleaseId, note: `${reason} Manual review required.` })
           result.requiresManualReview.push({ escrowId: escrow.id, reason })
           payoutsReorged++

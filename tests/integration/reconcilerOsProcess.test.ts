@@ -321,37 +321,15 @@ describe('Issue #253 - independent OS-process reconcilers, Redis off, SIGKILL (r
   }
 
   // O6 - offer capacity of a Gen-2 refund (REFUND_GEN2: a real committed pair reserves AMOUNT, evidence recorded at depth 3).
-  // The refunded projection asks inside the transaction of its own claim, 'offer-capacity.release', and the answer is always KEEP: the
-  // refund has a recorded spend, which only the reorg sweep gives back. A kill inside that transaction leaves no claim; the restart
-  // records it once; a later delivery of the same event changes nothing.
+  // The refunded projection never touches it: the refund has a recorded spend, which only the reorg sweep gives back.
   const RESERVED = { state: 'RESERVED', releaseKind: null, releasedAt: null, amountSats: AMOUNT_SATS, openSats: AMOUNT_SATS }
 
-  it('O6 baseline: with no crash the refunded handler keeps the capacity of a Gen-2 refund, even with depth-3 evidence recorded, and records its projection', async () => {
+  it('O6 baseline: with no crash the refunded handler keeps the capacity of a Gen-2 refund, even with depth-3 evidence recorded', async () => {
     pg.requirePostgres('O6 baseline')
     const buyer = await fx.keyedUser()
     const seeded = [await fx.seedGen2Refund(buyer)]
     expect(await fx.capacityOf(seeded[0])).toEqual(RESERVED)
     exited(await startWorker({ label: 'r', escrowIds: ids(seeded), sync }).done)
     await fx.verify(buyer.id, seeded, { label: 'O6 baseline', maxRepeatedNotifications: 0 })
-  })
-
-  it('O6 SIGKILL inside offer-capacity.release: at death the claim is absent and the reservation RESERVED; the restart records the claim once and still keeps it; a redelivery changes nothing', async () => {
-    pg.requirePostgres('O6 kill')
-    const buyer = await fx.keyedUser()
-    const s = await fx.seedGen2Refund(buyer)
-    const seeded = [s]
-    const victim = startWorker({ label: 'v', escrowIds: ids(seeded), sync, killAt: `offer-capacity.release:1:inside:${s.transitionId}`, killGate: true })
-    const [held] = await sync.allArrived('kill', ['v'])
-    expect({ key: held.key, eventId: held.eventId, subject: held.subject }).toEqual({ key: 'offer-capacity.release', eventId: s.transitionId, subject: s.capacity!.anchorRef })
-    await quiesced(prisma, 'v', 1)
-    sync.release('kill', 'v')
-    died(await victim.done)
-    expect({ claim: await claimCount(s.transitionId, 'offer-capacity.release'), ...(await fx.capacityOf(s)) }).toEqual({ claim: 0, ...RESERVED })
-
-    exited(await startWorker({ label: 'r', escrowIds: ids(seeded), sync }).done)
-    await fx.verify(buyer.id, seeded, { label: 'O6 after restart', maxRepeatedNotifications: 0 })
-    exited(await startWorker({ label: 'again', escrowIds: ids(seeded), sync }).done)
-    expect(await claimCount(s.transitionId, 'offer-capacity.release')).toBe(1)
-    await fx.verify(buyer.id, seeded, { label: 'O6 after redelivery', maxRepeatedNotifications: 0 })
   })
 })

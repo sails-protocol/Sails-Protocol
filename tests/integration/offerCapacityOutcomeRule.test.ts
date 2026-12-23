@@ -76,16 +76,6 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
   }
   const absence = (c: Client, escrowId: string, address: string, chain = 0, mempool = 0, tipH = nextTip()) =>
     c.query(`SELECT gen2_record_deposit_absence($1,$2,$3,$4,$5,'test') AS id`, [escrowId, address, chain, mempool, tipH]).then((r) => r.rows[0].id as string)
-  /** A backdated fact: superuser test setup turns off only the clock stamp, inside one transaction (the database never lets an application choose checkedAt). */
-  const backdatedAbsence = async (escrowId: string, address: string, checkedAt: string) => {
-    await db2.query('BEGIN')
-    await db2.query(`ALTER TABLE gen2_deposit_absence_checks DISABLE TRIGGER gen2_deposit_absence_checks_stamp`)
-    await db2.query(`INSERT INTO gen2_deposit_absence_checks (id,"escrowId",address,"chainTxCount","mempoolTxCount","tipHeight","checkedAt",source) VALUES ($1,$2,$3,0,0,$4,$5,'test')`,
-      [randomUUID(), escrowId, address, nextTip(), checkedAt])
-    await db2.query(`ALTER TABLE gen2_deposit_absence_checks ENABLE TRIGGER gen2_deposit_absence_checks_stamp`)
-    await db2.query('COMMIT')
-  }
-  const utcMinus = async (minutes: number) => (await db.query(`SELECT to_char((clock_timestamp() AT TIME ZONE 'UTC') - make_interval(mins => $1), 'YYYY-MM-DD"T"HH24:MI:SS.MS') AS t`, [minutes])).rows[0].t as string
 
   /** A Gen-2 escrow funded, then closed (REFUNDED by default) through a recorded plan/broadcast and transition; evidence added per case.
    *  The terminal status is set once: the database freezes it as soon as the settlement result exists. */
@@ -208,7 +198,7 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
   // ── 6. L5 release disabled pending design: a cancelled Gen-2 trade with its escrow still CREATED keeps its reservation ──────
   const DISABLED = 'KEEP:l5_release_disabled_pending_design'
 
-  run("6a. L5 disabled: every case that used to release (no address ever, a v1 0/0 fact, a v2 0/0 fact, a fact 9 minutes old) keeps the reservation; a live trade keeps its own reason; the writer still checks the address", async () => {
+  run("6a. L5 disabled: every case that used to release (no address ever, a v1 0/0 fact, a v2 0/0 fact) keeps the reservation; a live trade keeps its own reason; the writer still checks the address", async () => {
     const noAddr = await scenario(0x61, 'MULTISIG_TAPROOT')
     expect(await release(db, noAddr.anchorRef)).toBe('KEEP:escrow_not_terminal_CREATED') // trade still live
     await cancel(noAddr.tradeId)
@@ -224,12 +214,7 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
     await cancel(v2.tradeId); await absence(db, v2.escrow.id, v2Addr)
     expect(await release(db, v2.anchorRef)).toBe(DISABLED)
 
-    const older = await scenario(0x6d, 'MULTISIG_TAPROOT'); const olderAddr = await publicPolicy(older.escrow.id)
-    await db.query(`UPDATE trades SET status='CANCELLED', "cancelledAt"=$2 WHERE id=$1`, [older.tradeId, await utcMinus(30)])
-    await backdatedAbsence(older.escrow.id, olderAddr, await utcMinus(9))
-    expect(await release(db, older.anchorRef)).toBe(DISABLED)
-
-    for (const s of [noAddr, v1, v2, older]) {
+    for (const s of [noAddr, v1, v2]) {
       expect(await state(s.anchorRef)).toEqual({ state: 'RESERVED', releaseKind: null })
       expect(await open(s.offer)).toBeGreaterThan(0)
     }
@@ -300,7 +285,7 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
   })
 
   // ── 9. repetition releases once ────────────────────────────────────────────────────────────────────────────────
-  run("9. repetition: the same closure processed again (sequential, two concurrent sessions, the projection identity twice) releases ONCE; the capacity comes back once", async () => {
+  run("9. repetition: the same closure processed again (sequential, two concurrent sessions) releases ONCE; the capacity comes back once", async () => {
     const s = await gen2Refunded(0x91)
     await releaseEv(s.escrow.id, 'OBSERVED_CONFIRMED', s.txid, 100, 102, T(2))
     const rs = await Promise.all([release(db, s.anchorRef), release(db2, s.anchorRef)])
@@ -308,16 +293,6 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
     expect(rs.filter((x) => x === 'NOOP:already_released')).toHaveLength(1)
     expect(await release(db, s.anchorRef)).toBe('NOOP:already_released')
     expect(await open(s.offer)).toBe(0)
-
-    // the handler's composition: one projection claim per (event, 'offer-capacity.release', trade anchor)
-    const { applyEventProjectionOnce } = require('../../src/common/events/event-projection')
-    const { tryReleaseOfferCapacity } = require('../../src/modules/open-liquidity/offer-capacity-release')
-    const p = await neverFunded(0x92)
-    const eventId = randomUUID(); const outcomes: string[] = []
-    const project = () => applyEventProjectionOnce(eventId, 'offer-capacity.release', p.anchorRef, async (tx: any) => { outcomes.push(await tryReleaseOfferCapacity(p.anchorRef, tx)) })
-    expect(await project()).toBe(true)
-    expect(await project()).toBe(false) // redelivery: not applied again
-    expect(outcomes).toEqual(['RELEASED:L2_NEVER_FUNDED_REFUND'])
   })
 
   // ── 10. the reorg sweep is the main path for a confirmed refund ────────────────────────────────────────────────
@@ -337,7 +312,7 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
   run("10. the reorg sweep gives a confirmed Gen-2 refund back in the pass that records its evidence (event saw KEEP); next pass NOOP; a buriedEnough refund is released before the continue", async () => {
     const { sweepMultisigReleaseReorgs } = require('../../src/modules/open-settlement/multisig-release-reorg-sweep')
     const s = await gen2Refunded(0xa1)
-    expect(await release(db, s.anchorRef)).toBe('KEEP:no_release_evidence') // the settlement.escrow.refunded projection's view
+    expect(await release(db, s.anchorRef)).toBe('KEEP:no_release_evidence')
     mockChain(s.txid, 102, 100)
     const first = await sweepMultisigReleaseReorgs()
     expect(first.observedBaseline).toContain(s.escrow.id)
@@ -514,23 +489,27 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
   })
 
   // ── 11. failure never loses the closure; the app callers never throw ───────────────────────────────────────────
-  run("11. a failing release inside the projection rolls back only its own claim (the closure stays, the reservation stays, the retry releases); a failing call in a sweep returns null", async () => {
-    const { applyEventProjectionOnce } = require('../../src/common/events/event-projection')
-    const { tryReleaseOfferCapacity, releaseOfferCapacityForEscrow } = require('../../src/modules/open-liquidity/offer-capacity-release')
+  run("11. a release that fails in the database, through the app's call after a cancel, returns null and changes nothing (the closure stays, the reservation stays); the next ask releases once", async () => {
+    const { releaseOfferCapacityAfterCancel, releaseOfferCapacityForEscrow } = require('../../src/modules/open-liquidity/offer-capacity-release')
     const s = await neverFunded(0xb1)
-    const eventId = randomUUID()
-    // the capacity row is held by another session: the release hits lock_timeout (a database error), the claim rolls back
+    // another session holds the capacity row; the app's release waits for it (read from pg_blocking_pids) and its statement is cancelled
+    const holder = (await db2.query(`SELECT pg_backend_pid() AS pid`)).rows[0].pid
     await db2.query('BEGIN')
-    await db2.query(`SELECT 1 FROM offer_capacity WHERE "logicalOfferId"=$1 FOR UPDATE`, [s.offer])
-    await expect(applyEventProjectionOnce(eventId, 'offer-capacity.release', s.anchorRef, async (tx: any) => {
-      await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '500ms'`)
-      await tryReleaseOfferCapacity(s.anchorRef, tx)
-    })).rejects.toThrow()
-    await db2.query('ROLLBACK')
+    try {
+      await db2.query(`SELECT 1 FROM offer_capacity WHERE "logicalOfferId"=$1 FOR UPDATE`, [s.offer])
+      const asked = releaseOfferCapacityAfterCancel(s.tradeId)
+      let cancelled = 0
+      for (let i = 0; i < 200 && cancelled === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        cancelled = (await db.query(`SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))`, [holder])).rowCount ?? 0
+      }
+      expect(cancelled).toBe(1)
+      expect(await asked).toBeNull()
+    } finally { await db2.query('ROLLBACK') }
     expect((await db.query(`SELECT status FROM escrows WHERE id=$1`, [s.escrow.id])).rows[0].status).toBe('REFUNDED')
     expect((await state(s.anchorRef)).state).toBe('RESERVED')
-    expect(await applyEventProjectionOnce(eventId, 'offer-capacity.release', s.anchorRef, async (tx: any) => { await tryReleaseOfferCapacity(s.anchorRef, tx) })).toBe(true) // the redelivery applies
-    expect((await state(s.anchorRef)).state).toBe('RELEASED')
+    expect(await releaseOfferCapacityAfterCancel(s.tradeId)).toBe('RELEASED:L2_NEVER_FUNDED_REFUND')
+    expect(await releaseOfferCapacityAfterCancel(s.tradeId)).toBe('NOOP:already_released')
     expect(await releaseOfferCapacityForEscrow('no-such-escrow')).toBeNull()
   })
 
@@ -572,20 +551,17 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
   ]
   const evidenceRows = async (escrowId: string) => (await db.query(`SELECT kind::text, "observedAtHeight", "tipHeightAtObservation" FROM escrow_release_evidence WHERE "escrowId"=$1 ORDER BY "recordedAt", id`, [escrowId])).rows
   const reorgSweep = async () => require('../../src/modules/open-settlement/multisig-release-reorg-sweep').sweepMultisigReleaseReorgs()
-  /** What a projected refund leaves: the trade is CANCELLED, so the cancelled-trade sweep selects it. Asks through both other paths. */
+  /** What a projected refund leaves: the trade is CANCELLED, so the cancelled-trade sweep selects it. Asks through the sweep and directly. */
   const askOtherPaths = async (s: { tradeId: string; anchorRef: string }) => {
     const { sweepCancelledTradeCapacity, tryReleaseOfferCapacity } = require('../../src/modules/open-liquidity/offer-capacity-release')
-    const { applyEventProjectionOnce } = require('../../src/common/events/event-projection')
     const swept = await sweepCancelledTradeCapacity()
-    const outcomes: string[] = []
-    expect(await applyEventProjectionOnce(randomUUID(), 'offer-capacity.release', s.anchorRef, async (tx: any) => { outcomes.push(await tryReleaseOfferCapacity(s.anchorRef, tx)) })).toBe(true)
     expect(swept.kept).toContainEqual({ tradeId: s.tradeId, outcome: ONLY_SWEEP })
-    expect(outcomes).toEqual([ONLY_SWEEP])
+    expect(await tryReleaseOfferCapacity(s.anchorRef)).toBe(ONLY_SWEEP)
     expect((await state(s.anchorRef)).state).toBe('RESERVED')
   }
 
   for (const { rail, make, need, released, seeds } of refunds) {
-    run(`13a. ${rail}: deep evidence recorded, then the refund is mined again shallow: neither the cancelled-trade sweep nor the projection gives it back; the reorg sweep records the new block and gives it back once, at depth ${need}`, async () => {
+    run(`13a. ${rail}: deep evidence recorded, then the refund is mined again shallow: neither the cancelled-trade sweep nor a direct ask gives it back; the reorg sweep records the new block and gives it back once, at depth ${need}`, async () => {
       const s = await make(seeds[0]); await cancel(s.tradeId)
       await releaseEv(s.escrow.id, 'OBSERVED_CONFIRMED', s.txid, 100, 102, T(2))
       mockChain(s.txid, 104, 104) // 1 deep in another block

@@ -15,8 +15,10 @@ jest.mock('../src/config', () => ({
 }))
 
 const mockEscrowFindMany = jest.fn()
+// The two capacity queries of a refund: its reservation (still RESERVED here) and the answer of the release function.
+const mockQueryRaw = jest.fn()
 jest.mock('../src/common/database', () => ({
-  prisma: { escrow: { findMany: (...args: unknown[]) => mockEscrowFindMany(...args) } },
+  prisma: { escrow: { findMany: (...args: unknown[]) => mockEscrowFindMany(...args) }, $queryRaw: (...args: unknown[]) => mockQueryRaw(...args) },
 }))
 
 const mockRecord = jest.fn()
@@ -56,6 +58,7 @@ beforeEach(() => {
   ;(global as any).fetch = fetchMock
   mockListForEscrow.mockResolvedValue([])
   mockRecord.mockResolvedValue({})
+  mockQueryRaw.mockResolvedValue([{ reserved: true, released: false, blocked: false, r: 'KEEP:mocked' }])
 })
 
 // fetchTransactionExistence (/hex, then /status) and fetchTransactionConfirmationStatus (/status, only for a NEW
@@ -76,11 +79,13 @@ function mockChain({
   if (existence) {
     statusResponses.push({ ok: true, json: async () => ({ confirmed: existence.confirmed }) })
   }
-  statusResponses.push({ ok: true, json: async () => (confirmedStatus ?? { confirmed: true, block_height: 800_000 }) })
+  const BLOCK_HASH = 'ab'.repeat(32) // the canonical chain has the same block at every height
+  statusResponses.push({ ok: true, json: async () => ({ block_hash: BLOCK_HASH, ...(confirmedStatus ?? { confirmed: true, block_height: 800_000 }) }) })
   let statusCallCount = 0
 
   fetchMock.mockImplementation((url: string) => {
     if (url.includes('/blocks/tip/height')) return Promise.resolve({ ok: true, text: async () => String(tipHeight) })
+    if (url.includes('/block-height/')) return Promise.resolve({ ok: true, text: async () => BLOCK_HASH })
     if (url.includes('/outspend/')) {
       return Promise.resolve({ ok: true, json: async () => (outspend ?? { spent: false }) })
     }
@@ -168,9 +173,16 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
       expect(mockRecord).toHaveBeenCalledWith({ escrowId: 'escrow-1', kind: 'OBSERVED_CONFIRMED', txid: TXID, observedAtHeight: 800_000, tipHeightAtObservation: 800_500 })
     })
 
+    it("the spend now sits in another block: its new position is recorded once and nothing is given back this pass", async () => {
+      mockEscrowFindMany.mockResolvedValue([escrowFixture({ type: 'MULTISIG_TAPROOT', status: 'REFUNDED' })])
+      mockListForEscrow.mockResolvedValue([shallow()])
+      mockChain({ tipHeight: 800_010, existence: { exists: true, confirmed: true }, confirmedStatus: { confirmed: true, block_height: 800_004 } })
+      expect((await sweepMultisigReleaseReorgs()).capacity).toEqual([])
+      expect(mockRecord.mock.calls).toEqual([[{ escrowId: 'escrow-1', kind: 'OBSERVED_CONFIRMED', txid: TXID, observedAtHeight: 800_004, tipHeightAtObservation: 800_010 }]])
+    })
+
     it.each([
       ["still below the depth (tip one block up)", { type: 'MULTISIG_TAPROOT', status: 'REFUNDED' }, {}, 800_001, { confirmed: true, block_height: 800_000 }],
-      ["the spend now sits in another block (reorg: the reorg branches decide)", { type: 'MULTISIG_TAPROOT', status: 'REFUNDED' }, {}, 800_010, { confirmed: true, block_height: 800_004 }],
       ["the spend is no longer confirmed", { type: 'MULTISIG_TAPROOT', status: 'REFUNDED' }, {}, 800_010, { confirmed: false }],
       ["the last observation is already deep enough (never twice)", { type: 'MULTISIG_TAPROOT', status: 'REFUNDED' }, { tipHeightAtObservation: 800_002 }, 800_010, { confirmed: true, block_height: 800_000 }],
       ["the last observation is of another txid", { type: 'MULTISIG_TAPROOT', status: 'REFUNDED' }, { txid: CONFLICT_TXID }, 800_010, { confirmed: true, block_height: 800_000 }],
@@ -332,7 +344,7 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
       it("in another block and one short of the required depth: REORGED_INVALIDATED with both heights and the depth, flagged for review", async () => {
         chain({ tip: 800_009 + need - 2, status: [at(800_009)] })
         const result = await sweepMultisigReleaseReorgs()
-        const reason = `Refund ${TXID} changed block after its offer capacity was given back: observed at height 800000, now at height 800009 with ${need - 1} of ${need} confirmations.`
+        const reason = `Refund ${TXID} is below its required depth after its offer capacity was given back: observed at height 800000, now at height 800009 with ${need - 1} of ${need} confirmations.`
         expect(mockRecord.mock.calls).toEqual([[{ escrowId: 'escrow-1', kind: 'REORGED_INVALIDATED', txid: TXID, note: `${reason} Manual review required.` }]])
         expect(result.requiresManualReview).toEqual([{ escrowId: 'escrow-1', reason }])
         expect(giveBack).not.toHaveBeenCalled()
@@ -349,6 +361,7 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
         chain({ tip: 800_009 + need - 2, status: [at(800_009)] })
         await sweepMultisigReleaseReorgs()
         expect(mockRecord.mock.calls.map(([row]) => row.kind)).toEqual(['REORGED_INVALIDATED'])
+        expect(mockRecord.mock.calls[0][0].note).toContain(`observed at height 800009, now at height 800009 with ${need - 1} of ${need} confirmations`)
       })
 
       it.each([

@@ -13,7 +13,6 @@ import { intentEngine } from '../../core/intent-engine'
 import { config } from '../../config'
 import { escrowsCreatedTotal, escrowsReleasedTotal, escrowsRefundedTotal, disputesOpenedTotal, qvacDetectionFailuresTotal } from '../metrics'
 import { childLogger } from '../logger'
-import { tryReleaseOfferCapacity } from '../../modules/open-liquidity/offer-capacity-release'
 
 const log = childLogger('handlers')
 
@@ -372,13 +371,6 @@ export function registerEventHandlers(): void {
     if (intentId) {
       await ensureIntentCommitted(intentId, payload.escrowId)
       await advanceIntent(intentId, 'FAILED', 'intent.failed', { intentId, reason: resolvedRefund ? 'Escrow refunded per dispute ruling' : 'Escrow refunded' })
-    }
-    // Offer capacity: KEEP here for a refund with a recorded spend (only the release-leg reorg sweep, which observes the spend
-    // again, gives it back), and projectTrade above refuses one without. After the projections above, so a failing ask never holds them back;
-    // KEEP is an outcome and never throws, a database error throws and the event is delivered again.
-    const tradeIntentId = trade.tradeIntentId
-    if (tradeIntentId) {
-      await applyEventProjectionOnce(effectIdentity(event), 'offer-capacity.release', tradeIntentId, async (tx) => { await tryReleaseOfferCapacity(tradeIntentId, tx) })
     }
     await markTransitionProjected(event)
   })
