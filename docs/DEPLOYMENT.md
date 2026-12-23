@@ -642,7 +642,9 @@ comes; rehearsed above against a local instance via a throwaway
    numbers exist for the source (exact match is the expected outcome —
    `pg_dump`/`pg_restore` do not silently drop rows).
 5. Set the roles and permissions again (§6.3), in this order, with the
-   application stopped: `scripts/db/bootstrap-roles.js` (administrator), then
+   application stopped: `DROP SCHEMA IF EXISTS sails_meta CASCADE;` in the
+   restored database (administrator; the grant step creates it again, owned by
+   the migrator), `scripts/db/bootstrap-roles.js` (administrator), then
    `scripts/migrate-deploy-safe.sh` (migrator; it also applies
    `scripts/db/runtime-grants.sql`), then the requester's and the reviewer's
    statements of §6.3.
