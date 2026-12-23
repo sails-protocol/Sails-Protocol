@@ -59,8 +59,8 @@ import { prisma } from '../../common/database'
 import { config } from '../../config'
 import { childLogger } from '../../common/logger'
 import { escrowReleaseEvidenceRepository } from './escrow-release-evidence-repository'
-import { fetchTransactionExistence, fetchTransactionConfirmationStatus, fetchChainTipHeight, fetchOutpointSpendStatus } from './multisig.provider'
-import { releaseOfferCapacityForEscrow } from '../open-liquidity/offer-capacity-release'
+import { fetchTransactionExistence, fetchTransactionConfirmationStatus, fetchChainTipHeight, fetchOutpointSpendStatus, fetchTransactionBlock, fetchBlockHashAtHeight } from './multisig.provider'
+import { releaseOfferCapacityForEscrow, offerCapacityReservedForEscrow } from '../open-liquidity/offer-capacity-release'
 import { GEN2_SPEND_CONFIRMATIONS } from './gen2-gate'
 
 const log = childLogger('multisig-release-reorg-sweep')
@@ -114,6 +114,31 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
       if (tipHeight - status.blockHeight + 1 < GEN2_SPEND_CONFIRMATIONS) return
       await escrowReleaseEvidenceRepository.record({ escrowId: escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txReleaseId, observedAtHeight: status.blockHeight, tipHeightAtObservation: tipHeight })
     }
+    // Capacity L4 reads the latest RECORDED observation, never the chain. Before a Gen-2 refund whose capacity is still
+    // reserved is asked again, its spend is observed again: confirmed, in the block the canonical chain has at that height
+    // (same hash), and GEN2_SPEND_CONFIRMATIONS deep now. In another block: one new observation (append-only) and no
+    // give-back this pass. Not confirmed, an inconsistent block, or a failed read: no give-back (the reservation stays).
+    const gen2StillDeep = async (): Promise<boolean> => {
+      if (escrow.type !== 'MULTISIG_TAPROOT' || escrow.status !== 'REFUNDED') return true
+      try {
+        if (!(await offerCapacityReservedForEscrow(escrow.id))) return true // nothing left to give back: no explorer read
+        const evidence = await escrowReleaseEvidenceRepository.listForEscrow(escrow.id)
+        const latest = evidence[evidence.length - 1]
+        if (!latest || (latest.kind !== 'OBSERVED_CONFIRMED' && latest.kind !== 'RECONFIRMED') || latest.txid !== txReleaseId) return false
+        const block = await fetchTransactionBlock(txReleaseId)
+        if (!block.confirmed || block.blockHeight === null || block.blockHash === null) return false
+        if ((await fetchBlockHashAtHeight(block.blockHeight)) !== block.blockHash) return false
+        const tipHeight = await fetchChainTipHeight()
+        if (block.blockHeight !== latest.observedAtHeight) {
+          await escrowReleaseEvidenceRepository.record({ escrowId: escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txReleaseId, observedAtHeight: block.blockHeight, tipHeightAtObservation: tipHeight })
+          return false
+        }
+        return tipHeight - block.blockHeight + 1 >= GEN2_SPEND_CONFIRMATIONS
+      } catch (err) {
+        log.warn({ msg: 'Gen-2 refund not observed again; its capacity stays reserved this pass', escrowId: escrow.id, err: err instanceof Error ? err.message : String(err) })
+        return false
+      }
+    }
     try {
       const history = await escrowReleaseEvidenceRepository.listForEscrow(escrow.id)
       const last = history[history.length - 1]
@@ -133,7 +158,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
         if (depth > config.trade.multisigReorgSafetyWindowBlocks) {
           result.buriedEnough.push(escrow.id)
           await deepenGen2Refund(last)
-          await giveBackCapacity()
+          if (await gen2StillDeep()) await giveBackCapacity()
           continue
         }
       }
@@ -196,7 +221,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
         } else {
           result.stillGood.push(escrow.id)
           await deepenGen2Refund(last)
-          await giveBackCapacity()
+          if (await gen2StillDeep()) await giveBackCapacity()
         }
         continue
       }

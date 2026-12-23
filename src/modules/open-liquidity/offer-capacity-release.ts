@@ -51,6 +51,15 @@ export async function releaseOfferCapacityAfterCancel(tradeId: string): Promise<
   }
 }
 
+/** Whether the trade of this escrow still holds a RESERVED capacity reservation (read only). */
+export async function offerCapacityReservedForEscrow(escrowId: string): Promise<boolean> {
+  const rows = await prisma.$queryRaw<Array<{ n: number }>>`
+    SELECT count(*)::int AS n
+      FROM "offer_capacity_reservations" r JOIN "trades" t ON t."tradeIntentId" = r."tradeIntentId" JOIN "escrows" e ON e."tradeId" = t."id"
+     WHERE e."id" = ${escrowId} AND r."state" = 'RESERVED'`
+  return (rows[0]?.n ?? 0) > 0
+}
+
 export interface CancelledCapacitySweepResult {
   released: string[]
   kept: Array<{ tradeId: string; outcome: string }>

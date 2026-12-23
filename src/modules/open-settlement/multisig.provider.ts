@@ -302,6 +302,29 @@ export async function fetchTransactionConfirmationStatus(txid: string): Promise<
   return { confirmed: !!body.confirmed, blockHeight: body.confirmed && typeof body.block_height === 'number' ? body.block_height : null }
 }
 
+export interface TransactionBlock {
+  confirmed: boolean
+  blockHeight: number | null
+  blockHash: string | null
+}
+
+/** The same GET /tx/{txid}/status read, with the block it names: a confirmed answer without both its height and its hash
+ *  (lowercase hex) is not a valid answer and throws (indeterminate, never success). */
+export async function fetchTransactionBlock(txid: string): Promise<TransactionBlock> {
+  const res = await boundedFetch(`${config.multisig.explorerApiUrl}/tx/${txid}/status`, {}, {
+    timeoutMs: config.multisig.explorerRequestTimeoutMs,
+    retry: EXPLORER_READ_RETRY,
+  })
+  if (!res.ok) throw new EscrowError(`MULTISIG provider: explorer API returned ${res.status} checking the block of ${txid}`)
+  const body = (await res.json()) as { confirmed?: unknown; block_height?: unknown; block_hash?: unknown } | null
+  if (typeof body?.confirmed !== 'boolean') throw new EscrowError(`MULTISIG provider: explorer API returned an invalid status for ${txid}`)
+  if (!body.confirmed) return { confirmed: false, blockHeight: null, blockHash: null }
+  if (typeof body.block_height !== 'number' || !Number.isInteger(body.block_height) || typeof body.block_hash !== 'string' || !/^[0-9a-f]{64}$/i.test(body.block_hash)) {
+    throw new EscrowError(`MULTISIG provider: explorer API reported ${txid} confirmed without its block height and hash`)
+  }
+  return { confirmed: true, blockHeight: body.block_height, blockHash: body.block_hash.toLowerCase() }
+}
+
 export interface BroadcastTransactionOutput {
   vout: number
   /** Raw scriptPubKey, hex — esplora's own `scriptpubkey` field, always

@@ -86,8 +86,8 @@ describe("gen-2 Taproot escrow type sentinel", () => {
       'modules/open-settlement/settlement.routes.ts': 1, // the create route accepts the name; escrow.service.ts decides whether it may be created
       'modules/open-settlement/escrow-providers.ts': 5, // REAL_ESCROW_TYPES, PRODUCTION_INELIGIBLE_TYPES, the provider that moves nothing, its zero-fee policy
       'modules/open-settlement/settlement-orchestrator.ts': 1, // excluded from auto-settlement
-      'modules/open-liquidity/offer-capacity-release.ts': 1, // after a cancel, an unfunded Gen-2 escrow gets its deposit address read (capacity give-back); reads only
-      'modules/open-settlement/multisig-release-reorg-sweep.ts': 2, // closed Gen-2 payouts are watched for reorgs; back-in-mempool is flagged for Gen-2 only (evidence and review)
+      // modules/open-liquidity/offer-capacity-release.ts: no longer named (L5 release disabled pending design: the cancel path reads no deposit address)
+      'modules/open-settlement/multisig-release-reorg-sweep.ts': 4, // closed Gen-2 payouts are watched for reorgs; back-in-mempool is flagged for Gen-2 only (evidence and review); a Gen-2 refund first seen shallow is observed once more at depth 3, and observed again (block hash, current depth) before its still-reserved capacity is asked back: both only for REFUNDED, both record append-only evidence or decline the give-back, neither moves funds nor decides a spend
     })
   })
 })

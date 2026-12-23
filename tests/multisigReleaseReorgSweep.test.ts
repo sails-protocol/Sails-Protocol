@@ -176,6 +176,125 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
     })
   })
 
+  describe("capacity L4: before a still-reserved Gen-2 refund is given back, its spend is observed again (block hash and current depth)", () => {
+    const releaseMod = require('../src/modules/open-liquidity/offer-capacity-release')
+    const HASH = 'ab'.repeat(32)
+    const deep = (o: Record<string, any> = {}) => confirmedEvidence({ observedAtHeight: 800_000, tipHeightAtObservation: 800_002, ...o }) // depth 3 when recorded
+    let giveBack: jest.SpyInstance
+    let reserved: jest.SpyInstance
+    let blockReads: string[]
+    beforeEach(() => {
+      giveBack = jest.spyOn(releaseMod, 'releaseOfferCapacityForEscrow').mockResolvedValue('RELEASED:L4_GEN2_CONFIRMED_REFUND')
+      reserved = jest.spyOn(releaseMod, 'offerCapacityReservedForEscrow').mockResolvedValue(true)
+      blockReads = []
+    })
+    afterEach(() => { giveBack.mockRestore(); reserved.mockRestore() })
+
+    // /status answers in order (the existence read first, then the re-observation); the last answer repeats.
+    function chain({ tip, status, canonical = HASH }: { tip: number; status: any[]; canonical?: string }) {
+      let n = 0
+      fetchMock.mockImplementation((url: string) => {
+        if (url.includes('/blocks/tip/height')) return Promise.resolve({ ok: true, text: async () => String(tip) })
+        if (url.includes('/block-height/')) { blockReads.push(url); return Promise.resolve({ ok: true, text: async () => canonical }) }
+        if (url.includes('/hex')) return Promise.resolve({ ok: true, text: async () => RELEASE_TX.toHex() })
+        if (url.includes('/outspend/')) return Promise.resolve({ ok: true, json: async () => ({ spent: false }) })
+        if (url.includes('/status')) {
+          const body = status[Math.min(n++, status.length - 1)]
+          return Promise.resolve(body === 500 ? { ok: false, status: 500, json: async () => ({}) } : { ok: true, json: async () => body })
+        }
+        return Promise.resolve({ ok: true, json: async () => ({}) })
+      })
+    }
+    const gen2Refund = () => mockEscrowFindMany.mockResolvedValue([escrowFixture({ type: 'MULTISIG_TAPROOT', status: 'REFUNDED' })])
+    const at = (h: number, hash = HASH) => ({ confirmed: true, block_height: h, block_hash: hash })
+
+    it("same block (height and canonical hash) and 3 deep now: given back once", async () => {
+      gen2Refund(); mockListForEscrow.mockResolvedValue([deep()])
+      chain({ tip: 800_010, status: [at(800_000)] })
+      const result = await sweepMultisigReleaseReorgs()
+      expect(result.stillGood).toEqual(['escrow-1'])
+      expect(giveBack).toHaveBeenCalledTimes(1)
+      expect(blockReads).toEqual(['https://mempool.space/testnet/api/block-height/800000'])
+      expect(mockRecord).not.toHaveBeenCalled()
+    })
+
+    it("the spend moved to another block after the deep observation: KEEP this pass and one new shallow observation (append-only)", async () => {
+      gen2Refund(); mockListForEscrow.mockResolvedValue([deep()])
+      chain({ tip: 800_010, status: [at(800_009)] })
+      await sweepMultisigReleaseReorgs()
+      expect(giveBack).not.toHaveBeenCalled()
+      expect(mockRecord).toHaveBeenCalledTimes(1)
+      expect(mockRecord).toHaveBeenCalledWith({ escrowId: 'escrow-1', kind: 'OBSERVED_CONFIRMED', txid: TXID, observedAtHeight: 800_009, tipHeightAtObservation: 800_010 })
+    })
+
+    it("the same through the buriedEnough branch: moved block is KEEP with a new observation; same block is given back", async () => {
+      gen2Refund(); mockListForEscrow.mockResolvedValue([deep()])
+      chain({ tip: 800_500, status: [at(800_498)] })
+      expect((await sweepMultisigReleaseReorgs()).buriedEnough).toEqual(['escrow-1'])
+      expect(giveBack).not.toHaveBeenCalled()
+      expect(mockRecord).toHaveBeenCalledWith({ escrowId: 'escrow-1', kind: 'OBSERVED_CONFIRMED', txid: TXID, observedAtHeight: 800_498, tipHeightAtObservation: 800_500 })
+      mockRecord.mockClear()
+      chain({ tip: 800_500, status: [at(800_000)] })
+      await sweepMultisigReleaseReorgs()
+      expect(giveBack).toHaveBeenCalledTimes(1)
+      expect(mockRecord).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ["a different block hash at the same height (the canonical chain has another block there)", [at(800_000)], 'cd'.repeat(32)],
+      ["the spend is no longer confirmed at the re-observation (absence)", [{ confirmed: true }, { confirmed: false }], HASH],
+      ["the re-observation read fails (query error)", [{ confirmed: true }, 500], HASH],
+      ["ambiguous: confirmed without its block hash", [{ confirmed: true, block_height: 800_000 }], HASH],
+      ["ambiguous: confirmed with a malformed block hash", [at(800_000, 'zz')], HASH],
+    ])("KEEP, nothing recorded: %s", async (_label, status, canonical) => {
+      gen2Refund(); mockListForEscrow.mockResolvedValue([deep()])
+      chain({ tip: 800_010, status, canonical })
+      await sweepMultisigReleaseReorgs()
+      expect(giveBack).not.toHaveBeenCalled()
+      expect(mockRecord).not.toHaveBeenCalled()
+    })
+
+    it("KEEP when the reservation read itself fails", async () => {
+      gen2Refund(); mockListForEscrow.mockResolvedValue([deep()])
+      reserved.mockRejectedValue(new Error('db down'))
+      chain({ tip: 800_010, status: [at(800_000)] })
+      await sweepMultisigReleaseReorgs()
+      expect(giveBack).not.toHaveBeenCalled()
+    })
+
+    it("same block but not 3 deep now: KEEP", async () => {
+      gen2Refund(); mockListForEscrow.mockResolvedValue([deep({ observedAtHeight: 800_009, tipHeightAtObservation: 800_011 })])
+      chain({ tip: 800_010, status: [at(800_009)] }) // tip went back below the recorded one: depth 2 now
+      await sweepMultisigReleaseReorgs()
+      expect(giveBack).not.toHaveBeenCalled()
+      expect(mockRecord).not.toHaveBeenCalled()
+    })
+
+    it("reservation already released: no re-observation and no second give-back effect (the release answers NOOP)", async () => {
+      gen2Refund(); mockListForEscrow.mockResolvedValue([deep()])
+      reserved.mockResolvedValue(false)
+      giveBack.mockResolvedValue('NOOP:already_released')
+      chain({ tip: 800_010, status: [at(800_009)] })
+      const result = await sweepMultisigReleaseReorgs()
+      expect(blockReads).toEqual([])
+      expect(mockRecord).not.toHaveBeenCalled()
+      expect(result.capacity).toEqual([{ escrowId: 'escrow-1', outcome: 'NOOP:already_released' }])
+    })
+
+    it.each([
+      ["Gen-1 (MULTISIG) refund", { status: 'REFUNDED' }],
+      ["Gen-2 completed sale", { type: 'MULTISIG_TAPROOT', status: 'COMPLETED' }],
+    ])("unchanged for %s: no reservation read, no block read", async (_label, escrow) => {
+      mockEscrowFindMany.mockResolvedValue([escrowFixture(escrow)])
+      mockListForEscrow.mockResolvedValue([deep()])
+      chain({ tip: 800_010, status: [at(800_009)] })
+      await sweepMultisigReleaseReorgs()
+      expect(reserved).not.toHaveBeenCalled()
+      expect(blockReads).toEqual([])
+      expect(mockRecord).not.toHaveBeenCalled()
+    })
+  })
+
   it('World B: mempool-only (exists but not confirmed) — waits, records nothing yet', async () => {
     mockEscrowFindMany.mockResolvedValue([escrowFixture()])
     mockListForEscrow.mockResolvedValue([])

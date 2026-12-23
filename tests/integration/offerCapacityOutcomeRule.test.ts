@@ -315,13 +315,15 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
   })
 
   // ── 10. the reorg sweep is the main path for a confirmed refund ────────────────────────────────────────────────
+  const blockHashAt = (h: number) => h.toString(16).padStart(64, '0')
   function mockChain(txid: string, tipHeight: number, blockHeight: number) {
     const tx = new (require('bitcoinjs-lib').Transaction)()
     tx.addInput(Buffer.alloc(32, 0xee), 0); tx.addOutput(Buffer.from(`0014${'22'.repeat(20)}`, 'hex'), 1000n)
     global.fetch = jest.fn(async (url: string) => {
       if (url.includes('/blocks/tip/height')) return { ok: true, status: 200, text: async () => String(tipHeight) } as any
       if (url.includes(`/tx/${txid}/hex`)) return { ok: true, status: 200, text: async () => tx.toHex() } as any
-      if (url.includes(`/tx/${txid}/status`)) return { ok: true, status: 200, json: async () => ({ confirmed: true, block_height: blockHeight }) } as any
+      if (url.includes(`/tx/${txid}/status`)) return { ok: true, status: 200, json: async () => ({ confirmed: true, block_height: blockHeight, block_hash: blockHashAt(blockHeight) }) } as any
+      if (url.includes('/block-height/')) return { ok: true, status: 200, text: async () => blockHashAt(Number(url.split('/block-height/')[1])) } as any // the canonical chain
       return { ok: false, status: 400, json: async () => ({}), text: async () => '' } as any // every other escrow of the shared database: a failed read
     }) as any
   }
@@ -354,7 +356,7 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
   })
 
   // ── 10b. a Gen-2 refund first seen shallow is observed once more at the spend depth, then given back ───────────
-  run("10b. the reorg sweep: a Gen-2 refund first seen at depth 1 is KEEP; once the same spend in the same block is 3 deep, one new observation and RELEASED:L4; no third row; a spend moved to another block records nothing", async () => {
+  run("10b. the reorg sweep: a Gen-2 refund first seen at depth 1 is KEEP; once the same spend in the same block is 3 deep, one new observation and RELEASED:L4; no third row; a spend moved to another block is KEEP with one new observation of that block", async () => {
     const { sweepMultisigReleaseReorgs } = require('../../src/modules/open-settlement/multisig-release-reorg-sweep')
     const rows = async (escrowId: string) => (await db.query(`SELECT kind::text, "observedAtHeight", "tipHeightAtObservation" FROM escrow_release_evidence WHERE "escrowId"=$1 ORDER BY "recordedAt", id`, [escrowId])).rows
     const s = await gen2Refunded(0xd5)
@@ -376,10 +378,47 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
 
     const moved = await gen2Refunded(0xd6)
     await releaseEv(moved.escrow.id, 'OBSERVED_CONFIRMED', moved.txid, 100, 100, T(2))
-    mockChain(moved.txid, 110, 104) // the spend now sits in block 104: not the observed context, the reorg branches decide
+    mockChain(moved.txid, 110, 104) // the spend now sits in block 104: not the observed block, so it is not given back this pass
     const pass = await sweepMultisigReleaseReorgs()
-    expect(pass.capacity).toContainEqual({ escrowId: moved.escrow.id, outcome: 'KEEP:release_not_deep_enough' })
-    expect(await rows(moved.escrow.id)).toHaveLength(1)
+    expect(pass.capacity.map((c: any) => c.escrowId)).not.toContain(moved.escrow.id)
+    expect((await state(moved.anchorRef)).state).toBe('RESERVED')
+    expect(await rows(moved.escrow.id)).toEqual([
+      { kind: 'OBSERVED_CONFIRMED', observedAtHeight: 100, tipHeightAtObservation: 100 },
+      { kind: 'OBSERVED_CONFIRMED', observedAtHeight: 104, tipHeightAtObservation: 110 },
+    ])
+  })
+
+  // ── 10d. a deep observation is not trusted after a failed give-back: the spend is observed again first ──────────
+  run("10d. the reorg sweep: the give-back fails with the refund 3 deep; the same refund is then mined in another block: KEEP with one new observation; once that block is 3 deep: RELEASED:L4 once; the next pass is NOOP with no explorer block read", async () => {
+    const { sweepMultisigReleaseReorgs } = require('../../src/modules/open-settlement/multisig-release-reorg-sweep')
+    const releaseMod = require('../../src/modules/open-liquidity/offer-capacity-release')
+    const rows = async (escrowId: string) => (await db.query(`SELECT kind::text, "observedAtHeight", "tipHeightAtObservation" FROM escrow_release_evidence WHERE "escrowId"=$1 ORDER BY "recordedAt", id`, [escrowId])).rows
+    const s = await gen2Refunded(0xd7)
+    await releaseEv(s.escrow.id, 'OBSERVED_CONFIRMED', s.txid, 100, 102, T(2)) // 3 deep when recorded
+    // pass 1: the release call fails (a database error returns null, test 11): the reservation stays
+    const failing = jest.spyOn(releaseMod, 'releaseOfferCapacityForEscrow').mockResolvedValueOnce(null)
+    mockChain(s.txid, 104, 100)
+    expect((await sweepMultisigReleaseReorgs()).capacity).toContainEqual({ escrowId: s.escrow.id, outcome: null })
+    failing.mockRestore()
+    expect((await state(s.anchorRef)).state).toBe('RESERVED')
+    // pass 2: reorg, the same refund now sits in block 104 (2 deep): the historical depth-3 row is not trusted
+    mockChain(s.txid, 105, 104)
+    expect((await sweepMultisigReleaseReorgs()).capacity.map((c: any) => c.escrowId)).not.toContain(s.escrow.id)
+    expect((await state(s.anchorRef)).state).toBe('RESERVED')
+    expect(await rows(s.escrow.id)).toEqual([
+      { kind: 'OBSERVED_CONFIRMED', observedAtHeight: 100, tipHeightAtObservation: 102 },
+      { kind: 'OBSERVED_CONFIRMED', observedAtHeight: 104, tipHeightAtObservation: 105 },
+    ])
+    // pass 3: block 104 is 3 deep: one deeper observation, then RELEASED:L4
+    mockChain(s.txid, 106, 104)
+    expect((await sweepMultisigReleaseReorgs()).capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'RELEASED:L4_GEN2_CONFIRMED_REFUND' })
+    expect((await state(s.anchorRef)).state).toBe('RELEASED')
+    expect(await rows(s.escrow.id)).toHaveLength(3)
+    // pass 4: already released: NOOP, no new row, no explorer block read for it
+    mockChain(s.txid, 120, 104)
+    expect((await sweepMultisigReleaseReorgs()).capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'NOOP:already_released' })
+    expect(await rows(s.escrow.id)).toHaveLength(3)
+    expect((global.fetch as jest.Mock).mock.calls.map((c: any[]) => String(c[0])).filter((u: string) => u.includes('/block-height/104'))).toEqual([])
   })
 
   // ── 10c. invalidation evidence after a real L4 or L5 release blocks the Offer's capacity ─────────────────────
