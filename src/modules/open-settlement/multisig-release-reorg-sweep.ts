@@ -96,8 +96,9 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
     const txReleaseId = escrow.txReleaseId! // query guarantees non-null
     // Capacity L3/L4: this sweep records the depth evidence the release proof reads, so it is the main path that asks for a
     // confirmed refund's capacity back. Never for COMPLETED/SPLIT (kept by rule); idempotent; a failure never stops the pass.
+    // Every branch asks through here, so a Gen-2 refund is always observed again first (gen2StillDeep below).
     const giveBackCapacity = async () => {
-      if (escrow.status === 'REFUNDED') result.capacity.push({ escrowId: escrow.id, outcome: await releaseOfferCapacityForEscrow(escrow.id) })
+      if (escrow.status === 'REFUNDED' && (await gen2StillDeep())) result.capacity.push({ escrowId: escrow.id, outcome: await releaseOfferCapacityForEscrow(escrow.id) })
     }
     // Capacity L4 reads the depth of the LATEST release evidence. A Gen-2 refund first seen shallower than
     // GEN2_SPEND_CONFIRMATIONS is observed once more, append-only, when the same spend in the same block (same height) has
@@ -126,8 +127,9 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
         const latest = evidence[evidence.length - 1]
         if (!latest || (latest.kind !== 'OBSERVED_CONFIRMED' && latest.kind !== 'RECONFIRMED') || latest.txid !== txReleaseId) return false
         const block = await fetchTransactionBlock(txReleaseId)
-        if (!block.confirmed || block.blockHeight === null || block.blockHash === null) return false
-        if ((await fetchBlockHashAtHeight(block.blockHeight)) !== block.blockHash) return false
+        const keep = (reason: string) => { log.warn({ msg: 'Gen-2 refund not where it was observed; its capacity stays reserved this pass', escrowId: escrow.id, reason }); return false }
+        if (!block.confirmed || block.blockHeight === null || block.blockHash === null) return keep('not confirmed now')
+        if ((await fetchBlockHashAtHeight(block.blockHeight)) !== block.blockHash) return keep(`block at height ${block.blockHeight} is not the canonical one`)
         const tipHeight = await fetchChainTipHeight()
         if (block.blockHeight !== latest.observedAtHeight) {
           await escrowReleaseEvidenceRepository.record({ escrowId: escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txReleaseId, observedAtHeight: block.blockHeight, tipHeightAtObservation: tipHeight })
@@ -158,7 +160,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
         if (depth > config.trade.multisigReorgSafetyWindowBlocks) {
           result.buriedEnough.push(escrow.id)
           await deepenGen2Refund(last)
-          if (await gen2StillDeep()) await giveBackCapacity()
+          await giveBackCapacity()
           continue
         }
       }
@@ -221,7 +223,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
         } else {
           result.stillGood.push(escrow.id)
           await deepenGen2Refund(last)
-          if (await gen2StillDeep()) await giveBackCapacity()
+          await giveBackCapacity()
         }
         continue
       }

@@ -363,7 +363,8 @@ describe("offer capacity by outcome: sale consumes, split retains, refunds and c
     mockChain(s.txid, 100, 100) // first seen in the tip block: depth 1
     const first = await sweepMultisigReleaseReorgs()
     expect(first.observedBaseline).toContain(s.escrow.id)
-    expect(first.capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'KEEP:release_not_deep_enough' })
+    expect(first.capacity.map((c: any) => c.escrowId)).not.toContain(s.escrow.id) // 1 deep now: not asked (re-observation)
+    expect((await state(s.anchorRef)).state).toBe('RESERVED')
     mockChain(s.txid, 102, 100) // same block, now 3 deep
     const second = await sweepMultisigReleaseReorgs()
     expect(second.capacity).toContainEqual({ escrowId: s.escrow.id, outcome: 'RELEASED:L4_GEN2_CONFIRMED_REFUND' })

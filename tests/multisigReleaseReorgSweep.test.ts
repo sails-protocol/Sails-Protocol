@@ -191,13 +191,13 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
     afterEach(() => { giveBack.mockRestore(); reserved.mockRestore() })
 
     // /status answers in order (the existence read first, then the re-observation); the last answer repeats.
-    function chain({ tip, status, canonical = HASH }: { tip: number; status: any[]; canonical?: string }) {
+    function chain({ tip, status, canonical = HASH, hex404 = false, outspend = { spent: false } }: { tip: number; status: any[]; canonical?: string; hex404?: boolean; outspend?: any }) {
       let n = 0
       fetchMock.mockImplementation((url: string) => {
         if (url.includes('/blocks/tip/height')) return Promise.resolve({ ok: true, text: async () => String(tip) })
         if (url.includes('/block-height/')) { blockReads.push(url); return Promise.resolve({ ok: true, text: async () => canonical }) }
-        if (url.includes('/hex')) return Promise.resolve({ ok: true, text: async () => RELEASE_TX.toHex() })
-        if (url.includes('/outspend/')) return Promise.resolve({ ok: true, json: async () => ({ spent: false }) })
+        if (url.includes('/hex')) return Promise.resolve(hex404 ? { status: 404, ok: false } : { ok: true, text: async () => RELEASE_TX.toHex() })
+        if (url.includes('/outspend/')) return Promise.resolve({ ok: true, json: async () => outspend })
         if (url.includes('/status')) {
           const body = status[Math.min(n++, status.length - 1)]
           return Promise.resolve(body === 500 ? { ok: false, status: 500, json: async () => ({}) } : { ok: true, json: async () => body })
@@ -252,6 +252,24 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
       await sweepMultisigReleaseReorgs()
       expect(giveBack).not.toHaveBeenCalled()
       expect(mockRecord).not.toHaveBeenCalled()
+    })
+
+    // Every branch that asks for capacity goes through the same re-observation: the first observation, a RECONFIRMED
+    // after a flagged reorg, and the explorer-lag branch (the release 404s on /hex but the deposit outpoint is spent by it).
+    const reorged = { kind: 'REORGED_INVALIDATED', txid: TXID, observedAtHeight: null, recordedAt: new Date() }
+    it.each([
+      ["first observation (observedBaseline)", () => { mockListForEscrow.mockResolvedValueOnce([]).mockResolvedValue([deep()]) }, {}],
+      ["RECONFIRMED after a flagged reorg", () => { mockListForEscrow.mockResolvedValueOnce([deep(), reorged]).mockResolvedValue([deep(), reorged, deep({ kind: 'RECONFIRMED' })]) }, {}],
+      ["explorer lag: /hex 404 but the deposit outpoint is spent by the release", () => { mockListForEscrow.mockResolvedValue([deep()]) }, { hex404: true, outspend: { spent: true, txid: TXID } }],
+    ])("%s: given back only when the block hash is the canonical one", async (_label, history, extra) => {
+      gen2Refund(); history()
+      chain({ tip: 800_002, status: [at(800_000)], canonical: 'cd'.repeat(32), ...extra })
+      await sweepMultisigReleaseReorgs()
+      expect(giveBack).not.toHaveBeenCalled() // different hash at the same height: KEEP
+      jest.clearAllMocks(); gen2Refund(); history()
+      chain({ tip: 800_002, status: [at(800_000)], ...extra })
+      await sweepMultisigReleaseReorgs()
+      expect(giveBack).toHaveBeenCalledTimes(1)
     })
 
     it("KEEP when the reservation read itself fails", async () => {
