@@ -115,6 +115,36 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     expect((await prisma.trade.findUniqueOrThrow({ where: { id: second.escrow.tradeId } })).status).not.toBe('CANCELLED')
   })
 
+  it("a cancelled trade whose address is paid before every proof exists is reported for review, and an empty address is not", async () => {
+    pg.requirePostgres('paid before the proofs')
+    const { reconcileInterruptedLocks, resetInterruptedLockCursor } = require('../../src/modules/open-settlement/escrow-settlement-reconciliation.service')
+    const e = await newEscrow()
+    for (const role of ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']) await e.register(role)
+    const { address } = await prisma.gen2EscrowPolicy.findUniqueOrThrow({ where: { escrowId: e.escrow.id } })
+    expect(await gen2.gen2DepositAddress(e.escrow.id)).toBeNull() // not shown yet
+    const realFetch = global.fetch
+    let outputs: unknown[] = []
+    global.fetch = (async (input: unknown) => {
+      const body = String(input).includes(`/address/${address}/utxo`) ? outputs : []
+      return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) }
+    }) as typeof fetch
+    const reported = async () => {
+      const report = { depositsRecovered: [], requiresManualReview: [] as Array<{ escrowId: string }>, alreadyClaimedConcurrently: [], failed: [] }
+      resetInterruptedLockCursor()
+      await reconcileInterruptedLocks(report, 0)
+      return report.requiresManualReview.map((r) => r.escrowId)
+    }
+    try {
+      await tradeService.updateStatus(e.escrow.tradeId, 'CANCELLED', e.ids.SELLER)
+      expect(await reported()).not.toContain(e.escrow.id)
+      outputs = [{ txid: 'ab'.repeat(32), vout: 0, value: 100_000, status: { confirmed: true, block_height: 90 } }]
+      expect(await reported()).toContain(e.escrow.id)
+    } finally {
+      global.fetch = realFetch
+    }
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrow.id } })).txLockId).toBeNull()
+  })
+
   it("an arbitrator is the operator of the signed policy version, whatever the configuration says now", async () => {
     pg.requirePostgres('arbiter from signed version')
     const e = await newEscrow()
@@ -318,7 +348,7 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     await expect(prisma.gen2SpendBroadcast.delete({ where: { id: spent.id } })).rejects.toThrow()
     // With its refund recorded, the escrow cannot move to PAYMENT_PENDING (from which that refund could not complete).
     await prisma.escrow.update({ where: { id: e.escrow.id }, data: { status: 'FUNDS_LOCKED' } })
-    await prisma.escrowFundingEvidence.create({ data: { escrowId: e.escrow.id, kind: 'OBSERVED_CONFIRMED', txid: randomBytes(32).toString('hex'), vout: 1, amountSats: 100_000n } })
+    await prisma.escrowFundingEvidence.create({ data: { escrowId: e.escrow.id, kind: 'OBSERVED_CONFIRMED', txid: dest.fundingTxid, vout: dest.fundingVout, amountSats: 100_000n } })
     await expect(escrowService.markPaymentSent(e.escrow.id, e.ids.BUYER)).rejects.toThrow(/already has a complete spend recorded/)
     expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrow.id } })).status).toBe('FUNDS_LOCKED')
   })

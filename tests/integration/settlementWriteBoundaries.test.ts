@@ -9,6 +9,7 @@ import { createPostgresIntegrationHarness } from './postgresTestHarness'
 import { closeTestRedis } from './identityTestHelpers'
 import { cancelledByAnEarlierVersion } from './helpers/priorVersionState'
 import { atTransitionWrite } from './helpers/heldTransition'
+import { legacyEscrowSeed } from './helpers/legacyEscrowSeed'
 import { newChain, explorer, buildCooperative, type Chain } from './pendingRoundLifecycleHarness'
 
 describe('Settlement write boundaries (real PostgreSQL)', () => {
@@ -241,6 +242,55 @@ describe('Settlement write boundaries (real PostgreSQL)', () => {
     })
     await expect(cancel(second.c)).rejects.toThrow(/address was created meanwhile/)
     expect(await tradeStatus(second.c.trade.id)).not.toBe('CANCELLED')
+  })
+
+  it("a lock that moves the funds itself and a cancel of its trade are ordered: only one of them happens", async () => {
+    pg.requirePostgres('custodial lock and cancel')
+    const { PROVIDERS } = require('../../src/modules/open-settlement/escrow-providers')
+    const moved = jest.spyOn(PROVIDERS.WDK_USDT_EVM, 'lockFunds').mockResolvedValue({ txId: '0xlock', address: '0xescrow' })
+    const custodial = async () => {
+      const id = `lock-cancel-${randomBytes(8).toString('hex')}`
+      const [buyerId, sellerId, offerId, tradeId] = ['buyer', 'seller', 'offer', 'trade'].map((n) => `${id}-${n}`)
+      await prisma.user.createMany({ data: [buyerId, sellerId].map((u) => ({ id: u, publicKey: randomBytes(32).toString('hex') })) })
+      await prisma.offer.create({ data: { id: offerId, userId: sellerId, asset: 'USDT_ERC20', side: 'SELL', priceUsd: '1', minAmount: '1', maxAmount: '1', paymentMethod: 'CRYPTO_DIRECT' } })
+      await prisma.trade.create({ data: { id: tradeId, offerId, buyerId, sellerId, asset: 'USDT_ERC20', amount: '1', priceUsd: '1', totalUsd: '1' } })
+      await legacyEscrowSeed({ id, tradeId, type: 'WDK_USDT_EVM', lockedAmount: '1', asset: 'USDT_ERC20', columns: { status: 'CREATED' } })
+      return { id, tradeId, lock: () => escrowService.lockFunds(id, sellerId), cancel: () => deps.tradeService.updateStatus(tradeId, 'CANCELLED', sellerId), status: async () => (await prisma.escrow.findUniqueOrThrow({ where: { id } })).status }
+    }
+
+    // The cancel holds the escrow lock, not committed yet, when the lock arrives: the lock waits, then finds it cancelled.
+    const first = await custodial()
+    let lock!: Promise<unknown>
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${first.id})::bigint)`
+      await tx.trade.update({ where: { id: first.tradeId }, data: { status: 'CANCELLED', cancelledAt: new Date() } })
+      lock = first.lock().then(() => 'locked', (e: { code?: string }) => e.code)
+      await new Promise((r) => setTimeout(r, 700))
+      expect(moved).not.toHaveBeenCalled()
+    }, { timeout: 10_000 })
+    expect(await lock).toBe('TRADE_CANCELLED')
+    expect(moved).not.toHaveBeenCalled()
+    expect(await first.status()).toBe('CREATED')
+
+    // The lock claimed first: a cancel that arrives while the provider is moving the funds is refused.
+    const second = await custodial()
+    moved.mockImplementationOnce(async () => {
+      await expect(second.cancel()).rejects.toThrow()
+      return { txId: '0xlock', address: '0xescrow' }
+    })
+    await second.lock()
+    expect(await second.status()).toBe('FUNDS_LOCKED')
+    expect(await tradeStatus(second.tradeId)).not.toBe('CANCELLED')
+
+    // Both at once.
+    for (let i = 0; i < 5; i++) {
+      moved.mockClear()
+      const c = await custodial()
+      const [locked, cancelled] = await Promise.allSettled([c.lock(), c.cancel()])
+      expect([locked.status, cancelled.status].sort()).toEqual(['fulfilled', 'rejected'])
+      expect(moved).toHaveBeenCalledTimes(locked.status === 'fulfilled' ? 1 : 0)
+      expect([await c.status(), await tradeStatus(c.tradeId) === 'CANCELLED']).toEqual(locked.status === 'fulfilled' ? ['FUNDS_LOCKED', false] : ['CREATED', true])
+    }
   })
 
   it("a trade whose deposit is recorded cannot be cancelled; one an earlier version cancelled takes no payment mark, and its buyer can still open a dispute", async () => {
