@@ -94,6 +94,15 @@ describe('SailsSettlementModule', () => {
     expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({ tradeId: 'trade-2', lockedAmount: '5', asset: 'USDT_ERC20', type: 'WDK_USDT_EVM' })
   })
 
+  it("lock() names the chosen deposit output only when one is given", async () => {
+    const fetchImpl = fakeFetch(200, { success: true, data: {} })
+    const settlement = new SailsSettlementModule(authedTransport(fetchImpl))
+    await settlement.lock('escrow-1')
+    expect(fetchImpl.mock.calls[0][1].body).toBe('{}')
+    await settlement.lock('escrow-1', `${'a'.repeat(64)}:1`)
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({ outpoint: `${'a'.repeat(64)}:1` })
+  })
+
   it("create() sends an explicit MULTISIG as given: the SDK never switches it to MULTISIG_TAPROOT", async () => {
     const fetchImpl = fakeFetch(201, { success: true, data: {} })
     const settlement = new SailsSettlementModule(authedTransport(fetchImpl))

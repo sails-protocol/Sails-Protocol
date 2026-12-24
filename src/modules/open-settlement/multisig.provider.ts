@@ -89,6 +89,7 @@ import { config } from '../../config'
 import type { SettlementProvider } from './escrow.service'
 import { validateOutput, dustThresholdSats } from './bitcoin-dust-policy'
 import { computeMaxProtocolFee, computeProtocolFee } from './fee-reserve-math'
+import { amountMismatch, refundOnlyOutput, refundOnlyRefusal } from './deposit-amount'
 import { estimatedVBytesForOutputCount, maxExecutionCostSats } from './execution-cost-policy'
 import type { FeeCollectionResult } from './escrow-providers'
 import { effectiveFeeRate, type BreakEven } from './fee-break-even'
@@ -1042,7 +1043,7 @@ export class MultisigProvider implements SettlementProvider {
   // Every UTXO at the address that satisfies the funding rule and is not already recorded as another escrow's funding.
   // More than one is ambiguous (the caller refuses rather than picking by explorer order). `ambiguous` lists them.
   // With none, `divergent` lists the confirmed, unclaimed UTXOs of any other value (one explorer read for both).
-  private async findFundingCandidate(escrow: MultisigEscrowInput, only?: RecordedOutpoint): Promise<{ address: string; utxo: ExplorerUtxo; ambiguous?: ExplorerUtxo[] } | { address: string; utxo?: undefined; divergent: ExplorerUtxo[] }> {
+  private async findFundingCandidate(escrow: MultisigEscrowInput, only?: RecordedOutpoint, anyAmount = false): Promise<{ address: string; utxo: ExplorerUtxo; ambiguous?: ExplorerUtxo[]; refundOnly?: true } | { address: string; utxo?: undefined; divergent: ExplorerUtxo[] }> {
     const { p2wsh } = this.recordedScript(escrow)
     const address = p2wsh.address!
     const utxos = await this.fetchUtxos(address)
@@ -1053,6 +1054,7 @@ export class MultisigProvider implements SettlementProvider {
     const claimed = await outpointsClaimedByOtherEscrows(confirmed, escrow.tradeId)
     const unclaimed = confirmed.filter((u) => !claimed.has(`${u.txid}:${u.vout}`))
     const eligible = unclaimed.filter((u) => u.value === expected)
+    if (eligible.length === 0 && only && anyAmount) return { address, utxo: refundOnlyOutput(address, expected, utxos, unclaimed), refundOnly: true }
     if (eligible.length === 0) return { address, divergent: unclaimed }
     return { address, utxo: eligible[0], ...(eligible.length > 1 ? { ambiguous: eligible } : {}) }
   }
@@ -1129,8 +1131,9 @@ export class MultisigProvider implements SettlementProvider {
   // (buildUnsignedSpend()) must use the vout this returns exactly, never
   // re-discover it.
   // `only`: read back the output already recorded, and no other one, under the same rules.
-  async lockFunds(escrow: MultisigEscrowInput, only?: RecordedOutpoint): Promise<{
-    txId: string; vout: number; address: string; fundedAmount?: number
+  // `only`: that output and no other. `anyAmount` (with `only`, for a cancelled trade): read it at its real value, refund-only.
+  async lockFunds(escrow: MultisigEscrowInput, only?: RecordedOutpoint, anyAmount = false): Promise<{
+    txId: string; vout: number; address: string; fundedAmount?: number; refundOnly?: true
     confirmedAtHeight?: number; tipHeightAtObservation?: number
   }> {
     const required = config.multisig.requiredConfirmations
@@ -1139,7 +1142,7 @@ export class MultisigProvider implements SettlementProvider {
     const fundingParties = this.partiesFor(escrow)
     assertValidCompressedPubkey(fundingParties.buyerPubkey, 'buyer')
     assertValidCompressedPubkey(fundingParties.sellerPubkey, 'seller')
-    const candidate = await this.findFundingCandidate(escrow, only)
+    const candidate = await this.findFundingCandidate(escrow, only, anyAmount)
 
     // Missão 11 Fase 3.4/4 — policy-aware escrows require EXACT,
     // single-outpoint funding (A = R = T + Fmax). This single strict-equality
@@ -1153,21 +1156,15 @@ export class MultisigProvider implements SettlementProvider {
     if (!candidate.utxo) {
       const { address, divergent } = candidate
       // A confirmed deposit of any other value is a state of its own, not "not funded yet": it never funds this escrow and
-      // stays at the address until the parties and the arbiter decide its return (manual review).
-      if (divergent.length > 0) {
-        throw new AppError(
-          `The deposit at ${address} does not match the expected ${this.requiredFundingSats(escrow)} sats ` +
-          `(${divergent.map((u) => `${u.txid}:${u.vout} = ${u.value} sats`).join(', ')}). It does not fund this escrow; manual review decides its return.`,
-          409, 'FUNDING_AMOUNT_MISMATCH', { address, expectedSats: this.requiredFundingSats(escrow), outpoints: divergent.map((u) => ({ txid: u.txid, vout: u.vout, sats: u.value })) }
-        )
-      }
+      // stays at the address until the trade is cancelled and the seller asks for that output back.
+      if (divergent.length > 0) throw amountMismatch(address, this.requiredFundingSats(escrow), divergent)
       throw this.noFundingCandidateError(escrow, address)
     }
 
     if (candidate.ambiguous) {
       throw new AppError(
         `${candidate.ambiguous.length} UTXOs at ${candidate.address} each satisfy this escrow's funding rule ` +
-        `(${candidate.ambiguous.map((u) => `${u.txid}:${u.vout}`).join(', ')}) — refusing to pick one by explorer order. Manual review decides which one funds it and the return of the others.`,
+        `(${candidate.ambiguous.map((u) => `${u.txid}:${u.vout}`).join(', ')}) — refusing to pick one by explorer order. The seller chooses which one funds it (txid:vout).`,
         409, 'FUNDING_AMBIGUOUS', { address: candidate.address, outpoints: candidate.ambiguous.map((u) => ({ txid: u.txid, vout: u.vout, sats: u.value })) }
       )
     }
@@ -1181,7 +1178,7 @@ export class MultisigProvider implements SettlementProvider {
       )
     }
     return {
-      txId: funding.txid, vout: funding.vout, address, fundedAmount: funding.value,
+      txId: funding.txid, vout: funding.vout, address, fundedAmount: funding.value, ...(candidate.refundOnly ? { refundOnly: true as const } : {}),
       ...(blockHeight !== null ? { confirmedAtHeight: blockHeight } : {}),
       ...(tipHeight !== null ? { tipHeightAtObservation: tipHeight } : {}),
     }
@@ -1287,6 +1284,7 @@ export class MultisigProvider implements SettlementProvider {
     outputCount: number,
     computeOutputs: (spendableValue: bigint) => Array<{ address: string; value: bigint }>,
     feeRate?: number,
+    paysBuyer = false,
   ): Promise<{ psbt: bitcoin.Psbt; feeSats: bigint }> {
     // The executing identity must still derive the committed arbiter key; checked here (public key only) and again
     // where the arbiter actually signs.
@@ -1319,6 +1317,9 @@ export class MultisigProvider implements SettlementProvider {
         throw new EscrowError(`Funding UTXO ${escrow.txLockId} for ${p2wsh.address} not found by the explorer — it may already be spent`)
       }
     }
+
+    // Checked on the output being spent, whatever the escrow row says.
+    if (paysBuyer && utxo.value !== this.requiredFundingSats(escrow)) throw refundOnlyRefusal(`Escrow of trade ${escrow.tradeId}`)
 
     // Real fee estimation (2026-08-02) — see fetchFeeRateSatsPerVByte()/
     // estimateFeeSats()'s own comments for the reasoning.
@@ -1429,7 +1430,7 @@ export class MultisigProvider implements SettlementProvider {
         { address: toAddress, value: buyerPool },
         { address: escrow.snapshotFeeCollectionAddress!, value: BigInt(collected) },
       ]
-    }, rate)
+    }, rate, true)
 
     const feeCollectionResult: FeeCollectionResult | null = policyAware ? { feeSats: collected, waived: fmax === 0 } : null
 
@@ -1602,7 +1603,7 @@ export class MultisigProvider implements SettlementProvider {
         outputs.push({ address: feeDecision.collectionAddress!, value: BigInt(collectedFee) })
       }
       return outputs
-    }, rate)
+    }, rate, true)
 
     const feeCollectionResult: FeeCollectionResult | null = policyAware ? { feeSats: collectedFee, waived: feeDecision.waived } : null
 

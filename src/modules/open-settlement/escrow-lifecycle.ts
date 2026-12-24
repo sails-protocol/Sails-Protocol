@@ -559,6 +559,8 @@ export async function publishEscrowTransition(
 /** What a deposit-recording rail read on the chain: the exact output that funds the escrow. */
 export interface ObservedDeposit {
   txId: string; address: string; vout?: number; fundedAmount?: number; confirmedAtHeight?: number; tipHeightAtObservation?: number
+  /** Another amount than the escrow requires, read for the seller of a cancelled trade: recorded only to be refunded. */
+  refundOnly?: true
 }
 
 /**
@@ -584,6 +586,12 @@ export async function recordObservedDeposit(escrowId: string, seen: ObservedDepo
       && (last || await tx.gen2DestinationAuthorization.findFirst({ where: { escrowId }, select: { id: true } }))) {
       throw new AppError(`Escrow ${escrowId}: another funding output is already recorded; it is not replaced.`, 409, 'FUNDING_OUTPOINT_CHANGED',
         { recorded: { txid: current.txLockId, vout: current.txLockVout }, seen: { txid: seen.txId, vout: seen.vout } })
+    }
+    if (seen.refundOnly) {
+      const trade = await tx.trade.findUnique({ where: { id: current.tradeId }, select: { status: true } })
+      if (status !== 'CREATED' || current.txLockId || trade?.status !== 'CANCELLED') {
+        throw new AppError(`Escrow ${escrowId}: a deposit of another amount is recorded only for a cancelled trade with no deposit recorded yet.`, 409, 'FUNDING_AMOUNT_MISMATCH')
+      }
     }
     if (status === 'CREATED') await claimEscrowTransition(escrowId, 'CREATED', 'FUNDS_LOCKED', tx)
     else if (current.status !== status) throw new EscrowError(`Escrow ${escrowId} was already transitioned by a concurrent request`)

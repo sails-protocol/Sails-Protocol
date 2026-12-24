@@ -440,6 +440,23 @@ describe('MultisigProvider — lockFunds() against a mocked explorer API', () =>
     ).rejects.toMatchObject({ statusCode: 409, code: 'FUNDING_AMBIGUOUS', details: { outpoints: [{ txid: 'a'.repeat(64), vout: 0, sats: 100_000 }, { txid: 'b'.repeat(64), vout: 1, sats: 100_000 }] } })
   })
 
+  it("reads an output of another amount only when it is pointed at for a cancelled trade, and never beside an exact one", async () => {
+    const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+    const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
+    const escrow = recordedAddress({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' })
+    const wrong = { txid: 'a'.repeat(64), vout: 0 }
+    const listing = (...rows: unknown[]) => fetchMock.mockResolvedValueOnce({ ok: true, json: async () => rows })
+    const seen = [utxo('a', 0, 250_000), utxo('b', 0, 546)] // the seller's deposit and a stranger's dust
+    listing(...seen)
+    await expect(multisigProvider.lockFunds(escrow, wrong)).rejects.toMatchObject({ code: 'FUNDING_AMOUNT_MISMATCH' })
+    listing(seen[0])
+    await expect(multisigProvider.lockFunds(escrow, undefined, true)).rejects.toMatchObject({ code: 'FUNDING_AMOUNT_MISMATCH' }) // alone at the address, still not named
+    listing(...seen)
+    await expect(multisigProvider.lockFunds(escrow, { txid: 'c'.repeat(64), vout: 0 }, true)).rejects.toMatchObject({ code: 'FUNDING_OUTPUT_NOT_FOUND' })
+    listing(...seen, { ...utxo('d'), status: { confirmed: false } }) // the agreed amount, not confirmed yet
+    await expect(multisigProvider.lockFunds(escrow, wrong, true)).rejects.toMatchObject({ code: 'FUNDING_EXACT_DEPOSIT_PRESENT' })
+  })
+
   it("reads back only the output already recorded, never another one that also pays the amount", async () => {
     const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
     const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
@@ -555,6 +572,21 @@ describe('MultisigProvider — Phase 2 signature collection (buildUnsignedReleas
   // Real fee estimation (2026-08-02) — closes this provider's own former
   // "a real deployment would query the explorer's fee-estimate endpoint"
   // placeholder now that a real deployment is exactly what's happening.
+  it.each([['more', 250_000], ['less', 60_000]])("an output of %s than agreed is never released or split, whatever the escrow row says; the refund spends all of it", async (_label, value) => {
+    const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+    const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
+    const txid = 'b3'.repeat(32)
+    const escrow = recordedAddress({ tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: buyerPubkeyHex, sellerPubkey: sellerPubkeyHex, arbiterPubkey, lockedAmount: '0.001', txLockId: txid, txLockVout: 0 })
+    const listed = () => fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value, status: { confirmed: true } }] })
+    listed()
+    await expect(multisigProvider.buildUnsignedRelease(escrow, REFUND_ADDRESS_UNUSED)).rejects.toMatchObject({ code: 'DEPOSIT_REFUND_ONLY' })
+    listed()
+    await expect(multisigProvider.buildUnsignedSplit(escrow, REFUND_ADDRESS_UNUSED, REFUND_ADDRESS_UNUSED, 5000)).rejects.toMatchObject({ code: 'DEPOSIT_REFUND_ONLY' })
+    mockUtxoFetch(txid, value)
+    const refund = await multisigProvider.buildUnsignedRefund(escrow, REFUND_ADDRESS_UNUSED)
+    expect(Number(bitcoin.Psbt.fromBase64(refund.psbtBase64, { network }).txOutputs[0].value) + refund.minerFeeSats).toBe(value)
+  })
+
   describe("real fee estimation (Esplora /fee-estimates)", () => {
     it('uses the real fee rate to compute a non-flat fee — a higher rate produces a smaller spendable value from the same UTXO', async () => {
       const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })

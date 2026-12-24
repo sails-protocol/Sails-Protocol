@@ -428,6 +428,21 @@ describe("gen-2 deposit binds one exact outpoint (D1)", () => {
     expect(await gen2LockFunds(ESCROW)).toEqual({ txId: T('a'), vout: 1, address: ADDRESS, fundedAmount: 100000, confirmedAtHeight: 100, tipHeightAtObservation: 101 })
   })
 
+  it("reads an output of another amount only when it is pointed at for a cancelled trade, and never beside an exact one", async () => {
+    await ready()
+    const wrong = { txid: T('a'), vout: 1 }
+    mockChain.utxos = [utxo(T('a'), 250000), utxo(T('b'), 546)] // the seller's deposit and a stranger's dust
+    mockChain.outputs[`${T('a')}:1`] = { scriptpubkey: SCRIPT, value: 250000 }
+    await expect(gen2LockFunds(ESCROW, wrong)).rejects.toMatchObject({ code: 'FUNDING_AMOUNT_MISMATCH' })
+    expect(await gen2LockFunds(ESCROW, wrong, true)).toMatchObject({ txId: T('a'), vout: 1, fundedAmount: 250000, refundOnly: true })
+    await expect(gen2LockFunds(ESCROW, { txid: T('c'), vout: 1 }, true)).rejects.toMatchObject({ code: 'FUNDING_OUTPUT_NOT_FOUND' })
+    mockChain.claimed = [`${T('a')}:1`]
+    await expect(gen2LockFunds(ESCROW, wrong, true)).rejects.toMatchObject({ code: 'FUNDING_OUTPUT_NOT_FOUND' })
+    mockChain.claimed = []
+    mockChain.utxos.push(utxo(T('b'), 100000, false)) // the agreed amount, not confirmed yet
+    await expect(gen2LockFunds(ESCROW, wrong, true)).rejects.toMatchObject({ code: 'FUNDING_EXACT_DEPOSIT_PRESENT' })
+  })
+
   it("binding a deposit never asks the floor: with the fee above it, or no fee reading, money already sent is bound", async () => {
     await ready()
     mockViable.mockRejectedValue(new AppError('below the floor', 409, 'GEN2_FEE_TOO_HIGH_FOR_AMOUNT'))

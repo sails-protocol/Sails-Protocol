@@ -2056,6 +2056,21 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
       })
     })
 
+    it("a deposit lock passes the output the seller names, works without a body, and refuses a malformed one", async () => {
+      const token = await authedSession('seller-1')
+      const { escrowService } = require('../src/modules/open-settlement/escrow.service')
+      const lockFunds = jest.spyOn(escrowService, 'lockFunds').mockResolvedValue({ id: 'escrow-1' })
+      const lock = (payload?: object) => app.inject({ method: 'POST', url: '/v1/settlement/escrow/escrow-1/lock', headers: { authorization: `Bearer ${token}` }, ...(payload ? { payload } : {}) })
+      const txid = 'a'.repeat(64)
+      expect((await lock()).statusCode).toBe(200)
+      expect(lockFunds).toHaveBeenLastCalledWith('escrow-1', 'seller-1')
+      expect((await lock({ outpoint: `${txid}:0` })).statusCode).toBe(200)
+      expect(lockFunds).toHaveBeenLastCalledWith('escrow-1', 'seller-1', { txid, vout: 0 })
+      expect((await lock({ outpoint: txid })).statusCode).toBe(400)
+      expect(lockFunds).toHaveBeenCalledTimes(2)
+      lockFunds.mockRestore()
+    })
+
     it('rejects an authenticated non-party before exposing arbitration configuration', async () => {
       const token = await authedSession('outsider-1')
       mockEscrowFindUnique.mockResolvedValueOnce({ id: 'escrow-1', tradeId: 'trade-1' })

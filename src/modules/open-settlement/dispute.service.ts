@@ -43,6 +43,7 @@ import {
 } from './arbitration-authority'
 import { payoutRecordsApply } from './payout-destination-records'
 import { GEN2_RAIL } from './gen2-gate'
+import { depositIsRefundOnly, refundOnlyRefusal } from './deposit-amount'
 import { isTradeCommitmentV2, type TradeCommitmentV1 } from '../open-p2p/trade-commitment'
 import type { ArbitrationCommitmentV1 } from '../open-p2p/arbitration-commitment'
 import { Prisma } from '@prisma/client'
@@ -1043,6 +1044,8 @@ export class DisputeService {
     const gen2 = escrowForBranch.type === GEN2_RAIL
     const v2 = payoutRecordsApply(escrowForBranch) || gen2
     if (gen2 && ruling === 'SPLIT') throw new ValidationError(`Escrow ${dispute.escrowId} is a Gen-2 escrow: its script has no split path, so only RELEASE or REFUND can be decided`)
+    // Refused before the decision is recorded, and again when the spend is built.
+    if (ruling !== 'REFUND' && depositIsRefundOnly(escrowForBranch)) throw refundOnlyRefusal(`Escrow ${dispute.escrowId}`)
     if (v2 !== (authorityDecisionVersion === 2)) {
       throw new ValidationError(v2
         ? `Escrow ${dispute.escrowId} requires an authority decision v2 bound to its funding outpoint`

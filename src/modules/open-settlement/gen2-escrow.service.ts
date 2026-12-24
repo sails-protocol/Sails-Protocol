@@ -20,6 +20,7 @@ import { assertTradeNotCancelled } from './unilateral-revocation'
 import { config } from '../../config'
 import { AppError, EscrowError, ForbiddenError, NotFoundError, ValidationError } from '../../common/errors'
 import { btcDecimalToSats } from './btc-amount'
+import { amountMismatch, refundOnlyOutput } from './deposit-amount'
 import { assertGen2AmountViable } from './gen2-floor'
 import { fetchAddressUtxos, fetchBlockHashAtHeight, fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionHex, fetchTransactionOutput, outpointsClaimedByOtherEscrows, type RecordedOutpoint } from './multisig.provider'
 import {
@@ -400,9 +401,10 @@ export async function gen2DepositAddress(escrowId: string): Promise<string | nul
  * D1: the escrow's funding is one exact outpoint. Exactly one confirmed, unclaimed UTXO at the policy's address pays the
  * trade amount (the fee is zero on this rail), its transaction output is checked for the policy's script and that
  * value, and it has the required depth. Anything else (none, another value, several) is refused, never picked.
- * `only`: read back the output already recorded, and no other one, under the same rules.
+ * `only`: read that output, and no other one, under the same rules. `anyAmount` (with `only`, for a cancelled trade): read
+ * it at its real value, to be refunded only.
  */
-export async function gen2LockFunds(escrow: { id: string; tradeId: string; lockedAmount: unknown; snapshotProtocolFeeRate?: unknown }, only?: RecordedOutpoint) {
+export async function gen2LockFunds(escrow: { id: string; tradeId: string; lockedAmount: unknown; snapshotProtocolFeeRate?: unknown }, only?: RecordedOutpoint, anyAmount = false) {
   if (escrow.snapshotProtocolFeeRate != null && !new Prisma.Decimal(String(escrow.snapshotProtocolFeeRate)).isZero()) {
     throw new EscrowError(`Escrow ${escrow.id}: a Gen-2 escrow commits to a zero fee; a positive rate never funds it.`)
   }
@@ -410,7 +412,8 @@ export async function gen2LockFunds(escrow: { id: string; tradeId: string; locke
   const { escrow: policy } = await assertDepositReady(escrow.id)
   const address = policy.address
   const expected = btcDecimalToSats(String(escrow.lockedAmount))
-  const confirmed = (await fetchAddressUtxos(address)).filter((u) => u.status.confirmed && (!only || (u.txid === only.txid && u.vout === only.vout)))
+  const utxos = await fetchAddressUtxos(address)
+  const confirmed = utxos.filter((u) => u.status.confirmed && (!only || (u.txid === only.txid && u.vout === only.vout)))
   const claimed = await outpointsClaimedByOtherEscrows(confirmed, escrow.tradeId)
   const unclaimed = confirmed.filter((u) => !claimed.has(`${u.txid}:${u.vout}`))
   const exact = unclaimed.filter((u) => u.value === expected)
@@ -418,24 +421,22 @@ export async function gen2LockFunds(escrow: { id: string; tradeId: string; locke
     throw new AppError(`${exact.length} UTXOs at ${address} each pay ${expected} sats: refusing to choose one.`, 409, 'FUNDING_AMBIGUOUS',
       { address, outpoints: exact.map((u) => ({ txid: u.txid, vout: u.vout, sats: u.value })) })
   }
-  if (exact.length === 0) {
-    if (unclaimed.length > 0) {
-      throw new AppError(`The deposit at ${address} does not match the expected ${expected} sats. It does not fund this escrow; manual review decides its return.`,
-        409, 'FUNDING_AMOUNT_MISMATCH', { address, expectedSats: expected, outpoints: unclaimed.map((u) => ({ txid: u.txid, vout: u.vout, sats: u.value })) })
-    }
+  const refundOnly = exact.length === 0 && !!only && anyAmount
+  if (exact.length === 0 && !refundOnly) {
+    if (unclaimed.length > 0) throw amountMismatch(address, expected, unclaimed)
     throw new EscrowError(`No funding UTXO of EXACTLY ${expected} sats found at ${address} yet.`)
   }
-  const funding = exact[0]
+  const funding = refundOnly ? refundOnlyOutput(address, expected, utxos, unclaimed) : exact[0]
   const output = await fetchTransactionOutput(funding.txid, funding.vout)
-  if (!output || output.scriptpubkey.toLowerCase() !== policy.outputScript || output.value !== expected) {
-    throw new AppError(`Funding ${funding.txid}:${funding.vout} does not pay this escrow's script with ${expected} sats.`, 409, 'FUNDING_SCRIPT_MISMATCH')
+  if (!output || output.scriptpubkey.toLowerCase() !== policy.outputScript || output.value !== funding.value) {
+    throw new AppError(`Funding ${funding.txid}:${funding.vout} does not pay this escrow's script with ${funding.value} sats.`, 409, 'FUNDING_SCRIPT_MISMATCH')
   }
   const depth = await gen2FundingDepth(funding.txid)
   if (depth.depth < config.multisig.requiredConfirmations) {
     throw new EscrowError(`Funding ${funding.txid}:${funding.vout} has ${depth.depth} of the required ${config.multisig.requiredConfirmations} confirmation(s).`)
   }
   return {
-    txId: funding.txid, vout: funding.vout, address, fundedAmount: funding.value,
+    txId: funding.txid, vout: funding.vout, address, fundedAmount: funding.value, ...(refundOnly ? { refundOnly: true as const } : {}),
     ...(depth.blockHeight !== null ? { confirmedAtHeight: depth.blockHeight } : {}),
     ...(depth.tipHeight !== null ? { tipHeightAtObservation: depth.tipHeight } : {}),
   }

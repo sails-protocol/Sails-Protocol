@@ -690,7 +690,8 @@ export class EscrowService {
     return { escrow: updatedEscrow, buyerKeySubmitted: !!buyerKey, sellerKeySubmitted: !!sellerKey }
   }
 
-  async lockFunds(escrowId: string, triggeredBy: string) {
+  /** `outpoint`: the output the seller chooses. Of the exact amount, it funds the escrow; of another amount, only once the trade is cancelled, to be refunded. */
+  async lockFunds(escrowId: string, triggeredBy: string, outpoint?: { txid: string; vout: number }) {
     const escrow = await this.repo.findById(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
     // A custodial lock moves the funds itself; a non-custodial or deposit-recording lock only records a deposit already sent.
@@ -705,6 +706,8 @@ export class EscrowService {
       throw new ForbiddenError(`${triggeredBy} is not the seller of trade ${trade.id} — only the seller may lock escrow funds`)
     }
 
+    if (outpoint && !DEPOSIT_RECORDING_TYPES.has(escrow.type)) throw new ValidationError(`Escrow type '${escrow.type}' takes no deposit output (txid:vout)`)
+
     // MULTISIG/LIGHTNING_HODL need the client-submitted pubkeys
     // (EscrowParticipantKey) to re-derive the same script lockFunds()
     // verifies against — every other provider ignores these extra
@@ -714,9 +717,9 @@ export class EscrowService {
       const { buyerPubkey, sellerPubkey, arbiterPubkey } = NON_CUSTODIAL_PROVIDERS[escrow.type]
         ? await loadParticipantPubkeys(escrowId)
         : { buyerPubkey: undefined, sellerPubkey: undefined, arbiterPubkey: undefined }
-      return getSettlementProvider(escrow.type).lockFunds({
-        ...escrow, buyerId: trade.buyerId, sellerId: trade.sellerId, buyerPubkey, sellerPubkey, arbiterPubkey,
-      } as unknown as EscrowRecord)
+      const record = { ...escrow, buyerId: trade.buyerId, sellerId: trade.sellerId, buyerPubkey, sellerPubkey, arbiterPubkey } as unknown as EscrowRecord
+      const provider = getSettlementProvider(escrow.type)
+      return outpoint ? provider.lockFunds(record, outpoint, trade.status === 'CANCELLED') : provider.lockFunds(record)
     }
 
     // Reading the chain moves nothing, so nothing is claimed before it: an interrupted read leaves the escrow as it was.
