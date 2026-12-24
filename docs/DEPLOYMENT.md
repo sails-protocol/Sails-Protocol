@@ -627,6 +627,8 @@ comes; rehearsed above against a local instance via a throwaway
 
 ### Restoration order
 
+Restore only backups you took and kept yourself.
+
 1. Provision a genuinely fresh, empty Postgres instance/database — never
    restore on top of an existing one (a partial restore into a
    non-empty database is a real corruption risk, not a shortcut).
@@ -641,28 +643,71 @@ comes; rehearsed above against a local instance via a throwaway
    ```
 
    If it is not 0, run the last two statements again; do not go on until it
-   is 0. Until step 6 passes, only the administrator and the migrator use
-   this database.
-2. `pg_restore -h <host> -p <port> -U <user> -d sails_protocol \
-   --no-owner --no-privileges sails_protocol_<timestamp>.dump` —
-   `--no-owner`/`--no-privileges` matter whenever the restore target's
-   own role names differ from the source's (true by construction for a
-   disaster-recovery restore onto new infrastructure).
-3. `npx prisma migrate status` against the restored database — must
+   is 0. Until step 8 passes, only the administrator, the login of the load
+   (step 2) and the migrator use this database.
+2. As the administrator, run `scripts/db/bootstrap-roles.js` on it, then
+   create a login only for this load, with a random password and no other
+   right (the load never runs as the administrator):
+
+   ```sql
+   CREATE ROLE restore_load LOGIN PASSWORD '<random>';
+   GRANT CONNECT, CREATE ON DATABASE sails_protocol TO restore_load;
+   ALTER SCHEMA public OWNER TO restore_load;
+   ```
+
+   On a managed provider, where the administrator is not a superuser, run
+   `GRANT restore_load TO <administrator>` after the `CREATE ROLE` and before
+   the `ALTER SCHEMA`: changing owners here and in step 4 needs it.
+
+   If the source had a requester's login (§6.3), create it now, with its
+   `CREATE ROLE` only: the backup names it, and the load stops at the first
+   role that does not exist.
+3. `pg_restore -h <host> -p <port> -U restore_load -d sails_protocol \
+   --no-owner --single-transaction --exit-on-error \
+   sails_protocol_<timestamp>.dump` —
+   `--no-owner` because the source's owners may not exist on the target. Do
+   not add `--no-privileges`: the backup's permissions, which name the roles
+   of step 2, are part of what is restored, and the later steps close again
+   only the functions that `scripts/db/runtime-grants.sql` lists.
+4. As the administrator, whatever the result. The first line of this session,
+   before anything else, so that no name resolves to content of the backup:
+
+   ```sql
+   SET search_path = pg_catalog, pg_temp;
+   ALTER ROLE restore_load NOLOGIN;
+   SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE usename = 'restore_load';
+   SELECT count(*) FROM pg_stat_activity WHERE usename = 'restore_load';
+   ```
+
+   Go on only when the count is 0. If the load failed, drop this new database,
+   then `DROP ROLE restore_load`, and start again from step 1. If it worked, in
+   the same session:
+
+   ```sql
+   DROP SCHEMA IF EXISTS sails_meta CASCADE;
+   REASSIGN OWNED BY restore_load TO sails_migrator;
+   REVOKE ALL ON DATABASE sails_protocol FROM restore_load;
+   DROP ROLE restore_load;
+   ```
+
+   If `DROP ROLE` fails, stop: it names what is still tied to the login. Then run
+   `scripts/db/bootstrap-roles.js` again and the migration job (section 6.0),
+   which rebuilds the runtime's permissions and `sails_meta`.
+
+   From step 5 on, connect as `sails_migrator`, never as the administrator: a
+   view in the backup can stand where a table is expected, and it runs with the
+   power of whoever reads it.
+5. `npx prisma migrate status` against the restored database — must
    report "Database schema is up to date!" with zero drift before
    anything else touches it.
-4. Spot-check row counts against whatever monitoring/last-known-good
+6. Spot-check row counts against whatever monitoring/last-known-good
    numbers exist for the source (exact match is the expected outcome —
    `pg_dump`/`pg_restore` do not silently drop rows).
-5. Set the roles and permissions again (§6.3), in this order, with the
-   application stopped: `DROP SCHEMA IF EXISTS sails_meta CASCADE;` in the
-   restored database (administrator; it holds only the privilege classification,
-   and the grant step creates it again, owned by the migrator), `scripts/db/bootstrap-roles.js` (administrator), then
-   `scripts/migrate-deploy-safe.sh` (migrator; it also applies
-   `scripts/db/runtime-grants.sql`), then the requester's and the reviewer's
-   statements of §6.3 (`CREATE ROLE` only for a login that does not exist yet).
-6. Check them with the query in §6.3.
-7. Only after that check, repoint the application's own `DATABASE_URL` at
+7. Give the requester's and the reviewer's logins their permissions again: the
+   `GRANT` statements of §6.3 (`CONNECT` is not in the backup). A login that does
+   not exist yet is created by the administrator, connected to another database.
+8. Check them with the query in §6.3.
+9. Only after that check, repoint the application's own `DATABASE_URL` at
    the restored instance and start it.
 
 ### Verification procedure (what "restore succeeded" actually means)
@@ -750,8 +795,8 @@ SELECT p.proname, r.rolname FROM pg_proc p CROSS JOIN pg_roles r
    AND r.rolname <> 'sails_migrator' AND has_function_privilege(r.oid, p.oid, 'EXECUTE') ORDER BY 1, 2;
 ```
 
-The self-host kit restores with the backup's own permissions and stops at the first error: on a new machine, create the
-requester's login (`CREATE ROLE` only) before restoring.
+The self-host kit and the manual restore (§6.2) load the backup with its own permissions and stop at the first error: on a new
+machine, create the requester's login (`CREATE ROLE` only) before restoring.
 
 The requester reads no table: whoever operates the node gives it the block's id. Procedure: `docs/GEN2_SPEND_RECONCILIATION_RUNBOOK.md`.
 
@@ -773,8 +818,9 @@ reads which migrations are applied only through `public.sails_migration_state()`
 the runtime role alone (`scripts/db/runtime-grants.sql`). The production boot check (`runtime-privileges.ts`) refuses
 to start if the function is missing, differently defined, owned by an elevated role or by the runtime, executable by
 PUBLIC, or not executable by the runtime. A function created by the administrator (for example by a restore run as a
-superuser) would execute as a superuser: after such a restore, follow §6.2 from step 5. `scripts/db/bootstrap-roles.js` hands the
-ownership of the functions in schema `public` back to the migration role before the migration job runs.
+superuser) would execute as a superuser: after such a restore, run `scripts/db/bootstrap-roles.js`, which hands the
+ownership of the functions in schema `public`, and of `sails_meta` with its two tables, back to the migration role, and then the
+migration job. It stops, with nothing changed, if `sails_meta` holds anything else: the message names it and the way out.
 
 **Behaviour change and deploy order.** A server of this version in production refuses to start when the function is missing
 (the code is new, the database is not migrated yet): run the migration job of the same version first. The kit's `update`
@@ -853,10 +899,8 @@ can stay in place: they do not change any row.
 
 - Whoever holds the migrator or administrator credential can still bypass every
   trigger; from here on that is credential custody, not a technical control.
-- Restore (§6.2): `pg_restore --disable-triggers` needs a superuser and the
-  write-once triggers can reject restored rows; restore as the administrator into
-  an empty database prepared as in §6.2 step 1, then follow §6.2 from step 5 before
-  pointing the runtime at it.
+- Restore (§6.2): never use `pg_restore --disable-triggers`: it needs a superuser.
+  A full dump creates the triggers after the rows, so they do not reject them.
 - A runtime write path missing from the classification fails with SQLSTATE 42501
   (permission denied); the CI lane "Critical flows as the restricted runtime role"
   re-runs the critical real-Postgres suites as `sails_runtime` to catch it.

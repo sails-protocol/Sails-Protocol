@@ -70,7 +70,7 @@ case "$*" in
   *"ps -q --status running server"*) echo abc123 ;;
   *rolsuper*) echo t ;;
   *pg_dump*) echo PGDMP-stand-in ;;
-  *to_regclass*|*"from _prisma_migrations"*) exec "$SHIM_NODE" "$SHIM_DIR/q.js" "\${@: -1}" ;;
+  *to_regclass*|*"from public._prisma_migrations"*) exec "$SHIM_NODE" "$SHIM_DIR/q.js" "\${@: -1}" ;;
   *"run --rm --name "*" migrate") exec "$SHIM_NODE" "$SHIM_DIR/migrate.js" ;;
   *"exec -T server"*) [ "$SAILS_SERVER_IMAGE" != sails-server:new2 ] || exit 1 ;;
 esac

@@ -33,7 +33,7 @@ dump "$TARGET" | normalize_dump >"$TMP/target.sql"
 grep -q '^CREATE TABLE ' "$TMP/reference.sql" || { echo "SCHEMA-EQUIVALENCE: STOP: the reference dump has no table" >&2; exit 1; }
 normalize_drift <"$PRISMA_DIFF" >"$TMP/drift.sql"
 sed -E '/^--/d; /^$/d' "$EXPECTED" >"$TMP/expected.sql"
-PUBLIC_DEFINERS="$(docker exec -e PGPASSWORD "$CONTAINER" psql -d "$TARGET" -v ON_ERROR_STOP=1 -Atc \
+PUBLIC_DEFINERS="$(docker exec -e PGPASSWORD -e PGOPTIONS='-c search_path=pg_catalog,pg_temp' "$CONTAINER" psql -d "$TARGET" -v ON_ERROR_STOP=1 -Atc \
   "select p.oid::regprocedure from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.prosecdef
       and exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE')
