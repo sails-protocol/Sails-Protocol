@@ -607,6 +607,25 @@ describe('Issue #239 - cooperative signing-round lifecycle (real PostgreSQL, rea
     expect(await outcomes(c.escrow.id)).toBe(1)
   })
 
+  it("a request that fails late does not complete, nor undo, the ruling that took the place of its own", async () => {
+    pg.requirePostgres('late failure after a newer ruling')
+    const { c, dispute } = await disputedWithoutRound('newer-ruling')
+    const r = ruling(dispute.id, c.escrow.id, 'RELEASE')
+    await payoutAddressService.setPayoutAddress(c.buyer.id, 'BTC', testnetAddress(`${c.escrow.id}-rb`))
+    dispatchStep(async () => {
+      // A second barrier, with no known path to it today: no request undoes the ruling of another one still running. The state is built with the service's own undo; the arbiter then decides the refund.
+      await (getDisputeService() as any).undoRulingWithoutRound({ id: dispute.id, escrowId: c.escrow.id, status: dispute.status, appealRound: 0 }, r.payload, r.signature)
+      expect(await ruled(c.escrow.id)).toMatchObject({ ruling: null })
+      await resolve(c, dispute.id, 'REFUND')
+      throw new Error('the first request stopped')
+    })
+    await expect(getDisputeService().resolveDispute(dispute.id, ARBITER_ID, 'RELEASE', undefined, undefined, undefined, r.signature, r.issuedAt)).rejects.toThrow(/the first request stopped/)
+    expect(await ruled(c.escrow.id)).toMatchObject({ status: 'RESOLVED', ruling: 'REFUND' })
+    expect(await liveRound(c.escrow.id)).toMatchObject({ disputeId: dispute.id, kind: 'refund' })
+    expect(await outcomes(c.escrow.id)).toBe(1)
+    expect(await resolvedEvents(c)).toBe(1)
+  })
+
   it("a round left by an earlier version for a ruling it undid takes no signature; the scheduled sweep removes it and the arbiter can rule again", async () => {
     pg.requirePostgres('orphan round')
     const { c, dispute } = await disputedWithoutRound('orphan')
