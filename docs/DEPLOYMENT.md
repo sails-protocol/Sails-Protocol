@@ -765,7 +765,8 @@ the runtime role alone (`scripts/db/runtime-grants.sql`). The production boot ch
 to start if the function is missing, differently defined, owned by an elevated role or by the runtime, executable by
 PUBLIC, or not executable by the runtime. A function created by the administrator (for example by a restore run as a
 superuser) would execute as a superuser: after such a restore, run `scripts/db/bootstrap-roles.js`, which hands the
-ownership of the functions in schema `public` back to the migration role, and then the migration job.
+ownership of the functions in schema `public`, and of `sails_meta` with its two tables, back to the migration role, and then the
+migration job. It stops, with nothing changed, if `sails_meta` holds anything else: the message names it and the way out.
 
 **Behaviour change and deploy order.** A server of this version in production refuses to start when the function is missing
 (the code is new, the database is not migrated yet): run the migration job of the same version first. The kit's `update`
