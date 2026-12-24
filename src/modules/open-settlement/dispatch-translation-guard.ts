@@ -63,6 +63,7 @@ import * as bitcoin from 'bitcoinjs-lib'
 import { Outcome } from '@sails/core'
 import { ArbitrationOutcomeContent, BeneficiaryDestination, allocateExactUnitsOverTotal } from './economic-outcome'
 import { deriveDistributableTotal } from './execution-cost-policy'
+import { AppError } from '../../common/errors'
 
 export interface TranslationGuardResult {
   readonly ok: boolean
@@ -165,13 +166,13 @@ export function validateTranslatedOutputsAgainstOutcome(
   return { ok: mismatches.length === 0, mismatches }
 }
 
-export class TranslationGuardError extends Error {
+export class TranslationGuardError extends AppError {
   constructor(public readonly mismatches: readonly string[]) {
-    super(`Translated settlement transaction does not correspond to the authoritative Outcome (${mismatches.length} mismatch(es)): ${mismatches.join('; ')}`)
+    super(`Translated settlement transaction does not correspond to the authoritative Outcome (${mismatches.length} mismatch(es)): ${mismatches.join('; ')}`, 409, 'DISPUTE_ROUND_MISMATCH')
   }
 }
 
-/** Throws `TranslationGuardError` (never persisted, never broadcast) on any mismatch — the enforcement wrapper `dispute.service.ts` calls before persisting a pending transaction. */
+/** Throws `TranslationGuardError` (never persisted, never broadcast) on any mismatch — the enforcement wrapper `escrow-pending-tx.ts` calls in the transaction that stores the round. */
 export function assertTranslationMatchesOutcome(
   psbtBase64: string,
   outcome: Outcome<ArbitrationOutcomeContent, readonly BeneficiaryDestination[]>,

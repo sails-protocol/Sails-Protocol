@@ -36,7 +36,9 @@ import { identifyFeeOutput, networkFor } from './multisig.provider'
 import { assertRoundInputBinding } from './multisig-round-input-binding'
 import { recordLiveCorrespondenceIfApplicable } from './dispute-correspondence'
 import { authorizePendingExecution } from './capability-execution-authorization'
-import { authorizeDisputedPendingExecution, economicDispositionLockKey } from './economic-disposition-authority'
+import { authorizeDisputedPendingExecution, economicDispositionLockKey, rulingInForce } from './economic-disposition-authority'
+import { fromDisputeRulingRow, loadDisputeRulingRecord } from './dispute-outcome'
+import { assertTranslationMatchesOutcome } from './dispatch-translation-guard'
 import { childLogger } from '../../common/logger'
 import { committedBreakEven } from './fee-break-even'
 
@@ -230,6 +232,13 @@ async function initiateSignatureCollectionCore(
       // A round only ever spends this escrow's recorded funding. Same transaction as retireRound() above: a refusal
       // rolls the retirement back, so nothing is written.
       if (escrow.type === 'MULTISIG') assertRoundInputBinding(result.psbtBase64, escrow)
+      // A round of a ruling is stored only if it pays exactly what the ruling's recorded outcome says.
+      if (escrow.type === 'MULTISIG' && disputedRulingProvenance.disputeId) {
+        const row = await loadDisputeRulingRecord(escrowId, disputedRulingProvenance.rulingAppealRound as number, tx)
+        const outcome = row?.outcomeContent ? fromDisputeRulingRow(row).outcome : undefined
+        if (!outcome) throw new AppError(`Escrow ${escrowId}: the ruling has no recorded outcome to check the round against`, 409, 'DISPUTE_RULING_REQUIRED')
+        assertTranslationMatchesOutcome(result.psbtBase64, outcome, networkFor(config.multisig.network), result.minerFeeSats)
+      }
       return tx.escrowPendingTransaction.create({
         data: {
           ...(superseded ? { id: newRoundId } : {}),
@@ -401,6 +410,15 @@ export async function submitTransactionSignature(escrowId: string, participantId
       // ADR-005 already refuses to execute it; refusing the signature keeps the round supersedable by the ruling.
       // MULTISIG only (#239 scope): LIGHTNING_HODL / SAFE_GUARD_EVM keep their unchanged path to that ADR-005 refusal.
       throw new EscrowError(`Escrow ${escrowId} is DISPUTED: its cooperative ${pending.kind} round accepts no further signatures`)
+    }
+    if (escrow.type === 'MULTISIG' && pending.disputeId) {
+      // Escrow lock, then the dispute's: the order every round of a ruling is written under. A round already authorized
+      // for execution is past this point (ADR-005 §4).
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${economicDispositionLockKey(pending.disputeId)})::bigint)`
+      if (!rulingInForce(await tx.dispute.findUnique({ where: { id: pending.disputeId } }), pending)
+        && !(await tx.economicDispositionAuthorization.findUnique({ where: { pendingOperationId: pending.id }, select: { id: true } }))) {
+        throw new EscrowError(`Escrow ${escrowId}: the ruling its ${pending.kind} round was created for is no longer in force, so the round takes no signature`)
+      }
     }
     let stored = signedPsbtBase64
     if (escrow.type === 'MULTISIG') {

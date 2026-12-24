@@ -47,7 +47,7 @@ describe("gen-2 Taproot escrow type sentinel", () => {
       'modules/open-settlement/dispute-dispatch.ts': 2,
       'modules/open-settlement/dispute-pending-reconciliation.ts': 1,
       'modules/open-settlement/dispute.service.ts': 1,
-      'modules/open-settlement/escrow-pending-tx.ts': 10,
+      'modules/open-settlement/escrow-pending-tx.ts': 12,
       'modules/open-settlement/escrow-funding-evidence.service.ts': 1, // DEPOSIT_RECORDING_TYPES, Gen-1 and Gen-2 alike
       'modules/open-settlement/escrow-providers.ts': 7,
       'modules/open-settlement/escrow-settlement-reconciliation.service.ts': 6, // +2: the interrupted-lock sweep reads Gen-1 here and Gen-2 through its own reader

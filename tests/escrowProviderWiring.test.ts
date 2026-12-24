@@ -10,6 +10,17 @@ jest.mock('../src/modules/open-settlement/multisig-round-input-binding', () => (
   ...jest.requireActual('../src/modules/open-settlement/multisig-round-input-binding'),
   assertRoundInputBinding: jest.fn(),
 }))
+// Same for the check of a ruling's round against its recorded outcome: proven with real PSBTs in
+// tests/dispatchTranslationGuard.test.ts and on PostgreSQL in the integration suites.
+jest.mock('../src/modules/open-settlement/dispute-outcome', () => ({
+  ...jest.requireActual('../src/modules/open-settlement/dispute-outcome'),
+  loadDisputeRulingRecord: jest.fn(async () => ({ outcomeContent: {} })),
+  fromDisputeRulingRow: jest.fn(() => ({ outcome: { content: {} } })),
+}))
+jest.mock('../src/modules/open-settlement/dispatch-translation-guard', () => ({
+  ...jest.requireActual('../src/modules/open-settlement/dispatch-translation-guard'),
+  assertTranslationMatchesOutcome: jest.fn(),
+}))
 
 /**
  * escrow.service.ts's provider wiring — things found/fixed while building
@@ -46,7 +57,7 @@ jest.mock('../src/config', () => ({
     return {
       isProduction: isProductionFlag,
       features: { fundingOpen: true, mockEscrow: mockEscrowFeatureFlag, enforceCapabilities: false, requireDualApprovalForRelease: false, gen2TaprootEscrow: gen2Flag, multisigReleaseReorgSweeper: releaseSweeperFlag },
-      ...(gen2Network ? { multisig: { network: gen2Network } } : {}),
+      multisig: { network: gen2Network },
       trade: { defaultTimelockHours: 24 },
       settlement: { trustedArbitrators: ['arb-1'] },
       // Empty on purpose — lightning-hodl.provider.ts (real since the
@@ -111,6 +122,7 @@ jest.mock('../src/modules/open-settlement/gen2-floor', () => ({ assertGen2Amount
 const mockBuildUnsignedSplit = jest.fn()
 const mockFinalizeSplit = jest.fn()
 jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
+  networkFor: () => 'testnet',
   multisigProvider: {
     name: 'MULTISIG',
     // Missão 11 Fase 9.1 §10 — matches the real provider's own real,
