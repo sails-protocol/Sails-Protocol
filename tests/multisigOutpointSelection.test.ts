@@ -180,7 +180,7 @@ describe('MultisigProvider — outpoint-exact spend selection (buildUnsignedRele
 })
 
 describe('Missão 10 items 12-14 — release/refund/split all use the exact persisted outpoint', () => {
-  const baseEscrow = { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey: ARBITER_PUBKEY_HEX, lockedAmount: '0.001' }
+  const baseEscrow = { tradeId: 't1', buyerId: 'buyer-1', sellerId: 'seller-1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey: ARBITER_PUBKEY_HEX, lockedAmount: '0.002' }
   const utxos = [
     { txid: 'd'.repeat(64), vout: 0, value: 100_000 },
     { txid: 'd'.repeat(64), vout: 1, value: 200_000 }, // decoy — must never be picked

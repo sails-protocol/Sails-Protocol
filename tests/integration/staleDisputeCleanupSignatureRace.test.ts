@@ -262,7 +262,7 @@ describe('Issue #244 - stale dispute-pending cleanup vs a concurrent signature (
     jest.spyOn(lifecycle, 'withEscrowFundingLock').mockImplementationOnce(((id: string, fn: (tx: unknown) => Promise<unknown>) =>
       realLock(id, async (tx: unknown) => { await fn(tx); throw new Error('process died before commit') })) as never)
 
-    expect((await reconcileStalePendingDisputeTranslations()).failed).toEqual([{ escrowId: escrow.id, error: 'process died before commit' }])
+    expect(await reconcileStalePendingDisputeTranslations()).toEqual({ reconciled: [], skippedTooYoung: [], requiresManualReview: [], failed: [{ escrowId: escrow.id, error: 'process died before commit' }] })
     expect(await roundState(pending.id)).toEqual({ pending: true, signatures: 0 }) // the delete rolled back with it
 
     expect((await reconcileStalePendingDisputeTranslations()).reconciled).toHaveLength(1)

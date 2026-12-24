@@ -14,6 +14,7 @@ const mockDb = {
 }
 jest.mock('../src/common/database', () => ({ get prisma() { return mockDb } }))
 jest.mock('../src/common/redis', () => ({ redis: {} }))
+jest.mock('../src/common/logger', () => ({ childLogger: () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }) }))
 jest.mock('../src/common/redis/atomic-consume', () => ({ atomicConsume: jest.fn() }))
 const mockGenesis = jest.fn()
 jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
