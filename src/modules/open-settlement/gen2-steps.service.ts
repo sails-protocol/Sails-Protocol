@@ -132,7 +132,9 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   // the node's reason instead, before anyone is asked to send. An explorer failure (outputs null) counts as nothing
   // sent: the floor applies, the same rule as the address route (paysEscrowAmount). While funding is closed the address is
   // not given either, unless the exact amount is already there (once or more).
-  const depositRefusal = ready !== null && !funded
+  // A cancelled trade gives no address at all: a deposit already sent is recorded and refunded, a new one must not be.
+  const cancelled = escrow.trade.status === 'CANCELLED'
+  const depositRefusal = cancelled && !funded ? { code: 'TRADE_CANCELLED', details: null } : ready !== null && !funded
     ? await depositHold(escrow, paysEscrowAmount((outputs ?? []).map((o) => o.value), expectedSats), depositObserved !== null)
     : null
   const deposit = depositRefusal ? null : ready
@@ -157,6 +159,7 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     let next: Gen2NextStep
     if (TERMINAL.includes(escrow.status)) next = 'done'
     else if (broadcast) next = 'wait-for-confirmations'
+    else if (cancelled && !funded) next = role === 'SELLER' && depositSeen ? 'bind-deposit' : 'wait-for-funding'
     else if (!has(keys, role)) next = 'register-key'
     else if (!policy) next = 'wait-for-other-keys'
     else if (!has(possessions, role)) next = 'prove-possession'
@@ -166,7 +169,7 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
     else if (pending.length) next = 'sign-spend'
     // The payment between the parties happens outside the escrow; the buyer marks it, which moves the escrow to PAYMENT_PENDING.
     // A buyer who signed this deposit's refund cannot mark it any more (GEN2_REFUND_SIGNED_BY_BUYER): it waits for the refund.
-    else if (isParty(role) && escrow.status === 'FUNDS_LOCKED') next = !bothDestinations ? 'wait-for-other-destination' : role === 'BUYER' ? (refundSignedByMe(role) ? 'wait-for-spend' : 'mark-payment') : 'wait-for-payment'
+    else if (isParty(role) && escrow.status === 'FUNDS_LOCKED') next = !bothDestinations ? 'wait-for-other-destination' : cancelled ? 'wait-for-spend' : role === 'BUYER' ? (refundSignedByMe(role) ? 'wait-for-spend' : 'mark-payment') : 'wait-for-payment'
     else next = role === requester ? 'request-spend' : 'wait-for-spend'
     return {
       role,
@@ -212,8 +215,8 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   const refundSigners = refundTxids.length
     ? (await prisma.gen2SpendSignature.findMany({ where: { escrowId, txid: { in: refundTxids }, path: 'BILATERAL', role: { in: ['BUYER', 'SELLER'] } }, select: { role: true } })).map((r) => r.role)
     : []
-  const certain = funded ? !(await escrowFundingEvidenceService.isFundingUncertain(escrowId)) : false
-  const lockedCertain = escrow.status === 'FUNDS_LOCKED' && certain
+  const certain = funded ? !(await escrowFundingEvidenceService.isFundingUnproven(escrow)) : false
+  const lockedCertain = escrow.status === 'FUNDS_LOCKED' && certain && !cancelled // nobody pays for a cancelled trade
   // The cooperative refund: never during a dispute (only the ruling's spend).
   const refundOpen = !!funded && !broadcast && escrow.status !== 'DISPUTED' && REFUNDABLE_STATUSES.includes(escrow.status)
   const allowed = {

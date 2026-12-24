@@ -39,6 +39,7 @@ const mockDb: any = {
   },
 }
 let mockRace = false
+jest.mock('../src/common/logger', () => ({ childLogger: () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }) }))
 jest.mock('../src/config', () => ({ get config() { return mockConfig } }))
 jest.mock('../src/common/database', () => ({ get prisma() { return mockDb } }))
 jest.mock('../src/common/redis', () => ({ redis: {} }))
@@ -69,7 +70,7 @@ jest.mock('../src/modules/open-settlement/gen2-spend.service', () => ({ gen2Spen
 let mockWindow: { minutes: number; startsAt: Date; endsAt: Date; open: boolean } | null = null
 let mockUncertain = false
 jest.mock('../src/modules/open-settlement/gen2-window', () => ({ gen2PaymentWindow: async () => mockWindow }))
-jest.mock('../src/modules/open-settlement/escrow-funding-evidence.service', () => ({ escrowFundingEvidenceService: { isFundingUncertain: async () => mockUncertain } }))
+jest.mock('../src/modules/open-settlement/escrow-funding-evidence.service', () => ({ escrowFundingEvidenceService: { isFundingUnproven: async () => mockUncertain } }))
 jest.mock('../src/modules/open-settlement/gen2-gate', () => ({
   ...jest.requireActual('../src/modules/open-settlement/gen2-gate'),
   gen2OperatorsOfPair: async () => ['arb-1', 'arb-2', 'arb-3'],
@@ -171,6 +172,31 @@ describe("gen-2 steps: deposit, binding and the payment mark", () => {
     }
     mockChain.down = true
     expect(await gen2StepsFor(ESCROW_ID, 'seller-1')).toMatchObject({ deposit: null, depositRefusal: { code: 'FUNDING_CLOSED' } })
+  })
+
+  it("a cancelled trade is never offered the payment nor its mark; its refund and its dispute stay", async () => {
+    readyForDeposit()
+    Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 0 })
+    tables.destinations.push(row('SELLER', { address: SELLER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }))
+    Object.assign(escrowRow!.trade, { status: 'CANCELLED' })
+    expect(await nextOf('buyer-1')).toBe('authorize-destination') // the refund needs both payout addresses first
+    tables.destinations.push(row('BUYER', { address: BUYER_ADDR, fundingTxid: FUNDED, fundingVout: 0 }))
+    expect((await gen2StepsFor(ESCROW_ID, 'buyer-1')).allowed).toEqual({ canPay: false, canMark: false, canRequestRefund: true, canSignRefund: true, canDispute: true })
+    expect(await nextOf('buyer-1')).toBe('wait-for-spend')
+    Object.assign(escrowRow!.trade, { status: 'ACTIVE' })
+    expect(await nextOf('buyer-1')).toBe('mark-payment')
+  })
+
+  it("a cancelled trade gives no deposit address, even with the deposit already there; the seller can still record it", async () => {
+    readyForDeposit()
+    Object.assign(escrowRow!.trade, { status: 'CANCELLED' })
+    expect(await gen2StepsFor(ESCROW_ID, 'seller-1')).toMatchObject({ deposit: null, depositRefusal: { code: 'TRADE_CANCELLED' } })
+    expect(await nextOf('seller-1')).toBe('wait-for-funding')
+    mockChain.utxos[ESCROW_ADDR] = [{ confirmed: true, value: 100000 }]
+    expect(await gen2StepsFor(ESCROW_ID, 'seller-1')).toMatchObject({ deposit: null, depositObserved: 'confirmed', depositRefusal: { code: 'TRADE_CANCELLED' } })
+    expect(await nextOf('seller-1')).toBe('bind-deposit')
+    tables.keys = []
+    expect(await nextOf('buyer-1')).toBe('wait-for-funding') // no key is asked for
   })
 
   it("the deposit address is held back, with the node's reason by code, while the amount does not clear the floor", async () => {

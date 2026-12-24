@@ -194,7 +194,7 @@ async function initiateSignatureCollectionCore(
     // for why this specific mechanism closes the race.
     return await withEscrowFundingLock(escrowId, async (tx) => {
       if (kind === 'release' || kind === 'split') {
-        const uncertain = await escrowFundingEvidenceService.isFundingUncertain(escrowId, tx)
+        const uncertain = await escrowFundingEvidenceService.isFundingUnproven(escrow, tx)
         if (uncertain) {
           throw new EscrowError(
             `Escrow ${escrowId}'s funding evidence became uncertain (reorg or replacement detected) while this request was in flight — refusing to build a pending ${kind} transaction. Refunding, raising a dispute, or waiting for reconfirmation remain available.`

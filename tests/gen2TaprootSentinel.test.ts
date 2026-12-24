@@ -47,7 +47,6 @@ describe("gen-2 Taproot escrow type sentinel", () => {
       'modules/open-settlement/dispute-dispatch.ts': 2,
       'modules/open-settlement/dispute-pending-reconciliation.ts': 1,
       'modules/open-settlement/dispute.service.ts': 1,
-      'modules/open-settlement/escrow-lifecycle.ts': 1,
       'modules/open-settlement/escrow-pending-tx.ts': 10,
       'modules/open-settlement/escrow-funding-evidence.service.ts': 1, // DEPOSIT_RECORDING_TYPES, Gen-1 and Gen-2 alike
       'modules/open-settlement/escrow-providers.ts': 7,
@@ -64,6 +63,7 @@ describe("gen-2 Taproot escrow type sentinel", () => {
       'modules/open-settlement/party-absence-signals.service.ts': 1,
       'modules/open-settlement/payout-destination-records.ts': 1,
       'modules/open-settlement/settlement-confirmations.ts': 1,
+      'modules/open-settlement/unilateral-revocation.ts': 2, // when one party may cancel: Gen-1 reads its deposit address here, Gen-2 its policy's
     })
   })
 
@@ -88,6 +88,7 @@ describe("gen-2 Taproot escrow type sentinel", () => {
       'modules/open-settlement/escrow-funding-evidence.service.ts': 1, // DEPOSIT_RECORDING_TYPES: its lock only records a deposit
       'modules/open-settlement/escrow-providers.ts': 5, // REAL_ESCROW_TYPES, PRODUCTION_INELIGIBLE_TYPES, the provider that moves nothing, its zero-fee policy
       'modules/open-settlement/settlement-orchestrator.ts': 1, // excluded from auto-settlement
+      'modules/open-settlement/unilateral-revocation.ts': 2, // when one party may cancel: its deposit address is the policy's, read before the cancel
       // modules/open-liquidity/offer-capacity-release.ts: no longer named (L5 release disabled pending design: the cancel path reads no deposit address)
       'modules/open-settlement/multisig-release-reorg-sweep.ts': 3, // closed Gen-2 payouts are watched for reorgs; back-in-mempool is flagged for Gen-2, and for a Gen-1 refund (evidence and review); the depth a refund needs before its reserved capacity is asked back (3 for Gen-2, the fee policy's for Gen-1): it only records append-only evidence or declines the give-back, and neither moves funds nor decides a spend
     })

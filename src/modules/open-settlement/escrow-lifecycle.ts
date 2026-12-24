@@ -217,17 +217,13 @@ export async function checkFundMovementCapability(
 // should be able to respond to a funding problem, not something that
 // problem should block.
 //
-// Only meaningful for MULTISIG (the only rail with a real funding-reorg
-// concept today) — a no-op for every other escrow type, matching the
-// same "MULTISIG today" scoping multisig-funding-reorg-sweep.ts itself
-// already uses.
+// Only for the rails that record a Bitcoin deposit (DEPOSIT_RECORDING_TYPES):
+// a no-op for every other escrow type.
 export async function assertFundingNotUncertain(escrowId: string, escrowType: string): Promise<void> {
-  if (escrowType !== 'MULTISIG') return
-  const uncertain = await escrowFundingEvidenceService.isFundingUncertain(escrowId)
-  if (uncertain) {
+  if (await escrowFundingEvidenceService.isFundingUnproven({ id: escrowId, type: escrowType })) {
     throw new EscrowError(
-      `Escrow ${escrowId}'s funding evidence is currently uncertain — a background reorg check found the previously-accepted funding transaction ` +
-      'no longer confirmed on the best chain, and it has not yet been reconfirmed or replaced by a re-verified transaction. Refusing to proceed ' +
+      `Escrow ${escrowId}'s funding evidence is currently uncertain — either its deposit record is not complete yet (it is read again automatically), ` +
+      'or the recorded funding transaction is no longer confirmed on the best chain. Refusing to proceed ' +
       'rather than manufacture certainty the chain does not currently support. Refunding, raising a dispute, or waiting for reconfirmation remain available.'
     )
   }

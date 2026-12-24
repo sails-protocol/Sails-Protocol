@@ -4,7 +4,7 @@
  */
 let mockUncertain = false
 jest.mock('../src/common/database', () => ({ prisma: {} }))
-jest.mock('../src/modules/open-settlement/escrow-funding-evidence.service', () => ({ escrowFundingEvidenceService: { isFundingUncertain: async () => mockUncertain } }))
+jest.mock('../src/modules/open-settlement/escrow-funding-evidence.service', () => ({ escrowFundingEvidenceService: { isFundingUnproven: async () => mockUncertain } }))
 import { gen2PaymentWindow } from '../src/modules/open-settlement/gen2-window'
 
 const TX = 'aa'.repeat(32)

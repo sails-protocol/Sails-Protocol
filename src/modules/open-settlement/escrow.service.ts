@@ -4,6 +4,7 @@ import { assertGen1CreationOpen } from './gen1-creation'
 import { assertRailOpen } from '../../common/day0-closed-rails'
 import { assertGen2CreationOpen, GEN2_RAIL } from './gen2-gate'
 import { assertFundingOpen } from '../../common/funding-gate'
+import { assertTradeNotCancelled, hideCancelledAddress } from './unilateral-revocation'
 import { EscrowType } from '../../common/types/trade'
 import type { AssetType } from '../../common/types'
 import type { CreateEscrowInput } from '@satsails/p2p-schemas'
@@ -584,6 +585,7 @@ export class EscrowService {
     // writes them runs under the escrow lock; the derivation runs outside it, because a provider may need the network.
     const submitted = { participantId, pubkey, capabilityProfile: capabilityProfile ?? null }
     const first = await withEscrowFundingLock(escrowId, async (tx) => {
+      await assertTradeNotCancelled(tx, escrow.tradeId)
       const { multisigAddr } = await tx.escrow.findUniqueOrThrow({ where: { id: escrowId }, select: { multisigAddr: true } })
       const keys = await tx.escrowParticipantKey.findMany({ where: { escrowId } })
       const own = keys.find((k) => k.role === role)
@@ -640,6 +642,7 @@ export class EscrowService {
       const committed = await withEscrowFundingLock(escrowId, async (tx) => {
         const { multisigAddr } = await tx.escrow.findUniqueOrThrow({ where: { id: escrowId }, select: { multisigAddr: true } })
         if (multisigAddr) return null
+        await assertTradeNotCancelled(tx, escrow.tradeId) // a cancel takes this same lock: the address is never created after it
         const current = await tx.escrowParticipantKey.findMany({ where: { escrowId } })
         // A key replaced while the address was being derived: this address is stale. The call that replaced it derives its own.
         const unchanged = [buyerKey, sellerKey].every((used) => current.some((k) =>
@@ -820,7 +823,11 @@ export class EscrowService {
     // header comment on withEscrowFundingLock() for why this specific
     // mechanism closes the race.
     const claimedCount = await withEscrowFundingLock(escrowId, async (tx) => {
-      const uncertain = await escrowFundingEvidenceService.isFundingUncertain(escrowId, tx)
+      const now = await tx.trade.findUnique({ where: { id: escrow.tradeId }, select: { status: true } })
+      if (now?.status === 'CANCELLED') {
+        throw new AppError(`Trade ${escrow.tradeId} is cancelled: do not pay outside the escrow, and the payment cannot be marked as sent. Open a dispute if you already paid.`, 409, 'TRADE_CANCELLED')
+      }
+      const uncertain = await escrowFundingEvidenceService.isFundingUnproven(escrow, tx)
       if (uncertain) {
         throw new EscrowError(
           `Escrow ${escrowId}'s funding evidence became uncertain (reorg or replacement detected) while this request was in flight — refusing to record payment confirmation. Refunding, raising a dispute, or waiting for reconfirmation remain available.`
@@ -1210,10 +1217,15 @@ export class EscrowService {
   // just includes it, so the same public GET a trade party already polls
   // for escrow status now also answers "is there a dispute, and what's its
   // id" — no schema change, no new route needed.
+  private async withoutCancelledAddress<E extends { tradeId: string; status: string; multisigAddr: string | null; txLockId: string | null }>(escrow: E): Promise<E> {
+    if (escrow.status !== 'CREATED' || !escrow.multisigAddr) return escrow
+    return hideCancelledAddress((await tradeRepository.findById(escrow.tradeId))?.status, escrow)
+  }
+
   async getEscrow(escrowId: string) {
     const escrow = await this.repo.findByIdWithDetails(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
-    return mapCustodyModelShape(mapParticipantKeysShape(mapDistributionPolicyFreezesShape(escrow)))
+    return mapCustodyModelShape(mapParticipantKeysShape(mapDistributionPolicyFreezesShape(await this.withoutCancelledAddress(escrow))))
   }
 
   /** Read-only deposits view of a MULTISIG escrow (changes nothing). The caller authorizes the read first. */
@@ -1230,7 +1242,7 @@ export class EscrowService {
   async getEscrowByTrade(tradeId: string) {
     const escrow = await this.repo.findByTradeIdWithDetails(tradeId)
     if (!escrow) throw new NotFoundError('Escrow for this trade', tradeId)
-    return mapCustodyModelShape(mapParticipantKeysShape(mapDistributionPolicyFreezesShape(escrow)))
+    return mapCustodyModelShape(mapParticipantKeysShape(mapDistributionPolicyFreezesShape(await this.withoutCancelledAddress(escrow))))
   }
 
   // Real gap found (BACKLOG.md P0, "Escrow timelock proactive sweeper"):

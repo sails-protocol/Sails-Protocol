@@ -217,7 +217,7 @@ describe('escrow-pending-tx.ts — disputed disposition authority', () => {
     mockTradeFindUnique.mockResolvedValue(TRADE_ROW)
     mockDisputeFindFirst.mockResolvedValue(null)
     mockEscrowFindUnique.mockResolvedValue(escrowRow({ status: 'DISPUTED' }))
-    mockEscrowFundingEvidenceFindMany.mockResolvedValue([])
+    mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED' }]) // the deposit a release needs
     mockPendingTxFindUnique.mockResolvedValue(null)
     mockBuildUnsignedRelease.mockResolvedValue({ psbtBase64: 'psbt-stub', requiredSigners: [BUYER_ID] })
     mockPayoutAddressFindUnique.mockResolvedValue({ address: 'address-A', participantId: BUYER_ID, asset: 'BTC' })
@@ -339,7 +339,7 @@ describe('escrow-pending-tx.ts submitTransactionSignature() — Economic Disposi
     pendingTxStore = null
     signatureStore = []
     mockTradeFindUnique.mockResolvedValue(TRADE_ROW)
-    mockEscrowFundingEvidenceFindMany.mockResolvedValue([])
+    mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED' }]) // the deposit a release needs
     mockPendingTxFindUnique.mockImplementation(() => Promise.resolve(pendingTxStore))
     mockPayoutAddressFindUnique.mockResolvedValue({ address: 'address-A', participantId: BUYER_ID, asset: 'BTC' })
     mockBuildUnsignedRelease.mockResolvedValue({ psbtBase64: 'psbt-stub', requiredSigners: [BUYER_ID] })
@@ -432,7 +432,7 @@ describe('escrow-pending-tx.ts initiateRelease() — cooperative destination res
     mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
     mockEscrowUpdate.mockResolvedValue(escrowRow({ status: 'COMPLETED' }))
     mockParticipantKeyFindMany.mockResolvedValue([])
-    mockEscrowFundingEvidenceFindMany.mockResolvedValue([])
+    mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED' }]) // the deposit a release needs
     mockPendingTxFindUnique.mockImplementation(() => Promise.resolve(pendingTxStore))
     mockBuildUnsignedRelease.mockResolvedValue({ psbtBase64: 'psbt-stub', requiredSigners: [BUYER_ID] })
   })

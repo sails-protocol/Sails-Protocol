@@ -28,7 +28,7 @@ export interface Gen2PaymentWindow {
 export async function gen2PaymentWindow(escrowId: string, db: Db = prisma): Promise<Gen2PaymentWindow | null> {
   const escrow = await db.escrow.findUnique({
     where: { id: escrowId },
-    select: { status: true, txLockId: true, txLockVout: true, commitmentPair: { select: { trade: true } } },
+    select: { type: true, status: true, txLockId: true, txLockVout: true, commitmentPair: { select: { trade: true } } },
   })
   const terms = (escrow?.commitmentPair?.trade ?? null) as { commitmentVersion?: unknown; paymentWindowMinutes?: unknown } | null
   if (!escrow || !terms || terms.commitmentVersion !== 3 || typeof terms.paymentWindowMinutes !== 'number' || !Number.isInteger(terms.paymentWindowMinutes)) return null
@@ -41,6 +41,6 @@ export async function gen2PaymentWindow(escrowId: string, db: Db = prisma): Prom
   const startsAt = new Date(Math.max(...authorizations.map((a) => a.createdAt.getTime())))
   const endsAt = new Date(startsAt.getTime() + terms.paymentWindowMinutes * 60_000)
   const [{ t }] = await db.$queryRaw<Array<{ t: Date }>>`SELECT clock_timestamp() AS t`
-  const certain = !(await escrowFundingEvidenceService.isFundingUncertain(escrowId, db === prisma ? undefined : db as Prisma.TransactionClient))
+  const certain = !(await escrowFundingEvidenceService.isFundingUnproven({ id: escrowId, type: escrow.type }, db === prisma ? undefined : db as Prisma.TransactionClient))
   return { minutes: terms.paymentWindowMinutes, startsAt, endsAt, open: escrow.status === 'FUNDS_LOCKED' && certain && t.getTime() < endsAt.getTime() }
 }

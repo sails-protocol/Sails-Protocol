@@ -16,6 +16,7 @@ import { redis } from '../../common/redis'
 import { atomicConsume } from '../../common/redis/atomic-consume'
 import { GEN2_SIGNET, assertGen2Network, gen2Network, gen2OperatorsOfPair } from './gen2-gate'
 import { assertFundingOpen } from '../../common/funding-gate'
+import { assertTradeNotCancelled } from './unilateral-revocation'
 import { config } from '../../config'
 import { AppError, EscrowError, ForbiddenError, NotFoundError, ValidationError } from '../../common/errors'
 import { btcDecimalToSats } from './btc-amount'
@@ -57,10 +58,17 @@ export async function assertGen2Chain(): Promise<void> {
 export async function loadEscrow(escrowId: string) {
   assertGen2Network()
   await assertGen2Chain()
-  const escrow = await prisma.escrow.findUnique({ where: { id: escrowId }, include: { trade: { select: { buyerId: true, sellerId: true } } } })
+  const escrow = await prisma.escrow.findUnique({ where: { id: escrowId }, include: { trade: { select: { buyerId: true, sellerId: true, status: true } } } })
   if (!escrow) throw new NotFoundError('Escrow', escrowId)
   if (escrow.type !== 'MULTISIG_TAPROOT') throw new EscrowError(`Escrow ${escrowId} is not a Gen-2 Taproot escrow.`)
   return escrow
+}
+
+/** Registering a key (the last one creates the address) and cancelling the trade take the same lock, so one always sees the other. */
+async function lockForKeys(tx: Prisma.TransactionClient, escrow: { id: string; tradeId: string }): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${escrow.id})::bigint)`
+  await assertTradeNotCancelled(tx, escrow.tradeId)
+  if ((await tx.escrow.findUnique({ where: { id: escrow.id }, select: { status: true } }))?.status !== 'CREATED') throw new EscrowError(`Escrow ${escrow.id} no longer accepts keys.`)
 }
 
 /** Who may act for a role: the trade's buyer/seller, or the operator at that position in the escrow's signed pair. */
@@ -99,8 +107,8 @@ export async function registerGen2AccountKey(escrowId: string, roleInput: string
   try {
     return await prisma.$transaction(async (tx) => {
       // One registration per escrow at a time: two concurrent last keys would each see four and the policy would never
-      // be built (keys are write-once). The row lock serializes them; the second sees five and builds it.
-      await tx.$queryRaw`SELECT "id" FROM "escrows" WHERE "id" = ${escrowId} FOR UPDATE`
+      // be built (keys are write-once). The escrow lock serializes them; the second sees five and builds it.
+      await lockForKeys(tx, escrow)
       if (await tx.gen2EscrowLeafKey.count({ where: { escrowId } })) throw new EscrowError(`Escrow ${escrowId} registers its keys without account keys: one version per escrow.`)
       await tx.gen2EscrowKey.create({ data: { escrowId, role, participantId, accountXpub, keyId } })
       const keys = await tx.gen2EscrowKey.findMany({ where: { escrowId } })
@@ -200,7 +208,7 @@ export async function submitGen2LeafKey(escrowId: string, roleInput: string, par
   if (!(await verifyGen2KeyProof(fields, String(signatureHex), consume))) {
     throw new ValidationError('Key registration proof refused: wrong signature, or an unknown, used or expired challenge.')
   }
-  const r = await recordLeafKeys(escrowId, role, participantId, [{ slot, key: fields.key, challenge: fields.challenge, signature: String(signatureHex) }])
+  const r = await recordLeafKeys(escrow, role, participantId, [{ slot, key: fields.key, challenge: fields.challenge, signature: String(signatureHex) }])
   return { escrowId, role, slot, policy: r.policy }
 }
 
@@ -208,11 +216,12 @@ export async function submitGen2LeafKey(escrowId: string, roleInput: string, par
  * Records proved leaf keys of one role in one transaction; when the tenth arrives the node builds the version-2 policy
  * (the ten keys must differ) and records it.
  */
-async function recordLeafKeys(escrowId: string, role: Gen2Role, participantId: string, rows: { slot: 0 | 2; key: string; challenge: string; signature: string }[]) {
+async function recordLeafKeys(escrow: { id: string; tradeId: string }, role: Gen2Role, participantId: string, rows: { slot: 0 | 2; key: string; challenge: string; signature: string }[]) {
+  const escrowId = escrow.id
   try {
     return await prisma.$transaction(async (tx) => {
       // Same serialization as the account-key registration: the tenth key sees all ten and builds the policy once.
-      await tx.$queryRaw`SELECT "id" FROM "escrows" WHERE "id" = ${escrowId} FOR UPDATE`
+      await lockForKeys(tx, escrow)
       if (await tx.gen2EscrowKey.count({ where: { escrowId } })) throw new EscrowError(`Escrow ${escrowId} registers its keys with account keys: one version per escrow.`)
       for (const r of rows) await tx.gen2EscrowLeafKey.create({ data: { escrowId, role, slot: r.slot, participantId, key: r.key, challenge: r.challenge, signature: r.signature } })
       const keys = await tx.gen2EscrowLeafKey.findMany({ where: { escrowId } })
@@ -271,7 +280,7 @@ export async function submitGen2LeafKeyRound(escrowId: string, roleInput: string
   if (!raw) throw new ValidationError(refused)
   const c = JSON.parse(raw) as { escrowId: string; role: string; network: string; challenges: string[] }
   if (c.escrowId !== escrowId || c.role !== role || c.network !== network() || c.challenges?.[1] !== challenges[1]) throw new ValidationError(refused)
-  const r = await recordLeafKeys(escrowId, role, participantId, slots.map((slot, i) => ({ slot, key: keys[i], challenge: challenges[i], signature: signatures[i] })))
+  const r = await recordLeafKeys(escrow, role, participantId, slots.map((slot, i) => ({ slot, key: keys[i], challenge: challenges[i], signature: signatures[i] })))
   return { escrowId, role, policyBuilt: r.policy !== null }
 }
 
@@ -448,6 +457,7 @@ export async function gen2DepositOffer(escrowId: string, participantId: string, 
   assertFundingOpen('deposit address') // the same gate as a MULTISIG deposit address
   const escrowRow = await loadEscrow(escrowId)
   if (participantId !== escrowRow.trade.buyerId && participantId !== escrowRow.trade.sellerId) throw new ForbiddenError('Not a party of this escrow.')
+  if (!escrowRow.txLockId) await assertTradeNotCancelled(prisma, escrowRow.tradeId)
   const { escrow, checksum } = await assertDepositReady(escrowId)
   await assertDepositViable(escrowRow, await addressIsPaid(escrow.address, btcDecimalToSats(String(escrowRow.lockedAmount))))
   if (!deviceAddressMatchesGen2Escrow(String(clientAddress), escrow, network())) {

@@ -61,6 +61,17 @@ export class EscrowFundingEvidenceService {
     const last = evidence[evidence.length - 1]
     return !TRUSTWORTHY_KINDS.has(last.kind)
   }
+
+  /**
+   * Whether a step that relies on the deposit (pay, mark as paid, release, split) must wait: a Bitcoin escrow with no
+   * evidence at all, or with evidence a reorg took back. Refund, dispute and what the chain already shows keep using
+   * isFundingUncertain: missing evidence never holds a deposit.
+   */
+  async isFundingUnproven(escrow: { id: string; type: string }, tx?: Prisma.TransactionClient): Promise<boolean> {
+    if (!DEPOSIT_RECORDING_TYPES.has(escrow.type)) return false
+    const last = (await this.repo.listForEscrow(escrow.id, tx)).slice(-1)[0]
+    return !last || !TRUSTWORTHY_KINDS.has(last.kind)
+  }
 }
 
 export const escrowFundingEvidenceService = new EscrowFundingEvidenceService()

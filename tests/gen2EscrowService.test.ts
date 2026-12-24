@@ -21,6 +21,7 @@ const FIVE = [
 const ADDRESS = 'bcrt1p25x7ljygs76jf4cktln885gpxmnn0mhxhr6duln7ukervgz92xzq9lm7ul'
 
 let mockConfig: any
+jest.mock('../src/common/logger', () => ({ childLogger: () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }) }))
 jest.mock('../src/config', () => ({ get config() { return mockConfig } }))
 
 const kv = new Map<string, string>()
@@ -61,7 +62,8 @@ const mockDb: any = {
   gen2DestinationAuthorization: table('destinations', [['escrowId', 'role']]),
 }
 const lockCalls: string[] = []
-mockDb.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => { lockCalls.push(strings.join('?') + ' ' + values.join(',')); return [] }
+mockDb.trade = { findUnique: async () => escrowRow?.trade ?? null }
+mockDb.$executeRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => { lockCalls.push(strings.join('?') + ' ' + values.join(',')); return [] }
 mockDb.$transaction = async (fn: (tx: any) => Promise<unknown>) => {
   const snapshot = JSON.stringify(tables)
   try { return await fn(mockDb) } catch (e) { Object.assign(tables, JSON.parse(snapshot)); throw e }
@@ -221,10 +223,21 @@ describe("gen-2 key registration and policy", () => {
     expect(tables.policies[0].keys).toHaveLength(6)
   })
 
-  it("locks the escrow row before each registration, so concurrent last keys cannot both miss the policy", async () => {
+  it("takes the escrow lock before each registration, so concurrent last keys cannot both miss the policy and a cancel is seen", async () => {
     lockCalls.length = 0
     await registerGen2AccountKey(ESCROW_ID, 'BUYER', 'buyer-1', FIVE[0])
-    expect(lockCalls).toEqual([`SELECT "id" FROM "escrows" WHERE "id" = ? FOR UPDATE ${ESCROW_ID}`])
+    expect(lockCalls).toEqual([`SELECT pg_advisory_xact_lock(hashtext(?)::bigint) ${ESCROW_ID}`])
+  })
+
+  it("a cancelled trade takes no key, so its last key never creates an address, and gives no address already created", async () => {
+    for (const [i, role] of ROLES.slice(0, 4).entries()) await registerGen2AccountKey(ESCROW_ID, role, ROLE_IDS[role], FIVE[i])
+    escrowRow!.trade.status = 'CANCELLED'
+    await expect(registerGen2AccountKey(ESCROW_ID, 'ARBITER_3', ROLE_IDS.ARBITER_3, FIVE[4])).rejects.toMatchObject({ statusCode: 409, code: 'TRADE_CANCELLED' })
+    expect(tables.policies).toHaveLength(0)
+    escrowRow!.trade.status = 'ACTIVE'
+    await registerGen2AccountKey(ESCROW_ID, 'ARBITER_3', ROLE_IDS.ARBITER_3, FIVE[4])
+    escrowRow!.trade.status = 'CANCELLED'
+    await expect(gen2DepositOffer(ESCROW_ID, 'seller-1', ADDRESS)).rejects.toMatchObject({ code: 'TRADE_CANCELLED' })
   })
 
   it("refuses the wrong party, a second key for a role, and the same key material for another role or escrow", async () => {

@@ -45,6 +45,7 @@
  * owning module's abstraction" applied evenly to same-module reads too.
  */
 import { prisma } from '../../common/database'
+import { revocationBlocker } from '../open-settlement/unilateral-revocation'
 import type { Prisma } from '@prisma/client'
 import type { AssetType, TradeStatus } from '../../common/types'
 
@@ -144,7 +145,7 @@ export interface TradeRepository {
    * serialized under the escrow lock, and refused once the Escrow already
    * governs the economic outcome (DISPUTED / COMPLETED / SPLIT / REFUNDED).
    */
-  transitionManually(tradeId: string, from: TradeStatus, to: TradeStatus, cancelledAt: Date | undefined): Promise<ManualTradeTransitionResult>
+  transitionManually(tradeId: string, from: TradeStatus, to: TradeStatus, cancelledAt: Date | undefined, readAddress?: string | null): Promise<ManualTradeTransitionResult>
 }
 
 export type TradeProjectionResult =
@@ -154,6 +155,7 @@ export type TradeProjectionResult =
 export type ManualTradeTransitionResult =
   | { ok: true; trade: NonNullable<Awaited<ReturnType<typeof prisma.trade.findUnique>>> }
   | { ok: false; reason: 'STALE_STATUS' | 'ESCROW_GOVERNED'; escrowStatus?: string }
+  | { ok: false; reason: 'ECONOMIC_COMMITMENT'; detail: string }
 
 // Escrow (authoritative) -> the Trade status it projects. EXPIRED/CREATED project nothing.
 const ESCROW_TO_TRADE_STATUS: Record<string, TradeStatus | undefined> = {
@@ -165,7 +167,8 @@ const ESCROW_TO_TRADE_STATUS: Record<string, TradeStatus | undefined> = {
   REFUNDED: 'CANCELLED',
 }
 const TRADE_RANK: Record<string, number> = { PENDING: 0, ACTIVE: 1, DISPUTED: 2, COMPLETED: 3, CANCELLED: 3 }
-const ESCROW_GOVERNED_STATUSES = new Set(['DISPUTED', 'COMPLETED', 'SPLIT', 'REFUNDED'])
+// EXPIRED too: a past deadline does not say that no deposit was made.
+const ESCROW_GOVERNED_STATUSES = new Set(['DISPUTED', 'COMPLETED', 'SPLIT', 'REFUNDED', 'EXPIRED'])
 
 const ACTIVE_TRADE_STATUSES = ['PENDING', 'ACTIVE'] as const
 // A trade whose lifecycle has not ended (TradeStatus minus COMPLETED/CANCELLED).
@@ -345,7 +348,7 @@ class PrismaTradeRepository implements TradeRepository {
     return opts.tx ? run(opts.tx) : prisma.$transaction(run)
   }
 
-  async transitionManually(tradeId: string, from: TradeStatus, to: TradeStatus, cancelledAt: Date | undefined): Promise<ManualTradeTransitionResult> {
+  async transitionManually(tradeId: string, from: TradeStatus, to: TradeStatus, cancelledAt: Date | undefined, readAddress: string | null = null): Promise<ManualTradeTransitionResult> {
     return prisma.$transaction(async (tx) => {
       const escrow = await tx.escrow.findUnique({ where: { tradeId } })
       if (escrow) {
@@ -354,6 +357,8 @@ class PrismaTradeRepository implements TradeRepository {
         if (fresh && ESCROW_GOVERNED_STATUSES.has(fresh.status)) {
           return { ok: false, reason: 'ESCROW_GOVERNED', escrowStatus: fresh.status } as const
         }
+        const detail = fresh && to === 'CANCELLED' ? await revocationBlocker(tx, fresh, readAddress) : null
+        if (detail) return { ok: false, reason: 'ECONOMIC_COMMITMENT', detail } as const
       }
       const claimed = await tx.trade.updateMany({
         where: { id: tradeId, status: from },
