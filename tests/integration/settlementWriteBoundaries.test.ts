@@ -347,7 +347,7 @@ describe('Settlement write boundaries (real PostgreSQL)', () => {
       await prisma.user.createMany({ data: [buyerId, sellerId].map((u) => ({ id: u, publicKey: randomBytes(32).toString('hex') })) })
       await prisma.offer.create({ data: { id: offerId, userId: sellerId, asset: 'USDT_ERC20', side: 'SELL', priceUsd: '1', minAmount: '1', maxAmount: '1', paymentMethod: 'CRYPTO_DIRECT' } })
       await prisma.trade.create({ data: { id: tradeId, offerId, buyerId, sellerId, asset: 'USDT_ERC20', amount: '1', priceUsd: '1', totalUsd: '1' } })
-      await legacyEscrowSeed({ id, tradeId, type: 'WDK_USDT_EVM', lockedAmount: '1', asset: 'USDT_ERC20', columns: { status: 'CREATED' } })
+      await legacyEscrowSeed({ id, tradeId, type: 'WDK_USDT_EVM', lockedAmount: '1', asset: 'USDT_ERC20', multisigAddr: '0xescrow', columns: { status: 'CREATED' } })
       return { id, tradeId, lock: () => escrowService.lockFunds(id, sellerId), cancel: () => deps.tradeService.updateStatus(tradeId, 'CANCELLED', sellerId), status: async () => (await prisma.escrow.findUniqueOrThrow({ where: { id } })).status }
     }
 

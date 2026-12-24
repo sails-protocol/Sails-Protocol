@@ -529,7 +529,8 @@ describe('Issue #239 - cooperative signing-round lifecycle (real PostgreSQL, rea
     expect(await outcomes(c.escrow.id)).toBe(1)
     await expect(resolve(c, dispute.id, 'RELEASE')).rejects.toThrow(/already resolved/)
     expect(await resolvedEvents(c)).toBe(1)
-    await sign(c, c.buyer.id)
+    // Not sign(): this signature completes the round, and a completed round is deleted with its signatures.
+    await escrowService.submitTransactionSignature(c.escrow.id, c.buyer.id, signRound((await liveRound(c.escrow.id))!.unsignedPsbtBase64, c.buyerKey))
     expect(await prisma.escrow.findUniqueOrThrow({ where: { id: c.escrow.id } })).toMatchObject({ status: 'COMPLETED' })
     expect(chain.broadcasts).toHaveLength(1)
   })
@@ -647,7 +648,7 @@ describe('Issue #239 - cooperative signing-round lifecycle (real PostgreSQL, rea
     const before = await resolvedEvents(c)
     const guard = require('../../src/modules/open-settlement/dispatch-translation-guard')
     const check = jest.spyOn(guard, 'validateTranslatedOutputsAgainstOutcome').mockReturnValue({ ok: false, mismatches: ['forced'] })
-    await expect(send()).rejects.toThrow(/already has a pending/)
+    await expect(send()).rejects.toThrow(/dispatch already occurred for this exact/)
     expect((await liveRound(c.escrow.id))!.id).toBe(orphan.id)
     expect(await ruled(c.escrow.id)).toMatchObject({ status: 'RESOLVED', ruling: 'RELEASE' })
     expect(await outcomes(c.escrow.id)).toBe(1)

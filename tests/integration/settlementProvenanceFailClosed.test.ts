@@ -135,7 +135,7 @@ describe('settlement provenance fails closed on an event with no immutable evide
     const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: '0.001', maxAmount: '0.001', paymentMethod: 'OTHER' })
     const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: buyer.id, amount: '0.001' })
     const lockedAt = new Date()
-    const escrow = await legacyEscrowRow(prisma, { tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC', columns: { status: 'DISPUTED', lockedAt, fundedAmount, txLockId: randomBytes(32).toString('hex'), txLockVout: 0 } })
+    const escrow = await legacyEscrowRow(prisma, { tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC', columns: { status: 'DISPUTED', lockedAt: lockedAt.toISOString(), fundedAmount, txLockId: randomBytes(32).toString('hex'), txLockVout: 0 } })
     await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: escrow.id, ...(minutesAfter ? { status: 'CANCELLED', cancelledAt: new Date(lockedAt.getTime() - minutesAfter * 60_000) } : {}) } })
     const dispute = await prisma.dispute.create({ data: { tradeId: trade.id, escrowId: escrow.id, openedBy: seller.id, reason: 'refund', arbiterId: arbiter.id, status: 'RESOLVED', ruling: 'REFUND', resolvedAt: new Date() } })
     const projected = async (toStatus: 'DISPUTED' | 'REFUNDED') => {
