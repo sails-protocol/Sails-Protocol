@@ -408,6 +408,18 @@ describe('escrow-pending-tx.ts submitTransactionSignature() — Economic Disposi
     expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
   })
 
+  it("a round whose execution was already authorized still takes its signature after an appeal", async () => {
+    await createDisputedPending({ appealRound: 0, arbiterId: 'arbiter-1', ruling: 'RELEASE', authoritySignature: 'sig-0' })
+    mockFinalizeRelease.mockRejectedValueOnce(new Error('explorer unreachable')) // authorized, then the broadcast failed
+    await expect(escrowService.submitTransactionSignature(ESCROW_ID, BUYER_ID, 'signed-psbt-buyer')).rejects.toThrow()
+    const authorized = await mockEdaCreate.mock.results[0].value
+    mockEdaFindUnique.mockResolvedValue(authorized)
+    mockDisputeFindUniqueLive.mockResolvedValue({ id: 'dispute-1', status: 'APPEALED', appealRound: 1, arbiterId: 'arbiter-2', ruling: null, authoritySignature: null })
+
+    expect((await escrowService.submitTransactionSignature(ESCROW_ID, BUYER_ID, 'signed-psbt-buyer')).complete).toBe(true)
+    expect(mockEdaCreate).toHaveBeenCalledTimes(1)
+  })
+
   it("stores no round when it does not match the ruling's recorded outcome, or when the ruling has none", async () => {
     const ruling = { appealRound: 0, arbiterId: 'arbiter-1', ruling: 'RELEASE', authoritySignature: 'sig-0' }
     const guard = require('../src/modules/open-settlement/dispatch-translation-guard')

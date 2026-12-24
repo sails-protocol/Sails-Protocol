@@ -167,8 +167,9 @@ export function validateTranslatedOutputsAgainstOutcome(
 }
 
 export class TranslationGuardError extends AppError {
+  /** `mismatches` names addresses, amounts and beneficiaries: for code only. The message reaches the client, so it names none. */
   constructor(public readonly mismatches: readonly string[]) {
-    super(`Translated settlement transaction does not correspond to the authoritative Outcome (${mismatches.length} mismatch(es)): ${mismatches.join('; ')}`, 409, 'DISPUTE_ROUND_MISMATCH')
+    super('The settlement transaction does not match the recorded ruling: nothing was stored.', 409, 'DISPUTE_ROUND_MISMATCH')
   }
 }
 

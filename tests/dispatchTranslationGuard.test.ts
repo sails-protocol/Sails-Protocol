@@ -114,6 +114,14 @@ describe('§19/§46 — translator attacks are caught pre-dispatch', () => {
     expect(() => assertTranslationMatchesOutcome(psbt, outcome, NETWORK)).toThrow(TranslationGuardError)
   })
 
+  it("the refusal a client reads names no address, amount or beneficiary; the list stays on the error for code", () => {
+    let refusal: any
+    try { assertTranslationMatchesOutcome(buildPsbt(100_500, [{ address: ATTACKER_ADDRESS, value: 100_000 }]), releaseOutcome('100000'), NETWORK) } catch (e) { refusal = e }
+    expect(refusal).toMatchObject({ code: 'DISPUTE_ROUND_MISMATCH', statusCode: 409 })
+    expect(refusal.mismatches[0]).toContain(BUYER_ADDRESS)
+    expect(refusal.message).toBe('The settlement transaction does not match the recorded ruling: nothing was stored.')
+  })
+
   describe('M8.6 — execution-cost-bounded single-beneficiary skim detection (closes the M8-R disclosed gap)', () => {
     it('a legitimate, small fee (well under both ceilings) still passes — never a false positive', () => {
       const outcome = releaseOutcome('100000')

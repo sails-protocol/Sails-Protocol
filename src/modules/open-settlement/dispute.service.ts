@@ -886,6 +886,8 @@ export class DisputeService {
         await escrowService.initiateSplit(dispute.escrowId, buyerDestination, sellerDestination, payload.buyerBps!, payload.authorityId, supersession)
       }
     } catch (err) {
+      // Logged here: it is not rethrown when the ruling turns out complete, nor when the undo itself fails.
+      log.error({ msg: 'a step after the ruling was committed failed', escrowId: dispute.escrowId, disputeId: dispute.id, error: err instanceof Error ? err.name : typeof err, code: (err as { code?: unknown } | null)?.code })
       if (!(await this.undoRulingWithoutRound(dispute, payload, authoritySignature))) throw err
     }
 
@@ -919,7 +921,7 @@ export class DisputeService {
         const outcome = row?.outcomeContent ? fromDisputeRulingRow(row).outcome : undefined
         const check = outcome && validateTranslatedOutputsAgainstOutcome(round.unsignedPsbtBase64, outcome, networkFor(config.multisig.network), round.minerFeeSats ?? undefined)
         if (check?.ok) return true
-        log.error({ msg: 'DISPUTE_ROUND_MISMATCH: the stored round does not match the ruling - ruling and round kept, manual review', escrowId: dispute.escrowId, disputeId: dispute.id, pendingTransactionId: round.id, mismatches: check?.mismatches })
+        log.error({ msg: 'DISPUTE_ROUND_MISMATCH: the stored round does not match the ruling - ruling and round kept, manual review', escrowId: dispute.escrowId, disputeId: dispute.id, pendingTransactionId: round.id, mismatches: check?.mismatches.length })
         return false
       }
       const escrow = await tx.escrow.findUnique({ where: { id: dispute.escrowId }, select: { status: true } })

@@ -212,6 +212,34 @@ describe('RFC-007 D8/D9 Outcome Engine (dispute-aware, via settlement.escrow.rel
     expect(scoreUpdates.find((c) => c[0].where.id === 'buyer-1')?.[0].data.reputationScore).toEqual({ increment: -5 })
     expect(scoreUpdates.find((c) => c[0].where.id === 'seller-1')?.[0].data.reputationScore).toEqual({ increment: 2 })
   })
+
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 24, 12, minute))
+  it.each([
+    ["the deposit followed the cancellation", at(1), at(2), 0, 0, 0],
+    ["the refund itself cancelled the trade, after the deposit", at(2), at(1), -5, 2, 1],
+    ["the trade was never cancelled", null, at(1), -5, 2, 1],
+    ["the escrow has no deposit date", at(1), null, -5, 2, 1],
+  ])("a disputed refund when %s", async (_label, cancelledAt, lockedAt, buyer, seller, disputes) => {
+    mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', feeCharged: null, lockedAt, trade: { cancelledAt } })
+    mockVouchFindMany.mockResolvedValue([{ id: 'vouch-1', voucherId: 'voucher-1', voucheeId: 'buyer-1', burnedAt: null }])
+    try {
+      await handlers['settlement.escrow.disputed']({ tradeId: 'trade-1', escrowId: 'escrow-1', triggeredBy: 'seller-1', from: 'FUNDS_LOCKED', to: 'DISPUTED' })
+      await handlers['settlement.escrow.refunded']({ tradeId: 'trade-1', escrowId: 'escrow-1', triggeredBy: 'arbiter-1', disputeId: 'dispute-1', from: 'DISPUTED', to: 'REFUNDED' })
+    } finally { mockVouchFindMany.mockResolvedValue([]) }
+
+    const scoreOf = (id: string) => mockUserUpdate.mock.calls.find((c) => c[0].where.id === id && c[0].data.reputationScore)?.[0].data.reputationScore
+    expect([scoreOf('buyer-1'), scoreOf('seller-1')]).toEqual([{ increment: buyer }, { increment: seller }])
+    const counted = mockUserUpdate.mock.calls.filter((c) => c[0].data.disputeCount).map((c) => c[0].where.id)
+    expect(counted).toEqual(disputes ? ['buyer-1', 'seller-1'] : [])
+    expect(mockVouchUpdate).toHaveBeenCalledTimes(disputes)
+  })
+
+  it("a release by ruling keeps its outcome whatever the dates say", async () => {
+    mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', feeCharged: null, lockedAt: at(2), trade: { cancelledAt: at(1) } })
+    await handlers['settlement.escrow.released']({ tradeId: 'trade-1', escrowId: 'escrow-1', triggeredBy: 'arbiter-1', disputeId: 'dispute-1', from: 'DISPUTED', to: 'COMPLETED' })
+    const scores = mockUserUpdate.mock.calls.filter((c) => c[0].data.reputationScore).map((c) => [c[0].where.id, c[0].data.reputationScore.increment])
+    expect(scores).toEqual([['buyer-1', 2], ['seller-1', -5]])
+  })
 })
 
 // RFC-021 D9 (2026-08-02) — settlement.escrow.split has no happy-path

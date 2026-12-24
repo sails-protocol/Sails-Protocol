@@ -182,7 +182,7 @@ export async function reconcileMissingDispatch(): Promise<DispatchRecoveryReport
         // The round is checked against its outcome before it is stored: refused, no round exists and the ruling stands.
         if (err instanceof TranslationGuardError) {
           report.guardFailed.push({ escrowId: dispute.escrowId, mismatches: err.mismatches })
-          log.error({ msg: 'M9-R: the resumed dispatch does not match its own durable Outcome — no round was stored', escrowId: dispute.escrowId, mismatches: err.mismatches })
+          log.error({ msg: 'M9-R: the resumed dispatch does not match its own durable Outcome — no round was stored', escrowId: dispute.escrowId, disputeId: dispute.id, code: err.code, mismatches: err.mismatches.length })
           continue
         }
         throw err

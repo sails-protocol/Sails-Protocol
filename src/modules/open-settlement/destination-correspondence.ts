@@ -11,10 +11,11 @@
  * `docs/CORE_TRANSITION_RECORD.md`-style reasoning applied to a new
  * dimension. **Corrigido 2026-09-04 (Current Truth Reconciliation
  * P0):** this module has since been wired live — the later M8-R
- * mission's `dispatch-translation-guard.ts` calls
- * `assertTranslationMatchesOutcome()` unconditionally inside
- * `dispute.service.ts`'s MULTISIG-only `applyRulingCoreAuthoritative()`
- * path, using this module's `buildAuthorizedDestinationBinding()`.
+ * mission's `dispatch-translation-guard.ts` compares every MULTISIG
+ * round of a ruling with the recorded Outcome, whose binding this
+ * module's `buildAuthorizedDestinationBinding()` built. **Corrigido
+ * 2026-12-24:** the comparison runs in `escrow-pending-tx.ts`, in the
+ * transaction that stores the round, no longer in `dispute.service.ts`.
  *
  * CENTRAL, CONCRETE RESIDUAL THIS FILE ORIGINALLY DEMONSTRATED CLOSING
  * (retrofitted onto the live path for MULTISIG only, by the later M8-R

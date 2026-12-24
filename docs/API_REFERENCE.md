@@ -582,6 +582,12 @@ rather than a fabricated deep link.
 | `AUTH_ERROR` | 401 | Missing or invalid session |
 | `FORBIDDEN` | 403 | Authenticated, but not authorized for this specific action |
 | `ESCROW_ERROR` | 409 | An escrow/settlement action was attempted from an invalid state |
+| `TRADE_CANCELLED` | 409 | The trade is cancelled: its escrow takes no key, no deposit address and no payment mark |
+| `TRADE_DEPOSIT_FOUND` | 409 | The trade cannot be cancelled: a deposit of the exact amount is already at its address |
+| `TRADE_DEPOSIT_UNREADABLE` | 503 | The trade was not cancelled: its deposit address could not be read; try again later |
+| `FUNDING_OUTPOINT_CHANGED` | 409 | Another funding output is already recorded for the escrow; it is not replaced |
+| `DISPUTE_RULING_REQUIRED` | 409 | A dispute round needs a recorded ruling, and there is none in force |
+| `DISPUTE_ROUND_MISMATCH` | 409 | The settlement transaction does not match the recorded ruling; nothing was stored |
 | `RATE_LIMIT_EXCEEDED` | 429 | Too many requests — see `@fastify/rate-limit`'s response headers for retry timing |
 | `REQUEST_ERROR` | 4xx | A well-behaved Fastify plugin rejected the request for a reason not covered above |
 | `INTERNAL_ERROR` | 500 | Unexpected server error — `message` is redacted outside development mode |
