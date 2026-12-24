@@ -16,6 +16,7 @@ import {
   EscrowRecord,
   SettlementProvider,
   NON_CUSTODIAL_PROVIDERS,
+  DEPOSIT_RECORDING_TYPES,
   SIGNATURE_COLLECTION_PROVIDERS,
   PUBKEY_HEX_PATTERN,
   recommendedEscrowType,
@@ -34,6 +35,7 @@ import {
   assertEscrowTransition,
   emitEscrowTransition,
   recordEscrowTransition,
+  recordObservedDeposit,
   publishEscrowTransition,
   resolvePayoutAddress,
   checkFundMovementCapability,
@@ -75,7 +77,6 @@ import { feeObligationService } from './fee-obligation.service'
 import { escrowFeeSnapshotService } from './escrow-fee-snapshot.service'
 import { parseBreakEven, assertPayoutTypeAllowed } from './fee-break-even'
 import { networkFor, multisigProvider, type DepositsView } from './multisig.provider'
-import { escrowFundingEvidenceRepository } from './escrow-funding-evidence-repository'
 import { assertKnownCapabilityProfile, findCapabilityCommitBlocker } from './capability-profile'
 import { payoutRecordsApply, payoutRecordsFor, payoutRecordsOptional, recordPayoutDestination, type SubmittedPayoutDestination } from './payout-destination-records'
 
@@ -690,8 +691,8 @@ export class EscrowService {
   async lockFunds(escrowId: string, triggeredBy: string) {
     const escrow = await this.repo.findById(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
-    // A custodial lock moves the funds itself; a non-custodial or Gen-2 lock only records a deposit already sent.
-    if (!NON_CUSTODIAL_PROVIDERS[escrow.type] && escrow.type !== 'MULTISIG_TAPROOT') assertFundingOpen('custodial lock')
+    // A custodial lock moves the funds itself; a non-custodial or deposit-recording lock only records a deposit already sent.
+    if (!NON_CUSTODIAL_PROVIDERS[escrow.type] && !DEPOSIT_RECORDING_TYPES.has(escrow.type)) assertFundingOpen('custodial lock')
     assertEscrowTransition(escrow.status, 'FUNDS_LOCKED')
 
     // Locking collateral is the seller's own action — see isPartyOrAgent()'s
@@ -701,6 +702,23 @@ export class EscrowService {
     if (!isPartyOrAgent(asTrustedActor(triggeredBy), trade.sellerId)) {
       throw new ForbiddenError(`${triggeredBy} is not the seller of trade ${trade.id} — only the seller may lock escrow funds`)
     }
+
+    // MULTISIG/LIGHTNING_HODL need the client-submitted pubkeys
+    // (EscrowParticipantKey) to re-derive the same script lockFunds()
+    // verifies against — every other provider ignores these extra
+    // fields, same "optional, only two providers care" shape as
+    // buyerId/sellerId below.
+    const lockAtProvider = async () => {
+      const { buyerPubkey, sellerPubkey, arbiterPubkey } = NON_CUSTODIAL_PROVIDERS[escrow.type]
+        ? await loadParticipantPubkeys(escrowId)
+        : { buyerPubkey: undefined, sellerPubkey: undefined, arbiterPubkey: undefined }
+      return getSettlementProvider(escrow.type).lockFunds({
+        ...escrow, buyerId: trade.buyerId, sellerId: trade.sellerId, buyerPubkey, sellerPubkey, arbiterPubkey,
+      } as unknown as EscrowRecord)
+    }
+
+    // Reading the chain moves nothing, so nothing is claimed before it: an interrupted read leaves the escrow as it was.
+    if (DEPOSIT_RECORDING_TYPES.has(escrow.type)) return recordObservedDeposit(escrowId, await lockAtProvider(), triggeredBy)
 
     // ─── Robustness-audit fix (2026-07-20): claim the transition
     // atomically BEFORE calling the external provider, not after. The
@@ -718,18 +736,7 @@ export class EscrowService {
     await claimEscrowTransition(escrowId, escrow.status, 'FUNDS_LOCKED')
 
     try {
-      const provider = getSettlementProvider(escrow.type)
-      // MULTISIG/LIGHTNING_HODL need the client-submitted pubkeys
-      // (EscrowParticipantKey) to re-derive the same script lockFunds()
-      // verifies against — every other provider ignores these extra
-      // fields, same "optional, only two providers care" shape as
-      // buyerId/sellerId below.
-      const { buyerPubkey, sellerPubkey, arbiterPubkey } = NON_CUSTODIAL_PROVIDERS[escrow.type]
-        ? await loadParticipantPubkeys(escrowId)
-        : { buyerPubkey: undefined, sellerPubkey: undefined, arbiterPubkey: undefined }
-      const result = await provider.lockFunds({
-        ...escrow, buyerId: trade.buyerId, sellerId: trade.sellerId, buyerPubkey, sellerPubkey, arbiterPubkey,
-      } as unknown as EscrowRecord)
+      const result = await lockAtProvider()
 
       // A client-key escrow's address is written once: a lock that reports another address records nothing (the claim
       // is reverted below). A MULTISIG lock with no recorded address is already refused by the provider; for the other
@@ -758,23 +765,6 @@ export class EscrowService {
         // The provider reports sats; the column (and the SDK/UI reading it) is BTC.
         ...(result.fundedAmount !== undefined ? { fundedAmount: new Prisma.Decimal(result.fundedAmount).div(1e8) } : {}),
       })
-
-      // Missão 11 Fase 9.1 §1 — the durable historical record of "funding
-      // was accepted under evidence X at time T," so a later reorg
-      // sweep (multisig-funding-reorg-sweep.ts) has something concrete to
-      // invalidate/reconfirm against, and so this fact is never lost even
-      // though Escrow.status/txLockId themselves are never retroactively
-      // rewritten. Only meaningful for a provider with a real Bitcoin-style
-      // outpoint (result.vout !== undefined — MULTISIG today); every other
-      // provider has no funding-reorg concept to record.
-      if (result.vout !== undefined) {
-        await escrowFundingEvidenceRepository.record({
-          escrowId, kind: 'OBSERVED_CONFIRMED', txid: result.txId, vout: result.vout,
-          ...(result.fundedAmount !== undefined ? { amountSats: BigInt(Math.round(result.fundedAmount)) } : {}),
-          ...(result.confirmedAtHeight !== undefined ? { observedAtHeight: result.confirmedAtHeight } : {}),
-          ...(result.tipHeightAtObservation !== undefined ? { tipHeightAtObservation: result.tipHeightAtObservation } : {}),
-        })
-      }
 
       // NOTE: previously this method also called prisma.trade.update(...) to set
       // Trade.status = 'ACTIVE'. That write belonged to OpenP2P, not here. The

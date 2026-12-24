@@ -30,7 +30,7 @@
 import type { Prisma } from '@prisma/client'
 import { escrowFundingEvidenceRepository, type EscrowFundingEvidenceRepository } from './escrow-funding-evidence-repository'
 
-const TRUSTWORTHY_KINDS = new Set(['OBSERVED_CONFIRMED', 'RECONFIRMED'])
+export const TRUSTWORTHY_KINDS = new Set(['OBSERVED_CONFIRMED', 'RECONFIRMED'])
 
 export class EscrowFundingEvidenceService {
   constructor(private readonly repo: EscrowFundingEvidenceRepository = escrowFundingEvidenceRepository) {}

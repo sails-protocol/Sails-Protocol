@@ -247,6 +247,9 @@ export const NON_CUSTODIAL_PROVIDERS: Record<string, { getDepositAddress(tradeId
   SAFE_GUARD_EVM: safeGuardEvmProvider,
 }
 
+/** Rails whose lock moves nothing: it reads a Bitcoin deposit already sent and records it. */
+export const DEPOSIT_RECORDING_TYPES: ReadonlySet<string> = new Set(['MULTISIG', 'MULTISIG_TAPROOT'])
+
 // Missão 11 Fase 9.1 §10 — Phase 9.0's audit found every real provider
 // already states its own honest, distinctly-worded `custodyModel` field
 // (each provider's own header comment has the full disclosure), but it
