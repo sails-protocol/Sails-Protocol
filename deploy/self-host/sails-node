@@ -534,15 +534,19 @@ as_admin() { db_exec psql -h 127.0.0.1 -U sails -v ON_ERROR_STOP=1 -d "$1" -qc "
 # password (it enters from inside the database container only), owner of schema public but not of the database. It is closed right after
 # the load, whatever the result: the content may have given it a password. The caller creates it first and removes it.
 RESTORE_ROLE="restore_$(date +%s)_$$"
+# LOAD_LOGIN_ERROR is set when the login itself could not be prepared or closed: that says nothing about the backup.
 load_dump() { # FILE DATABASE
-  local rc=0
+  local rc=0; LOAD_LOGIN_ERROR=1
   as_admin "$2" "grant connect, create on database $2 to $RESTORE_ROLE; alter schema public owner to $RESTORE_ROLE" || return 1
   db_exec pg_restore -h 127.0.0.1 -U "$RESTORE_ROLE" -d "$2" --no-owner --single-transaction --exit-on-error <"$1" >/dev/null || rc=$?
   close_restore_role || return 1
+  LOAD_LOGIN_ERROR=
   return "$rc"
 }
+# pg_terminate_backend answers false, not an error, for a session that did not end in time: the sessions left are counted.
 close_restore_role() {
-  as_admin postgres "alter role $RESTORE_ROLE nologin" && as_admin postgres "select pg_terminate_backend(pid, 5000) from pg_stat_activity where usename = '$RESTORE_ROLE'"
+  as_admin postgres "alter role $RESTORE_ROLE nologin" && as_admin postgres "select pg_terminate_backend(pid, 5000) from pg_stat_activity where usename = '$RESTORE_ROLE'" || return 1
+  [ "$(db_exec psql -h 127.0.0.1 -U sails -d postgres -Atc "select count(*) from pg_stat_activity where usename = '$RESTORE_ROLE'")" = 0 ]
 }
 user_tables() { # sails_meta is the privilege classification the grant step rebuilds, not user data
   db_exec psql -h 127.0.0.1 -U sails -d sails -Atc "select count(*) from information_schema.tables where table_schema not in ('pg_catalog', 'information_schema', 'sails_meta')"
@@ -570,15 +574,17 @@ cmd_verify_backup() { # FILE [--deep]
         local tag db="verify_$(date +%s)_$$" rc=0 n; tag="$(state_get current)"; [ -n "$tag" ] || tag="$(default_tag)"
         with_images "$tag"; compose up -d --wait postgres
         trap "db_exec psql -h 127.0.0.1 -U sails -d postgres -c 'drop database if exists $db with (force)' -c 'drop role if exists $RESTORE_ROLE' >/dev/null 2>&1" EXIT
-        as_admin postgres "create role $RESTORE_ROLE login"
+        local not_backup="this says nothing about the backup: keep it, and run the check again"
+        as_admin postgres "create role $RESTORE_ROLE login" || die "could not create the login $RESTORE_ROLE of the scratch restore: $not_backup"
         db_exec psql -h 127.0.0.1 -U sails -d postgres -qc "create database $db connection limit 0" >/dev/null
         as_admin postgres "revoke all on database $db from public; alter database $db connection limit -1"
         load_dump "$file" "$db" 2>/dev/null || rc=$?
         n="$(db_exec psql -h 127.0.0.1 -U sails -d "$db" -Atc "select count(*) from information_schema.tables where table_schema='public'" 2>/dev/null || echo 0)"
         db_exec psql -h 127.0.0.1 -U sails -d postgres -qc "drop database $db with (force)" >/dev/null \
           || die "could not remove the scratch database $db (scratch restore exit $rc): it holds a copy of the backup, remove it with DROP DATABASE $db WITH (FORCE)"
-        as_admin postgres "drop role $RESTORE_ROLE" || die "could not remove the login $RESTORE_ROLE of the scratch restore: remove it with DROP ROLE $RESTORE_ROLE"
+        as_admin postgres "drop role $RESTORE_ROLE" || die "could not remove the login $RESTORE_ROLE of the scratch restore: remove it with DROP ROLE $RESTORE_ROLE; $not_backup"
         trap - EXIT
+        [ -z "$LOAD_LOGIN_ERROR" ] || die "could not prepare or close the login $RESTORE_ROLE of the scratch restore: $not_backup"
         [ "$rc" -eq 0 ] && [ "${n:-0}" -gt 0 ] || die "the scratch restore of $(basename "$file") FAILED (exit $rc, ${n:-0} tables): the backup is not restorable"
         ;;
       *) say "--deep applies to database dumps; the archive already passed a full gzip+tar read" ;;
@@ -626,8 +632,8 @@ cmd_restore() {
   # in the migration job below. The server is not started until that job has verified the database.
   as_admin sails "drop schema if exists sails_meta cascade" || die "could not clear sails_meta before the restore: nothing was restored"
   trap undo_load EXIT
-  as_admin postgres "create role $RESTORE_ROLE login"
-  load_dump "$file" sails || die "pg_restore FAILED"
+  as_admin postgres "create role $RESTORE_ROLE login" || die "could not create the login of the load: nothing was restored, and this says nothing about the backup"
+  load_dump "$file" sails || die "$([ -z "$LOAD_LOGIN_ERROR" ] && echo "pg_restore FAILED" || echo "could not prepare or close the login of the load; this says nothing about the backup")"
   trap - EXIT
   # From here a failure leaves the restored data in place, behind a server that must not start.
   local stopped="do not start the server; to retry, empty the database as docs/SELF_HOSTING.md says (role $RESTORE_ROLE)"

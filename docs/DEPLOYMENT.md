@@ -639,16 +639,29 @@ comes; rehearsed above against a local instance via a throwaway
    GRANT CONNECT, CREATE ON DATABASE sails_protocol TO restore_load;
    ALTER SCHEMA public OWNER TO restore_load;
    ```
+
+   On a managed provider, where the administrator is not a superuser, first
+   run `GRANT restore_load TO <administrator>`: changing owners here and in
+   step 4 needs it.
 3. `pg_restore -h <host> -p <port> -U restore_load -d sails_protocol \
-   --no-owner --no-privileges --single-transaction --exit-on-error \
+   --no-owner --single-transaction --exit-on-error \
    sails_protocol_<timestamp>.dump` —
-   `--no-owner`/`--no-privileges` matter whenever the restore target's
-   own role names differ from the source's (true by construction for a
-   disaster-recovery restore onto new infrastructure).
-4. As the administrator, whatever the result: `ALTER ROLE restore_load NOLOGIN`
-   and end its sessions (`SELECT pg_terminate_backend(pid) FROM
-   pg_stat_activity WHERE usename = 'restore_load'`). If the load failed, start
-   again from step 1. If it worked:
+   `--no-owner` because the source's owners may not exist on the target. Do
+   not add `--no-privileges`: the backup's permissions are what keeps some
+   functions closed to every other login, and nothing later closes them again.
+   They name the roles step 2 created.
+4. As the administrator, whatever the result. The first line of this session,
+   before anything else, so that no name resolves to content of the backup:
+
+   ```sql
+   SET search_path = pg_catalog, pg_temp;
+   ALTER ROLE restore_load NOLOGIN;
+   SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE usename = 'restore_load';
+   SELECT count(*) FROM pg_stat_activity WHERE usename = 'restore_load';
+   ```
+
+   Go on only when the count is 0. If the load failed, start again from step 1.
+   If it worked, in the same session:
 
    ```sql
    DROP SCHEMA IF EXISTS sails_meta CASCADE;
@@ -659,7 +672,11 @@ comes; rehearsed above against a local instance via a throwaway
 
    If `DROP ROLE` fails, stop: it names what is still tied to the login. Then run
    `scripts/db/bootstrap-roles.js` again and the migration job (section 6.0),
-   which rebuilds the permissions and `sails_meta`.
+   which rebuilds the runtime's permissions and `sails_meta`.
+
+   Steps 5 and 6 connect as `sails_migrator`, never as the administrator: a
+   view in the backup can stand where a table is expected, and it runs with the
+   power of whoever reads it.
 5. `npx prisma migrate status` against the restored database — must
    report "Database schema is up to date!" with zero drift before
    anything else touches it.

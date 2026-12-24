@@ -29,6 +29,8 @@ case "$*" in
   *pg_dump*) case "${DUMP:-ok}" in ok) echo PGDMP-complete ;; fail) echo PGDMP-partial; exit 1 ;; empty) ;; unreadable) echo garbage ;; esac ;;
   *"pg_restore --list"*) [ "${DUMP:-ok}" != unreadable ] || exit 1 ;;
   *"information_schema.tables"*) if [ -n "${TABLES_AFTER:-}" ] && grep -q 'pg_restore -h' "$CALL_LOG"; then echo "$TABLES_AFTER"; else echo "${TABLES:-0}"; fi ;;
+  *"count(*) from pg_stat_activity"*) echo "${SESSIONS:-0}" ;;
+  *"create role restore_"*) [ -z "${LOGIN_FAIL:-}" ] || exit 1 ;;
   *"drop database"*) [ -z "${DROP_FAIL:-}" ] || exit 1 ;;
   *"reassign owned"*) [ -z "${ROLE_FAIL:-}" ] || exit 1 ;;
   *"pg_restore -h"*) [ -z "${LOAD_FAIL:-}" ] || exit 1 ;;
@@ -153,7 +155,16 @@ grep -q "could not undo the load" "$WORK/out" || fail "tables were left and the 
 if ROLE_FAIL=1 restore; then fail "restore succeeded although the login of the load was not removed"; fi
 grep -q "could not remove the login of the load" "$WORK/out" || fail "wrong message: $(tail -3 "$WORK/out")"
 grep -q 'run --rm .*migrate' "$LOG" && fail "the migration job ran although the login of the load was not removed"
-pass "restore: the load has its own login, closed and removed after it; a failed load is undone and counted"
+for left in 1 ""; do # a session that outlived the request to end, and an answer that never came
+  if SESSIONS="${left:-none}" restore; then fail "restore went on although a session of the load was not known to be over (${left:-no answer})"; fi
+  grep -q "could not prepare or close the login of the load" "$WORK/out" && grep -q "could not undo the load" "$WORK/out" || fail "wrong message: $(tail -3 "$WORK/out")"
+  grep -q "pg_restore FAILED" "$WORK/out" && fail "the backup was blamed for a session that did not end"
+  grep -qE 'reassign owned|drop role|run --rm .*migrate' "$LOG" && fail "the restore went on with a session of the load open"
+done
+if LOGIN_FAIL=1 restore; then fail "restore succeeded although the login of the load was not created"; fi
+grep -q "could not create the login of the load" "$WORK/out" || fail "wrong message: $(tail -3 "$WORK/out")"
+grep -q 'pg_restore -h' "$LOG" && fail "the backup was loaded without its login"
+pass "restore: the load has its own login, closed and removed after it; a failed load is undone and counted; a session left open stops it"
 cp "$S/db.env" "$WORK/db.env.keep"
 for missing in legacy admin.env migrate.env; do
   case "$missing" in legacy) echo "DATABASE_URL=postgresql://sails:legacypw@postgres:5432/sails" >"$S/db.env" ;; *) mv "$S/$missing" "$WORK/moved" ;; esac
@@ -179,6 +190,13 @@ closed="$(line_of 'revoke all on database verify_[0-9_]* from public; alter data
 if deep 1; then fail "verify-backup --deep succeeded although the scratch database was not removed"; fi
 grep -q "could not remove the scratch database verify_" "$WORK/out" || fail "wrong message: $(tail -3 "$WORK/out")"
 pass "verify-backup --deep: scratch database closed from its creation, removed after the restore, and an error when it is not removed"
+if SESSIONS=1 deep; then fail "verify-backup --deep succeeded although a session of the load was still open"; fi
+grep -q "says nothing about the backup" "$WORK/out" && ! grep -q "not restorable" "$WORK/out" || fail "wrong message: $(tail -3 "$WORK/out")"
+if LOGIN_FAIL=1 deep; then fail "verify-backup --deep succeeded although its login was not created"; fi
+grep -q "says nothing about the backup" "$WORK/out" || fail "wrong message: $(tail -3 "$WORK/out")"
+if LOAD_FAIL=1 deep; then fail "verify-backup --deep succeeded although pg_restore failed"; fi
+grep -q "not restorable" "$WORK/out" || fail "wrong message: $(tail -3 "$WORK/out")"
+pass "verify-backup --deep: a problem with its own login is never reported as a bad backup"
 raw="$(grep -c 'exec -T .*postgres' deploy/self-host/sails-node)"
 [ "$raw" = 1 ] && grep -q "^db_exec() { compose exec -T -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table' postgres " deploy/self-host/sails-node || fail "a database command does not go through db_exec ($raw direct calls)"
 grep -q 'exec -T -e PGOPTIONS=-c search_path=pg_catalog,pg_temp .* postgres psql' "$LOG" || fail "the session settings did not reach the database command"
