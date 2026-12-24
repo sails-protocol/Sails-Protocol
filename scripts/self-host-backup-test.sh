@@ -121,18 +121,30 @@ expect_in_log "sha256 sidecar written"; expect_in_log "NOT in this backup"
 DUMP="$(ls -t "$SAILS_NODE_HOME"/backups/sails-*.dump | head -n1)"
 [ -s "$DUMP.sha256" ] && [ "$(cut -d' ' -f1 <"$DUMP.sha256")" = "$(sha "$DUMP")" ] || fail "the sidecar is missing or wrong"
 node_cmd verify 0 verify-backup "$DUMP"
-# While it runs: an application login is refused by the scratch database, and an administrator session left open does not keep it alive.
-( d=""; for _ in $(seq 600); do d="$(sql "select datname from pg_database where datname like 'verify_%'" || true)"; [ -z "$d" ] || break; sleep 0.1; done; echo "$d" >"$WORK/scratch-db"
-  docker exec "$PG" psql -h 127.0.0.1 -U sails_runtime -d "$d" -Atc 'select 1' >"$WORK/scratch-login" 2>&1 &
-  docker exec "$PG" psql -h 127.0.0.1 -U sails -d "$d" -qc 'select pg_sleep(60)' >"$WORK/scratch-session" 2>&1 &
-  wait ) &
-PROBE=$!
-node_cmd verify-deep 0 verify-backup "$DUMP" --deep
-wait "$PROBE"
-# Closed by its connection limit from creation, then by the missing CONNECT privilege: which one answers depends on when the login arrives.
-SCRATCH_DB="$(cat "$WORK/scratch-db")"
-[[ "$SCRATCH_DB" =~ ^verify_[0-9]+_[0-9]+$ ]] || fail "the scratch database was not seen: '$SCRATCH_DB'"
-grep -qE "FATAL:  (too many connections|permission denied) for database \"$SCRATCH_DB\"\$" "$WORK/scratch-login" || fail "the scratch database did not refuse an application login: $(cat "$WORK/scratch-login")"
+# The real docker, plus three probes, each at its own moment of --deep: an application login right after the scratch database is created (connection limit 0) and again right
+# after PUBLIC lost its access (no CONNECT), and an administrator session left open, seen by the server before the removal goes on. Not seen in 60 s: the removal, and this test, fail.
+mkdir -p "$WORK/shim"; cat >"$WORK/shim/docker" <<'SH'
+#!/usr/bin/env bash
+db="$(printf '%s' "$*" | grep -oE 'verify_[0-9]+_[0-9]+' | head -n1)"
+login() { "$REAL_DOCKER" exec "$PG" psql -h 127.0.0.1 -U sails_runtime -d "$db" -Atc 'select 1' >"$WORK/$1" 2>&1 </dev/null || true; }
+case "$*" in
+  *"create database verify_"*) "$REAL_DOCKER" "$@" || exit; login login-limit ;;
+  *"revoke all on database verify_"*) "$REAL_DOCKER" "$@" || exit; login login-connect ;;
+  *"drop database verify_"*)
+    ( "$REAL_DOCKER" exec "$PG" psql -h 127.0.0.1 -U sails -d "$db" -qc 'select pg_sleep(600)' >"$WORK/scratch-session" 2>&1 </dev/null; touch "$WORK/scratch-session.done" ) >/dev/null 2>&1 &
+    for _ in $(seq 120); do
+      [ "$("$REAL_DOCKER" exec "$PG" psql -h 127.0.0.1 -U sails -d sails -Atc "select count(*) from pg_stat_activity where datname = '$db' and query like 'select pg_sleep%'" </dev/null)" = 1 ] && exec "$REAL_DOCKER" "$@"
+      sleep 0.5
+    done
+    echo "test shim: the administrator session never reached $db" >&2; exit 1 ;;
+  *) exec "$REAL_DOCKER" "$@" ;;
+esac
+SH
+chmod +x "$WORK/shim/docker"
+REAL_DOCKER="$(command -v docker)" WORK="$WORK" PG="$PG" PATH="$WORK/shim:$PATH" node_cmd verify-deep 0 verify-backup "$DUMP" --deep
+grep -qE 'FATAL:  too many connections for database "verify_[0-9]+_[0-9]+"$' "$WORK/login-limit" || fail "the new scratch database did not refuse an application login: $(cat "$WORK/login-limit")"
+grep -qE 'FATAL:  permission denied for database "verify_[0-9]+_[0-9]+"$' "$WORK/login-connect" || fail "the scratch database did not refuse an application login after PUBLIC lost its access: $(cat "$WORK/login-connect")"
+for _ in $(seq 60); do [ -e "$WORK/scratch-session.done" ] && break; sleep 0.5; done
 grep -q "terminating connection due to administrator command" "$WORK/scratch-session" || fail "the open session was not ended by the removal: $(cat "$WORK/scratch-session")"
 [ "$(tables)" -gt 30 ] || fail "verify-backup --deep touched the live database"
 [ -z "$(sql "select datname from pg_database where datname like 'verify_%'")" ] || fail "the scratch database was not dropped"
