@@ -630,6 +630,19 @@ comes; rehearsed above against a local instance via a throwaway
 1. Provision a genuinely fresh, empty Postgres instance/database — never
    restore on top of an existing one (a partial restore into a
    non-empty database is a real corruption risk, not a shortcut).
+   Prepare the database's permissions before loading any data: as the
+   administrator, connected to another database (for example `postgres`),
+   run these on the new, empty database only, in this order:
+
+   ```sql
+   REVOKE ALL ON DATABASE <database> FROM PUBLIC;
+   SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '<database>';
+   SELECT count(*) FROM pg_stat_activity WHERE datname = '<database>'; -- expected: 0
+   ```
+
+   If it is not 0, run the last two statements again; do not go on until it
+   is 0. Until step 6 passes, only the administrator and the migrator use
+   this database.
 2. `pg_restore -h <host> -p <port> -U <user> -d sails_protocol \
    --no-owner --no-privileges sails_protocol_<timestamp>.dump` —
    `--no-owner`/`--no-privileges` matter whenever the restore target's
@@ -842,7 +855,8 @@ can stay in place: they do not change any row.
   trigger; from here on that is credential custody, not a technical control.
 - Restore (§6.2): `pg_restore --disable-triggers` needs a superuser and the
   write-once triggers can reject restored rows; restore as the administrator into
-  an empty database, then follow §6.2 from step 5 before pointing the runtime at it.
+  an empty database prepared as in §6.2 step 1, then follow §6.2 from step 5 before
+  pointing the runtime at it.
 - A runtime write path missing from the classification fails with SQLSTATE 42501
   (permission denied); the CI lane "Critical flows as the restricted runtime role"
   re-runs the critical real-Postgres suites as `sails_runtime` to catch it.

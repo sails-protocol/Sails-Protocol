@@ -208,6 +208,10 @@ BEGIN
   -- Direct grants stay (the requester's and the reviewer's, docs/DEPLOYMENT.md 6.3). Never ON ALL FUNCTIONS: triggers call some as the writer.
   EXECUTE 'REVOKE EXECUTE ON FUNCTION offer_capacity_request_unblock(text, jsonb, text) FROM PUBLIC';
   EXECUTE 'REVOKE EXECUTE ON FUNCTION offer_capacity_execute_unblock(text, text, text), offer_capacity_try_release(text), offer_capacity_settlement_proof(text), gen2_record_deposit_absence(text, text, integer, integer, integer, text) FROM PUBLIC';
+  -- The functions only triggers or other functions use belong to nobody else: also the state the migrations leave.
+  EXECUTE 'REVOKE EXECUTE ON FUNCTION commitment_pairs_reserve_capacity(), offer_capacity_block_on_evidence(), gen2_deposit_absence_checks_stamp(), escrow_release_evidence_stamp(), '
+    || 'offer_capacity_release_proof(text), offer_capacity_unblock_digest(text, text, text, text, timestamptz, jsonb, text), '
+    || 'offer_capacity_observation_is_fresh(timestamptz, timestamptz, timestamptz), offer_capacity_observation_is_latest(timestamptz, timestamptz[]) FROM PUBLIC';
   EXECUTE format('REVOKE EXECUTE ON FUNCTION offer_capacity_request_unblock(text, jsonb, text) FROM %I', runtime_role);
   EXECUTE format('GRANT EXECUTE ON FUNCTION offer_capacity_try_release(text) TO %I', runtime_role);
   -- Capacity L5 (migration 20261222130000): the one writer of deposit absence facts; EXECUTE is revoked from PUBLIC by that migration.

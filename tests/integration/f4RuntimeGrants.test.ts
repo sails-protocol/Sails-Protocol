@@ -251,9 +251,33 @@ describe('F4 S1 - runtime track (sails_runtime, column-level grants)', () => {
       expect([fn, publicCan]).toEqual([fn, false])
     }
     const meta = async (fn: string) => (await su.query(`SELECT prosecdef, proconfig FROM pg_proc WHERE proname = $1`, [fn])).rows[0]
-    expect(await meta('gen2_record_deposit_absence')).toEqual({ prosecdef: true, proconfig: ['search_path=pg_catalog, public'] })
+    expect(await meta('gen2_record_deposit_absence')).toEqual({ prosecdef: true, proconfig: ['search_path=pg_catalog, public, pg_temp'] })
     expect((await meta('offer_capacity_release_proof')).prosecdef).toBe(false)
     // the runtime really reaches the function, and the function validates: an unknown escrow is refused
     expect(await code(rt.query(`SELECT gen2_record_deposit_absence('no-such-escrow','a',0,0,1,'s')`))).toBe('23514')
+  })
+
+  it("10. after a run of runtime-grants.sql on a database with default function permissions, PUBLIC executes none of the capacity functions and the direct grants are the same", async () => {
+    const publicOnes = async () => (await su.query(`SELECT p.proname FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+      WHERE p.pronamespace = 'public'::regnamespace AND p.proname ~ '^(offer_capacity_(request|execute)_unblock|offer_capacity_(try_release|settlement_proof|release_proof|unblock_digest|block_on_evidence|observation_is_fresh|observation_is_latest)|commitment_pairs_reserve_capacity|gen2_record_deposit_absence|gen2_deposit_absence_checks_stamp|escrow_release_evidence_stamp)$'
+        AND a.grantee = 0 AND a.privilege_type = 'EXECUTE' ORDER BY 1`)).rows.map((r) => r.proname as string)
+    const direct = async () => (await su.query(`SELECT p.oid::regprocedure::text AS f, a.grantee::regrole::text AS r FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+      WHERE p.pronamespace = 'public'::regnamespace AND a.grantee <> 0 AND a.privilege_type = 'EXECUTE' ORDER BY 1, 2`)).rows
+    const before = await direct()
+    expect(await publicOnes()).toEqual([])
+    const names = (await su.query(`SELECT p.oid::regprocedure::text AS f FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname ~ '^(offer_capacity_|commitment_pairs_reserve_capacity$|gen2_record_deposit_absence$|gen2_deposit_absence_checks_stamp$|escrow_release_evidence_stamp$)'`)).rows
+    for (const { f } of names) await su.query(`GRANT EXECUTE ON FUNCTION ${f} TO PUBLIC`)
+    expect(await publicOnes()).toHaveLength(13)
+    await conns[1].query(readFileSync(path.join(ROOT, 'scripts', 'db', 'runtime-grants.sql'), 'utf8'))
+    expect(await publicOnes()).toEqual([])
+    expect(await direct()).toEqual(before)
+  })
+
+  it("11. every SECURITY DEFINER function sets search_path, and every function that sets it uses the project's form", async () => {
+    const fns = (await su.query(`SELECT p.oid::regprocedure::text AS f, p.prosecdef AS definer, coalesce(array_to_string(p.proconfig, ';'), '') AS cfg FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace AND (p.prosecdef OR array_to_string(p.proconfig, ';') ~ 'search_path') ORDER BY 1`)).rows
+    expect(fns.filter((x) => x.definer).length).toBeGreaterThanOrEqual(8)
+    expect(fns.length).toBeGreaterThanOrEqual(13)
+    expect(fns.filter((x) => !/^search_path=pg_catalog, (public, )?pg_temp$/.test(x.cfg))).toEqual([])
   })
 })
