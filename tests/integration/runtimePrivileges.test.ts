@@ -81,6 +81,18 @@ describe('CTO 225 - runtime role cannot bypass write-once guarantees (disposable
     })
   }
 
+  /** Runs the bootstrap again; returns its error output, '' when it worked. */
+  function bootstrap(): string {
+    try {
+      execFileSync(process.execPath, ['scripts/db/bootstrap-roles.js'], {
+        cwd: ROOT, env: { ...process.env, ADMIN_DATABASE_URL: adminUrl, SAILS_MIGRATOR_PASSWORD: MIGRATOR_PASSWORD, SAILS_RUNTIME_PASSWORD: RUNTIME_PASSWORD }, encoding: 'utf8', stdio: 'pipe',
+      })
+      return ''
+    } catch (err) {
+      return String((err as { stderr?: string }).stderr ?? '')
+    }
+  }
+
   beforeAll(async () => {
     await pg.probe()
     pg.requirePostgres('runtime privilege segregation')
@@ -318,16 +330,6 @@ describe('CTO 225 - runtime role cannot bypass write-once guarantees (disposable
   })
 
   it("bootstrap hands sails_meta to the migrator when the administrator owns it, and refuses it with a trigger planted", async () => {
-    const bootstrap = () => {
-      try {
-        execFileSync(process.execPath, ['scripts/db/bootstrap-roles.js'], {
-          cwd: ROOT, env: { ...process.env, ADMIN_DATABASE_URL: adminUrl, SAILS_MIGRATOR_PASSWORD: MIGRATOR_PASSWORD, SAILS_RUNTIME_PASSWORD: RUNTIME_PASSWORD }, encoding: 'utf8', stdio: 'pipe',
-        })
-        return ''
-      } catch (err) {
-        return String((err as { stderr?: string }).stderr ?? '')
-      }
-    }
     const owners = async () => (await admin.query(`
       SELECT pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname = 'sails_meta'
       UNION ALL SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relnamespace = 'sails_meta'::regnamespace AND relkind = 'r'`)).rows.map((r) => r.owner)
@@ -348,6 +350,14 @@ describe('CTO 225 - runtime role cannot bypass write-once guarantees (disposable
     expect(bootstrap()).toBe('')
     expect(await owners()).toEqual(['sails_migrator', 'sails_migrator', 'sails_migrator'])
     expect(grant({ MIGRATION_DATABASE_URL: migratorUrl })).toBeDefined()
+  })
+
+  it("bootstrap gives PUBLIC back USAGE on schema public, and never CREATE", async () => {
+    const reviewer = async () => (await admin.query(`SELECT has_schema_privilege('sails_capacity_reviewer', 'public', 'USAGE') AS usage, has_schema_privilege('sails_capacity_reviewer', 'public', 'CREATE') AS create`)).rows[0]
+    await admin.query('REVOKE ALL ON SCHEMA public FROM PUBLIC') // what "drop schema public; create schema public" leaves
+    expect(await reviewer()).toEqual({ usage: false, create: false })
+    expect(bootstrap()).toBe('')
+    expect(await reviewer()).toEqual({ usage: true, create: false })
   })
 
   it('the runtime ingests and reads offers and tombstones through the real repository', async () => {

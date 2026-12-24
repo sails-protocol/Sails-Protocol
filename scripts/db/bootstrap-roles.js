@@ -12,7 +12,7 @@
  * database, of schema public and of every object already in it (an existing
  * installation created by `postgres` is handed over in place: ownership only,
  * no row is read or changed), and revokes the default PUBLIC rights on the
- * database and on schema public. Schema sails_meta, when another role owns it (a
+ * database and on schema public, where PUBLIC keeps USAGE only. Schema sails_meta, when another role owns it (a
  * backup restored as the administrator), is handed over too: the schema and the two
  * tables of runtime-grants.sql, nothing else; anything else in it stops the bootstrap. Table privileges for the runtime are NOT set
  * here: scripts/db/runtime-grants.sql does that as sails_migrator after each
@@ -125,6 +125,8 @@ async function bootstrap() {
     await client.query(`REVOKE ALL ON DATABASE ${client.escapeIdentifier(db)} FROM PUBLIC`)
     await client.query(`ALTER SCHEMA public OWNER TO ${m}`)
     await client.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC')
+    // The PostgreSQL default, lost when the schema is dropped and created again: the operator logins reach their functions through it.
+    await client.query('GRANT USAGE ON SCHEMA public TO PUBLIC')
 
     // Every object in public not yet owned by the migrator; extension members are left to their extension.
     const owned = await client.query(
