@@ -227,6 +227,72 @@ describe('Settlement write boundaries (real PostgreSQL)', () => {
     }
   })
 
+  it("a deposit of another amount goes back to the seller once the trade is cancelled, at its real value and by refund only", async () => {
+    pg.requirePostgres('other amount returned')
+    const c = await unlocked('other-amount-returned')
+    const mine = { txid: c.funding, vout: 0 }
+    const wrong = [{ txid: c.funding, value: 250_000 }, { txid: 'a5'.repeat(32), value: 546 }] // and a stranger's dust
+    depositsAre(wrong)
+    const untouched = { status: 'CREATED', deposit: null, evidence: 0, transitions: 0 }
+    await expect(escrowService.lockFunds(c.escrow.id, c.seller.id, mine)).rejects.toMatchObject({ code: 'FUNDING_AMOUNT_MISMATCH' }) // still active
+    await cancel(c)
+    await expect(escrowService.lockFunds(c.escrow.id, c.seller.id)).rejects.toMatchObject({ code: 'FUNDING_AMOUNT_MISMATCH' }) // no output named
+    await expect(escrowService.lockFunds(c.escrow.id, c.buyer.id, mine)).rejects.toThrow(/only the seller/)
+    await expect(escrowService.lockFunds(c.escrow.id, c.seller.id, { txid: 'a6'.repeat(32), vout: 0 })).rejects.toMatchObject({ code: 'FUNDING_OUTPUT_NOT_FOUND' })
+    depositsAre([...wrong, { txid: 'a7'.repeat(32), confirmed: false }])
+    await expect(escrowService.lockFunds(c.escrow.id, c.seller.id, mine)).rejects.toMatchObject({ code: 'FUNDING_EXACT_DEPOSIT_PRESENT' })
+    expect(await recorded(c.escrow.id)).toEqual(untouched)
+
+    depositsAre(wrong)
+    // Asked twice at once, with the sweep running: written once.
+    await Promise.allSettled([
+      escrowService.lockFunds(c.escrow.id, c.seller.id, mine), escrowService.lockFunds(c.escrow.id, c.seller.id, mine),
+      reconciler.reconcilePendingSettlements({ projectionGraceMs: 0 }),
+    ])
+    expect(await recorded(c.escrow.id)).toEqual({ status: 'FUNDS_LOCKED', deposit: c.funding, evidence: 1, transitions: 1 })
+    expect(String((await prisma.escrow.findUniqueOrThrow({ where: { id: c.escrow.id } })).fundedAmount)).toBe('0.0025')
+    expect(String((await prisma.escrowFundingEvidence.findFirstOrThrow({ where: { escrowId: c.escrow.id } })).amountSats)).toBe('250000')
+    await expect(escrowService.markPaymentSent(c.escrow.id, c.buyer.id)).rejects.toMatchObject({ code: 'TRADE_CANCELLED' })
+
+    await disputes.getDisputeService().raiseDispute(c.trade.id, c.seller.id, 'wrong amount sent')
+    const dispute = await prisma.dispute.findFirstOrThrow({ where: { escrowId: c.escrow.id } })
+    for (const [ruling, bps] of [['RELEASE', undefined], ['SPLIT', 5000]]) {
+      await expect(disputes.getDisputeService().resolveDispute(dispute.id, dispute.arbiterId, ruling, undefined, undefined, bps, '00', new Date().toISOString(), 2)).rejects.toMatchObject({ code: 'DEPOSIT_REFUND_ONLY' })
+    }
+    expect((await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).ruling).toBeNull()
+  })
+
+  it("the seller's own refund of a deposit of another amount spends that output at its real value", async () => {
+    pg.requirePostgres('other amount refunded')
+    const c = await unlocked('other-amount-refunded')
+    depositsAre([{ txid: c.funding, value: 250_000 }])
+    await cancel(c)
+    await escrowService.lockFunds(c.escrow.id, c.seller.id, { txid: c.funding, vout: 0 })
+    await escrowService.initiateRefund(c.escrow.id, c.seller.id)
+    const { unsignedPsbtBase64 } = await prisma.escrowPendingTransaction.findFirstOrThrow({ where: { escrowId: c.escrow.id } })
+    const psbt = require('bitcoinjs-lib').Psbt.fromBase64(unsignedPsbtBase64)
+    expect(Number(psbt.data.inputs[0].witnessUtxo.value)).toBe(250_000)
+    expect(psbt.txOutputs).toHaveLength(1)
+  })
+
+  it("a cancelled trade read again under the lock: a deposit of another amount is not recorded for a trade that is not cancelled", async () => {
+    pg.requirePostgres('other amount, active trade')
+    const c = await unlocked('other-amount-active')
+    const { multisigAddr } = await prisma.escrow.findUniqueOrThrow({ where: { id: c.escrow.id } })
+    await expect(lifecycle.recordObservedDeposit(c.escrow.id, { txId: c.funding, vout: 0, address: multisigAddr, fundedAmount: 250_000, refundOnly: true }, c.seller.id))
+      .rejects.toMatchObject({ code: 'FUNDING_AMOUNT_MISMATCH' })
+    expect((await recorded(c.escrow.id)).status).toBe('CREATED')
+  })
+
+  it("with two deposits of the exact amount the seller chooses the one that funds the trade; the node never does", async () => {
+    pg.requirePostgres('two exact')
+    const c = await unlocked('two-exact')
+    depositsAre([{ txid: 'a8'.repeat(32) }, { txid: c.funding }])
+    await expect(escrowService.lockFunds(c.escrow.id, c.seller.id)).rejects.toMatchObject({ code: 'FUNDING_AMBIGUOUS' })
+    await escrowService.lockFunds(c.escrow.id, c.seller.id, { txid: c.funding, vout: 0 })
+    expect(await recorded(c.escrow.id)).toEqual({ status: 'FUNDS_LOCKED', deposit: c.funding, evidence: 1, transitions: 1 })
+  })
+
   it("a cancelled trade gives no deposit address, and a trade whose address appears during the cancel stays open", async () => {
     pg.requirePostgres('cancel and address')
     const first = await withoutBuyerKey('cancel-then-key')
