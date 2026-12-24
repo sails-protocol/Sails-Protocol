@@ -101,6 +101,21 @@ describe('Gen-2 lock boundary (real PostgreSQL)', () => {
     await Promise.race([stopped, lock().then(() => { throw new Error('the lock never reached the stop') })])
   }
 
+  it("a Gen-2 deposit already sent is recorded while funding is closed, and no new escrow is", async () => {
+    pg.requirePostgres('gen2 closed funding')
+    const e = await created()
+    const { config } = require('../../src/config')
+    config.features.fundingOpen = false
+    try {
+      await expect(e.escrowService.createEscrow({ tradeId: e.trade.id, type: 'MULTISIG_TAPROOT', lockedAmount: '0.001', asset: 'BTC' }, e.trade.sellerId)).rejects.toMatchObject({ code: 'FUNDING_CLOSED' })
+      await e.lock()
+    } finally {
+      config.features.fundingOpen = true
+    }
+    expect(await e.recorded()).toEqual({ status: 'FUNDS_LOCKED', deposit: e.txid, evidence: 1, transitions: 1 })
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrow.id } })).txLockVout).toBe(1)
+  })
+
   it("a Gen-2 lock that stops while it reads the chain leaves the escrow as it was", async () => {
     pg.requirePostgres('gen2 lock read')
     const e = await created()
