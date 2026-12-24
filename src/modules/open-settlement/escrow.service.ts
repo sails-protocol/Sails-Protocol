@@ -735,7 +735,11 @@ export class EscrowService {
     // WHERE still matches the row's *current* status affects a row —
     // the loser gets `count: 0` and is rejected before ever touching the
     // provider, not after. ────────────────────────────────────────────
-    await claimEscrowTransition(escrowId, escrow.status, 'FUNDS_LOCKED')
+    // The cancelled-trade check and the claim share the lock a cancel takes: one of the two happens, never both.
+    await withEscrowFundingLock(escrowId, async (tx) => {
+      await assertTradeNotCancelled(tx, escrow.tradeId)
+      await claimEscrowTransition(escrowId, escrow.status, 'FUNDS_LOCKED', tx)
+    })
 
     try {
       const result = await lockAtProvider()

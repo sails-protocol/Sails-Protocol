@@ -19,10 +19,16 @@ const log = childLogger('open-settlement')
 type RevocableEscrow = { id: string; type: string; status: string; multisigAddr: string | null; txLockId: string | null }
 
 /** The address a deposit could be sent to, as committed (a Gen-2 address counts from its policy, before it is shown). */
-async function committedAddress(db: Prisma.TransactionClient, escrow: { id: string; type: string; multisigAddr: string | null }): Promise<string | null> {
+export async function committedAddress(db: Prisma.TransactionClient, escrow: { id: string; type: string; multisigAddr: string | null }): Promise<string | null> {
   if (escrow.type !== 'MULTISIG_TAPROOT') return escrow.multisigAddr
   const where = { where: { escrowId: escrow.id }, select: { address: true } } as const
   return ((await db.gen2EscrowPolicy.findUnique(where)) ?? (await db.gen2EscrowPublicPolicy.findUnique(where)))?.address ?? null
+}
+
+/** The outputs at a Gen-2 address, once the explorer is known to serve this node's chain: another one answers "empty". */
+export async function gen2OutputsAt(address: string) {
+  await (await import('./gen2-escrow.service')).assertGen2Chain()
+  return (await import('./multisig.provider')).fetchAddressUtxos(address)
 }
 
 /** Reads the address's outputs, unconfirmed included. Refuses with one or more of the exact amount, and when it cannot read. Returns the address read, null when there is none. */
@@ -31,7 +37,7 @@ export async function readBeforeCancel(escrow: RevocableEscrow & { tradeId: stri
   const address = await committedAddress(prisma, escrow)
   if (!address) return null
   // Loaded only here: nothing else a trade does needs the Bitcoin provider.
-  const { multisigProvider, fetchAddressUtxos } = await import('./multisig.provider')
+  const { multisigProvider } = await import('./multisig.provider')
   let exact: boolean
   let others: number
   try {
@@ -42,7 +48,7 @@ export async function readBeforeCancel(escrow: RevocableEscrow & { tradeId: stri
       others = view.deposits.filter((d) => d.classification === 'AMOUNT_MISMATCH').length
     } else {
       const expected = btcDecimalToSats(String(escrow.lockedAmount))
-      const values = (await fetchAddressUtxos(address)).map((u) => u.value)
+      const values = (await gen2OutputsAt(address)).map((u) => u.value)
       exact = values.includes(expected)
       others = values.length
     }

@@ -7,7 +7,12 @@ jest.mock('../src/config', () => ({
   config: { multisig: { network: 'testnet' }, escrowCircuitBreaker: { failureThreshold: 5, windowMs: 30_000, cooldownMs: 120_000 } },
 }))
 const mockFindMany = jest.fn()
-jest.mock('../src/common/database', () => ({ prisma: { escrow: { findMany: (...a: unknown[]) => mockFindMany(...a) } } }))
+const mockPolicy = jest.fn()
+jest.mock('../src/common/database', () => ({ prisma: {
+  escrow: { findMany: (...a: unknown[]) => mockFindMany(...a) },
+  gen2EscrowPolicy: { findUnique: async () => null },
+  gen2EscrowPublicPolicy: { findUnique: (...a: unknown[]) => mockPolicy(...a) },
+} }))
 const mockGen1Read = jest.fn()
 const mockUtxos = jest.fn()
 jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
@@ -15,10 +20,11 @@ jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
   fetchAddressUtxos: (...a: unknown[]) => mockUtxos(...a),
 }))
 const mockGen2Read = jest.fn()
-const mockGen2Address = jest.fn()
+const mockChain = jest.fn()
 jest.mock('../src/modules/open-settlement/gen2-escrow.service', () => ({
   gen2LockFunds: (...a: unknown[]) => mockGen2Read(...a),
-  gen2DepositAddress: (...a: unknown[]) => mockGen2Address(...a),
+  assertGen2Chain: () => mockChain(),
+  gen2DepositAddress: async () => null, // what it answers while a proof is missing: the sweep must not rely on it
 }))
 const mockRecord = jest.fn()
 jest.mock('../src/modules/open-settlement/escrow-lifecycle', () => ({
@@ -46,7 +52,7 @@ beforeEach(() => {
   resetInterruptedLockCursor()
   mockGen1Read.mockResolvedValue(SEEN)
   mockGen2Read.mockResolvedValue(SEEN)
-  mockGen2Address.mockResolvedValue('bc1p')
+  mockPolicy.mockResolvedValue({ address: 'bc1p' })
   mockUtxos.mockResolvedValue([{ txid: SEEN.txId, vout: 0, value: 1 }])
 })
 afterEach(() => jest.restoreAllMocks())
@@ -65,6 +71,17 @@ describe("interrupted deposit records", () => {
     mockFindMany.mockResolvedValue([row('paid', { type, status: 'CREATED' }), row('empty', { type, status: 'CREATED' })])
     mockUtxos.mockResolvedValueOnce([{ value: 100_000 }]).mockResolvedValueOnce([])
     expect(await sweep()).toMatchObject({ depositsRecovered: ['paid'], requiresManualReview: [], failed: [] })
+  })
+
+  it("reports a cancelled Gen-2 trade whose address was paid before every proof existed, and an explorer of another chain", async () => {
+    const cancelled = (id: string) => row(id, { type: 'MULTISIG_TAPROOT', status: 'CREATED', multisigAddr: null })
+    mockFindMany.mockResolvedValue([cancelled('early'), cancelled('other-chain')])
+    mockGen2Read.mockRejectedValue(new EscrowError('a proof is missing'))
+    mockChain.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new EscrowError('another genesis block'))
+    const report = await sweep()
+    expect(report.requiresManualReview.map((r) => r.escrowId)).toEqual(['early', 'other-chain'])
+    expect(mockUtxos.mock.calls).toEqual([['bc1p']])
+    expect(mockRecord).not.toHaveBeenCalled()
   })
 
   it("reports, and leaves as it is, anything it cannot positively read", async () => {

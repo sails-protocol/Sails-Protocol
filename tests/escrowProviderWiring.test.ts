@@ -700,6 +700,31 @@ describe('getSettlementProvider() / escrow.service.ts economic methods — persi
     expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
   })
 
+  it.each(['WDK_USDT_EVM', 'LIGHTNING_HODL', 'SAFE_GUARD_EVM', 'MOCK'])("a %s lock is refused once the trade is cancelled, read under the lock, before the provider is asked; an open trade locks", async (type) => {
+    isProductionFlag = false
+    mockEscrowFeatureFlag = true
+    const read = jest.spyOn(getSettlementProvider(type as never), 'lockFunds').mockResolvedValue({ txId: 'lock-tx', address: 'addr' } as never)
+    try {
+      const open = { id: 'trade-cl', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'ACTIVE' }
+      jest.clearAllMocks()
+      mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-cl', tradeId: 'trade-cl', type, status: 'CREATED', timelockHours: 24, multisigAddr: 'addr' })
+      mockParticipantKeyFindMany.mockResolvedValue([])
+      mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
+      mockEscrowUpdate.mockResolvedValue({ id: 'escrow-cl', txLockId: 'lock-tx' })
+      mockTradeFindUnique.mockReset().mockResolvedValueOnce(open).mockResolvedValue({ ...open, status: 'CANCELLED' })
+      await expect(escrowService.lockFunds('escrow-cl', 'seller-1')).rejects.toMatchObject({ statusCode: 409, code: 'TRADE_CANCELLED' })
+      expect(read).not.toHaveBeenCalled()
+      expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
+      expect(mockEscrowUpdate).not.toHaveBeenCalled()
+      mockTradeFindUnique.mockResolvedValue(open)
+      await expect(escrowService.lockFunds('escrow-cl', 'seller-1')).resolves.toMatchObject({ txLockId: 'lock-tx' })
+      expect(read).toHaveBeenCalledTimes(1)
+    } finally {
+      read.mockRestore()
+      mockEscrowFeatureFlag = false
+    }
+  })
+
   describe.each(['MULTISIG', 'MULTISIG_TAPROOT'])("recording a %s deposit", (type) => {
     const seen = { txId: 'a'.repeat(64), vout: 1, address: 'tb1qrec', fundedAmount: 100_000, confirmedAtHeight: 90, tipHeightAtObservation: 95 }
     let read: jest.SpyInstance
@@ -1520,6 +1545,17 @@ describe('initiateRelease()/initiateRefund() — Phase 2 signature-collection ro
     expect(result.id).toBe('ptx-1')
   })
 
+  it("initiateRelease refuses with no deposit evidence at all, and when it is gone under the lock", async () => {
+    mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'MULTISIG', status: 'PAYMENT_PENDING' })
+    mockBuildUnsignedRelease.mockResolvedValue({ psbtBase64: 'unsigned-psbt', requiredSigners: ['buyer-1', 'seller-1'] })
+    mockEscrowFundingEvidenceFindMany.mockReset().mockResolvedValue([])
+    await expect(escrowService.initiateRelease('escrow-1', 'tb1qexample', 'seller-1')).rejects.toThrow(/currently uncertain/)
+    expect(mockBuildUnsignedRelease).not.toHaveBeenCalled()
+    mockEscrowFundingEvidenceFindMany.mockResolvedValueOnce([{ kind: 'OBSERVED_CONFIRMED' }])
+    await expect(escrowService.initiateRelease('escrow-1', 'tb1qexample', 'seller-1')).rejects.toThrow(/in flight/)
+    expect(mockPendingTxCreate).not.toHaveBeenCalled()
+  })
+
   it('initiateRelease rejects a caller who is neither the seller nor the assigned arbiter', async () => {
     mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'MULTISIG', status: 'PAYMENT_PENDING' })
 
@@ -1600,6 +1636,18 @@ describe('initiateSplit() — Phase 2 signature-collection round setup for SPLIT
     ])
     mockPendingTxFindUnique.mockResolvedValue(null)
     mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED' }]) // the deposit a release needs
+  })
+
+  it("refuses with no deposit evidence at all, and when it is gone under the lock", async () => {
+    mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'MULTISIG', status: 'DISPUTED' })
+    mockBuildUnsignedSplit.mockResolvedValue({ psbtBase64: 'unsigned-split-psbt', requiredSigners: ['buyer-1'] })
+    mockEscrowFundingEvidenceFindMany.mockReset().mockResolvedValue([])
+    const split = () => escrowService.initiateSplit('escrow-1', 'tb1qbuyer', 'tb1qseller', 6000, 'arbiter-1')
+    await expect(split()).rejects.toThrow(/currently uncertain/)
+    expect(mockBuildUnsignedSplit).not.toHaveBeenCalled()
+    mockEscrowFundingEvidenceFindMany.mockResolvedValueOnce([{ kind: 'OBSERVED_CONFIRMED' }])
+    await expect(split()).rejects.toThrow(/in flight/)
+    expect(mockPendingTxCreate).not.toHaveBeenCalled()
   })
 
   it('builds an unsigned split PSBT via the provider and persists both payout addresses', async () => {

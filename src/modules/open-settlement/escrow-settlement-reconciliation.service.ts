@@ -26,6 +26,7 @@ import { fetchAddressUtxos, fetchOutpointSpendStatus, fetchTransactionConfirmati
 import { roundUnsignedTxid, proveExternalCompletion } from './multisig-round-proofs'
 import { isFullySigned } from './pending-round-retirement'
 import { VALID_TRANSITIONS } from './escrow-lifecycle'
+import { committedAddress, gen2OutputsAt } from './unilateral-revocation'
 import { DEPOSIT_RECORDING_TYPES, escrowFundingEvidenceService } from './escrow-funding-evidence.service'
 import { capabilityOperationDigest } from './capability-execution-authorization'
 import { assertCooperativeOriginProvable, CooperativeOriginNotProvable } from './economic-disposition-authority'
@@ -1218,8 +1219,9 @@ export async function reconcileInterruptedLocks(report: ReconciliationReport, gr
 
 /** Most cancelled trades never had a deposit: an empty address is their normal end, not something to report. */
 async function cancelledTradeAddressHoldsFunds(escrow: { id: string; type: string; multisigAddr: string | null }): Promise<boolean> {
-  const address = escrow.type === 'MULTISIG' ? escrow.multisigAddr : await (await import('./gen2-escrow.service')).gen2DepositAddress(escrow.id)
-  return address !== null && (await fetchAddressUtxos(address)).length > 0
+  // The committed address, as the cancel reads it: a Gen-2 address can be paid before every proof for showing it exists.
+  const address = await committedAddress(prisma, escrow)
+  return address !== null && (await (escrow.type === 'MULTISIG' ? fetchAddressUtxos(address) : gen2OutputsAt(address))).length > 0
 }
 
 const EXTERNAL_SPEND_BATCH = 50

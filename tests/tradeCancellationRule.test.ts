@@ -20,6 +20,8 @@ jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
   multisigProvider: { observeDeposits: (...a: unknown[]) => mockObserve(...a) },
   fetchAddressUtxos: (...a: unknown[]) => mockUtxos(...a),
 }))
+const mockChain = jest.fn()
+jest.mock('../src/modules/open-settlement/gen2-escrow.service', () => ({ assertGen2Chain: () => mockChain() }))
 
 import { assertTradeNotCancelled, hideCancelledAddress, readBeforeCancel, revocationBlocker } from '../src/modules/open-settlement/unilateral-revocation'
 
@@ -71,6 +73,12 @@ describe.each(RAILS)("cancelling a trade with a %s escrow", (type) => {
     expect(await revocationBlocker(tx, escrow({ type, txLockId: 'a' }), 'addr')).toMatch(/recorded deposit/)
     expect(await revocationBlocker(tx, escrow({ type, status: 'FUNDS_LOCKED' }), 'addr')).toMatch(/FUNDS_LOCKED/)
   })
+})
+
+it("cancelling a Gen-2 trade is refused while the explorer serves another chain, even if it answers an empty address", async () => {
+  mockChain.mockRejectedValue(new Error('another genesis block'))
+  await expect(readBeforeCancel(escrow({ type: 'MULTISIG_TAPROOT' }))).rejects.toMatchObject({ statusCode: 503, code: 'TRADE_DEPOSIT_UNREADABLE' })
+  expect(mockUtxos).not.toHaveBeenCalled()
 })
 
 describe("cancelling a trade on another rail", () => {
