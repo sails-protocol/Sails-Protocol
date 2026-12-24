@@ -660,6 +660,19 @@ describe('Issue #239 - cooperative signing-round lifecycle (real PostgreSQL, rea
     }
   })
 
+  it("a confirmed external refund of an escrow without funding evidence still converges", async () => {
+    pg.requirePostgres('B without evidence')
+    const { escrowFundingEvidenceRepository } = require('../../src/modules/open-settlement/escrow-funding-evidence-repository')
+    const record = jest.spyOn(escrowFundingEvidenceRepository, 'record').mockImplementationOnce(async () => undefined) // a lock from before the evidence existed
+    const { c, spend } = await completedOutside('b-no-evidence', 'refund')
+    record.mockRestore()
+    expect(await prisma.escrowFundingEvidence.count({ where: { escrowId: c.escrow.id } })).toBe(0)
+    chain.confirmed.add(spend.txid)
+    const report = await tick()
+    expect(report.externallyCompleted).toContainEqual({ escrowId: c.escrow.id, txId: spend.txid })
+    expect(await prisma.escrow.findUniqueOrThrow({ where: { id: c.escrow.id } })).toMatchObject({ status: 'REFUNDED', txReleaseId: spend.txid })
+  })
+
   it('C-2: the mempool never authorizes a claim; a spend that vanishes before confirming leaves nothing behind', async () => {
     pg.requirePostgres('C-2 mempool')
     const { c, spend } = await completedOutside('c2-mempool')

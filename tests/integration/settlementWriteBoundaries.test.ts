@@ -1,0 +1,317 @@
+// tests/integration/settlementWriteBoundaries.test.ts
+//
+// What must hold when a settlement step stops, or another request lands, between two of its writes. Real PostgreSQL,
+// every trigger on; only the explorer is simulated.
+import { Prisma, PrismaClient } from '@prisma/client'
+import { randomBytes } from 'crypto'
+import nacl from 'tweetnacl'
+import { createPostgresIntegrationHarness } from './postgresTestHarness'
+import { closeTestRedis } from './identityTestHelpers'
+import { cancelledByAnEarlierVersion } from './helpers/priorVersionState'
+import { atTransitionWrite } from './helpers/heldTransition'
+import { newChain, explorer, buildCooperative, type Chain } from './pendingRoundLifecycleHarness'
+
+describe('Settlement write boundaries (real PostgreSQL)', () => {
+  jest.setTimeout(120_000)
+  const pg = createPostgresIntegrationHarness()
+  const ARBITER_ID = 'write-boundaries-arbiter'
+  const arbiterKeypair = nacl.sign.keyPair()
+  let prisma: PrismaClient
+  let deps: any, escrowService: any, disputes: any, evidence: any, sweep: any, escrows: any, lifecycle: any, eventBus: any, reconciler: any, trades: any
+  let chain: Chain
+  let realFetch: typeof fetch
+  let earlierAddresses: Set<string | null>
+
+  beforeAll(async () => {
+    Object.assign(process.env, { MOCK_ESCROW: 'false', TRUSTED_ARBITRATORS: ARBITER_ID })
+    process.env.MULTISIG_SEED = process.env.MULTISIG_SEED || 'write-boundaries-test-seed'
+    await pg.probe()
+    if (!pg.isAvailable()) return
+    ;({ prisma } = require('../../src/common/database'))
+    ;({ escrowService } = require('../../src/modules/open-settlement/escrow.service'))
+    const { identityService } = require('../../src/modules/open-identity/identity.service')
+    const { liquidityRouter } = require('../../src/modules/open-liquidity/liquidity.service')
+    const { tradeService } = require('../../src/modules/open-p2p/trade.service')
+    const { payoutAddressService } = require('../../src/modules/open-settlement/payout-address.service')
+    deps = { prisma, escrowService, identityService, liquidityRouter, tradeService, payoutAddressService }
+    disputes = require('../../src/modules/open-settlement/dispute.service')
+    evidence = require('../../src/modules/open-settlement/escrow-funding-evidence-repository').escrowFundingEvidenceRepository
+    sweep = require('../../src/modules/open-settlement/multisig-funding-reorg-sweep')
+    escrows = require('../../src/modules/open-settlement/escrow-repository').escrowRepository
+    lifecycle = require('../../src/modules/open-settlement/escrow-lifecycle')
+    reconciler = require('../../src/modules/open-settlement/escrow-settlement-reconciliation.service')
+    eventBus = require('../../src/common/events/event-bus').eventBus
+    trades = require('../../src/modules/open-p2p/trade-repository').tradeRepository
+    const { intentEngine } = require('../../src/core/intent-engine')
+    const { OpenP2PTradeIntentHandler } = require('../../src/modules/open-p2p/intent-handler')
+    intentEngine.registerHandler(OpenP2PTradeIntentHandler)
+    const publicKey = Buffer.from(arbiterKeypair.publicKey).toString('hex')
+    await prisma.user.upsert({ where: { id: ARBITER_ID }, update: { publicKey }, create: { id: ARBITER_ID, publicKey, displayName: 'Write boundaries arbiter' } })
+  })
+  /** The fake explorer lists the same output at every address: an escrow an earlier test left would claim it first. */
+  function ownAddressesOnly(answer: typeof fetch): typeof fetch {
+    return (async (input: any, init?: any) => {
+      const address = /\/address\/([^/]+)\/utxo/.exec(String(input))?.[1]
+      return address && earlierAddresses.has(address) ? { ok: true, status: 200, json: async () => [], text: async () => '[]' } : answer(input, init)
+    }) as typeof fetch
+  }
+  beforeEach(async () => {
+    chain = newChain()
+    realFetch = global.fetch
+    global.fetch = ownAddressesOnly(explorer(chain))
+    earlierAddresses = new Set(prisma ? (await prisma.escrow.findMany({ select: { multisigAddr: true } })).map((e) => e.multisigAddr) : [])
+  })
+  afterEach(() => {
+    global.fetch = realFetch
+    jest.restoreAllMocks()
+  })
+  afterAll(async () => {
+    if (!prisma) return
+    await prisma.$disconnect()
+    await closeTestRedis()
+  })
+
+  /** A CREATED escrow whose address holds its confirmed deposit, not recorded yet. */
+  async function unlocked(label: string) {
+    jest.spyOn(escrowService, 'lockFunds').mockImplementationOnce(async () => undefined)
+    const c = await buildCooperative(deps, chain, label, 'none')
+    chain.locking = c.funding
+    return c
+  }
+  /** The outputs the explorer lists at any address from now on; null: it does not answer. */
+  function depositsAre(outputs: Array<{ txid: string; value?: number; confirmed?: boolean }> | null) {
+    const answer = explorer(chain)
+    global.fetch = ownAddressesOnly((async (input: any, init?: any) => {
+      if (!String(input).includes('/utxo')) return answer(input, init)
+      if (!outputs) return { ok: false, status: 503, text: async () => 'unavailable', json: async () => ({}) }
+      const rows = outputs.map((o) => ({ txid: o.txid, vout: 0, value: o.value ?? 100_000, status: o.confirmed === false ? { confirmed: false } : { confirmed: true, block_height: 90 } }))
+      return { ok: true, status: 200, json: async () => rows, text: async () => JSON.stringify(rows) }
+    }) as typeof fetch)
+  }
+  /** An escrow that still waits for the buyer's key, so it has no address; `submit` sends that key. */
+  async function withoutBuyerKey(label: string) {
+    const { MULTISIG_CAPABILITY_PROFILE_V1 } = require('@satsails/p2p-schemas')
+    jest.spyOn(escrowService, 'submitParticipantKey').mockImplementationOnce(async () => undefined) // the buyer's is the first
+    const c = await unlocked(label)
+    return { c, submit: () => escrowService.submitParticipantKey(c.escrow.id, c.buyer.id, Buffer.from(c.buyerKey.publicKey).toString('hex'), MULTISIG_CAPABILITY_PROFILE_V1) }
+  }
+  const recorded = async (escrowId: string) => {
+    const row = await prisma.escrow.findUniqueOrThrow({ where: { id: escrowId } })
+    return {
+      status: row.status, deposit: row.txLockId,
+      evidence: await prisma.escrowFundingEvidence.count({ where: { escrowId } }),
+      transitions: await prisma.escrowEvent.count({ where: { escrowId, toStatus: 'FUNDS_LOCKED' } }),
+    }
+  }
+  /** The deposit write alone, as an interrupted lock left it: an hour ago, with its own deadline. */
+  async function depositOnly(escrowId: string, txLockId: string) {
+    const { multisigAddr } = await prisma.escrow.findUniqueOrThrow({ where: { id: escrowId } })
+    const lockedAt = new Date(Date.now() - 3_600_000)
+    const expiresAt = new Date(lockedAt.getTime() + 24 * 3_600_000)
+    await escrows.updateLockResult(escrowId, { txLockId, txLockVout: 0, multisigAddr, lockedAt, expiresAt, fundedAmount: new Prisma.Decimal('0.001') })
+    return expiresAt
+  }
+
+  it("a lock that stops while it reads the chain leaves the escrow as it was", async () => {
+    pg.requirePostgres('lock read')
+    const c = await unlocked('lock-read')
+    const answer = global.fetch
+    let reached!: () => void
+    const stopped = new Promise<void>((r) => { reached = r })
+    global.fetch = ((input: any, init?: any) => {
+      if (String(input).includes('/utxo')) { reached(); return new Promise(() => undefined) }
+      return answer(input, init)
+    }) as typeof fetch
+    await Promise.race([stopped, escrowService.lockFunds(c.escrow.id, c.seller.id).then(() => { throw new Error('the lock never read the chain') })])
+    expect(await recorded(c.escrow.id)).toEqual({ status: 'CREATED', deposit: null, evidence: 0, transitions: 0 })
+  })
+
+  it("a lock whose evidence write fails can be asked again and is then recorded once", async () => {
+    pg.requirePostgres('lock retry')
+    const c = await unlocked('lock-retry')
+    jest.spyOn(evidence, 'record').mockRejectedValueOnce(new Error('connection lost'))
+    await expect(escrowService.lockFunds(c.escrow.id, c.seller.id)).rejects.toThrow()
+    expect((await recorded(c.escrow.id)).status).toBe('CREATED')
+    await escrowService.lockFunds(c.escrow.id, c.seller.id)
+    expect(await recorded(c.escrow.id)).toEqual({ status: 'FUNDS_LOCKED', deposit: c.funding, evidence: 1, transitions: 1 })
+  })
+
+  it("a deposit already recorded on a CREATED escrow is completed with the deadline it has", async () => {
+    pg.requirePostgres('kept deadline')
+    const c = await unlocked('kept-deadline')
+    const expiresAt = await depositOnly(c.escrow.id, c.funding)
+    await escrowService.lockFunds(c.escrow.id, c.seller.id)
+    expect(await recorded(c.escrow.id)).toEqual({ status: 'FUNDS_LOCKED', deposit: c.funding, evidence: 1, transitions: 1 })
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: c.escrow.id } })).expiresAt).toEqual(expiresAt)
+  })
+
+  it("a recorded deposit that has evidence is never replaced by another output", async () => {
+    pg.requirePostgres('kept outpoint')
+    const c = await unlocked('kept-outpoint')
+    const first = randomBytes(32).toString('hex')
+    await depositOnly(c.escrow.id, first)
+    await evidence.record({ escrowId: c.escrow.id, kind: 'OBSERVED_CONFIRMED', txid: first, vout: 0, amountSats: 100_000n })
+    await expect(escrowService.lockFunds(c.escrow.id, c.seller.id)).rejects.toMatchObject({ code: 'FUNDING_OUTPOINT_CHANGED' })
+    expect(await recorded(c.escrow.id)).toEqual({ status: 'CREATED', deposit: first, evidence: 1, transitions: 0 })
+  })
+
+  it("a lock whose event cannot be published stays recorded", async () => {
+    pg.requirePostgres('lock publish')
+    const c = await unlocked('lock-publish')
+    const emit = eventBus.emit.bind(eventBus)
+    let failed = 0
+    jest.spyOn(eventBus, 'emit').mockImplementation((async (name: string, ...rest: unknown[]) => {
+      if (name === 'settlement.escrow.locked' && failed++ === 0) throw new Error('event store unavailable')
+      return emit(name, ...rest)
+    }) as never)
+    await expect(escrowService.lockFunds(c.escrow.id, c.seller.id)).resolves.toMatchObject({ status: 'FUNDS_LOCKED' })
+    expect(failed).toBe(1)
+    expect(await recorded(c.escrow.id)).toEqual({ status: 'FUNDS_LOCKED', deposit: c.funding, evidence: 1, transitions: 1 })
+    const published = () => prisma.durableEventRecord.count({ where: { correlationId: c.trade.id, eventName: 'settlement.escrow.locked' } })
+    expect(await published()).toBe(0)
+    await reconciler.reconcilePendingSettlements({ projectionGraceMs: 0 })
+    expect(await published()).toBe(1)
+  })
+
+  const cancel = (c: any) => deps.tradeService.updateStatus(c.trade.id, 'CANCELLED', c.seller.id)
+  const tradeStatus = async (id: string) => (await prisma.trade.findUniqueOrThrow({ where: { id } })).status
+
+  it("a deposit that arrives while its trade is being cancelled is recorded for its refund, never for a payment, and keeps the offer's capacity", async () => {
+    pg.requirePostgres('cancelled trade')
+    const c = await unlocked('cancelled-trade')
+    const { tradeIntentId } = await prisma.trade.findUniqueOrThrow({ where: { id: c.trade.id } })
+    const capacity = async () => (await prisma.$queryRaw<Array<{ state: string }>>`SELECT state::text AS state FROM offer_capacity_reservations WHERE "tradeIntentId" = ${tradeIntentId}`).map((r) => r.state)
+    depositsAre([])
+    const write = trades.transitionManually.bind(trades)
+    jest.spyOn(trades, 'transitionManually').mockImplementationOnce(async (...args: unknown[]) => {
+      depositsAre([{ txid: c.funding }]) // sent after the cancel read the address
+      return write(...args)
+    })
+    await cancel(c)
+    expect(await tradeStatus(c.trade.id)).toBe('CANCELLED')
+    expect(await recorded(c.escrow.id)).toEqual({ status: 'CREATED', deposit: null, evidence: 0, transitions: 0 })
+
+    await reconciler.reconcilePendingSettlements({ projectionGraceMs: 0 })
+    expect(await recorded(c.escrow.id)).toEqual({ status: 'FUNDS_LOCKED', deposit: c.funding, evidence: 1, transitions: 1 })
+    expect(await tradeStatus(c.trade.id)).toBe('CANCELLED')
+    expect(await capacity()).toEqual(['RESERVED'])
+    await expect(escrowService.markPaymentSent(c.escrow.id, c.buyer.id)).rejects.toMatchObject({ code: 'TRADE_CANCELLED' })
+    await expect(escrowService.initiateRefund(c.escrow.id, c.seller.id)).resolves.toBeTruthy()
+  })
+
+  it.each([
+    ['a deposit without confirmation', () => depositsAre([{ txid: 'a1'.repeat(32), confirmed: false }]), 'TRADE_DEPOSIT_FOUND'],
+    ['two deposits of the exact amount', () => depositsAre([{ txid: 'a2'.repeat(32) }, { txid: 'a3'.repeat(32) }]), 'TRADE_DEPOSIT_FOUND'],
+    ['an address that cannot be read', () => depositsAre(null), 'TRADE_DEPOSIT_UNREADABLE'],
+  ])("%s refuses the cancellation and changes nothing", async (label, given, code) => {
+    pg.requirePostgres(label)
+    const c = await unlocked(label)
+    const before = await tradeStatus(c.trade.id)
+    given()
+    await expect(cancel(c)).rejects.toMatchObject({ code })
+    expect(await tradeStatus(c.trade.id)).toBe(before)
+    expect((await recorded(c.escrow.id)).status).toBe('CREATED')
+  })
+
+  it("a deposit of another amount does not hold the cancellation, never funds the escrow and is reported on every pass", async () => {
+    pg.requirePostgres('other amount')
+    const c = await unlocked('other-amount')
+    depositsAre([{ txid: 'a4'.repeat(32), value: 546 }])
+    await cancel(c)
+    expect(await tradeStatus(c.trade.id)).toBe('CANCELLED')
+    for (let pass = 0; pass < 2; pass++) {
+      const report = await reconciler.reconcilePendingSettlements({ projectionGraceMs: 0 })
+      expect(report.requiresManualReview.map((r: { escrowId: string }) => r.escrowId)).toContain(c.escrow.id)
+      expect(await recorded(c.escrow.id)).toEqual({ status: 'CREATED', deposit: null, evidence: 0, transitions: 0 })
+    }
+  })
+
+  it("a cancelled trade gives no deposit address, and a trade whose address appears during the cancel stays open", async () => {
+    pg.requirePostgres('cancel and address')
+    const first = await withoutBuyerKey('cancel-then-key')
+    await cancel(first.c)
+    await expect(first.submit()).rejects.toMatchObject({ code: 'TRADE_CANCELLED' })
+    expect((await prisma.escrow.findUniqueOrThrow({ where: { id: first.c.escrow.id } })).multisigAddr).toBeNull()
+
+    const second = await withoutBuyerKey('key-during-cancel')
+    const write = trades.transitionManually.bind(trades)
+    jest.spyOn(trades, 'transitionManually').mockImplementationOnce(async (...args: unknown[]) => {
+      await second.submit() // the last key lands after the cancel saw no address
+      return write(...args)
+    })
+    await expect(cancel(second.c)).rejects.toThrow(/address was created meanwhile/)
+    expect(await tradeStatus(second.c.trade.id)).not.toBe('CANCELLED')
+  })
+
+  it("a trade whose deposit is recorded cannot be cancelled; one an earlier version cancelled takes no payment mark, and its buyer can still open a dispute", async () => {
+    pg.requirePostgres('cancelled after lock')
+    const c = await buildCooperative(deps, chain, 'cancelled-after-lock', 'none')
+    await expect(cancel(c)).rejects.toThrow(/can no longer be cancelled this way/)
+    expect(await tradeStatus(c.trade.id)).not.toBe('CANCELLED')
+
+    await cancelledByAnEarlierVersion(prisma, c.trade.id)
+    await expect(escrowService.markPaymentSent(c.escrow.id, c.buyer.id)).rejects.toMatchObject({ code: 'TRADE_CANCELLED', message: expect.stringMatching(/dispute/i) })
+    expect((await recorded(c.escrow.id)).status).toBe('FUNDS_LOCKED')
+    await disputes.getDisputeService().raiseDispute(c.trade.id, c.buyer.id, 'paid before the cancellation')
+    expect((await recorded(c.escrow.id)).status).toBe('DISPUTED')
+  })
+
+  it.each(['PAYMENT_PENDING', 'DISPUTED'])("a %s escrow that never recorded its deposit gets it with its evidence, and nothing else changes", async (status) => {
+    pg.requirePostgres('late deposit')
+    const c = await unlocked(`late-deposit-${status}`)
+    await lifecycle.claimEscrowTransition(c.escrow.id, 'CREATED', 'FUNDS_LOCKED') // a lock that stopped right after its claim
+    if (status === 'DISPUTED') await disputes.getDisputeService().raiseDispute(c.trade.id, c.buyer.id, 'late deposit')
+    else {
+      await lifecycle.claimEscrowTransition(c.escrow.id, 'FUNDS_LOCKED', status)
+      await lifecycle.emitEscrowTransition(c.escrow.id, c.trade.id, 'FUNDS_LOCKED', status, c.buyer.id, 'settlement.escrow.payment_pending')
+    }
+    const events = () => prisma.escrowEvent.findMany({ where: { escrowId: c.escrow.id }, orderBy: { createdAt: 'asc' }, select: { id: true } })
+    const before = await events()
+    expect(await recorded(c.escrow.id)).toEqual({ status, deposit: null, evidence: 0, transitions: 0 })
+    await reconciler.reconcilePendingSettlements({ projectionGraceMs: 0 })
+    expect(await recorded(c.escrow.id)).toEqual({ status, deposit: c.funding, evidence: 1, transitions: 0 })
+    expect(await events()).toEqual(before)
+  })
+
+  it.each(['PAYMENT_PENDING', 'DISPUTED'])("a %s escrow whose deposit has no evidence gets it from the chain, and nothing else changes", async (status) => {
+    pg.requirePostgres('late evidence')
+    jest.spyOn(evidence, 'record').mockImplementationOnce(async () => undefined) // a lock that left no evidence
+    const c = await buildCooperative(deps, chain, `late-evidence-${status}`, 'none')
+    if (status === 'DISPUTED') await disputes.getDisputeService().raiseDispute(c.trade.id, c.buyer.id, 'late evidence')
+    else {
+      await lifecycle.claimEscrowTransition(c.escrow.id, 'FUNDS_LOCKED', status)
+      await lifecycle.emitEscrowTransition(c.escrow.id, c.trade.id, 'FUNDS_LOCKED', status, c.buyer.id, 'settlement.escrow.payment_pending')
+    }
+    const events = () => prisma.escrowEvent.findMany({ where: { escrowId: c.escrow.id }, orderBy: { createdAt: 'asc' }, select: { id: true } })
+    const before = await events()
+    expect(await recorded(c.escrow.id)).toEqual({ status, deposit: c.funding, evidence: 0, transitions: 1 })
+    await reconciler.reconcilePendingSettlements({ projectionGraceMs: 0 })
+    expect(await recorded(c.escrow.id)).toEqual({ status, deposit: c.funding, evidence: 1, transitions: 1 })
+    expect(await events()).toEqual(before)
+  })
+
+  it("a lock that stops between its writes leaves the deposit, its evidence and its transition all recorded or none", async () => {
+    pg.requirePostgres('lock boundary')
+    let reached!: (escrowId: string) => void
+    const stopped = new Promise<string>((r) => { reached = r })
+    // The process stops here: nothing after this call ever runs, not even the caller's own error handling.
+    jest.spyOn(evidence, 'record').mockImplementationOnce((input: any) => { reached(input.escrowId); return new Promise(() => undefined) })
+    const building = buildCooperative(deps, chain, 'lock-boundary', 'none')
+    const escrowId = await Promise.race([stopped, building.then(() => { throw new Error('the lock never reached its evidence write') })])
+
+    const findMany = prisma.escrow.findMany.bind(prisma.escrow)
+    jest.spyOn(prisma.escrow, 'findMany').mockImplementation(((args: any) => findMany({ ...args, where: { AND: [args.where, { id: escrowId }] } })) as never)
+    const swept = await sweep.sweepMultisigFundingReorgs()
+    const row = await prisma.escrow.findUniqueOrThrow({ where: { id: escrowId } })
+    const bound = row.txLockId !== null
+    expect({ ...(await recorded(escrowId)), unwatched: swept.skippedNoBaseline.includes(escrowId) })
+      .toEqual({ status: bound ? 'FUNDS_LOCKED' : 'CREATED', deposit: row.txLockId, evidence: bound ? 1 : 0, transitions: bound ? 1 : 0, unwatched: false })
+  })
+
+  it("a lock that stops at its transition write leaves nothing recorded", async () => {
+    pg.requirePostgres('lock transition')
+    const c = await unlocked('lock-transition')
+    const seen = await atTransitionWrite(prisma, () => escrowService.lockFunds(c.escrow.id, c.seller.id), () => recorded(c.escrow.id))
+    expect(seen).toEqual({ status: 'CREATED', deposit: null, evidence: 0, transitions: 0 })
+  })
+})

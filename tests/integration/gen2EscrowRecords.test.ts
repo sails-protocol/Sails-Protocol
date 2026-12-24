@@ -93,6 +93,28 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     expect(policy.keys).toHaveLength(6)
   })
 
+  it("a cancelled trade registers no further key, and one whose address appears during the cancel stays open", async () => {
+    pg.requirePostgres('cancel and policy')
+    const cancel = (e: { escrow: { tradeId: string }; ids: Record<string, string> }) => tradeService.updateStatus(e.escrow.tradeId, 'CANCELLED', e.ids.SELLER)
+    const first = await newEscrow()
+    for (const role of ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2']) await first.register(role)
+    await cancel(first)
+    await expect(first.register('ARBITER_3')).rejects.toMatchObject({ code: 'TRADE_CANCELLED' })
+    expect(await prisma.gen2EscrowPolicy.count({ where: { escrowId: first.escrow.id } })).toBe(0)
+
+    const second = await newEscrow()
+    for (const role of ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2']) await second.register(role)
+    const { tradeRepository } = require('../../src/modules/open-p2p/trade-repository')
+    const write = tradeRepository.transitionManually.bind(tradeRepository)
+    const spy = jest.spyOn(tradeRepository, 'transitionManually').mockImplementationOnce(async (...args: unknown[]) => {
+      await second.register('ARBITER_3') // the last key lands after the cancel saw no address
+      return write(...args)
+    })
+    await expect(cancel(second)).rejects.toThrow(/address was created meanwhile/)
+    spy.mockRestore()
+    expect((await prisma.trade.findUniqueOrThrow({ where: { id: second.escrow.tradeId } })).status).not.toBe('CANCELLED')
+  })
+
   it("an arbitrator is the operator of the signed policy version, whatever the configuration says now", async () => {
     pg.requirePostgres('arbiter from signed version')
     const e = await newEscrow()
@@ -179,6 +201,7 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     const fund = async (e: Awaited<ReturnType<typeof newEscrow>>) => {
       const txLockId = randomBytes(32).toString('hex')
       await prisma.escrow.update({ where: { id: e.escrow.id }, data: { status: 'FUNDS_LOCKED', txLockId, txLockVout: 1, fundedAmount: '0.001' } })
+      await prisma.escrowFundingEvidence.create({ data: { escrowId: e.escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txLockId, vout: 1, amountSats: 100_000n } })
       return txLockId
     }
     const authorize = (escrowId: string, role: string, fundingTxid: string, fundingVout: number) =>
@@ -218,6 +241,7 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
       const e = await newEscrow()
       const txLockId = randomBytes(32).toString('hex')
       await prisma.escrow.update({ where: { id: e.escrow.id }, data: { status: 'FUNDS_LOCKED', txLockId, txLockVout: 1, fundedAmount: '0.001' } })
+      await prisma.escrowFundingEvidence.create({ data: { escrowId: e.escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txLockId, vout: 1, amountSats: 100_000n } })
       for (const role of ['BUYER', 'SELLER']) {
         await prisma.gen2DestinationAuthorization.create({ data: { escrowId: e.escrow.id, role, fundingTxid: txLockId, fundingVout: 1, address: 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk', signature: 'cd'.repeat(64) } })
       }
@@ -294,6 +318,7 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     await expect(prisma.gen2SpendBroadcast.delete({ where: { id: spent.id } })).rejects.toThrow()
     // With its refund recorded, the escrow cannot move to PAYMENT_PENDING (from which that refund could not complete).
     await prisma.escrow.update({ where: { id: e.escrow.id }, data: { status: 'FUNDS_LOCKED' } })
+    await prisma.escrowFundingEvidence.create({ data: { escrowId: e.escrow.id, kind: 'OBSERVED_CONFIRMED', txid: randomBytes(32).toString('hex'), vout: 1, amountSats: 100_000n } })
     await expect(escrowService.markPaymentSent(e.escrow.id, e.ids.BUYER)).rejects.toThrow(/already has a complete spend recorded/)
     expect((await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrow.id } })).status).toBe('FUNDS_LOCKED')
   })
