@@ -145,7 +145,9 @@ sensitive as the database.
 `restore`/`restore-evidence` verify it, plus the file's structure, *before touching anything*. A backup without
 a sidecar (taken by an older version) is refused unless you set `SAILS_RESTORE_UNVERIFIED=1`; a sidecar that does
 not match is never overridable. `sails-node verify-backup FILE` checks a backup at any time, and `--deep` also
-restores a dump into a scratch database and drops it. **The sidecar detects accidents, not an attacker:** whoever
+restores a dump into a scratch database that only the administrator can connect to, and removes it; if it cannot be
+removed the command fails and names it. An interrupted check, or an older version of the kit, can leave one behind: list them
+with `select datname from pg_database where datname like 'verify\_%'` and remove each with `drop database NAME with (force)`. **The sidecar detects accidents, not an attacker:** whoever
 can change the archive can change the sidecar. Keep a copy of the sidecar (or a signature of it) where the host
 cannot write. `pg_restore --list` alone is not an integrity check (it can accept a damaged dump).
 

@@ -70,6 +70,14 @@ describe("pre-deploy MULTISIG funds check", () => {
     expect(r.failures).toEqual(['funded MULTISIG escrow f1 (EXPIRED)', 'pending refund round on MULTISIG escrow p1'])
   })
 
+  it("names the schema of every application table it reads", async () => {
+    const asked: string[] = []
+    await check({ query: async (sql: string) => { asked.push(sql); return queryFor({})(sql) }, fetchUtxos: async () => [] })
+    const tables = asked.join(' ').match(/(?:FROM|JOIN) \S*"escrow\w*"/g) ?? []
+    expect(tables).toHaveLength(4)
+    for (const t of tables) expect(t).toMatch(/ public\."/)
+  })
+
   it("asks the explorer for each address's UTXO list and treats a non-200 answer as a failure", async () => {
     const calls: string[] = []
     const ok = explorerFetcher('https://explorer.test/api/', 1000, async (url: string) => { calls.push(url); return { ok: true, json: async () => [] } })

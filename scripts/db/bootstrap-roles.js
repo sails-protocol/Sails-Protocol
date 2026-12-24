@@ -42,6 +42,8 @@ async function bootstrap() {
   const client = new Client({ connectionString: required('ADMIN_DATABASE_URL') })
   await client.connect()
   try {
+    // First statement: names resolve in the system catalog only.
+    await client.query('SET search_path = pg_catalog, pg_temp')
     const migratorPassword = required('SAILS_MIGRATOR_PASSWORD')
     const runtimePassword = required('SAILS_RUNTIME_PASSWORD')
     if (migratorPassword === runtimePassword) throw new Error('migrator and runtime passwords must differ')

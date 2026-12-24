@@ -26,16 +26,16 @@ async function check({ query, fetchUtxos }) {
   if (others[0].n > 0) failures.push(`${others[0].n} other client connection(s) to the database: stop the application first`)
 
   const funded = await query(
-    `SELECT "id", "status" FROM "escrows" WHERE "type" = 'MULTISIG' AND "status"::text = ANY($1::text[]) ORDER BY "id"`, [FUNDED_STATES])
+    `SELECT "id", "status" FROM public."escrows" WHERE "type" = 'MULTISIG' AND "status"::text = ANY($1::text[]) ORDER BY "id"`, [FUNDED_STATES])
   for (const e of funded) failures.push(`funded MULTISIG escrow ${e.id} (${e.status})`)
 
   const pending = await query(
-    `SELECT p."escrowId" AS id, p."kind" FROM "escrow_pending_transactions" p JOIN "escrows" e ON e."id" = p."escrowId"
+    `SELECT p."escrowId" AS id, p."kind" FROM public."escrow_pending_transactions" p JOIN public."escrows" e ON e."id" = p."escrowId"
      WHERE e."type" = 'MULTISIG' ORDER BY p."escrowId"`)
   for (const p of pending) failures.push(`pending ${p.kind} round on MULTISIG escrow ${p.id}`)
 
   const addressed = await query(
-    `SELECT "id", "multisigAddr" FROM "escrows" WHERE "type" = 'MULTISIG' AND "multisigAddr" IS NOT NULL ORDER BY "id"`)
+    `SELECT "id", "multisigAddr" FROM public."escrows" WHERE "type" = 'MULTISIG' AND "multisigAddr" IS NOT NULL ORDER BY "id"`)
   for (const e of addressed) {
     let utxos
     try {
@@ -66,6 +66,7 @@ async function main() {
   const client = new Client({ connectionString: url })
   await client.connect()
   try {
+    await client.query('SET search_path = pg_catalog, pg_temp')
     const result = await check({
       query: async (sql, params) => (await client.query(sql, params)).rows,
       fetchUtxos: explorerFetcher(explorer, Number(process.env.MULTISIG_EXPLORER_TIMEOUT_MS || 8000)),

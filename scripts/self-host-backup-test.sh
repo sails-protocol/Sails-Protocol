@@ -121,7 +121,15 @@ expect_in_log "sha256 sidecar written"; expect_in_log "NOT in this backup"
 DUMP="$(ls -t "$SAILS_NODE_HOME"/backups/sails-*.dump | head -n1)"
 [ -s "$DUMP.sha256" ] && [ "$(cut -d' ' -f1 <"$DUMP.sha256")" = "$(sha "$DUMP")" ] || fail "the sidecar is missing or wrong"
 node_cmd verify 0 verify-backup "$DUMP"
+# While it runs: an application login is refused by the scratch database, and an administrator session left open does not keep it alive.
+( d=""; for _ in $(seq 600); do d="$(sql "select datname from pg_database where datname like 'verify_%'" || true)"; [ -z "$d" ] || break; sleep 0.1; done
+  docker exec "$PG" psql -h 127.0.0.1 -U sails_runtime -d "$d" -Atc 'select 1' >"$WORK/scratch-login" 2>&1 || true
+  docker exec "$PG" psql -h 127.0.0.1 -U sails -d "$d" -qc 'select pg_sleep(60)' >"$WORK/scratch-session" 2>&1 || true ) &
+PROBE=$!
 node_cmd verify-deep 0 verify-backup "$DUMP" --deep
+wait "$PROBE"
+grep -q "too many connections for database" "$WORK/scratch-login" || fail "the scratch database did not refuse an application login: $(cat "$WORK/scratch-login")"
+grep -q "terminating connection due to administrator command" "$WORK/scratch-session" || fail "the open session was not ended by the removal: $(cat "$WORK/scratch-session")"
 [ "$(tables)" -gt 30 ] || fail "verify-backup --deep touched the live database"
 [ -z "$(sql "select datname from pg_database where datname like 'verify_%'")" ] || fail "the scratch database was not dropped"
 pass "sidecar matches; verify-backup and verify-backup --deep pass; the live database and the scratch cleanup are intact"

@@ -25,10 +25,11 @@ echo "${SAILS_SERVER_IMAGE:-} | $*" >>"$CALL_LOG"
 case "$*" in
   *"ps -q --status running server"*) [ "${SERVER_RUNNING:-1}" = 1 ] && echo abc123 ;;
   *rolsuper*) [ "${SUPER:-t}" = none ] || echo "${SUPER:-t}" ;;
-  *to_regclass*) [ "${HAS_DB:-0}" = 1 ] && echo public._prisma_migrations ;;
+  *to_regclass*) [ -z "${ASK_FAIL:-}" ] || exit 1; [ "${HAS_DB:-0}" = 1 ] && echo public._prisma_migrations ;;
   *pg_dump*) case "${DUMP:-ok}" in ok) echo PGDMP-complete ;; fail) echo PGDMP-partial; exit 1 ;; empty) ;; unreadable) echo garbage ;; esac ;;
   *"pg_restore --list"*) [ "${DUMP:-ok}" != unreadable ] || exit 1 ;;
-  *"information_schema.tables"*) echo 0 ;;
+  *"information_schema.tables"*) echo "${TABLES:-0}" ;;
+  *"drop database"*) [ -z "${DROP_FAIL:-}" ] || exit 1 ;;
   "image inspect "*) [ -z "${NO_IMAGE:-}" ] || exit 1 ;;
   *"tar czf"*) # the evidence snapshot: write a real, empty archive where the kit expects it
     dir=""; name=""; prev=""
@@ -88,6 +89,11 @@ for dump in fail empty unreadable; do
   grep -q 'up -d server' "$LOG" && fail "the NEW server was started after a $dump backup"
   pass "$dump backup: no migration, no backup kept, previous server (old1) started again"
 done
+if ASK_FAIL=1 run_update "" 1 1 ok; then fail "update succeeded although the database could not be asked whether it holds data"; fi
+grep -q "could not ask the database whether it holds data" "$WORK/out" || fail "wrong refusal: $(tail -3 "$WORK/out")"
+grep -q 'run --rm .*bootstrap\|run --rm .*migrate' "$LOG" && fail "the database was touched although it could not be asked whether it holds data"
+grep -q 'up -d --no-deps server' "$LOG" || fail "the previous server was not started again after the refusal"
+pass "the database cannot be asked whether it holds data: update refused, nothing touched, previous server started again"
 run_update "" 1 1 ok || fail "a clean update with a database and a good dump failed: $(tail -5 "$WORK/out")"
 ls "$WORK/home/backups" | grep -q '\.dump$' || fail "no backup was written by a clean update on an existing database"
 pass "existing database, good dump: backup written, then bootstrap and migrate"
@@ -134,6 +140,19 @@ pass "restore: roles created, then pg_restore, then ownership handed back"
 build="$(line_of 'build --target')"; boot="$(line_of 'run --rm .*bootstrap')"
 [ -n "$build" ] && [ "$build" -lt "$boot" ] || fail "restore on a host without images did not build them first: build=$build bootstrap=$boot"
 pass "restore on a host without images builds them first"
+
+# ---- verify-backup --deep: the scratch database takes no other login, and one that could not be removed is an error ------------------
+deep() { : >"$LOG"; ( PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" FAIL_ON="" TABLES=40 DROP_FAIL="${1:-}" SAILS_RESTORE_UNVERIFIED=1 SAILS_NODE_HOME="$WORK/home" bash deploy/self-host/sails-node verify-backup "$WORK/some.dump" --deep ) >"$WORK/out" 2>&1; }
+deep || fail "verify-backup --deep failed: $(tail -5 "$WORK/out")"
+made="$(line_of 'create database verify_[0-9_]* connection limit 0')"; rest="$(line_of 'pg_restore -h')"; gone="$(line_of 'drop database verify_[0-9_]* with (force)')"
+[ -n "$made" ] && [ -n "$gone" ] && [ "$made" -lt "$rest" ] && [ "$rest" -lt "$gone" ] || fail "scratch database order is wrong: create=$made pg_restore=$rest drop=$gone"
+if deep 1; then fail "verify-backup --deep succeeded although the scratch database was not removed"; fi
+grep -q "could not remove the scratch database verify_" "$WORK/out" || fail "wrong message: $(tail -3 "$WORK/out")"
+pass "verify-backup --deep: scratch database closed from its creation, removed after the restore, and an error when it is not removed"
+raw="$(grep -c 'exec -T .*postgres' deploy/self-host/sails-node)"
+[ "$raw" = 1 ] && grep -q "^db_exec() { compose exec -T -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table' postgres " deploy/self-host/sails-node || fail "a database command does not go through db_exec ($raw direct calls)"
+grep -q 'exec -T -e PGOPTIONS=-c search_path=pg_catalog,pg_temp .* postgres psql' "$LOG" || fail "the session settings did not reach the database command"
+pass "every database command carries the fixed session settings"
 
 # ---- the TLS proxy is started with the tls profile, and only then ---------------------------------------------------------------------
 run_update "" 0 || fail "update failed"
