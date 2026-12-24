@@ -690,8 +690,8 @@ export class EscrowService {
   async lockFunds(escrowId: string, triggeredBy: string) {
     const escrow = await this.repo.findById(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
-    // A custodial lock moves the funds itself; a non-custodial lock only records a deposit already sent.
-    if (!NON_CUSTODIAL_PROVIDERS[escrow.type]) assertFundingOpen('custodial lock')
+    // A custodial lock moves the funds itself; a non-custodial or Gen-2 lock only records a deposit already sent.
+    if (!NON_CUSTODIAL_PROVIDERS[escrow.type] && escrow.type !== 'MULTISIG_TAPROOT') assertFundingOpen('custodial lock')
     assertEscrowTransition(escrow.status, 'FUNDS_LOCKED')
 
     // Locking collateral is the seller's own action — see isPartyOrAgent()'s

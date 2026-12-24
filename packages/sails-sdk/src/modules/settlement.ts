@@ -274,7 +274,7 @@ export interface EscrowStepsView {
   deposit: { address: string; amount: string; asset: string } | null;
   /**
    * Why the node holds the deposit address back now (then `deposit` is null), before anyone is asked to send: its
-   * code (GEN2_FEE_TOO_HIGH_FOR_AMOUNT, GEN2_FEE_RATE_ABOVE_CAP, GEN2_FEE_ESTIMATE_UNAVAILABLE, GEN2_FEE_ESTIMATE_STALE)
+   * code (FUNDING_CLOSED, GEN2_FEE_TOO_HIGH_FOR_AMOUNT, GEN2_FEE_RATE_ABOVE_CAP, GEN2_FEE_ESTIMATE_UNAVAILABLE, GEN2_FEE_ESTIMATE_STALE)
    * and the node's figures. Null when the address may be shown, or once a deposit is bound or seen.
    */
   depositRefusal?: { code: string; details: unknown } | null;

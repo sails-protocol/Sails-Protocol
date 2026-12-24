@@ -82,7 +82,7 @@ describe("gen-2 Taproot escrow type sentinel", () => {
       'modules/open-settlement/gen1-creation.ts': 1, // the refusal names the open rail; Gen-1 is never switched to it
       'modules/open-settlement/gen2-spend.service.ts': 1, // the node's own close pass reads only its own escrows
       'modules/open-settlement/arbitration-policy.ts': 1, // fixed operator set (in its policy version)
-      'modules/open-settlement/escrow.service.ts': 7, // +1 prazos v6: openDispute reads gen2SpendSeen only for a Gen-2 escrow // the create request type; created only when asked for by name and open; payment not confirmable once its spend is recorded; marked only after both payout addresses; skipped on purpose by the legacy expiry sweep
+      'modules/open-settlement/escrow.service.ts': 8, // +1: a lock that only records a deposit already sent is not a custodial lock // +1 prazos v6: openDispute reads gen2SpendSeen only for a Gen-2 escrow // the create request type; created only when asked for by name and open; payment not confirmable once its spend is recorded; marked only after both payout addresses; skipped on purpose by the legacy expiry sweep
       'modules/open-settlement/settlement.routes.ts': 1, // the create route accepts the name; escrow.service.ts decides whether it may be created
       'modules/open-settlement/escrow-providers.ts': 5, // REAL_ESCROW_TYPES, PRODUCTION_INELIGIBLE_TYPES, the provider that moves nothing, its zero-fee policy
       'modules/open-settlement/settlement-orchestrator.ts': 1, // excluded from auto-settlement

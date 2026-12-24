@@ -8,6 +8,7 @@ import { Prisma } from '@prisma/client'
 import { config } from '../../config'
 import { prisma } from '../../common/database'
 import { AppError, EscrowError, ForbiddenError, ValidationError } from '../../common/errors'
+import { assertFundingOpen } from '../../common/funding-gate'
 import { assertActsFor, assertDepositViable, gen2DepositAddress, paysEscrowAmount, GEN2_ROLES, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
 import { gen2DepositOutpoint, gen2DepositRecordSigningRequest, gen2PolicyConfirmationSigningRequest, type Gen2Role } from './gen2-btc'
 import { gen2Network, GEN2_SPEND_CONFIRMATIONS, REFUNDABLE_STATUSES } from './gen2-gate'
@@ -129,8 +130,11 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   // The amount floor is checked again before the address is shown, never once the deposit is sent (one output of the
   // exact amount, detected or confirmed, or bound; dust or another value does not count): when it fails, no address and
   // the node's reason instead, before anyone is asked to send. An explorer failure (outputs null) counts as nothing
-  // sent: the floor applies, the same rule as the address route (paysEscrowAmount).
-  const depositRefusal = ready !== null && !funded ? await depositHold(escrow, paysEscrowAmount((outputs ?? []).map((o) => o.value), expectedSats)) : null
+  // sent: the floor applies, the same rule as the address route (paysEscrowAmount). While funding is closed the address is
+  // not given either, unless the exact amount is already there (once or more).
+  const depositRefusal = ready !== null && !funded
+    ? await depositHold(escrow, paysEscrowAmount((outputs ?? []).map((o) => o.value), expectedSats), depositObserved !== null)
+    : null
   const deposit = depositRefusal ? null : ready
 
   // The spend due now and who still signs it, and before its plan exists, whether its fee fits now (the spend request
@@ -233,15 +237,16 @@ async function spendViewOf(escrowId: string, txid: string): Promise<{ txid: stri
   return (await gen2SpendSeen(escrowId)) ?? { txid, seen: false, unavailable: false }
 }
 
-const FLOOR_CODES = ['GEN2_FEE_TOO_HIGH_FOR_AMOUNT', 'GEN2_FEE_RATE_ABOVE_CAP', 'GEN2_FEE_ESTIMATE_UNAVAILABLE', 'GEN2_FEE_ESTIMATE_STALE']
+const HOLD_CODES = ['FUNDING_CLOSED', 'GEN2_FEE_TOO_HIGH_FOR_AMOUNT', 'GEN2_FEE_RATE_ABOVE_CAP', 'GEN2_FEE_ESTIMATE_UNAVAILABLE', 'GEN2_FEE_ESTIMATE_STALE']
 
 /** The node's reason for holding the deposit address back, by its code (never parsed from a message); null when it may be shown. */
-async function depositHold(escrow: { txLockId?: string | null; lockedAmount: unknown }, addressPaid: boolean): Promise<{ code: string; details: unknown } | null> {
+async function depositHold(escrow: { txLockId?: string | null; lockedAmount: unknown }, addressPaid: boolean, amountSeen: boolean): Promise<{ code: string; details: unknown } | null> {
   try {
+    if (!amountSeen) assertFundingOpen('deposit address') // the same gate as the address route
     await assertDepositViable(escrow, addressPaid)
     return null
   } catch (e) {
-    if (e instanceof AppError && FLOOR_CODES.includes(e.code)) return { code: e.code, details: e.details }
+    if (e instanceof AppError && HOLD_CODES.includes(e.code)) return { code: e.code, details: e.details }
     throw e
   }
 }

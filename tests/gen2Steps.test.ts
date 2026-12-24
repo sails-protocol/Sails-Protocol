@@ -157,6 +157,22 @@ describe("gen-2 steps: deposit, binding and the payment mark", () => {
     expect(await nextOf('seller-1')).toBe('authorize-destination') // bound: the address is no longer read
   })
 
+  it("while funding is closed the address is not given for a new deposit, and one already sent is still bound", async () => {
+    readyForDeposit()
+    mockConfig.features.fundingOpen = false
+    mockChain.utxos[ESCROW_ADDR] = [{ confirmed: true }]
+    expect(await gen2StepsFor(ESCROW_ID, 'seller-1')).toMatchObject({ deposit: { address: ESCROW_ADDR }, depositObserved: 'confirmed' })
+    expect(await nextOf('seller-1')).toBe('bind-deposit')
+    for (const nothingOfTheAmount of [{}, { [ESCROW_ADDR]: [{ confirmed: true, value: 99000 }] }]) {
+      mockChain.utxos = nothingOfTheAmount
+      for (const who of ['buyer-1', 'seller-1']) {
+        expect(await gen2StepsFor(ESCROW_ID, who)).toMatchObject({ deposit: null, depositRefusal: { code: 'FUNDING_CLOSED' } })
+      }
+    }
+    mockChain.down = true
+    expect(await gen2StepsFor(ESCROW_ID, 'seller-1')).toMatchObject({ deposit: null, depositRefusal: { code: 'FUNDING_CLOSED' } })
+  })
+
   it("the deposit address is held back, with the node's reason by code, while the amount does not clear the floor", async () => {
     readyForDeposit()
     escrowRow!.lockedAmount = '0.00005' // 5,000 sats: under the floor at 2 sat/vB with the margin
