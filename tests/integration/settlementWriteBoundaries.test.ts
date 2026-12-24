@@ -227,6 +227,29 @@ describe('Settlement write boundaries (real PostgreSQL)', () => {
     }
   })
 
+  /** The arbiter's signed refund: one round, one output, the recorded value less the network fee. */
+  async function arbiterRefunds(c: any, recordedSats: number) {
+    const dispute = await prisma.dispute.findFirstOrThrow({ where: { escrowId: c.escrow.id } })
+    const { signAuthorityDecision } = require('../../src/modules/open-settlement/arbitration-authority')
+    const issuedAt = new Date().toISOString()
+    const signature = signAuthorityDecision({ disputeId: dispute.id, escrowId: c.escrow.id, appealRound: 0, authorityId: ARBITER_ID, outcome: 'REFUND', buyerBps: null, issuedAt }, arbiterKeypair.secretKey)
+    await disputes.getDisputeService().resolveDispute(dispute.id, ARBITER_ID, 'REFUND', undefined, undefined, undefined, signature, issuedAt)
+    const round = await prisma.escrowPendingTransaction.findFirstOrThrow({ where: { escrowId: c.escrow.id } })
+    const psbt = require('bitcoinjs-lib').Psbt.fromBase64(round.unsignedPsbtBase64)
+    expect(psbt.txOutputs).toHaveLength(1)
+    expect(Number(psbt.txOutputs[0].value)).toBe(recordedSats - round.minerFeeSats!)
+  }
+
+  it("a deposit smaller than the agreed amount also goes back whole when the arbiter decides the refund", async () => {
+    pg.requirePostgres('smaller amount, arbiter')
+    const c = await unlocked('smaller-amount-arbiter')
+    depositsAre([{ txid: c.funding, value: 50_000 }])
+    await cancel(c)
+    await escrowService.lockFunds(c.escrow.id, c.seller.id, { txid: c.funding, vout: 0 })
+    await disputes.getDisputeService().raiseDispute(c.trade.id, c.seller.id, 'smaller amount sent')
+    await arbiterRefunds(c, 50_000)
+  })
+
   it("a deposit of another amount goes back to the seller once the trade is cancelled, at its real value and by refund only", async () => {
     pg.requirePostgres('other amount returned')
     const c = await unlocked('other-amount-returned')
@@ -234,7 +257,9 @@ describe('Settlement write boundaries (real PostgreSQL)', () => {
     const wrong = [{ txid: c.funding, value: 250_000 }, { txid: 'a5'.repeat(32), value: 546 }] // and a stranger's dust
     depositsAre(wrong)
     const untouched = { status: 'CREATED', deposit: null, evidence: 0, transitions: 0 }
+    const asked = jest.spyOn(require('../../src/modules/open-settlement/escrow-providers').PROVIDERS.MULTISIG, 'lockFunds')
     await expect(escrowService.lockFunds(c.escrow.id, c.seller.id, mine)).rejects.toMatchObject({ code: 'FUNDING_AMOUNT_MISMATCH' }) // still active
+    expect(asked.mock.calls[0].slice(1)).toEqual([mine, false]) // the provider itself is told that only the exact amount counts
     await cancel(c)
     await expect(escrowService.lockFunds(c.escrow.id, c.seller.id)).rejects.toMatchObject({ code: 'FUNDING_AMOUNT_MISMATCH' }) // no output named
     await expect(escrowService.lockFunds(c.escrow.id, c.buyer.id, mine)).rejects.toThrow(/only the seller/)
@@ -261,15 +286,7 @@ describe('Settlement write boundaries (real PostgreSQL)', () => {
     }
     expect((await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).ruling).toBeNull()
 
-    // The refund the arbiter decides is built on the recorded value, not on the amount the parties agreed on.
-    const { signAuthorityDecision } = require('../../src/modules/open-settlement/arbitration-authority')
-    const issuedAt = new Date().toISOString()
-    const signature = signAuthorityDecision({ disputeId: dispute.id, escrowId: c.escrow.id, appealRound: 0, authorityId: ARBITER_ID, outcome: 'REFUND', buyerBps: null, issuedAt }, arbiterKeypair.secretKey)
-    await disputes.getDisputeService().resolveDispute(dispute.id, ARBITER_ID, 'REFUND', undefined, undefined, undefined, signature, issuedAt)
-    const round = await prisma.escrowPendingTransaction.findFirstOrThrow({ where: { escrowId: c.escrow.id } })
-    const psbt = require('bitcoinjs-lib').Psbt.fromBase64(round.unsignedPsbtBase64)
-    expect(psbt.txOutputs).toHaveLength(1)
-    expect(Number(psbt.txOutputs[0].value)).toBe(250_000 - round.minerFeeSats!)
+    await arbiterRefunds(c, 250_000)
   })
 
   it("the seller's own refund of a deposit of another amount spends that output at its real value", async () => {

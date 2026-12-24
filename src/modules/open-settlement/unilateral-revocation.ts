@@ -25,7 +25,7 @@ export async function committedAddress(db: Prisma.TransactionClient, escrow: { i
   return ((await db.gen2EscrowPolicy.findUnique(where)) ?? (await db.gen2EscrowPublicPolicy.findUnique(where)))?.address ?? null
 }
 
-/** The outputs at a Gen-2 address, once the explorer is known to serve this node's chain: another one answers "empty". */
+/** The outputs at a Gen-2 address. On signet, only once the explorer is known to serve the public signet: another chain answers "empty". On regtest nothing is compared. */
 export async function gen2OutputsAt(address: string) {
   await (await import('./gen2-escrow.service')).assertGen2Chain()
   return (await import('./multisig.provider')).fetchAddressUtxos(address)
