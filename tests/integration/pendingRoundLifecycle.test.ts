@@ -594,6 +594,18 @@ describe('Issue #239 - cooperative signing-round lifecycle (real PostgreSQL, rea
     expect(await outcomes(c.escrow.id)).toBe(1)
   })
 
+  it("a ruling whose execution was already authorized is not undone", async () => {
+    pg.requirePostgres('execution authorized')
+    const { c, dispute } = await disputedWithoutRound('execution-authorized')
+    dispatchStep(async () => {
+      await prisma.economicDispositionAuthorization.create({ data: { pendingOperationId: randomUUID(), escrowId: c.escrow.id, disputeId: dispute.id, appealRound: 0, arbiterId: ARBITER_ID, ruling: 'RELEASE', operationDigest: 'test' } })
+      throw new Error('stopped after the authorization')
+    })
+    await expect(resolve(c, dispute.id, 'RELEASE')).rejects.toThrow(/stopped after the authorization/)
+    expect(await ruled(c.escrow.id)).toMatchObject({ status: 'RESOLVED', ruling: 'RELEASE' })
+    expect(await outcomes(c.escrow.id)).toBe(1)
+  })
+
   it("a round left by an earlier version for a ruling it undid takes no signature; the scheduled sweep removes it and the arbiter can rule again", async () => {
     pg.requirePostgres('orphan round')
     const { c, dispute } = await disputedWithoutRound('orphan')
