@@ -519,6 +519,9 @@ export async function fetchChainTipHeight(): Promise<number> {
 // Same shape as wdk-settlement.provider.ts's escrowIndexFor/buyerIndexFor —
 // sha256(role:id) -> a stable, evenly-distributed non-hardened BIP-32
 // index. Exported for direct unit testing, same reason those are.
+/** The funding output an escrow already recorded (vout is null only in rows older than that column). */
+export interface RecordedOutpoint { txid: string; vout: number | null }
+
 /** "txid:vout" of each given UTXO already recorded as the funding of an escrow other than this trade's. Required
  *  lazily: this module is otherwise free of the database, and many tests load it without one. */
 export async function outpointsClaimedByOtherEscrows(utxos: readonly ExplorerUtxo[], tradeId: string): Promise<Set<string>> {
@@ -1039,14 +1042,14 @@ export class MultisigProvider implements SettlementProvider {
   // Every UTXO at the address that satisfies the funding rule and is not already recorded as another escrow's funding.
   // More than one is ambiguous (the caller refuses rather than picking by explorer order). `ambiguous` lists them.
   // With none, `divergent` lists the confirmed, unclaimed UTXOs of any other value (one explorer read for both).
-  private async findFundingCandidate(escrow: MultisigEscrowInput): Promise<{ address: string; utxo: ExplorerUtxo; ambiguous?: ExplorerUtxo[] } | { address: string; utxo?: undefined; divergent: ExplorerUtxo[] }> {
+  private async findFundingCandidate(escrow: MultisigEscrowInput, only?: RecordedOutpoint): Promise<{ address: string; utxo: ExplorerUtxo; ambiguous?: ExplorerUtxo[] } | { address: string; utxo?: undefined; divergent: ExplorerUtxo[] }> {
     const { p2wsh } = this.recordedScript(escrow)
     const address = p2wsh.address!
     const utxos = await this.fetchUtxos(address)
 
     // Exact for every escrow: a deposit one satoshi under or over the expected value never funds it.
     const expected = this.requiredFundingSats(escrow)
-    const confirmed = utxos.filter((u) => u.status.confirmed)
+    const confirmed = utxos.filter((u) => u.status.confirmed && (!only || (u.txid === only.txid && (only.vout === null || u.vout === only.vout))))
     const claimed = await outpointsClaimedByOtherEscrows(confirmed, escrow.tradeId)
     const unclaimed = confirmed.filter((u) => !claimed.has(`${u.txid}:${u.vout}`))
     const eligible = unclaimed.filter((u) => u.value === expected)
@@ -1125,7 +1128,8 @@ export class MultisigProvider implements SettlementProvider {
   // this call is establishing) — everything downstream of this
   // (buildUnsignedSpend()) must use the vout this returns exactly, never
   // re-discover it.
-  async lockFunds(escrow: MultisigEscrowInput): Promise<{
+  // `only`: read back the output already recorded, and no other one, under the same rules.
+  async lockFunds(escrow: MultisigEscrowInput, only?: RecordedOutpoint): Promise<{
     txId: string; vout: number; address: string; fundedAmount?: number
     confirmedAtHeight?: number; tipHeightAtObservation?: number
   }> {
@@ -1135,7 +1139,7 @@ export class MultisigProvider implements SettlementProvider {
     const fundingParties = this.partiesFor(escrow)
     assertValidCompressedPubkey(fundingParties.buyerPubkey, 'buyer')
     assertValidCompressedPubkey(fundingParties.sellerPubkey, 'seller')
-    const candidate = await this.findFundingCandidate(escrow)
+    const candidate = await this.findFundingCandidate(escrow, only)
 
     // Missão 11 Fase 3.4/4 — policy-aware escrows require EXACT,
     // single-outpoint funding (A = R = T + Fmax). This single strict-equality

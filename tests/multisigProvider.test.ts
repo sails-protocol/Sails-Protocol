@@ -440,6 +440,21 @@ describe('MultisigProvider — lockFunds() against a mocked explorer API', () =>
     ).rejects.toMatchObject({ statusCode: 409, code: 'FUNDING_AMBIGUOUS', details: { outpoints: [{ txid: 'a'.repeat(64), vout: 0, sats: 100_000 }, { txid: 'b'.repeat(64), vout: 1, sats: 100_000 }] } })
   })
 
+  it("reads back only the output already recorded, never another one that also pays the amount", async () => {
+    const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
+    const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')
+    const escrow = recordedAddress({ tradeId: 't1', buyerPubkey: BUYER_PUBKEY, sellerPubkey: SELLER_PUBKEY, arbiterPubkey, lockedAmount: '0.001' })
+    const utxos = { ok: true, json: async () => [utxo('a'), utxo('b', 1)] }
+    fetchMock.mockResolvedValueOnce(utxos)
+    await expect(multisigProvider.lockFunds(escrow, { txid: 'c'.repeat(64), vout: 0 })).rejects.toThrow(/No funding UTXO/)
+    fetchMock.mockResolvedValueOnce(utxos)
+    await expect(multisigProvider.lockFunds(escrow, { txid: 'b'.repeat(64), vout: 0 })).rejects.toThrow(/No funding UTXO/)
+    fetchMock.mockResolvedValueOnce(utxos)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ confirmed: true, block_height: 100 }) })
+      .mockResolvedValueOnce({ ok: true, text: async () => '200' })
+    await expect(multisigProvider.lockFunds(escrow, { txid: 'b'.repeat(64), vout: null })).resolves.toMatchObject({ txId: 'b'.repeat(64), vout: 1 })
+  })
+
   it("an escrow with no fee policy records its funded amount too (it used to be left out)", async () => {
     const { multisigProvider } = loadProvider({ MULTISIG_SEED: 'seed-a', TRUSTED_ARBITRATORS: 'arb-1' })
     const arbiterPubkey = multisigProvider.getArbiterPubkeyHex('arb-1')

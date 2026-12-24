@@ -16,7 +16,6 @@ import {
   EscrowRecord,
   SettlementProvider,
   NON_CUSTODIAL_PROVIDERS,
-  DEPOSIT_RECORDING_TYPES,
   SIGNATURE_COLLECTION_PROVIDERS,
   PUBKEY_HEX_PATTERN,
   recommendedEscrowType,
@@ -47,7 +46,7 @@ import { wdkTransferAttemptRepository } from './wdk-transfer-attempt-repository'
 import { Prisma } from '@prisma/client'
 import type { WdkTransferOperationType } from '@prisma/client'
 import { assertCircuitClosed, recordEscrowConflict } from './escrow-circuit-breaker'
-import { escrowFundingEvidenceService } from './escrow-funding-evidence.service'
+import { DEPOSIT_RECORDING_TYPES, escrowFundingEvidenceService } from './escrow-funding-evidence.service'
 import * as dualApproval from './escrow-dual-approval'
 import * as pendingTx from './escrow-pending-tx'
 import { childLogger } from '../../common/logger'

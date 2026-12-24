@@ -20,7 +20,7 @@ import { config } from '../../config'
 import { AppError, EscrowError, ForbiddenError, NotFoundError, ValidationError } from '../../common/errors'
 import { btcDecimalToSats } from './btc-amount'
 import { assertGen2AmountViable } from './gen2-floor'
-import { fetchAddressUtxos, fetchBlockHashAtHeight, fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionHex, fetchTransactionOutput, outpointsClaimedByOtherEscrows } from './multisig.provider'
+import { fetchAddressUtxos, fetchBlockHashAtHeight, fetchChainTipHeight, fetchTransactionConfirmationStatus, fetchTransactionHex, fetchTransactionOutput, outpointsClaimedByOtherEscrows, type RecordedOutpoint } from './multisig.provider'
 import {
   buildGen2Policy, gen2AccountKeyId, gen2EscrowFromPolicy, gen2PossessionRequest, gen2PossessionMessage,
   verifyGen2KeyPossession, deviceAddressMatchesGen2Escrow, gen2DestinationMessage, gen2DestinationRequest, verifyGen2Destination,
@@ -391,8 +391,9 @@ export async function gen2DepositAddress(escrowId: string): Promise<string | nul
  * D1: the escrow's funding is one exact outpoint. Exactly one confirmed, unclaimed UTXO at the policy's address pays the
  * trade amount (the fee is zero on this rail), its transaction output is checked for the policy's script and that
  * value, and it has the required depth. Anything else (none, another value, several) is refused, never picked.
+ * `only`: read back the output already recorded, and no other one, under the same rules.
  */
-export async function gen2LockFunds(escrow: { id: string; tradeId: string; lockedAmount: unknown; snapshotProtocolFeeRate?: unknown }) {
+export async function gen2LockFunds(escrow: { id: string; tradeId: string; lockedAmount: unknown; snapshotProtocolFeeRate?: unknown }, only?: RecordedOutpoint) {
   if (escrow.snapshotProtocolFeeRate != null && !new Prisma.Decimal(String(escrow.snapshotProtocolFeeRate)).isZero()) {
     throw new EscrowError(`Escrow ${escrow.id}: a Gen-2 escrow commits to a zero fee; a positive rate never funds it.`)
   }
@@ -400,7 +401,7 @@ export async function gen2LockFunds(escrow: { id: string; tradeId: string; locke
   const { escrow: policy } = await assertDepositReady(escrow.id)
   const address = policy.address
   const expected = btcDecimalToSats(String(escrow.lockedAmount))
-  const confirmed = (await fetchAddressUtxos(address)).filter((u) => u.status.confirmed)
+  const confirmed = (await fetchAddressUtxos(address)).filter((u) => u.status.confirmed && (!only || (u.txid === only.txid && u.vout === only.vout)))
   const claimed = await outpointsClaimedByOtherEscrows(confirmed, escrow.tradeId)
   const unclaimed = confirmed.filter((u) => !claimed.has(`${u.txid}:${u.vout}`))
   const exact = unclaimed.filter((u) => u.value === expected)

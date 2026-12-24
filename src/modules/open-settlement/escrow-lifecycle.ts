@@ -569,8 +569,12 @@ export interface ObservedDeposit {
  * Records a deposit already read on the chain, all or nothing: status, outpoint, evidence and transition commit in one
  * transaction under this escrow's lock, and nothing here reads the chain. Publishing comes after the commit; a failure
  * there undoes nothing, the reconciler publishes the recorded transition again.
+ *
+ * `status` is the escrow's status when the chain was read. From CREATED this is the normal lock. From any later status it
+ * only fills what an interrupted lock left out: a PAYMENT_PENDING, DISPUTED or EXPIRED escrow gets its deposit and
+ * evidence, never the old transition, which would break the order of its history.
  */
-export async function recordObservedDeposit(escrowId: string, seen: ObservedDeposit, triggeredBy: string) {
+export async function recordObservedDeposit(escrowId: string, seen: ObservedDeposit, triggeredBy: string, status = 'CREATED', note?: string) {
   const { updated, transitionId } = await withEscrowFundingLock(escrowId, async (tx) => {
     const current = await tx.escrow.findUnique({ where: { id: escrowId } })
     if (!current) throw new NotFoundError('Escrow', escrowId)
@@ -585,10 +589,11 @@ export async function recordObservedDeposit(escrowId: string, seen: ObservedDepo
       throw new AppError(`Escrow ${escrowId}: another funding output is already recorded; it is not replaced.`, 409, 'FUNDING_OUTPOINT_CHANGED',
         { recorded: { txid: current.txLockId, vout: current.txLockVout }, seen: { txid: seen.txId, vout: seen.vout } })
     }
-    await claimEscrowTransition(escrowId, 'CREATED', 'FUNDS_LOCKED', tx)
+    if (status === 'CREATED') await claimEscrowTransition(escrowId, 'CREATED', 'FUNDS_LOCKED', tx)
+    else if (current.status !== status) throw new EscrowError(`Escrow ${escrowId} was already transitioned by a concurrent request`)
 
     const now = new Date()
-    const row = await escrowRepository.updateLockResult(escrowId, {
+    const row = status !== 'CREATED' && current.txLockId ? current : await escrowRepository.updateLockResult(escrowId, {
       txLockId: seen.txId, txLockVout: seen.vout ?? null, multisigAddr: seen.address,
       // Dates an interrupted lock already wrote are kept.
       lockedAt: current.lockedAt ?? now,
@@ -603,9 +608,11 @@ export async function recordObservedDeposit(escrowId: string, seen: ObservedDepo
         ...(seen.fundedAmount !== undefined ? { amountSats: BigInt(Math.round(seen.fundedAmount)) } : {}),
         ...(seen.confirmedAtHeight !== undefined ? { observedAtHeight: seen.confirmedAtHeight } : {}),
         ...(seen.tipHeightAtObservation !== undefined ? { tipHeightAtObservation: seen.tipHeightAtObservation } : {}),
+        ...(note ? { note } : {}),
       }, tx)
     }
-    const transitionId = await recordEscrowTransition(tx, escrowId, 'CREATED', 'FUNDS_LOCKED', triggeredBy, 'settlement.escrow.locked')
+    const transitionId = (status === 'CREATED' || status === 'FUNDS_LOCKED')
+      && await recordEscrowTransition(tx, escrowId, 'CREATED', 'FUNDS_LOCKED', triggeredBy, 'settlement.escrow.locked', {}, note)
     return { updated: row, transitionId }
   })
   if (transitionId) {

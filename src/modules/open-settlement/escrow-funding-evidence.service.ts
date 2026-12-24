@@ -30,6 +30,9 @@
 import type { Prisma } from '@prisma/client'
 import { escrowFundingEvidenceRepository, type EscrowFundingEvidenceRepository } from './escrow-funding-evidence-repository'
 
+/** Rails whose lock moves nothing: it reads a Bitcoin deposit already sent and records it. */
+export const DEPOSIT_RECORDING_TYPES: ReadonlySet<string> = new Set(['MULTISIG', 'MULTISIG_TAPROOT'])
+
 export const TRUSTWORTHY_KINDS = new Set(['OBSERVED_CONFIRMED', 'RECONFIRMED'])
 
 export class EscrowFundingEvidenceService {

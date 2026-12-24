@@ -431,6 +431,8 @@ describe("gen-2 deposit binds one exact outpoint (D1)", () => {
     await expect(gen2LockFunds({ ...ESCROW, snapshotProtocolFeeRate: '0.01' })).rejects.toThrow(/zero fee/)
     mockChain.utxos = [utxo(T('a')), utxo(T('b'))]
     await expect(gen2LockFunds(ESCROW)).rejects.toMatchObject({ code: 'FUNDING_AMBIGUOUS' })
+    await expect(gen2LockFunds(ESCROW, { txid: T('a'), vout: 1 })).resolves.toMatchObject({ txId: T('a') }) // the one already recorded
+    await expect(gen2LockFunds(ESCROW, { txid: T('a'), vout: 0 })).rejects.toThrow(/No funding UTXO/) // never another one
     mockChain.claimed = [`${T('b')}:1`] // another escrow's funding is not a candidate
     await expect(gen2LockFunds(ESCROW)).resolves.toMatchObject({ txId: T('a') })
     mockChain.claimed = []

@@ -300,6 +300,7 @@ import { escrowService, recommendedEscrowType, resolveEscrowType } from '../src/
 import { MULTISIG_CAPABILITY_PROFILE_V1, ESCROW_TYPE_VALUES } from '@satsails/p2p-schemas'
 import { EscrowError } from '../src/common/errors'
 import { eventBus } from '../src/common/events/event-bus'
+import { recordObservedDeposit } from '../src/modules/open-settlement/escrow-lifecycle'
 import { getSettlementProvider, assertDeploymentEligible, getSignatureCollectionProvider, NON_CUSTODIAL_PROVIDERS, assertRailCanActivateFeeCollection } from '../src/modules/open-settlement/escrow-providers'
 import * as fs from 'fs'
 import * as path from 'path'
@@ -753,6 +754,27 @@ describe('getSettlementProvider() / escrow.service.ts economic methods — persi
       await expect(lock()).rejects.toMatchObject({ code: 'FUNDING_OUTPOINT_CHANGED', statusCode: 409 })
       expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
       expect(mockEscrowUpdate).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      // what is stored                                        → [deposit written, evidence, transition]
+      ['FUNDS_LOCKED', {}, [1, 1, 1]],
+      ['FUNDS_LOCKED', { txLockId: 'a'.repeat(64), txLockVout: 1 }, [0, 1, 1]],
+      ['PAYMENT_PENDING', {}, [1, 1, 0]],
+      ['DISPUTED', { txLockId: 'a'.repeat(64), txLockVout: 1 }, [0, 1, 0]],
+      ['EXPIRED', { txLockId: 'a'.repeat(64), txLockVout: 1 }, [0, 1, 0]],
+    ])("completes a %s escrow with only what is missing", async (status, stored, writes) => {
+      mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-rec', tradeId: 'trade-rec', type, status, timelockHours: 24, multisigAddr: 'tb1qrec', ...(stored as object) })
+      await recordObservedDeposit('escrow-rec', seen, 'system:test', status as string, 'read again')
+      expect([mockEscrowUpdate, mockEscrowFundingEvidenceCreate, mockEscrowEventCreate].map((m) => m.mock.calls.length)).toEqual(writes)
+      expect(mockEscrowUpdateMany).not.toHaveBeenCalled() // the status is never claimed again
+      expect(mockEscrowFundingEvidenceCreate.mock.calls[0][0].data.note).toBe('read again')
+    })
+
+    it("completes nothing when the escrow moved on since the chain was read", async () => {
+      mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-rec', tradeId: 'trade-rec', type, status: 'REFUNDED', timelockHours: 24, multisigAddr: 'tb1qrec' })
+      await expect(recordObservedDeposit('escrow-rec', seen, 'system:test', 'DISPUTED')).rejects.toThrow(/concurrent request/)
+      expect(mockEscrowFundingEvidenceCreate).not.toHaveBeenCalled()
     })
 
     it("stays recorded, and says so, when its event cannot be published", async () => {
