@@ -528,6 +528,34 @@ backup_structure_check() { # FILE
   esac
 }
 
+as_admin() { db_exec psql -h 127.0.0.1 -U sails -v ON_ERROR_STOP=1 -d "$1" -qc "$2" >/dev/null; } # DATABASE SQL (several statements: one transaction)
+
+# What a dump contains runs while it is loaded, so it is loaded by a login of its own with no power over the server: member of nothing, no
+# password (it enters from inside the database container only), owner of schema public but not of the database. It is closed right after
+# the load, whatever the result: the content may have given it a password. The caller creates it first and removes it.
+RESTORE_ROLE="restore_$(date +%s)_$$"
+load_dump() { # FILE DATABASE
+  local rc=0
+  as_admin "$2" "grant connect, create on database $2 to $RESTORE_ROLE; alter schema public owner to $RESTORE_ROLE" || return 1
+  db_exec pg_restore -h 127.0.0.1 -U "$RESTORE_ROLE" -d "$2" --no-owner --single-transaction --exit-on-error <"$1" >/dev/null || rc=$?
+  close_restore_role || return 1
+  return "$rc"
+}
+close_restore_role() {
+  as_admin postgres "alter role $RESTORE_ROLE nologin" && as_admin postgres "select pg_terminate_backend(pid, 5000) from pg_stat_activity where usename = '$RESTORE_ROLE'"
+}
+user_tables() { # sails_meta is the privilege classification the grant step rebuilds, not user data
+  db_exec psql -h 127.0.0.1 -U sails -d sails -Atc "select count(*) from information_schema.tables where table_schema not in ('pg_catalog', 'information_schema', 'sails_meta')"
+}
+# A load that did not finish: remove what it created and its login. A dump can end the transaction itself, so "empty" is counted, not assumed.
+undo_load() {
+  if close_restore_role && as_admin sails "alter schema public owner to sails_migrator; drop owned by $RESTORE_ROLE; drop role $RESTORE_ROLE" && [ "$(user_tables)" = 0 ]; then
+    say "nothing of the backup was kept: the database is empty and you can retry with a good backup"
+  else
+    say "could not undo the load: do not start the server; empty the database as docs/SELF_HOSTING.md says (role $RESTORE_ROLE) before you retry"
+  fi
+}
+
 cmd_verify_backup() { # FILE [--deep]
   need_init
   local file="${1:?usage: sails-node verify-backup FILE [--deep]}" deep="${2:-}"
@@ -538,15 +566,18 @@ cmd_verify_backup() { # FILE [--deep]
     case "$file" in
       *.dump)
         # Restore into a scratch database of the running PostgreSQL, atomically, then drop it: proves the dump is restorable.
-        # Connection limit 0: from its creation on, only the administrator connects to it. It is removed on every exit.
+        # Connection limit 0 until PUBLIC lost its access: only the administrator and the login of the load ever connect to it. Both are removed on every exit.
         local tag db="verify_$(date +%s)_$$" rc=0 n; tag="$(state_get current)"; [ -n "$tag" ] || tag="$(default_tag)"
         with_images "$tag"; compose up -d --wait postgres
-        trap "db_exec psql -h 127.0.0.1 -U sails -d postgres -qc 'drop database if exists $db with (force)' >/dev/null 2>&1" EXIT
+        trap "db_exec psql -h 127.0.0.1 -U sails -d postgres -c 'drop database if exists $db with (force)' -c 'drop role if exists $RESTORE_ROLE' >/dev/null 2>&1" EXIT
+        as_admin postgres "create role $RESTORE_ROLE login"
         db_exec psql -h 127.0.0.1 -U sails -d postgres -qc "create database $db connection limit 0" >/dev/null
-        db_exec pg_restore -h 127.0.0.1 -U sails -d "$db" --no-owner --single-transaction --exit-on-error <"$file" >/dev/null 2>&1 || rc=$?
+        as_admin postgres "revoke all on database $db from public; alter database $db connection limit -1"
+        load_dump "$file" "$db" 2>/dev/null || rc=$?
         n="$(db_exec psql -h 127.0.0.1 -U sails -d "$db" -Atc "select count(*) from information_schema.tables where table_schema='public'" 2>/dev/null || echo 0)"
         db_exec psql -h 127.0.0.1 -U sails -d postgres -qc "drop database $db with (force)" >/dev/null \
           || die "could not remove the scratch database $db (scratch restore exit $rc): it holds a copy of the backup, remove it with DROP DATABASE $db WITH (FORCE)"
+        as_admin postgres "drop role $RESTORE_ROLE" || die "could not remove the login $RESTORE_ROLE of the scratch restore: remove it with DROP ROLE $RESTORE_ROLE"
         trap - EXIT
         [ "$rc" -eq 0 ] && [ "${n:-0}" -gt 0 ] || die "the scratch restore of $(basename "$file") FAILED (exit $rc, ${n:-0} tables): the backup is not restorable"
         ;;
@@ -571,40 +602,41 @@ cmd_backup() {
 
 cmd_restore() {
   need_init
-  local file="${1:?usage: sails-node restore FILE}"
+  local file="${1:?usage: sails-node restore FILE}" creds="$SAILS_NODE_HOME/secrets"
   [ -s "$file" ] || die "no such backup: $file"
+  # Without the separate roles the server itself runs as the administrator, and so would the content of the backup.
+  [ "$(credential_state "$creds")" = new ] && [ -f "$creds/admin.env" ] && [ -f "$creds/migrate.env" ] \
+    || die "this installation has no separate database roles (secrets/admin.env, migrate.env and a db.env for sails_runtime): nothing was touched. Create them first with 'sails-node update', which keeps your data (docs/SELF_HOSTING.md, Restore on an installation without separate roles)"
   sidecar_verify "$file"; backup_structure_check "$file"
   local tag; tag="$(state_get current)"; [ -n "$tag" ] || tag="$(default_tag)"
   # A new host has no images yet, and the role bootstrap below runs from the migration image.
   docker image inspect "sails-server:$tag" >/dev/null 2>&1 && docker image inspect "sails-migrate:$tag" >/dev/null 2>&1 || cmd_build "$tag"
   with_images "$tag"
   compose up -d --wait postgres
-  # Empty = no table in any schema but the system ones and sails_meta. sails_meta is the privilege classification the grant step creates in every database (rebuilt by the grant step,
-  # not user data), so a database that was only emptied of its tables still counts as fresh; any other schema holding a table is data and refuses the restore.
-  local tables; tables="$(db_exec psql -h 127.0.0.1 -U sails -d sails -Atc "select count(*) from information_schema.tables where table_schema not in ('pg_catalog', 'information_schema', 'sails_meta')")"
+  # Empty = no table in any schema but the system ones and sails_meta: a database that was only emptied of its tables still counts as fresh;
+  # any other schema holding a table is data and refuses the restore.
+  local tables; tables="$(user_tables)"
   [ "$tables" = "0" ] || die "the target database is not empty ($tables tables): restore only into a fresh database (docs/SELF_HOSTING.md)"
-  if [ -f "$SAILS_NODE_HOME/secrets/admin.env" ]; then
-    say "creating the database roles the backup grants to"
-    run_bootstrap_job || die "the role bootstrap FAILED: nothing was restored"
-  fi
+  say "creating the database roles the backup grants to"
+  run_bootstrap_job || die "the role bootstrap FAILED: nothing was restored"
   rm -f "$APPLIED_BEFORE_FILE.next"
-  say "restoring $file (one transaction: a failed restore leaves the database empty)"
-  # --single-transaction --exit-on-error: everything is restored or nothing is. Without them a failed restore
-  # leaves a partial database that then blocks every retry as "not empty".
+  say "restoring $file (one transaction)"
   # The target's own sails_meta is dropped first and again after the restore: the dump carries a sails_meta of its own (pg_restore --exclude-schema does NOT skip the CREATE SCHEMA entry: measured,
-  # "schema sails_meta already exists"), and the copy it restores would belong to the administrator. The grant step (scripts/db/runtime-grants.sql: CREATE SCHEMA/TABLE IF NOT EXISTS, then
-  # DELETE and re-insert) rebuilds it, owned by the migration role, in the migration job below. The server is not started until that job has verified the database.
-  db_exec psql -h 127.0.0.1 -U sails -d sails -qc "drop schema if exists sails_meta cascade" >/dev/null || die "could not clear sails_meta before the restore: nothing was restored"
-  db_exec pg_restore -h 127.0.0.1 -U sails -d sails --no-owner --single-transaction --exit-on-error <"$file" >/dev/null \
-    || die "pg_restore FAILED; it ran in one transaction, so the database is still empty and you can retry with a good backup"
-  db_exec psql -h 127.0.0.1 -U sails -d sails -qc "drop schema if exists sails_meta cascade" >/dev/null || die "could not clear the restored sails_meta: do not start the server"
-  # --no-owner as the administrator leaves every restored object owned by the administrator, and a SECURITY DEFINER function owned by it would run as a superuser: the role bootstrap
-  # hands the ownership of everything in schema public back to the migration role (scripts/db/bootstrap-roles.js) BEFORE the migration job applies the migrations and the grants.
-  # An installation that predates the separate roles (no admin.env) keeps the single-credential behaviour.
-  if [ -f "$SAILS_NODE_HOME/secrets/admin.env" ]; then
-    say "returning the ownership of the restored objects to the migration role"
-    run_bootstrap_job || die "the role bootstrap FAILED after the restore: do not start the server"
-  fi
+  # "schema sails_meta already exists"). The grant step (scripts/db/runtime-grants.sql: CREATE SCHEMA/TABLE IF NOT EXISTS, then DELETE and re-insert) rebuilds it, owned by the migration role,
+  # in the migration job below. The server is not started until that job has verified the database.
+  as_admin sails "drop schema if exists sails_meta cascade" || die "could not clear sails_meta before the restore: nothing was restored"
+  trap undo_load EXIT
+  as_admin postgres "create role $RESTORE_ROLE login"
+  load_dump "$file" sails || die "pg_restore FAILED"
+  trap - EXIT
+  # From here a failure leaves the restored data in place, behind a server that must not start.
+  local stopped="do not start the server; to retry, empty the database as docs/SELF_HOSTING.md says (role $RESTORE_ROLE)"
+  as_admin sails "drop schema if exists sails_meta cascade" || die "could not clear the restored sails_meta: $stopped"
+  # Everything the load created goes to the migration role, never to the administrator (a SECURITY DEFINER function of the administrator runs as a superuser), BEFORE the migration job
+  # applies the migrations and the grants. DROP ROLE refuses, and names it, anything that is still tied to the login of the load.
+  say "returning the ownership of the restored objects to the migration role"
+  as_admin sails "reassign owned by $RESTORE_ROLE to sails_migrator; revoke all on database sails from $RESTORE_ROLE; drop role $RESTORE_ROLE" || die "could not remove the login of the load: $stopped"
+  run_bootstrap_job || die "the role bootstrap FAILED after the restore: do not start the server"
   say "verifying the migrations against the restored database"
   run_migration_job || die "the restored database did not verify: do not start the server"
   say "restore verified"

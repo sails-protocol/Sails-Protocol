@@ -630,18 +630,43 @@ comes; rehearsed above against a local instance via a throwaway
 1. Provision a genuinely fresh, empty Postgres instance/database — never
    restore on top of an existing one (a partial restore into a
    non-empty database is a real corruption risk, not a shortcut).
-2. `pg_restore -h <host> -p <port> -U <user> -d sails_protocol \
-   --no-owner --no-privileges sails_protocol_<timestamp>.dump` —
+2. As the administrator, run `scripts/db/bootstrap-roles.js` on it, then
+   create a login only for this load, with a random password and no other
+   right (the load never runs as the administrator):
+
+   ```sql
+   CREATE ROLE restore_load LOGIN PASSWORD '<random>';
+   GRANT CONNECT, CREATE ON DATABASE sails_protocol TO restore_load;
+   ALTER SCHEMA public OWNER TO restore_load;
+   ```
+3. `pg_restore -h <host> -p <port> -U restore_load -d sails_protocol \
+   --no-owner --no-privileges --single-transaction --exit-on-error \
+   sails_protocol_<timestamp>.dump` —
    `--no-owner`/`--no-privileges` matter whenever the restore target's
    own role names differ from the source's (true by construction for a
    disaster-recovery restore onto new infrastructure).
-3. `npx prisma migrate status` against the restored database — must
+4. As the administrator, whatever the result: `ALTER ROLE restore_load NOLOGIN`
+   and end its sessions (`SELECT pg_terminate_backend(pid) FROM
+   pg_stat_activity WHERE usename = 'restore_load'`). If the load failed, start
+   again from step 1. If it worked:
+
+   ```sql
+   DROP SCHEMA IF EXISTS sails_meta CASCADE;
+   REASSIGN OWNED BY restore_load TO sails_migrator;
+   REVOKE ALL ON DATABASE sails_protocol FROM restore_load;
+   DROP ROLE restore_load;
+   ```
+
+   If `DROP ROLE` fails, stop: it names what is still tied to the login. Then run
+   `scripts/db/bootstrap-roles.js` again and the migration job (section 6.0),
+   which rebuilds the permissions and `sails_meta`.
+5. `npx prisma migrate status` against the restored database — must
    report "Database schema is up to date!" with zero drift before
    anything else touches it.
-4. Spot-check row counts against whatever monitoring/last-known-good
+6. Spot-check row counts against whatever monitoring/last-known-good
    numbers exist for the source (exact match is the expected outcome —
    `pg_dump`/`pg_restore` do not silently drop rows).
-5. Only then repoint the application's own `DATABASE_URL` at the
+7. Only then repoint the application's own `DATABASE_URL` at the
    restored instance.
 
 ### Verification procedure (what "restore succeeded" actually means)
@@ -802,9 +827,8 @@ can stay in place: they do not change any row.
 
 - Whoever holds the migrator or administrator credential can still bypass every
   trigger; from here on that is credential custody, not a technical control.
-- Restore (§6.2): `pg_restore --disable-triggers` needs a superuser and the
-  write-once triggers can reject restored rows; restore as the administrator into
-  an empty database, then run step 1 and step 2 before pointing the runtime at it.
+- Restore (§6.2): never use `pg_restore --disable-triggers`: it needs a superuser.
+  A full dump creates the triggers after the rows, so they do not reject them.
 - A runtime write path missing from the classification fails with SQLSTATE 42501
   (permission denied); the CI lane "Critical flows as the restricted runtime role"
   re-runs the critical real-Postgres suites as `sails_runtime` to catch it.

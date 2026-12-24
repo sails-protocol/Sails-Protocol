@@ -28,8 +28,10 @@ case "$*" in
   *to_regclass*) [ -z "${ASK_FAIL:-}" ] || exit 1; [ "${HAS_DB:-0}" = 1 ] && echo public._prisma_migrations ;;
   *pg_dump*) case "${DUMP:-ok}" in ok) echo PGDMP-complete ;; fail) echo PGDMP-partial; exit 1 ;; empty) ;; unreadable) echo garbage ;; esac ;;
   *"pg_restore --list"*) [ "${DUMP:-ok}" != unreadable ] || exit 1 ;;
-  *"information_schema.tables"*) echo "${TABLES:-0}" ;;
+  *"information_schema.tables"*) if [ -n "${TABLES_AFTER:-}" ] && grep -q 'pg_restore -h' "$CALL_LOG"; then echo "$TABLES_AFTER"; else echo "${TABLES:-0}"; fi ;;
   *"drop database"*) [ -z "${DROP_FAIL:-}" ] || exit 1 ;;
+  *"reassign owned"*) [ -z "${ROLE_FAIL:-}" ] || exit 1 ;;
+  *"pg_restore -h"*) [ -z "${LOAD_FAIL:-}" ] || exit 1 ;;
   "image inspect "*) [ -z "${NO_IMAGE:-}" ] || exit 1 ;;
   *"tar czf"*) # the evidence snapshot: write a real, empty archive where the kit expects it
     dir=""; name=""; prev=""
@@ -135,6 +137,32 @@ echo "current=old1" >"$WORK/home/state"; echo PGDMP >"$WORK/some.dump"; : >"$LOG
 boot="$(line_of 'run --rm .*bootstrap')"; rest="$(line_of 'pg_restore -h')"; again="$(grep -n 'run --rm .*bootstrap' "$LOG" | tail -1 | cut -d: -f1)"
 [ -n "$boot" ] && [ -n "$rest" ] && [ "$boot" -lt "$rest" ] && [ "$again" -gt "$rest" ] || fail "restore order is wrong: bootstrap=$boot pg_restore=$rest bootstrap-after=$again"
 pass "restore: roles created, then pg_restore, then ownership handed back"
+# The load has its own login: made before it, closed right after it, removed before the ownership step; never the administrator.
+R='restore_[0-9_]*'
+restore() { : >"$LOG"; ( PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" FAIL_ON="" SAILS_RESTORE_UNVERIFIED=1 SAILS_NODE_HOME="$WORK/home" bash deploy/self-host/sails-node restore "$WORK/some.dump" ) >"$WORK/out" 2>&1; }
+restore || fail "restore failed: $(tail -5 "$WORK/out")"
+made="$(line_of "create role $R login")"; rest="$(line_of "pg_restore -h 127.0.0.1 -U $R -d sails ")"; shut="$(line_of "alter role $R nologin")"; ended="$(line_of 'pg_terminate_backend')"; gone="$(line_of "revoke all on database sails from $R; drop role")"; again="$(grep -n 'run --rm .*bootstrap' "$LOG" | tail -1 | cut -d: -f1)"
+[ -n "$made" ] && [ -n "$rest" ] && [ -n "$shut" ] && [ -n "$ended" ] && [ -n "$gone" ] && [ "$made" -lt "$rest" ] && [ "$rest" -lt "$shut" ] && [ "$shut" -lt "$ended" ] && [ "$ended" -lt "$gone" ] && [ "$gone" -lt "$again" ] || fail "order of the load is wrong: create=$made pg_restore=$rest nologin=$shut terminate=$ended drop=$gone bootstrap=$again"
+if LOAD_FAIL=1 restore; then fail "restore succeeded although pg_restore failed"; fi
+shut="$(line_of "alter role $R nologin")"; undo="$(line_of "alter schema public owner to sails_migrator; drop owned by $R; drop role")"
+[ -n "$shut" ] && [ -n "$undo" ] && [ "$shut" -lt "$undo" ] || fail "a failed load was not undone: nologin=$shut undo=$undo"
+grep -q "the database is empty and you can retry" "$WORK/out" || fail "wrong message: $(tail -3 "$WORK/out")"
+grep -q 'run --rm .*migrate' "$LOG" && fail "the migration job ran after a failed load"
+if LOAD_FAIL=1 TABLES_AFTER=3 restore; then fail "restore succeeded although pg_restore failed"; fi
+grep -q "could not undo the load" "$WORK/out" || fail "tables were left and the kit did not say so: $(tail -3 "$WORK/out")"
+if ROLE_FAIL=1 restore; then fail "restore succeeded although the login of the load was not removed"; fi
+grep -q "could not remove the login of the load" "$WORK/out" || fail "wrong message: $(tail -3 "$WORK/out")"
+grep -q 'run --rm .*migrate' "$LOG" && fail "the migration job ran although the login of the load was not removed"
+pass "restore: the load has its own login, closed and removed after it; a failed load is undone and counted"
+cp "$S/db.env" "$WORK/db.env.keep"
+for missing in legacy admin.env migrate.env; do
+  case "$missing" in legacy) echo "DATABASE_URL=postgresql://sails:legacypw@postgres:5432/sails" >"$S/db.env" ;; *) mv "$S/$missing" "$WORK/moved" ;; esac
+  if restore; then fail "restore ran without the separate roles ($missing)"; fi
+  grep -q "no separate database roles" "$WORK/out" || fail "wrong refusal ($missing): $(tail -3 "$WORK/out")"
+  [ ! -s "$LOG" ] || fail "something was called before the refusal ($missing): $(cat "$LOG")"
+  case "$missing" in legacy) cp "$WORK/db.env.keep" "$S/db.env" ;; *) mv "$WORK/moved" "$S/$missing" ;; esac
+done
+pass "restore without the separate roles: refused before any call"
 : >"$LOG"
 ( PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" FAIL_ON="" NO_IMAGE=1 SAILS_RESTORE_UNVERIFIED=1 SAILS_NODE_HOME="$WORK/home" bash deploy/self-host/sails-node restore "$WORK/some.dump" ) >"$WORK/out" 2>&1 || fail "restore without images failed: $(tail -5 "$WORK/out")"
 build="$(line_of 'build --target')"; boot="$(line_of 'run --rm .*bootstrap')"
@@ -146,6 +174,8 @@ deep() { : >"$LOG"; ( PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" FAIL_ON="" TABLES=4
 deep || fail "verify-backup --deep failed: $(tail -5 "$WORK/out")"
 made="$(line_of 'create database verify_[0-9_]* connection limit 0')"; rest="$(line_of 'pg_restore -h')"; gone="$(line_of 'drop database verify_[0-9_]* with (force)')"
 [ -n "$made" ] && [ -n "$gone" ] && [ "$made" -lt "$rest" ] && [ "$rest" -lt "$gone" ] || fail "scratch database order is wrong: create=$made pg_restore=$rest drop=$gone"
+closed="$(line_of 'revoke all on database verify_[0-9_]* from public; alter database verify_[0-9_]* connection limit -1')"; own="$(line_of 'pg_restore -h 127.0.0.1 -U restore_[0-9_]* -d verify_')"; role="$(line_of 'drop role restore_[0-9_]*$')"
+[ -n "$closed" ] && [ -n "$own" ] && [ -n "$role" ] && [ "$made" -lt "$closed" ] && [ "$closed" -lt "$own" ] && [ "$gone" -lt "$role" ] || fail "the scratch load is wrong: closed=$closed pg_restore=$own drop role=$role"
 if deep 1; then fail "verify-backup --deep succeeded although the scratch database was not removed"; fi
 grep -q "could not remove the scratch database verify_" "$WORK/out" || fail "wrong message: $(tail -3 "$WORK/out")"
 pass "verify-backup --deep: scratch database closed from its creation, removed after the restore, and an error when it is not removed"
