@@ -640,9 +640,9 @@ comes; rehearsed above against a local instance via a throwaway
    ALTER SCHEMA public OWNER TO restore_load;
    ```
 
-   On a managed provider, where the administrator is not a superuser, first
-   run `GRANT restore_load TO <administrator>`: changing owners here and in
-   step 4 needs it.
+   On a managed provider, where the administrator is not a superuser, run
+   `GRANT restore_load TO <administrator>` after the `CREATE ROLE` and before
+   the `ALTER SCHEMA`: changing owners here and in step 4 needs it.
 3. `pg_restore -h <host> -p <port> -U restore_load -d sails_protocol \
    --no-owner --single-transaction --exit-on-error \
    sails_protocol_<timestamp>.dump` —
