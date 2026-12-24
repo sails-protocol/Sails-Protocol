@@ -1116,7 +1116,8 @@ export class DisputeService {
         authority.publicKey,
         trade.buyerId,
         trade.sellerId,
-        new Prisma.Decimal(escrowForBranch.lockedAmount),
+        // A refund-only deposit goes back at its recorded value, not at the amount the parties agreed on.
+        new Prisma.Decimal(depositIsRefundOnly(escrowForBranch) ? escrowForBranch.fundedAmount! : escrowForBranch.lockedAmount),
         escrowForBranch.asset as AssetType,
       )
     } else {

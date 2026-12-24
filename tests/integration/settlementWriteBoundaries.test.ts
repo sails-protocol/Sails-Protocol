@@ -260,6 +260,16 @@ describe('Settlement write boundaries (real PostgreSQL)', () => {
       await expect(disputes.getDisputeService().resolveDispute(dispute.id, dispute.arbiterId, ruling, undefined, undefined, bps, '00', new Date().toISOString(), 2)).rejects.toMatchObject({ code: 'DEPOSIT_REFUND_ONLY' })
     }
     expect((await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).ruling).toBeNull()
+
+    // The refund the arbiter decides is built on the recorded value, not on the amount the parties agreed on.
+    const { signAuthorityDecision } = require('../../src/modules/open-settlement/arbitration-authority')
+    const issuedAt = new Date().toISOString()
+    const signature = signAuthorityDecision({ disputeId: dispute.id, escrowId: c.escrow.id, appealRound: 0, authorityId: ARBITER_ID, outcome: 'REFUND', buyerBps: null, issuedAt }, arbiterKeypair.secretKey)
+    await disputes.getDisputeService().resolveDispute(dispute.id, ARBITER_ID, 'REFUND', undefined, undefined, undefined, signature, issuedAt)
+    const round = await prisma.escrowPendingTransaction.findFirstOrThrow({ where: { escrowId: c.escrow.id } })
+    const psbt = require('bitcoinjs-lib').Psbt.fromBase64(round.unsignedPsbtBase64)
+    expect(psbt.txOutputs).toHaveLength(1)
+    expect(Number(psbt.txOutputs[0].value)).toBe(250_000 - round.minerFeeSats!)
   })
 
   it("the seller's own refund of a deposit of another amount spends that output at its real value", async () => {
