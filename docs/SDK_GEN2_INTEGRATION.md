@@ -1,10 +1,12 @@
 # Gen-2 Bitcoin escrow integration: Sails Market and partner wallets
 
-This guide describes the Gen-2 integration and its current evidence. The server implementation on `main` is a **regtest candidate**. The complete Market journey, independent wallet onboarding, npm availability of the Gen-2 integration, and mainnet operation are **not established by this guide**.
+This guide describes the Gen-2 integration and its current evidence. **This guide publishes documentation only; the server on `main` is a regtest candidate; the Market journey and partner wallets are not yet validated end to end; not for mainnet or real funds.** Npm availability of the Gen-2 integration is also not established by this guide.
 
 For the existing developer entry point, see the [SDK Integration Guide](SDK_GUIDE.md) and the [stable SDK contract](API_STABLE.md). For the settlement rules and operations, see the [commitment pair API](E25_COMMITMENT_PAIR_API.md) and [Gen-2 reconciliation runbook](GEN2_SPEND_RECONCILIATION_RUNBOOK.md).
 
 ## What each component does
+
+Responsibilities in the target design, not an inventory of delivered features.
 
 | Component | Responsibility |
 | --- | --- |
@@ -13,7 +15,7 @@ For the existing developer entry point, see the [SDK Integration Guide](SDK_GUID
 | Compatible wallet or external signer (O3) | Controls its own keys and verifies what the user is about to authorize. The O3 returns proofs or signatures; it does not broadcast Bitcoin transactions. |
 | Sails node | Enforces the policy, records the deposit and authorized spend, and tracks settlement and reconciliation. The node does not generate the participant's private signing keys. |
 
-A partner's ability to pay or receive Bitcoin is distinct from its ability to sign a Gen-2 escrow. The integration is designed so a wallet can use the SDK without rewriting its key vault or implementing Taproot just to connect. A wallet can sign directly if its support has been verified, or hand the signing request to a compatible external signer. Neither route is a claim of universal wallet or hardware compatibility.
+A partner's ability to pay or receive Bitcoin is distinct from its ability to sign a Gen-2 escrow. The integration is designed so a wallet can use the SDK without rewriting its key vault or implementing Taproot just to connect. Two routes are planned: a wallet signs directly if its support has been verified, or hands the signing request to a compatible external signer. Both routes are intended paths, subject to proof for each wallet and SDK version. Neither is a claim of universal wallet or hardware compatibility.
 
 ## Path A: from the Sails Market
 
@@ -30,11 +32,13 @@ The following is the target interface. The existence of a server route or a stan
 
 ## Path B: from a partner wallet or app
 
+This section is a validation roadmap, not instructions for a published Gen-2 release.
+
 A partner may use its own interface with the SDK or adopt an optional set of UI components when that kit is available and verified. Existing React hooks are not an end-to-end Gen-2 UI kit. Do not infer native mobile or hardware support from a web demonstration.
 
-1. **Start with a supported release and endpoint.** The integration must name the npm package version and the Sails node or test environment it supports. Use documented public exports; do not import private workspace modules from a partner app.
+1. **Start with a target release (not yet published) and endpoint.** The integration must name the npm package version and the Sails node or test environment it supports. Use documented public exports; do not import private workspace modules from a partner app.
 2. **Present and resume the negotiation.** Use the appropriate session and state to display the user's own escrow steps and next action. Do not infer a completed settlement from a signer response alone.
-3. **Select a signing path before funding.** Use a compatible native signer only if it can meet the escrow policy, or use the approved external-signing path. If neither is available, do not offer a deposit.
+3. **Select a signing path before funding.** Use a compatible native signer only if it can meet the escrow policy, or use the proposed external-signing path. If neither is available, do not offer a deposit.
 4. **Validate the round trip.** Match the response to the request, chain and network, escrow, round and operation. Refuse responses that belong to another trade or environment, and keep cancellation and interruption distinct from settlement. A link transport used internally by the Market does not become a public partner API just because it appears in repository code.
 5. **Complete and recover.** Show the node's actual settlement state and provide the recovery instructions before funding. Keys remain in the signer or the user's wallet, never in the Market or the Sails node.
 
