@@ -265,7 +265,8 @@ export function Marketplace() {
       />
 
       {/* Discovery at the right moment: dismissible, back after 30 days (lib/discoveryCard.ts). */}
-      <MarketsDiscoveryCard className="mb-4" />
+      {/* Phones: after the list, so the first offer stays in the first viewport. */}
+      <MarketsDiscoveryCard className="mb-4 hidden md:flex" />
 
       <div>
         <AgentIntentionPanel
@@ -464,6 +465,8 @@ export function Marketplace() {
           </>
         )}
       </div>
+
+      <MarketsDiscoveryCard className="mt-4 md:hidden" />
 
       <FilterPanel
         open={filterPanelOpen}

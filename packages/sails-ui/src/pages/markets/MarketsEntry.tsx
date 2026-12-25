@@ -6,7 +6,7 @@
  * - MarketsDiscoveryCard: a small card in the Market, shown until dismissed, then hidden for 30 days.
  * - MarketsCallToAction: the same invitation in natural places (empty offer list, Perfil).
  */
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import { UsersRound, X } from 'lucide-react'
 import { MarketPortal, type MarketPortalAction, type MarketPortalCopy } from '../../components/markets/MarketPortal'
@@ -59,12 +59,13 @@ export function MarketPortalButton({ className }: { className?: string }) {
 
 export function MarketsDiscoveryCard({ className }: { className?: string }) {
   const [visible, setVisible] = useState(() => shouldShowDiscovery(Date.now(), readDiscoveryDismissedAt()))
+  const titleId = useId()
   if (!visible) return null
   return (
-    <aside aria-labelledby="markets-discovery-title" className={cn('flex items-start gap-3 rounded-lg bg-brand-surface p-3', className)}>
+    <aside aria-labelledby={titleId} className={cn('flex items-start gap-3 rounded-lg bg-brand-surface p-3', className)}>
       <ActionIcon icon={MARKET_ACTION_ICON.explore} />
       <div className="min-w-0 flex-1">
-        <h2 id="markets-discovery-title" className="text-sm font-medium text-brand-text">{t('markets.discovery.title')}</h2>
+        <h2 id={titleId} className="text-sm font-medium text-brand-text">{t('markets.discovery.title')}</h2>
         <p className="mt-0.5 text-caption text-brand-text-secondary">{marketsValueLine()}</p>
         <div className="mt-2 flex flex-wrap gap-2">
           <Link to={MARKETS_ROUTES.explore} className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'touch:min-h-11 h-auto min-h-9 max-w-full whitespace-normal')}>{t('markets.action.explore')}</Link>
