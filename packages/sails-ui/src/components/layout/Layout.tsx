@@ -14,6 +14,7 @@ import { cn } from '../../lib/utils'
 import { hasSeenOnboarding, markOnboardingSeen } from '../../lib/onboarding'
 import { SailsLogo } from '../brand/SailsLogo'
 import { useNavPosition } from '../../lib/navPosition'
+import { pageTitle } from '../../lib/pageTitle'
 import { t } from '../../i18n'
 import { isDemoMode } from '../../lib/demoMarkers'
 import { SkipLink } from './SkipLink'
@@ -35,6 +36,7 @@ export function Layout() {
   // Settings → Aparência → "Posição do menu"; only changes the layout from 1024 px (lg).
   const [navPosition] = useNavPosition()
   const topNav = navPosition === 'top'
+  useEffect(() => { document.title = pageTitle(location.pathname) }, [location.pathname])
 
   // First-time onboarding (2026-08-04) — owned here rather than inside
   // OnboardingTour itself, since Layout already knows `user` and wraps
