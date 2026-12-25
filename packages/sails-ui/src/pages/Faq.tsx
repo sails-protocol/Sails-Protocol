@@ -92,6 +92,24 @@ function Extra({ id }: { id: FaqExtra }) {
       />
     )
   }
+  if (id === 't5') {
+    return (
+      <FaqTable
+        caption={k('faq.t5.caption')}
+        cols={[k('faq.t5.col.word'), k('faq.t5.col.meaning')]}
+        rows={[1, 2, 3, 4, 5, 6, 7].map((n) => [k(`faq.t5.w${n}`), k(`faq.t5.m${n}`)])}
+      />
+    )
+  }
+  if (id === 't6') {
+    return (
+      <FaqTable
+        caption={k('faq.t6.caption')}
+        cols={[k('faq.t6.col.case'), k('faq.t6.col.todo')]}
+        rows={[1, 2, 3, 4].map((n) => [k(`faq.t6.c${n}`), k(`faq.t6.d${n}`)])}
+      />
+    )
+  }
   // D1: the person acts on "Pagamento enviado". D2: the dashed links are branches that may not happen.
   const steps: FlowStep[] = id === 'd1'
     ? [1, 2, 3, 4, 5].map((n) => ({ label: k(`faq.d1.s${n}`), yours: n === 3 }))
