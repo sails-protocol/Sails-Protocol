@@ -27,7 +27,8 @@ export function StatusFooter() {
   const status = useNodeConnection()
   const demo = isDemoMode()
   const [demoOpen, setDemoOpen] = useState(false)
-  const link = 'rounded-sm text-brand-text-secondary hover:text-brand-text underline-offset-2 hover:underline'
+  // 24 px high with a mouse (the bar keeps its 32), 44 on touch: laid out, so targets on wrapped lines never overlap.
+  const link = 'inline-flex min-h-6 touch:min-h-11 items-center rounded-sm text-brand-text-secondary hover:text-brand-text underline-offset-2 hover:underline'
   const soon = (label: string) => (
     <span className="text-brand-text-muted">
       {label} ({t('common.soon')})
@@ -42,13 +43,13 @@ export function StatusFooter() {
     {demo && openDemo('medium:hidden mx-auto flex min-h-11 items-center px-3 text-caption -mt-[calc(6rem+env(safe-area-inset-bottom))] mb-[calc(5rem+env(safe-area-inset-bottom))]')}
     <footer
       aria-label={t('shell.footer.label')}
-      className="hidden medium:flex lg:sticky lg:bottom-0 z-30 min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-brand-border-subtle bg-brand-bg/95 px-4 py-1 text-caption backdrop-blur"
+      className="hidden medium:flex lg:sticky lg:bottom-0 z-30 min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-1 touch:gap-y-0 border-t border-brand-border-subtle bg-brand-bg/95 px-4 py-1 text-caption backdrop-blur"
     >
       <span className="inline-flex items-center gap-1.5 text-brand-text-secondary">
         <span aria-hidden="true" className={cn('size-2 rounded-full', demo ? 'bg-brand-text-muted' : DOT[status])} />
-        {demo ? openDemo('touch:hit-area') : t('shell.footer.nodeStatus', { status: t(`settings.network.status.${status}`) })}
+        {demo ? openDemo('') : t('shell.footer.nodeStatus', { status: t(`settings.network.status.${status}`) })}
       </span>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 touch:gap-y-0">
         <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" className={link}>
           {t('shell.footer.docs')}<span className="sr-only">{getLocale() === 'en' ? '' : ` ${t('shell.safetyCenter.inEnglish')}`} {t('shell.safetyCenter.newTab')}</span>
         </a>
