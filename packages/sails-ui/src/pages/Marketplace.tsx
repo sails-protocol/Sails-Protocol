@@ -8,7 +8,7 @@ import { countActiveFilters } from '../lib/filters'
 import { isTradableCurrency } from '../lib/currency'
 import { OfferCard } from '../components/marketplace/OfferCard'
 import { OfferTable } from '../components/marketplace/OfferTable'
-import { compareOffers, isOwnOffer, offerAcceptsUsdAmount } from '../components/marketplace/offerList'
+import { compareOffers, isOwnOffer, offerAcceptsUsdAmount, offerSideFor } from '../components/marketplace/offerList'
 import { CountBadge, MobileField, MobileFiltersSheet } from '../components/marketplace/MobileFiltersSheet'
 import { AssetPicker } from '../components/marketplace/AssetPicker'
 import { CurrencyPicker } from '../components/marketplace/CurrencyPicker'
@@ -39,6 +39,7 @@ import { readDefaultMarketChoice, useVisibleMarkets } from './markets/shared'
 import { defaultMarketTarget } from '../lib/myMarkets'
 import { t } from '../i18n'
 
+// What the visitor wants to do, the same word as the button on each offer. `offerSideFor` turns it into the offer's side.
 const SIDE_FILTERS: { value: TradeSide | 'Todos'; label: () => string }[] = [
   { value: 'Todos', label: () => t('market.side.all') },
   { value: 'BUY', label: () => t('labels.side.buy') },
@@ -131,7 +132,7 @@ export function Marketplace() {
   useEffect(() => {
     let cancelled = false
     setLoadingOffers(true)
-    fetchOffers(asset, side)
+    fetchOffers(asset, offerSideFor(side))
       .then(({ offers, hadError }) => {
         if (cancelled) return
         // Demo: offers published inside a market are listed only in that market.
@@ -185,7 +186,7 @@ export function Marketplace() {
       if (o.status !== 'ACTIVE') return false
       if (asset !== 'Todos' && o.asset !== asset) return false
       if (currency !== 'Todas' && o.fiatCurrency !== currency) return false
-      if (side !== 'Todos' && o.side !== side) return false
+      if (side !== 'Todos' && o.side !== offerSideFor(side)) return false
       if (search && !o.user.displayName?.toLowerCase().includes(search.toLowerCase())) return false
       if (filters.negotiableOnly && o.blockedRelationship) return false
       if (filters.previouslyTradedOnly && !o.tradedWithCurrentUser) return false
@@ -249,7 +250,8 @@ export function Marketplace() {
         // The market portal (DECISIONS.md "Modelo mundo aberto"): discreet, next to the title; Mercado aberto is the default.
         titleAside={<MarketPortalButton />}
         // Only the count is a live region (announced as filters change); the attribution is static.
-        meta={<><span role="status">{loadingOffers ? t('market.results.loading') : offers.length === 0 ? t('market.results.countZero') : t('market.results.count', { count: countOf(offers.length) })}</span> · Powered by Satsails</>}
+        // A failed read has no count: "0 ofertas" would state something the node did not say.
+        meta={<><span role="status">{loadingOffers ? t('market.results.loading') : offersError && offers.length === 0 ? null : <>{offers.length === 0 ? t('market.results.countZero') : t('market.results.count', { count: countOf(offers.length) })}</>}</span>{(loadingOffers || !offersError || offers.length > 0) && ' · '}Powered by Satsails</>}
         // Desktop: the side segment sits with the page title, which keeps every other filter plus sort and
         // search on one bar row at 1280. One solid primary per screen: signed out, that is the topbar's
         // "Conectar wallet" (it unlocks every action), so "Nova oferta" goes tonal until there is a session.
@@ -263,7 +265,8 @@ export function Marketplace() {
       />
 
       {/* Discovery at the right moment: dismissible, back after 30 days (lib/discoveryCard.ts). */}
-      <MarketsDiscoveryCard className="mb-4" />
+      {/* Phones: after the list, so the first offer stays in the first viewport. */}
+      <MarketsDiscoveryCard className="mb-4 hidden md:flex" />
 
       <div>
         <AgentIntentionPanel
@@ -303,10 +306,12 @@ export function Marketplace() {
         </Button>
       </div>
 
-      {/* One control row on the page background, never wrapping. lg+: every picker, Filtros (drawer) and
+      {/* One control row on the page background. It wraps only when enlarged text leaves less room than the row needs:
+          the container limits are in rem, so at normal text size no width reaches them. lg+: every picker, Filtros (drawer) and
           search on the left, sort on the right; the search shrinks first. md: the main pickers, one
           Filtros button opening the same sheet as mobile (payment, search and the advanced filters), sort. */}
-      <div className="hidden md:flex mt-4 gap-2 items-center">
+      <div className="@container">
+      <div className="hidden md:flex @max-xl:flex-wrap lg:@max-[54rem]:flex-wrap mt-4 gap-2 items-center">
         <AssetPicker value={asset} onChange={setAsset} />
         <CurrencyPicker value={currency} onChange={setCurrency} />
         <div className="hidden lg:block">
@@ -355,6 +360,7 @@ export function Marketplace() {
             not a second source of truth. Right-aligned, apart from the filters. */}
         {sortSelect('ml-auto w-auto min-w-0 shrink-0')}
       </div>
+      </div>
 
       <MobileFiltersSheet
         open={mobileFiltersOpen}
@@ -365,7 +371,8 @@ export function Marketplace() {
         footer={<>
           <Button variant="outline" onClick={() => clearAll()} disabled={!hasAnyFilter} className="flex-1 min-h-11 text-sm">{t('market.clear')}</Button>
           <Button onClick={() => setMobileFiltersOpen(false)} className="flex-1 min-h-11 text-sm">
-            {loadingOffers ? t('market.results.show') : offers.length === 0 ? t('market.results.showCountZero') : t('market.results.showCount', { count: countOf(offers.length) })}
+            {/* A failed read has no count to show. */}
+            {loadingOffers || (offersError && offers.length === 0) ? t('market.results.show') : offers.length === 0 ? t('market.results.showCountZero') : t('market.results.showCount', { count: countOf(offers.length) })}
           </Button>
         </>}
       >
@@ -458,6 +465,8 @@ export function Marketplace() {
           </>
         )}
       </div>
+
+      <MarketsDiscoveryCard className="mt-4 md:hidden" />
 
       <FilterPanel
         open={filterPanelOpen}

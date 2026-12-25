@@ -127,8 +127,10 @@ Regras de aplicação (2026-11-21; consolidam as regras acima e o `DECISIONS.md`
   (`SIDE_SEGMENT_SELECTED`, `segmentItemClass(selecionado, side)`); o lado não
   selecionado fica com texto secundário e a seta na cor base. Texto `-fg` no
   thumb branco do claro ≥ 6.00 (compra) e ≥ 6.19 (venda), porque o thumb é a
-  superfície; no escuro o thumb é translúcido e o par ainda não foi medido
-  (medir em `/dev/design-system`). "Sua oferta" fica neutra.
+  superfície. No escuro o thumb é translúcido e o `-fg` media só 3.70 / 3.16 /
+  2.76 (venda) sobre fundo, superfície e elevado: ali o texto usa um tom mais
+  claro do lado, `--segment-buy` / `--segment-sell` (≥ 4.5:1 nos três; trava em
+  `tests/contrast.test.ts`). "Sua oferta" fica neutra.
 - **Status = tint + ícone + rótulo.** Chips e badges usam `TONE_CLASS` com o
   ícone do estado (`TradeStatusBadge`, `EscrowStatusBadge`, `OfferStatusBadge`);
   avisos usam `Alert` (tint + ícone, sem borda). Nenhum status novo nasce só com
@@ -963,7 +965,7 @@ atenção, encerrado, sem total; claro e escuro).
 - **Downloads** (`lib/tradeRecord.ts`): recibo só de negociação concluída; CSV por período, com as em andamento; sem chat, dados bancários nem evidências de disputa.
 - **Repasse:** quatro estados, nesta ordem: a receber, programado, enviado, confirmado.
 - **Validação pendente:** o extrato da Console só foi visto com dados simulados; o registro da negociação ainda não foi visto com backend real.
-- **Idiomas:** os textos `record.*` em en, es, fr e de aguardam revisão nativa.
+- **Idiomas:** os textos `record.*` seguem a regra "Os cinco idiomas saem juntos"; a revisão nativa é desejável, não obrigatória.
 
 ## 6. Guarda e exceções
 
@@ -1092,15 +1094,15 @@ menu), escrow, wallet, tickers e redes. Tratamento: en "you"; es "tú"; fr
 "vous"; de "du" (provisório, para o Architect). Frases em caixa normal em
 todos os idiomas (o alemão mantém a maiúscula dos substantivos).
 
-**Revisão nativa obrigatória antes de publicar.** As chaves das áreas
+**Os cinco idiomas saem juntos** (DECISIONS.md, 2026-12-07). As chaves das áreas
 dinheiro (`money`), disputa (`dispute`), prazo e temporizador do escrow
 (`deadline`), explicação da reputação (`reputation`), custódia (`custody`) e
 diálogos de confirmação (`confirmation`) ficam listadas em `review` no arquivo
 da área e somadas em `NEEDS_NATIVE_REVIEW` (`i18n/catalog.ts`;
-`tests/i18n.test.ts` imprime a lista). **Esses textos não vão para produção em
-en, es, fr ou de antes da revisão de um falante nativo** (DECISIONS.md: "textos
-de dinheiro e de disputa sem revisão nativa ficam fora da publicação"). Quando
-um falante revisar, a chave sai da lista no mesmo commit, com o nome de quem
+`tests/i18n.test.ts` imprime a lista). A lista marca os textos sensíveis; não
+segura a publicação. A revisão de IA é identificada assim, nunca como nativa.
+Os textos financeiros precisam ter uma segunda revisão independente (CTO,
+2026-12-24); esta regra não diz que ela já foi feita. Quando um falante nativo revisar, a chave sai da lista no mesmo commit, com o nome de quem
 revisou na mensagem.
 
 **Textos longos.** O alemão e o francês são até 35 % mais longos: rótulos

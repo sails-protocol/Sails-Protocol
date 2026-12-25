@@ -11,6 +11,10 @@ export default defineArea(
     'common.copied': 'Copiado',
     'common.copyFailed': 'Não foi possível copiar. Selecione o texto e copie manualmente.',
     'common.notifications': 'Notificações',
+    'common.pageFailed.title': 'Esta página não abriu',
+    'common.pageFailed.body': 'Verifique a internet e recarregue. Se você acabou de enviar algo, confira se já aparece antes de repetir. Pode ser preciso entrar de novo.',
+    'common.pageFailed.offline': 'Você parece estar sem internet. Recarregue quando a conexão voltar.',
+    'common.pageFailed.reload': 'Recarregar a página',
   },
   {
     en: {
@@ -22,6 +26,10 @@ export default defineArea(
       'common.copied': 'Copied',
       'common.copyFailed': 'Could not copy. Select the text and copy it manually.',
       'common.notifications': 'Notifications',
+      'common.pageFailed.title': 'This page did not open',
+      'common.pageFailed.body': 'Check your connection and reload. If you just sent something, check whether it is already there before repeating it. You may need to sign in again.',
+      'common.pageFailed.offline': 'You seem to be offline. Reload when the connection is back.',
+      'common.pageFailed.reload': 'Reload the page',
     },
     es: {
       'common.loading': 'Cargando…',
@@ -32,6 +40,10 @@ export default defineArea(
       'common.copied': 'Copiado',
       'common.copyFailed': 'No se pudo copiar. Selecciona el texto y cópialo manualmente.',
       'common.notifications': 'Notificaciones',
+      'common.pageFailed.title': 'Esta página no se abrió',
+      'common.pageFailed.body': 'Revisa tu conexión y recarga. Si acabas de enviar algo, comprueba si ya aparece antes de repetirlo. Puede que tengas que volver a entrar.',
+      'common.pageFailed.offline': 'Parece que no tienes conexión. Recarga cuando vuelva.',
+      'common.pageFailed.reload': 'Recargar la página',
     },
     fr: {
       'common.loading': 'Chargement…',
@@ -42,6 +54,10 @@ export default defineArea(
       'common.copied': 'Copié',
       'common.copyFailed': 'Impossible de copier. Sélectionnez le texte et copiez-le manuellement.',
       'common.notifications': 'Notifications',
+      'common.pageFailed.title': 'Cette page ne s’est pas ouverte',
+      'common.pageFailed.body': 'Vérifiez votre connexion et rechargez. Si vous venez d’envoyer quelque chose, vérifiez s’il apparaît déjà avant de recommencer. Vous devrez peut-être vous reconnecter.',
+      'common.pageFailed.offline': 'Vous semblez être hors ligne. Rechargez quand la connexion sera rétablie.',
+      'common.pageFailed.reload': 'Recharger la page',
     },
     de: {
       'common.loading': 'Wird geladen…',
@@ -52,6 +68,10 @@ export default defineArea(
       'common.copied': 'Kopiert',
       'common.copyFailed': 'Kopieren nicht möglich. Markiere den Text und kopiere ihn von Hand.',
       'common.notifications': 'Benachrichtigungen',
+      'common.pageFailed.title': 'Diese Seite wurde nicht geöffnet',
+      'common.pageFailed.body': 'Prüfe deine Verbindung und lade neu. Wenn du gerade etwas gesendet hast, prüfe, ob es schon da ist, bevor du es wiederholst. Eventuell musst du dich erneut anmelden.',
+      'common.pageFailed.offline': 'Du scheinst offline zu sein. Lade neu, sobald die Verbindung wieder da ist.',
+      'common.pageFailed.reload': 'Seite neu laden',
     },
   },
 )

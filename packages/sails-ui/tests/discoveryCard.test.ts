@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { DISCOVERY_SNOOZE_DAYS, shouldShowDiscovery } from '../src/lib/discoveryCard'
 
 const NOW = Date.parse('2026-11-21T12:00:00Z')
@@ -14,5 +16,19 @@ describe('markets discovery card', () => {
   })
   it('an unreadable stored value shows the card instead of hiding it forever', () => {
     expect(shouldShowDiscovery(NOW, 'not a date')).toBe(true)
+  })
+})
+
+// The Market mounts one card for phones and one for wider screens; a private useState in each brought the closed card
+// back when the window crossed the breakpoint. The shared behaviour itself: discoveryCardShared.test.ts.
+describe('the two cards of the Market', () => {
+  const read = (p: string) => readFileSync(join(__dirname, '../src/pages', p), 'utf8')
+
+  it('are both mounted, and neither keeps its own visibility', () => {
+    expect(read('Marketplace.tsx').match(/<MarketsDiscoveryCard /g)).toHaveLength(2)
+    const entry = read('markets/MarketsEntry.tsx')
+    expect(entry).not.toMatch(/useState\(/)
+    expect(entry).toMatch(/const visible = useDiscoveryVisible\(\)/)
+    expect(entry).toMatch(/onClick=\{\(\) => dismissDiscovery\(Date\.now\(\)\)\}/)
   })
 })

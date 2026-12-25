@@ -1,4 +1,4 @@
-import { isNavActive, LEGACY_REDIRECTS, legacyRedirect, TRADES_ROUTES } from '../src/components/layout/navMatch'
+import { isNavActive, LEGACY_REDIRECTS, legacyRedirect, opensAtTop, TRADES_ROUTES } from '../src/components/layout/navMatch'
 
 // Same shape as NAV_ITEMS' Trades entry (layout/Sidebar.tsx).
 const TRADES = { to: TRADES_ROUTES.active, also: ['/trade'] }
@@ -56,5 +56,28 @@ describe('legacy redirects', () => {
 
   it('never redirects to another legacy address (no loops)', () => {
     for (const to of Object.values(LEGACY_REDIRECTS)) expect(LEGACY_REDIRECTS[to]).toBeUndefined()
+  })
+})
+
+describe('a followed link opens the page at its top', () => {
+  const at = (pathname: string, hash = '') => ({ pathname, hash })
+
+  it('scrolls when the person goes to another page', () => {
+    expect(opensAtTop('/trades', at('/profile'), 'PUSH')).toBe(true)
+    expect(opensAtTop('/disputes', at('/trades/disputes'), 'REPLACE')).toBe(true)
+  })
+
+  it('stays put on back and forward, and when the page brings its own anchor into view', () => {
+    expect(opensAtTop('/profile', at('/trades'), 'POP')).toBe(false)
+    expect(opensAtTop('/settings', at('/settings/help/faq', '#faq-escrow'), 'PUSH')).toBe(false)
+  })
+
+  it('stays put when the layout remounts on the same page (language change)', () => {
+    expect(opensAtTop('/settings', at('/settings'), 'PUSH')).toBe(false)
+  })
+
+  it('stays put when the sign-in dialog opens, and when it closes over the same page', () => {
+    expect(opensAtTop('/', at('/login'), 'PUSH')).toBe(false)
+    expect(opensAtTop('/', at('/'), 'REPLACE')).toBe(false)
   })
 })

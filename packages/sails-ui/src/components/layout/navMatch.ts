@@ -46,3 +46,12 @@ export function legacyRedirect(location: { pathname: string; search?: string; ha
   const pathname = LEGACY_REDIRECTS[location.pathname.replace(/\/+$/, '') || '/']
   return pathname ? { pathname, search: location.search ?? '', hash: location.hash ?? '' } : null
 }
+
+/**
+ * Whether a navigation opens another page, shown from its top. Back and forward (POP) keep the browser's own position, a
+ * hash is the page's to bring into view, and /login is a dialog over the page the person is on (`from`), so opening and
+ * closing it stays put.
+ */
+export function opensAtTop(from: string, to: { pathname: string; hash: string }, navigation: 'POP' | 'PUSH' | 'REPLACE'): boolean {
+  return navigation !== 'POP' && !to.hash && to.pathname !== '/login' && to.pathname !== from
+}

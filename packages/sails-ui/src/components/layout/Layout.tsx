@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Link, Outlet, useLocation } from 'react-router'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Link, Outlet, useLocation, useNavigationType } from 'react-router'
 import { StatusFooter } from './StatusFooter'
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
@@ -7,16 +7,18 @@ import { BottomNav } from './BottomNav'
 import { AccountMenu } from './AccountMenu'
 import { OnboardingTour } from '../onboarding/OnboardingTour'
 import { NodeUnreachableBanner } from './NodeUnreachableBanner'
-import { TRADES_ROUTES } from './navMatch'
+import { opensAtTop, TRADES_ROUTES } from './navMatch'
 import { useAuth } from '../../context/AuthContext'
 import { buttonVariants } from '../ui/button'
 import { cn } from '../../lib/utils'
 import { hasSeenOnboarding, markOnboardingSeen } from '../../lib/onboarding'
 import { SailsLogo } from '../brand/SailsLogo'
 import { useNavPosition } from '../../lib/navPosition'
+import { pageTitle } from '../../lib/pageTitle'
 import { t } from '../../i18n'
 import { isDemoMode } from '../../lib/demoMarkers'
 import { SkipLink } from './SkipLink'
+import { PageBoundary } from './PageBoundary'
 
 /** What Layout hands its pages via `useOutletContext` (Configurações' "Rever tour"). */
 export interface LayoutOutletContext {
@@ -32,9 +34,18 @@ export function Layout() {
   // signal exists on both breakpoints.
   const { user } = useAuth()
   const location = useLocation()
+  const navigation = useNavigationType()
+  // The page the person is on. A language change remounts this layout with the same page, so it does not scroll.
+  const page = useRef(location.pathname)
+  useLayoutEffect(() => {
+    if (opensAtTop(page.current, location, navigation)) window.scrollTo(0, 0)
+    if (location.pathname !== '/login') page.current = location.pathname
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the page changes, not its query or hash
+  }, [location.pathname])
   // Settings → Aparência → "Posição do menu"; only changes the layout from 1024 px (lg).
   const [navPosition] = useNavPosition()
   const topNav = navPosition === 'top'
+  useEffect(() => { document.title = pageTitle(location.pathname) }, [location.pathname])
 
   // First-time onboarding (2026-08-04) — owned here rather than inside
   // OnboardingTour itself, since Layout already knows `user` and wraps
@@ -100,7 +111,9 @@ export function Layout() {
             dense market/table content still benefits from a line-length
             cap, just a less conservative one now that a sidebar exists. */}
         <main id="main-content" tabIndex={-1} className="w-full medium:flex-1 max-w-7xl mx-auto px-4 md:px-6 xl:px-8 py-6 pb-[calc(6rem+env(safe-area-inset-bottom))] medium:pb-8">
-          <Outlet key={reloadKey} context={{ replayTour: () => setTourOpen(true) } satisfies LayoutOutletContext} />
+          <PageBoundary>
+            <Outlet key={reloadKey} context={{ replayTour: () => setTourOpen(true) } satisfies LayoutOutletContext} />
+          </PageBoundary>
         </main>
         <StatusFooter />
       </div>

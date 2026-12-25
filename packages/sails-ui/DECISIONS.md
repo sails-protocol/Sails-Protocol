@@ -507,6 +507,20 @@ Origem: áudios do PO (22/11) organizados pela sessão de UI (`ui-mercados-audio
 - A comunidade aponta erros pelo suporte. O endereço está escolhido, mas ainda não está ativo: na tela "Suporte" segue como "Em breve" até o canal receber mensagens.
 - A lista `NEEDS_NATIVE_REVIEW` continua como marcação dos textos sensíveis, para priorizar correções.
 
+## Regras da auditoria da interface (PO, 2026-12-25)
+
+Cumpridas pelos ajustes de tela do mesmo lote:
+
+- **Cada página tem o seu título na aba do navegador.** Oferta e mercado ainda usam o título geral.
+- **Cada página abre no topo.** Voltar devolve a posição de antes.
+
+Metas, ainda não cumpridas em todas as telas:
+
+- **Botão desativado diz o que falta**, em texto ao lado ou abaixo dele.
+- **Ao trocar de página, o foco do teclado vai para o título ou para o conteúdo.**
+- **Área que rola por dentro nunca move a página.** O chat do trade ainda move.
+- **Texto ampliado é conferido também em 1280 px e em tamanhos intermediários**, sem rolagem horizontal, pelo tamanho de letra do navegador, como em `scripts/layout-audit.mjs`. Hoje esse script confere texto ampliado só a 200%, e só até 1024 px.
+
 ## Pendente de decisão (não tratar como fechado)
 
 - Itens do `DESIGN_SYSTEM.md` ainda marcados como provisórios e que não entraram no pacote de 21/11 seguem provisórios.
