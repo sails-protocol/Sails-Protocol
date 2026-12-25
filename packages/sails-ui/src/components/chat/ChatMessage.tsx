@@ -1,5 +1,5 @@
 import type { Message } from '../../types'
-import { formatTime } from '../../lib/format'
+import { formatMessageTime } from '../../lib/format'
 import { RISK_PATTERN_LABEL } from '../../lib/socialEngineering'
 import { InfoTooltip } from '../ui/InfoTooltip'
 import { t } from '../../i18n'
@@ -41,7 +41,7 @@ export function ChatMessage({ message, isMine }: { message: Message; isMine: boo
         <span className="text-xs text-brand-text-muted mb-0.5 ml-1">{message.sender.displayName}</span>
       )}
       <div
-        className={`max-w-[75%] rounded-xl px-3.5 py-2 text-sm ${
+        className={`max-w-[75%] rounded-xl px-3.5 py-2 text-sm [overflow-wrap:anywhere] ${
           message.decryptionFailed
             ? 'bg-brand-elevated border border-dashed border-brand-border text-brand-text-muted italic'
             : isProof
@@ -67,14 +67,14 @@ export function ChatMessage({ message, isMine }: { message: Message; isMine: boo
         {!isMedia && (
           <span className="inline-flex items-start gap-1">
             {isEncrypted && !message.decryptionFailed && <Lock className="size-icon-xs mt-0.5 shrink-0 opacity-70" />}
-            <span>{message.content}</span>
+            <span className="min-w-0">{message.content}</span>
           </span>
         )}
         {isMedia && message.content && (
           <div className={`text-xs px-1.5 pt-1 ${isMine ? 'text-brand-on-info/80' : 'text-brand-text-muted'}`}>{message.content}</div>
         )}
       </div>
-      <span className="text-xs text-brand-text-muted mt-0.5">{formatTime(message.createdAt)}</span>
+      <span className="text-xs text-brand-text-muted mt-0.5">{formatMessageTime(message.createdAt)}</span>
     </div>
   )
 }

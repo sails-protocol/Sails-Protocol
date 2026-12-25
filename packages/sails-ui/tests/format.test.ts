@@ -1,4 +1,4 @@
-import { formatAmount, formatDateTime, formatMonthYear, formatNumber, formatUsdExact } from '../src/lib/format'
+import { formatAmount, formatDateTime, formatMessageTime, formatMonthYear, formatNumber, formatTime, formatUsdExact } from '../src/lib/format'
 
 describe('formatMonthYear (Membro desde)', () => {
   it('shows month and year in pt-BR', () => {
@@ -59,4 +59,14 @@ it('formatNumber writes exactly what toLocaleString writes, in every language', 
     for (const o of options) for (const n of [0, 0.0015, 1.002, 97104, 1234567.891, -3]) expect(formatNumber(n, o)).toBe(n.toLocaleString(locale, o))
   }
   setLocalePreference('pt-BR')
+})
+
+describe('formatMessageTime (chat)', () => {
+  const now = new Date(2026, 11, 25, 9, 0)
+  const at = (d: number, h: number) => new Date(2026, 11, d, h, 5).toISOString()
+  it('shows only the time today and the day with it otherwise', () => {
+    expect(formatMessageTime(at(25, 8), now)).toBe(formatTime(at(25, 8)))
+    expect(formatMessageTime(at(24, 8), now)).toBe(formatDateTime(at(24, 8), now))
+    expect(formatMessageTime(at(24, 8), now)).toContain('24/12')
+  })
 })

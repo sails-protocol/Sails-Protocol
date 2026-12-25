@@ -48,6 +48,11 @@ export function formatTime(iso: string): string {
   return new Date(iso).toLocaleTimeString(LOCALE(), { hour: '2-digit', minute: '2-digit' })
 }
 
+/** Chat: only the time today, day and time otherwise, so an old message never reads as a recent one. */
+export function formatMessageTime(iso: string, now: Date = new Date()): string {
+  return new Date(iso).toDateString() === now.toDateString() ? formatTime(iso) : formatDateTime(iso, now)
+}
+
 /** Exact USD decimal string from the record (e.g. "1.002" -> US$ 1,002), never rounded to cents. Same style as formatPrice. */
 export function formatUsdExact(decimal: string): string {
   const n = Number(decimal)
