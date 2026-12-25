@@ -71,7 +71,8 @@ export function SettingsRow({ icon: Icon, label, description, value, control, on
         {description && <span className="block text-xs text-brand-text-muted mt-0.5">{description}</span>}
       </span>
       {planned ? (
-        <Badge variant="outline" className="shrink-0 border-transparent bg-brand-tonal font-medium text-brand-text-secondary">{plannedLabel}</Badge>
+        // Below sm the badge goes under the text: beside it, a long description was left with a third of the width.
+        <span className="shrink-0 max-sm:basis-full max-sm:pl-12"><Badge variant="outline" className="border-transparent bg-brand-tonal font-medium text-brand-text-secondary">{plannedLabel}</Badge></span>
       ) : (
         <>
           {value !== undefined && <span className="text-sm text-brand-text-secondary text-right shrink-0 max-w-[50%] break-words">{value}</span>}
