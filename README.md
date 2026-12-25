@@ -3,9 +3,9 @@
 > **Execution strategy:** [Sails Native Execution Architecture](docs/engineering/SAILS_NATIVE_EXECUTION_ARCHITECTURE.md) records the approved progressive engineering direction; it does not change protocol semantics, custody boundaries or authorize target adoption.
 
 [![npm version](https://img.shields.io/npm/v/@satsails/p2p-trading-sdk.svg)](https://www.npmjs.com/package/@satsails/p2p-trading-sdk)
-[![CI](https://github.com/alan-schramm/Sails-Protocol/actions/workflows/ci.yml/badge.svg)](https://github.com/alan-schramm/Sails-Protocol/actions/workflows/ci.yml)
+[![CI](https://github.com/sails-protocol/Sails-Protocol/actions/workflows/ci.yml/badge.svg)](https://github.com/sails-protocol/Sails-Protocol/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![Architecture Diagrams](https://img.shields.io/badge/architecture-diagrams-informational.svg)](https://alan-schramm.github.io/Sails-Protocol/)
+[![Architecture Diagrams](https://img.shields.io/badge/architecture-diagrams-informational.svg)](https://sails-protocol.github.io/Sails-Protocol/)
 
 **Sails Protocol is an Economic Coordination Protocol.**
 
