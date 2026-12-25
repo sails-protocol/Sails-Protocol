@@ -4,7 +4,7 @@
  * Only the strip scrolls, never the page.
  */
 import { useEffect, type RefObject } from 'react'
-import { EDGE_REM, hiddenSides, scrollToShow } from '../lib/scrollEdges'
+import { EDGE_PX, hiddenSides, scrollToShow } from '../lib/scrollEdges'
 
 const CURRENT = '[aria-pressed="true"], [aria-selected="true"], [aria-current="page"]'
 const measure = (el: HTMLElement) => ({ left: el.scrollLeft, width: el.clientWidth, content: el.scrollWidth })
@@ -12,9 +12,8 @@ const measure = (el: HTMLElement) => ({ left: el.scrollLeft, width: el.clientWid
 /** Brings an option out of the fades. Nothing moves when it already shows. */
 function show(el: HTMLElement, item: HTMLElement | null) {
   if (!item) return
-  const edge = EDGE_REM * parseFloat(getComputedStyle(document.documentElement).fontSize)
   const start = item.getBoundingClientRect().left - el.getBoundingClientRect().left - el.clientLeft + el.scrollLeft
-  el.scrollLeft = scrollToShow(measure(el), { start, width: item.offsetWidth }, edge)
+  el.scrollLeft = scrollToShow(measure(el), { start, width: item.offsetWidth }, EDGE_PX)
 }
 
 export function useScrollEdges(ref: RefObject<HTMLElement | null>, current: string) {

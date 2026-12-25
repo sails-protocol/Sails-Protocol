@@ -221,6 +221,26 @@ export function MyStatsSection({ user, className }: { user: User; className?: st
   const starts = bucketStarts(resolved.range, size)
   const repValues = fixture ? reputationValues(fixture.reputation, resolved.range, starts) : []
   const locale = getLocale()
+  const reputation = (
+    <div className={DASHBOARD_SECTION}>
+      {fixture && fixture.reputation.some((p) => inRange(p.at, resolved.range) || p.at < resolved.range.from) ? (
+        <>
+          <h3 className="text-subheading text-brand-text">{t('stats.me.reputationTitle')}</h3>
+          <p className="mt-0.5 mb-3 text-caption text-brand-text-muted">{t('stats.me.reputationNote')}</p>
+          <LineAreaChart
+            labels={starts.map((d) => formatBucket(d, size, locale))}
+            series={[{ key: 'reputation', name: t('stats.me.reputationSeries'), slot: 1, values: repValues }]}
+            formatValue={(n) => n.toLocaleString(locale)}
+            formatTick={(n) => n.toLocaleString(locale)}
+            summary={t('stats.me.reputationSummary', { range: resolved.rangeText, first: (repValues[0] ?? 0).toLocaleString(locale), last: (repValues[repValues.length - 1] ?? 0).toLocaleString(locale) })}
+            copy={chartCopy(t('stats.chart.exploreReputation'))}
+          />
+        </>
+      ) : (
+        <WirePlanned id="personalStats" label={t('stats.me.reputationTitle')} description={t('stats.me.reputationNote')} />
+      )}
+    </div>
+  )
 
   return (
     <section id="my-stats" aria-labelledby={headingId} className={`scroll-mt-20 space-y-4 ${className ?? ''}`}>
@@ -234,31 +254,17 @@ export function MyStatsSection({ user, className }: { user: User; className?: st
         />
         {body()}
       </div>
-      <PhoneFold open={chartsOpen} onOpenChange={setChartsOpen} show={t('stats.me.showCharts')} hide={t('stats.me.hideCharts')} contentClassName="space-y-4">
-        {ready && (
+      {ready ? (
+        <PhoneFold open={chartsOpen} onOpenChange={setChartsOpen} show={t('stats.me.showCharts')} hide={t('stats.me.hideCharts')} contentClassName="space-y-4">
           <div className={DASHBOARD_SECTION}>
             <VolumeChart trades={trades} range={resolved.range} rangeText={resolved.rangeText} />
           </div>
-        )}
-        <div className={DASHBOARD_SECTION}>
-          {fixture && fixture.reputation.some((p) => inRange(p.at, resolved.range) || p.at < resolved.range.from) ? (
-            <>
-              <h3 className="text-subheading text-brand-text">{t('stats.me.reputationTitle')}</h3>
-              <p className="mt-0.5 mb-3 text-caption text-brand-text-muted">{t('stats.me.reputationNote')}</p>
-              <LineAreaChart
-                labels={starts.map((d) => formatBucket(d, size, locale))}
-                series={[{ key: 'reputation', name: t('stats.me.reputationSeries'), slot: 1, values: repValues }]}
-                formatValue={(n) => n.toLocaleString(locale)}
-                formatTick={(n) => n.toLocaleString(locale)}
-                summary={t('stats.me.reputationSummary', { range: resolved.rangeText, first: (repValues[0] ?? 0).toLocaleString(locale), last: (repValues[repValues.length - 1] ?? 0).toLocaleString(locale) })}
-                copy={chartCopy(t('stats.chart.exploreReputation'))}
-              />
-            </>
-          ) : (
-            <WirePlanned id="personalStats" label={t('stats.me.reputationTitle')} description={t('stats.me.reputationNote')} />
-          )}
-        </div>
-      </PhoneFold>
+          {reputation}
+        </PhoneFold>
+      ) : (
+        // Nothing to open yet on phones: the button comes with the figures.
+        <div className="max-md:hidden">{reputation}</div>
+      )}
     </section>
   )
 }

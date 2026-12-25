@@ -3,8 +3,8 @@ export function hiddenSides(s: { left: number; width: number; content: number })
   return { left: s.left > 4, right: s.left + s.width < s.content - 4 }
 }
 
-/** Width of the fade (3rem) in px, at the person's own text size: what is under it is hard to read. */
-export const EDGE_REM = 3
+/** Width of the fade in px: what is under it is hard to read. It does not grow with the text, or it would cover the current option. */
+export const EDGE_PX = 48
 
 /** The scroll position that shows the whole item outside the fades, or the same one when it already shows. */
 export function scrollToShow(s: { left: number; width: number; content: number }, item: { start: number; width: number }, edge: number): number {

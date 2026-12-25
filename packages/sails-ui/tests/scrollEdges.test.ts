@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { EDGE_REM, hiddenSides, scrollToShow } from '../src/lib/scrollEdges'
+import { EDGE_PX, hiddenSides, scrollToShow } from '../src/lib/scrollEdges'
 
 const strip = (left: number) => ({ left, width: 300, content: 500 })
 
@@ -35,7 +35,7 @@ describe('strips that scroll sideways', () => {
   it('uses the same width in the CSS fade and in the scroll', () => {
     const css = readFileSync(join(__dirname, '../src/index.css'), 'utf8')
     const utility = css.slice(css.indexOf('@utility scroll-edges'), css.indexOf('@utility animate-in'))
-    expect(utility).toContain(`scroll-padding-inline: ${EDGE_REM}rem;`)
-    for (const side of ['left', 'right']) expect(utility).toContain(`[data-more-${side}] { --edge-${side}: ${EDGE_REM}rem; }`)
+    expect(utility).toContain(`scroll-padding-inline: ${EDGE_PX}px;`)
+    for (const side of ['left', 'right']) expect(utility).toContain(`[data-more-${side}] { --edge-${side}: ${EDGE_PX}px; }`)
   })
 })

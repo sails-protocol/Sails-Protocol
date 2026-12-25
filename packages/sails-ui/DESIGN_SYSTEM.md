@@ -623,7 +623,7 @@ Contraste: `ui-refs/ds-primitives-2026-11-20/contrast.cjs`.
   inativa = texto secundário; hairline `border-subtle` sob a faixa horizontal.
 - **Tamanhos:** 40 fino / 44 toque (vertical 36 / 44).
 - **Quando não cabem:** a faixa rola para o lado, sem mover a página. O lado que ainda esconde
-  opções some aos poucos (`scroll-edges`, 3rem) e a opção atual fica sempre à vista
+  opções some aos poucos (`scroll-edges`, 48 px, que não crescem com a letra) e a opção atual fica sempre à vista
   (`useScrollEdges`). Vale também para o controle segmentado e para o seletor de período. Não
   crie outra máscara na tela.
 - **Onde:** Configurações md+ = `Tabs` verticais (trocam a seção, a URL fica;

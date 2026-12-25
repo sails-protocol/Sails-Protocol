@@ -14,5 +14,6 @@ export function dismissFirstVisit(): void {
 
 /** The help answer is one sentence per step; the same text serves both places, so they never disagree. */
 export function stepsOf(answer: string): string[] {
-  return answer.split(/(?<=\.)\s+/).filter(Boolean)
+  // No lookbehind: an older browser cannot parse it, and the whole Market file would fail to open.
+  return (answer.match(/.+?\.(?=\s|$)/g) ?? [answer]).map((step) => step.trim())
 }

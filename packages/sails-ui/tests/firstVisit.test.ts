@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs'
+import { join } from 'path'
 import { CATALOGS } from '../src/i18n/catalog'
 import { dismissFirstVisit, FIRST_VISIT_KEY, firstVisitDismissed, stepsOf } from '../src/lib/firstVisit'
 
@@ -8,6 +10,12 @@ describe('first visit line in the Market', () => {
       expect([locale, steps.length]).toEqual([locale, 4])
       for (const step of steps) expect(step).toMatch(/^\p{Lu}.{15,}\.$/u)
     }
+  })
+
+  it('splits without lookbehind, which an older browser cannot even parse', () => {
+    expect(readFileSync(join(__dirname, '../src/lib/firstVisit.ts'), 'utf8')).not.toMatch(/\(\?<[=!]/)
+    expect(stepsOf('One. Two (a.b)… and more. Three.')).toEqual(['One.', 'Two (a.b)… and more.', 'Three.'])
+    expect(stepsOf('No full stop')).toEqual(['No full stop'])
   })
 
   it('once dismissed it stays away, and blocked storage never breaks the page', () => {

@@ -492,13 +492,13 @@ body {
 }
 
 /* A strip that scrolls sideways fades only on the side that still hides something (hooks/useScrollEdges.ts sets the
-   attributes). The scroll padding keeps a focused option out of the fade. 3rem = EDGE_REM in lib/scrollEdges.ts. */
+   attributes). The scroll padding keeps a focused option out of the fade. 48px = EDGE_PX in lib/scrollEdges.ts. */
 @utility scroll-edges {
-  --edge-left: 0rem;
-  --edge-right: 0rem;
-  scroll-padding-inline: 3rem;
-  &[data-more-left] { --edge-left: 3rem; }
-  &[data-more-right] { --edge-right: 3rem; }
+  --edge-left: 0px;
+  --edge-right: 0px;
+  scroll-padding-inline: 48px;
+  &[data-more-left] { --edge-left: 48px; }
+  &[data-more-right] { --edge-right: 48px; }
   &[data-more-left], &[data-more-right] {
     mask-image: linear-gradient(to right, transparent, black var(--edge-left), black calc(100% - var(--edge-right)), transparent);
   }
