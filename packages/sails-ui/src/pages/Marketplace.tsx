@@ -304,10 +304,12 @@ export function Marketplace() {
         </Button>
       </div>
 
-      {/* One control row on the page background, never wrapping. lg+: every picker, Filtros (drawer) and
+      {/* One control row on the page background. It wraps only when enlarged text leaves less room than the row needs:
+          the container limits are in rem, so at normal text size no width reaches them. lg+: every picker, Filtros (drawer) and
           search on the left, sort on the right; the search shrinks first. md: the main pickers, one
           Filtros button opening the same sheet as mobile (payment, search and the advanced filters), sort. */}
-      <div className="hidden md:flex mt-4 gap-2 items-center">
+      <div className="@container">
+      <div className="hidden md:flex @max-xl:flex-wrap lg:@max-[54rem]:flex-wrap mt-4 gap-2 items-center">
         <AssetPicker value={asset} onChange={setAsset} />
         <CurrencyPicker value={currency} onChange={setCurrency} />
         <div className="hidden lg:block">
@@ -355,6 +357,7 @@ export function Marketplace() {
             toolbar. Same `filters.sortBy` FilterPanel's own drawer edits,
             not a second source of truth. Right-aligned, apart from the filters. */}
         {sortSelect('ml-auto w-auto min-w-0 shrink-0')}
+      </div>
       </div>
 
       <MobileFiltersSheet
