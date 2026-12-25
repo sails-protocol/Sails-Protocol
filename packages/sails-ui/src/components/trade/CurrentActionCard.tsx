@@ -23,11 +23,13 @@ interface Props {
   onCancelTrade?: () => void
   /** Shown only when given: the seller's way out with funds locked (MULTISIG refund round, "Cancelar e devolver"). */
   onRefund?: () => void
+  /** Shown only when given: why "Cancelar negociação" is absent once an escrow exists (cancelBlockedByEscrow): reason only, the next action is the button the card already shows. */
+  cancelBlockedNote?: string
 }
 
 const ICONS = { createEscrow: Unlock, lock: Lock, markPaymentSent: Banknote, release: CheckCircle2, expiryRecovery: AlertTriangle }
 
-export function CurrentActionCard({ view, acting, onAction, onOpenDispute, children, disputeTriggerRef, onCancelTrade, onRefund }: Props) {
+export function CurrentActionCard({ view, acting, onAction, onOpenDispute, children, disputeTriggerRef, onCancelTrade, onRefund, cancelBlockedNote }: Props) {
   const ActorIcon = view.tone === 'waiting' ? Hourglass : view.tone === 'action' ? AlertTriangle : Info
   const titleId = useId()
   const PrimaryIcon = view.primary ? ICONS[view.primary.action] : null
@@ -98,6 +100,7 @@ export function CurrentActionCard({ view, acting, onAction, onOpenDispute, child
           )}
         </div>
       )}
+      {cancelBlockedNote && <p className="mt-3 border-t border-brand-border-subtle pt-3 text-sm text-brand-text-secondary">{cancelBlockedNote}</p>}
     </section>
   )
 }

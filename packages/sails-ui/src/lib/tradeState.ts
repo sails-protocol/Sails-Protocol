@@ -389,6 +389,16 @@ export function canCancelTrade(i: { tradeStatus: TradeStatus; hasEscrow: boolean
   return (i.isBuyer || i.isSeller) && !i.hasEscrow && (i.tradeStatus === 'PENDING' || i.tradeStatus === 'ACTIVE')
 }
 
+/**
+ * A party of an open trade that already has an escrow: "Cancelar negociação" is not offered, so the card says so in one neutral line
+ * (CTO #403). It never says a deposit was confirmed or an address generated: the page only knows the escrow status, not the evidence.
+ * Hidden while the escrow loads (no flicker) and when the card already offers "Cancelar e devolver" (it would contradict it).
+ */
+export function cancelBlockedByEscrow(i: { tradeStatus: TradeStatus; hasEscrow: boolean; isBuyer: boolean; isSeller: boolean; escrowStatus: EscrowStatus | null; refundOffered?: boolean /** true while the card offers a refund or any decision round is pending: the note would contradict it */ }): boolean {
+  const ended = i.escrowStatus === 'COMPLETED' || i.escrowStatus === 'REFUNDED' || i.escrowStatus === 'SPLIT'
+  return (i.isBuyer || i.isSeller) && i.hasEscrow && i.escrowStatus !== null && !i.refundOffered && !ended && (i.tradeStatus === 'PENDING' || i.tradeStatus === 'ACTIVE')
+}
+
 export function deriveTradeState(i: TradeStateInput): TradeState {
   // A refunded escrow also projects the trade to CANCELLED; the escrow outcome is the more specific one.
   const cancelled = i.tradeStatus === 'CANCELLED' && (!i.escrowStatus || ACTIVE_ESCROW.has(i.escrowStatus))

@@ -31,7 +31,7 @@ import { FundingInstructionCard } from '../components/trade/FundingInstructionCa
 import { EscrowDepositsSection } from '../components/trade/EscrowDepositsSection'
 import { depositsReadShown } from '../lib/depositStatus'
 import { deriveFundingInstruction, deriveFundingRecordRows, lockRefusalMessage } from '../lib/fundingInstruction'
-import { batonLabel, awaitsEscrow, canCancelTrade, custodyModelLabel, deriveTradeState, ESCROW_STATE_LABEL, payoutTxLabel } from '../lib/tradeState'
+import { batonLabel, awaitsEscrow, cancelBlockedByEscrow, canCancelTrade, custodyModelLabel, deriveTradeState, ESCROW_STATE_LABEL, payoutTxLabel } from '../lib/tradeState'
 import { TradeParties } from '../components/trade/TradeParties'
 import { TradeDisputePanel } from '../components/trade/TradeDisputePanel'
 import type { DisputeNotice } from '../components/trade/DisputeAppealBlock'
@@ -1124,6 +1124,8 @@ function TradeScreen() {
     />
   )
   const priceItem = { label: t('trade.amounts.price'), value: `${formatUsdExact(trade.priceUsd)} / ${short}`, sub: t('trade.amounts.unitPrice') }
+  // The seller's MULTISIG exit with funds locked, never while any round exists: one definition for the button and for the cancel-blocked line.
+  const sellerRefundOffered = isSeller && escrow?.type === 'MULTISIG' && escrowStatus === 'FUNDS_LOCKED' && pending.status === 'none'
   const actionCardShown = !(escrowStatus === 'DISPUTED' && dispute) && !showDisputeForm
   const commitmentPending = canSignCommitment() && !isDemoMode() && (isBuyer || isSeller) && !escrow && !trade.escrowId
     && trade.status !== 'CANCELLED' && trade.status !== 'COMPLETED' && committedTradeId !== trade.id
@@ -1276,7 +1278,8 @@ function TradeScreen() {
               // Any escrow (the trade's record or one just created here) hides it, whatever its status.
               onCancelTrade={canCancelTrade({ tradeStatus: trade.status, hasEscrow: !!trade.escrowId || !!escrow, isBuyer, isSeller }) ? () => setConfirmStep('cancelTrade') : undefined}
               // The seller's exit with funds locked: a MULTISIG refund round, never offered while any round exists.
-              onRefund={isSeller && escrow?.type === 'MULTISIG' && escrowStatus === 'FUNDS_LOCKED' && pending.status === 'none' ? () => setConfirmStep('refund') : undefined}
+              onRefund={sellerRefundOffered ? () => setConfirmStep('refund') : undefined}
+              cancelBlockedNote={cancelBlockedByEscrow({ tradeStatus: trade.status, hasEscrow: !!trade.escrowId || !!escrow, isBuyer, isSeller, escrowStatus: escrow ? (escrow.status as EscrowStatus) : null, refundOffered: sellerRefundOffered || pending.status !== 'none' }) ? t('trade.cancelBlocked.note') : undefined}
             >
               {countdown}
               {actionError && <Alert tone="danger" size="sm" live title={t('trade.actionError.title')} className="mt-3">{actionError}</Alert>}
