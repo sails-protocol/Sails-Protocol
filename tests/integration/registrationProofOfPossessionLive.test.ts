@@ -106,6 +106,10 @@ describe('Issue #302 — registration proof-of-possession, real Redis + real Pos
 
   function skipIfRedisUnavailable(name: string): boolean {
     if (!redisAvailable) {
+      // In CI an unreachable Redis must fail, not skip: a skipped test passes green without testing anything.
+      if (process.env.CI) {
+        throw new Error(`"${name}" needs a real Redis in CI, and none is reachable at ${REDIS_URL}`)
+      }
       console.warn(`Skipping "${name}" — no Redis reachable at ${REDIS_URL}`)
       return true
     }

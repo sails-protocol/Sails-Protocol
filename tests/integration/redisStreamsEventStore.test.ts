@@ -6,7 +6,7 @@
 // (same pattern docker.test.ts already uses) rather than failing the
 // whole suite when no Redis is reachable, since most environments this
 // runs in won't have one — this repo's own docker-compose redis service
-// is what makes it real here, not a mock.
+// is what makes it real here, not a mock. In CI it fails instead.
 
 import Redis from 'ioredis'
 import { RedisStreamsEventStore, GENESIS_HASH, type DurableEvent } from '../../src/common/events/event-store'
@@ -28,6 +28,10 @@ describe('RedisStreamsEventStore (RFC-010, real Redis)', () => {
       redisAvailable = true
     } catch {
       redisAvailable = false
+      // In CI an unreachable Redis must fail, not skip: a skipped suite passes green without testing anything.
+      if (process.env.CI) {
+        throw new Error('No Redis reachable at REDIS_URL (default redis://localhost:6379): this real-Redis suite must run in CI, not skip')
+      }
     }
   })
 
