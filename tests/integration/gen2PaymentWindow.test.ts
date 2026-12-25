@@ -70,6 +70,7 @@ describe("gen-2 payment window (real PostgreSQL)", () => {
     await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: escrow.id } })
     const txLockId = randomBytes(32).toString('hex')
     await prisma.escrow.update({ where: { id: escrow.id }, data: { status: 'FUNDS_LOCKED', txLockId, txLockVout: 1, fundedAmount: '0.001' } })
+    await prisma.escrowFundingEvidence.create({ data: { escrowId: escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txLockId, vout: 1 } }) // recorded by the lock in the same transaction
     const authorize = (role: string, createdAt?: Date, vout = 1) =>
       prisma.gen2DestinationAuthorization.create({ data: { escrowId: escrow.id, role, fundingTxid: txLockId, fundingVout: vout, address: ADDR, signature: 'cd'.repeat(64), ...(createdAt ? { createdAt } : {}) } })
     const refundPlanTxid = randomBytes(32).toString('hex')
@@ -224,7 +225,6 @@ describe("gen-2 payment window (real PostgreSQL)", () => {
     pg.requirePostgres('4.1-13')
     const e = await funded()
     const start = await windowEndingIn(e, 10 * MIN)
-    await prisma.escrowFundingEvidence.create({ data: { escrowId: e.escrow.id, kind: 'OBSERVED_CONFIRMED', txid: e.txLockId, vout: 1 } })
     await prisma.escrowFundingEvidence.create({ data: { escrowId: e.escrow.id, kind: 'REORGED_INVALIDATED', txid: e.txLockId, vout: 1 } })
     const uncertain = await win.gen2PaymentWindow(e.escrow.id)
     expect(uncertain.startsAt.getTime()).toBe(start.getTime())

@@ -256,6 +256,7 @@ describe('Signature-collection path — real triggeredBy/arbiter-context defense
 
     const txid = createHash('sha256').update(escrow.id).digest('hex')
     await prisma.escrow.update({ where: { id: escrow.id }, data: { status: 'DISPUTED', txLockId: txid, txLockVout: 0, fundedAmount: '0.001' } }) // what lockFunds() records for the stub's 100 000 sat funding
+    await prisma.escrowFundingEvidence.create({ data: { escrowId: escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txid, vout: 0 } }) // recorded by the lock in the same transaction
     await prisma.dispute.create({
       // A disputed round only executes a recorded ruling of the same kind (DISPUTE_RULING_REQUIRED): every case below initiates a release.
       data: { tradeId: trade.id, escrowId: escrow.id, openedBy: buyer.id, reason: 'fixture', arbiterId: arbiterIdForDispute, status: 'RESOLVED', ruling: 'RELEASE' },
@@ -333,6 +334,7 @@ describe('Signature-collection path — real triggeredBy/arbiter-context defense
     const escrow = await prisma.escrow.create({
       data: { tradeId: trade.id, commitmentPairId: boundPairId, type: 'MULTISIG', payoutRecordsRequired: false, status: 'DISPUTED', lockedAmount: '0.001', asset: 'BTC', txLockId: txid, txLockVout: 0 },
     })
+    await prisma.escrowFundingEvidence.create({ data: { escrowId: escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txid, vout: 0 } })
     await prisma.escrowParticipantKey.create({ data: { escrowId: escrow.id, role: 'buyer', participantId: buyer.id, pubkey: buyerPubkeyHex } })
     await prisma.escrowParticipantKey.create({ data: { escrowId: escrow.id, role: 'seller', participantId: seller.id, pubkey: sellerPubkeyHex } })
     // A recorded RELEASE ruling, so the refusal under test is the missing arbiter commitment, not the ruling check.
@@ -365,6 +367,7 @@ describe('Signature-collection path — real triggeredBy/arbiter-context defense
 
     const txid = createHash('sha256').update(`hp-${escrow.id}`).digest('hex')
     await prisma.escrow.update({ where: { id: escrow.id }, data: { status: 'PAYMENT_PENDING', txLockId: txid, txLockVout: 0, fundedAmount: '0.001' } })
+    await prisma.escrowFundingEvidence.create({ data: { escrowId: escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txid, vout: 0 } })
     mockExplorerFetch(txid)
 
     const pending = await escrowService.initiateRelease(escrow.id, RELEASE_ADDR, seller.id)
