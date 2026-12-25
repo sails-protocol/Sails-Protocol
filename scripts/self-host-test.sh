@@ -66,6 +66,18 @@ rel() { echo "${1#"$PWD"/}"; }
 sql() { docker exec "$PG" psql -h 127.0.0.1 -U sails -d sails -Atc "$1"; }
 running_image() { docker inspect -f '{{.Config.Image}}' "$SERVER" 2>/dev/null || echo none; }
 server_ready() { docker exec "$SERVER" "$NODE" -e "require('http').get('http://127.0.0.1:3000/health/ready',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))" >/dev/null 2>&1; }
+# A copy of the kit whose TLS proxy publishes free host ports instead of 80/443, which a shared CI runner may
+# already hold. Only the copy is changed (the checkout is not edited); sails-node finds its compose file next to itself.
+tls_kit() {
+  [ -n "${TLS_KIT:-}" ] && return 0
+  free_port() { node -e "const s=require('net').createServer();s.listen(0,'0.0.0.0',()=>{console.log(s.address().port);s.close()})"; }
+  HTTP_PORT="$(free_port)"; HTTPS_PORT="$(free_port)"
+  while [ "$HTTPS_PORT" = "$HTTP_PORT" ]; do HTTPS_PORT="$(free_port)"; done
+  TLS_KIT="$WORK/kit-tls"; cp -r deploy/self-host "$TLS_KIT"
+  sed -i "s/ports: \[\"80:80\", \"443:443\"\]/ports: [\"$HTTP_PORT:80\", \"$HTTPS_PORT:443\"]/" "$TLS_KIT/compose.yml"
+  grep -q "ports: \[\"$HTTP_PORT:80\", \"$HTTPS_PORT:443\"\]" "$TLS_KIT/compose.yml" || fail "could not remap the proxy ports in the test copy of the kit"
+}
+tls_listeners() { echo "--- host listeners on $HTTP_PORT/$HTTPS_PORT:"; (ss -ltnp 2>/dev/null || netstat -ltnp 2>/dev/null) | grep -E ":($HTTP_PORT|$HTTPS_PORT)\b" || echo "(none listed)"; }
 host_path() { if command -v wslpath >/dev/null 2>&1 && [ "$(docker version -f '{{.Client.Os}}' 2>/dev/null)" = windows ]; then wslpath -m "$1"; else echo "$1"; fi; }
 
 # node_cmd <name> <expect: 0|nonzero> args...   -> $LOGS/<n>-<name>.log, sets STATUS
@@ -197,18 +209,19 @@ docker rm -f "${RUN}-mainnet-boot" >/dev/null
 [ "$UP" -eq 1 ] || fail "the server did not become ready with the production mainnet configuration: $(tail -n 5 "$LOGS/mainnet-boot.log")"
 pass "t1 boots and is ready in NODE_ENV=production with MULTISIG_NETWORK=mainnet and mocks off"
 
-if [ "${SAILS_TEST_TLS:-}" = 1 ]; then # opt-in: the profile publishes ports 80 and 443 of the host
+if [ "${SAILS_TEST_TLS:-}" = 1 ]; then # opt-in: the profile publishes two free ports of the host
   step "TLS profile: Caddy terminates HTTPS in front of t1 (SAILS_DOMAIN=localhost, Caddy's own CA)"
+  tls_kit
   ( export COMPOSE_PROFILES=evidence-store,tls SAILS_DOMAIN=localhost SAILS_SERVER_IMAGE="sails-server:$RUN-t1" SAILS_MIGRATE_IMAGE="sails-migrate:$RUN-t1" SAILS_HOME_HOST="$(host_path "$SAILS_NODE_HOME")"
-    docker compose -f "$(host_path "$PWD/deploy/self-host/compose.yml")" up -d --no-deps caddy ) >"$LOGS/tls.log" 2>&1 || fail "caddy did not start: $(tail -n 3 "$LOGS/tls.log")"
+    docker compose -f "$(host_path "$TLS_KIT/compose.yml")" up -d --no-deps caddy ) >"$LOGS/tls.log" 2>&1 || { tls_listeners; fail "caddy did not start: $(tail -n 3 "$LOGS/tls.log")"; }
   CA="$WORK/caddy-root.crt"; UP=0
   for _ in $(seq 1 30); do
     if docker cp "${RUN}-caddy-1:/data/caddy/pki/authorities/local/root.crt" "$CA" >/dev/null 2>&1 \
-      && curl -fsS --max-time 5 --cacert "$CA" https://localhost/health/ready >>"$LOGS/tls.log" 2>&1; then UP=1; break; fi
+      && curl -fsS --max-time 5 --cacert "$CA" "https://localhost:$HTTPS_PORT/health/ready" >>"$LOGS/tls.log" 2>&1; then UP=1; break; fi
     sleep 2
   done
-  [ "$UP" -eq 1 ] || { docker logs "${RUN}-caddy-1" 2>&1 | tail -n 20; fail "https://localhost/health/ready did not answer through Caddy"; }
-  rc=0; curl -sS --max-time 5 https://localhost/health/ready >/dev/null 2>&1 || rc=$?
+  [ "$UP" -eq 1 ] || { docker logs "${RUN}-caddy-1" 2>&1 | tail -n 20; fail "https://localhost:$HTTPS_PORT/health/ready did not answer through Caddy"; }
+  rc=0; curl -sS --max-time 5 "https://localhost:$HTTPS_PORT/health/ready" >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 60 ] || fail "without Caddy's CA the certificate must be rejected (curl exit 60), got $rc"
   docker rm -f "${RUN}-caddy-1" >/dev/null
   pass "HTTPS answers through Caddy with a verified certificate chain (local CA; a public certificate is NOT exercised)"
@@ -412,13 +425,15 @@ CODE="$(docker inspect -f '{{.State.ExitCode}}' "$SERVER")"
 pass "docker stop (SIGTERM): exit code 0 in $((T1 - T0))s"
 
 step "TLS profile: update starts the proxy and the proxy reaches the server (localhost certificate, NOT a public one)"
+tls_kit; KIT_CMD="$NODE_CMD"; NODE_CMD="$TLS_KIT/sails-node"
 export COMPOSE_PROFILES=evidence-store,tls SAILS_DOMAIN=localhost
-node_cmd update-tls 0 update "$RUN-t2"
+node_cmd update-tls any update "$RUN-t2"
+[ "$STATUS" -eq 0 ] || { tls_listeners; fail "update-tls: expected exit 0, got $STATUS: $(tail -n 3 "$LOGS/$N-update-tls.log")"; }
 [ "$(docker inspect -f '{{.State.Running}}' "${RUN}-caddy-1" 2>/dev/null || true)" = true ] || fail "update did not start the proxy"
-curl -kfsS --retry 15 --retry-delay 2 --retry-all-errors https://localhost/health/ready >/dev/null || fail "the proxy does not reach the server"
+curl -kfsS --retry 15 --retry-delay 2 --retry-all-errors "https://localhost:$HTTPS_PORT/health/ready" >/dev/null || fail "the proxy does not reach the server"
 docker rm -f "${RUN}-caddy-1" >/dev/null
-export COMPOSE_PROFILES=evidence-store; unset SAILS_DOMAIN
-pass "update started the proxy; https://localhost/health/ready answers through it"
+export COMPOSE_PROFILES=evidence-store; unset SAILS_DOMAIN; NODE_CMD="$KIT_CMD"
+pass "update started the proxy; https://localhost:$HTTPS_PORT/health/ready answers through it"
 
 step "A failed update that applied a contract migration: previous server stays stopped; the retry keeps the first snapshot; rollback is refused"
 #   t6  t2 + a contract migration + an invalid one (fails half way);   t7  t2 + only the contract migration (the retry).

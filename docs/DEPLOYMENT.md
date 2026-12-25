@@ -630,18 +630,60 @@ comes; rehearsed above against a local instance via a throwaway
 1. Provision a genuinely fresh, empty Postgres instance/database — never
    restore on top of an existing one (a partial restore into a
    non-empty database is a real corruption risk, not a shortcut).
-2. `pg_restore -h <host> -p <port> -U <user> -d sails_protocol \
-   --no-owner --no-privileges sails_protocol_<timestamp>.dump` —
-   `--no-owner`/`--no-privileges` matter whenever the restore target's
-   own role names differ from the source's (true by construction for a
-   disaster-recovery restore onto new infrastructure).
-3. `npx prisma migrate status` against the restored database — must
+2. As the administrator, run `scripts/db/bootstrap-roles.js` on it, then
+   create a login only for this load, with a random password and no other
+   right (the load never runs as the administrator):
+
+   ```sql
+   CREATE ROLE restore_load LOGIN PASSWORD '<random>';
+   GRANT CONNECT, CREATE ON DATABASE sails_protocol TO restore_load;
+   ALTER SCHEMA public OWNER TO restore_load;
+   ```
+
+   On a managed provider, where the administrator is not a superuser, run
+   `GRANT restore_load TO <administrator>` after the `CREATE ROLE` and before
+   the `ALTER SCHEMA`: changing owners here and in step 4 needs it.
+3. `pg_restore -h <host> -p <port> -U restore_load -d sails_protocol \
+   --no-owner --single-transaction --exit-on-error \
+   sails_protocol_<timestamp>.dump` —
+   `--no-owner` because the source's owners may not exist on the target. Do
+   not add `--no-privileges`: the backup's permissions are what keeps some
+   functions closed to every other login, and nothing later closes them again.
+   They name the roles step 2 created.
+4. As the administrator, whatever the result. The first line of this session,
+   before anything else, so that no name resolves to content of the backup:
+
+   ```sql
+   SET search_path = pg_catalog, pg_temp;
+   ALTER ROLE restore_load NOLOGIN;
+   SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE usename = 'restore_load';
+   SELECT count(*) FROM pg_stat_activity WHERE usename = 'restore_load';
+   ```
+
+   Go on only when the count is 0. If the load failed, start again from step 1.
+   If it worked, in the same session:
+
+   ```sql
+   DROP SCHEMA IF EXISTS sails_meta CASCADE;
+   REASSIGN OWNED BY restore_load TO sails_migrator;
+   REVOKE ALL ON DATABASE sails_protocol FROM restore_load;
+   DROP ROLE restore_load;
+   ```
+
+   If `DROP ROLE` fails, stop: it names what is still tied to the login. Then run
+   `scripts/db/bootstrap-roles.js` again and the migration job (section 6.0),
+   which rebuilds the runtime's permissions and `sails_meta`.
+
+   Steps 5 and 6 connect as `sails_migrator`, never as the administrator: a
+   view in the backup can stand where a table is expected, and it runs with the
+   power of whoever reads it.
+5. `npx prisma migrate status` against the restored database — must
    report "Database schema is up to date!" with zero drift before
    anything else touches it.
-4. Spot-check row counts against whatever monitoring/last-known-good
+6. Spot-check row counts against whatever monitoring/last-known-good
    numbers exist for the source (exact match is the expected outcome —
    `pg_dump`/`pg_restore` do not silently drop rows).
-5. Only then repoint the application's own `DATABASE_URL` at the
+7. Only then repoint the application's own `DATABASE_URL` at the
    restored instance.
 
 ### Verification procedure (what "restore succeeded" actually means)
@@ -723,7 +765,8 @@ the runtime role alone (`scripts/db/runtime-grants.sql`). The production boot ch
 to start if the function is missing, differently defined, owned by an elevated role or by the runtime, executable by
 PUBLIC, or not executable by the runtime. A function created by the administrator (for example by a restore run as a
 superuser) would execute as a superuser: after such a restore, run `scripts/db/bootstrap-roles.js`, which hands the
-ownership of the functions in schema `public` back to the migration role, and then the migration job.
+ownership of the functions in schema `public`, and of `sails_meta` with its two tables, back to the migration role, and then the
+migration job. It stops, with nothing changed, if `sails_meta` holds anything else: the message names it and the way out.
 
 **Behaviour change and deploy order.** A server of this version in production refuses to start when the function is missing
 (the code is new, the database is not migrated yet): run the migration job of the same version first. The kit's `update`
@@ -802,9 +845,8 @@ can stay in place: they do not change any row.
 
 - Whoever holds the migrator or administrator credential can still bypass every
   trigger; from here on that is credential custody, not a technical control.
-- Restore (§6.2): `pg_restore --disable-triggers` needs a superuser and the
-  write-once triggers can reject restored rows; restore as the administrator into
-  an empty database, then run step 1 and step 2 before pointing the runtime at it.
+- Restore (§6.2): never use `pg_restore --disable-triggers`: it needs a superuser.
+  A full dump creates the triggers after the rows, so they do not reject them.
 - A runtime write path missing from the classification fails with SQLSTATE 42501
   (permission denied); the CI lane "Critical flows as the restricted runtime role"
   re-runs the critical real-Postgres suites as `sails_runtime` to catch it.

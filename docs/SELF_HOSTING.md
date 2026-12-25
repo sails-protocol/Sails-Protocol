@@ -137,15 +137,42 @@ deploy/self-host/sails-node backup                       # pg_dump -Fc to ~/.sai
 deploy/self-host/sails-node restore ~/.sails-node/backups/<file>.dump
 ```
 
-`restore` refuses a database that is not empty, restores **in one transaction** (a failed restore leaves the
-database empty, so you can retry), then runs the migration job against it to verify the result. A dump is as
-sensitive as the database.
+`restore` refuses a database that is not empty and loads the dump **in one transaction**, with a login made for that
+load: it has no power over the server, is closed when the load ends and is removed. Everything restored then belongs to
+the migration role, and the migration job verifies the result. If the load fails, the kit removes what it left, counts
+the tables and says whether the database is empty again. A dump is as sensitive as the database. Restore only backups
+you took and kept yourself.
+
+If the kit was interrupted, or says that it could not finish, do not start the server. Empty the database, with the name of
+the login the kit printed (`select rolname from pg_roles where rolname like 'restore\_%'` lists them), and restore again:
+
+```bash
+docker exec -i sails-node-postgres-1 psql -h 127.0.0.1 -U sails -d sails -v ON_ERROR_STOP=1 -c "drop schema if exists sails_meta cascade; \
+  drop schema public cascade; create schema public; drop owned by RESTORE_LOGIN cascade; drop role RESTORE_LOGIN"
+```
+
+**This deletes everything in the database**: only for one that holds nothing but the unfinished restore.
+
+**Restore on an installation without separate roles.** An installation created before the separate database roles
+(`secrets/db.env` names the user `sails`, there is no `secrets/admin.env`) refuses `restore` and touches nothing. Your
+data stays where it is; move the installation first:
+
+1. *The database is running:* `sails-node update`. It takes a backup, creates the roles, hands your data over in place and
+   writes the new credentials. Then `sails-node backup`: that backup and the older ones can be restored from here on.
+2. *A new host, with only the old `secrets/` and an old backup:* `sails-node update` on the empty database creates the roles;
+   stop the server (`docker stop sails-node-server-1`), check that the database holds none of your data, empty it (the command above without the two
+   `RESTORE_LOGIN` parts), then `sails-node restore FILE` and `sails-node update`.
+
+Copy the new `secrets/` off the host afterwards.
 
 **Backup integrity.** Every backup (`.dump` and the evidence `.tar.gz`) gets a `FILE.sha256` sidecar, and
 `restore`/`restore-evidence` verify it, plus the file's structure, *before touching anything*. A backup without
 a sidecar (taken by an older version) is refused unless you set `SAILS_RESTORE_UNVERIFIED=1`; a sidecar that does
 not match is never overridable. `sails-node verify-backup FILE` checks a backup at any time, and `--deep` also
-restores a dump into a scratch database and drops it. **The sidecar detects accidents, not an attacker:** whoever
+restores a dump into a scratch database that only the administrator and the login of that load can connect to, and removes both; if it cannot be
+removed the command fails and names it. An interrupted check, or an older version of the kit, can leave one behind: list them
+with `select datname from pg_database where datname like 'verify\_%'` and remove each with `drop database NAME with (force)`,
+then its login (`restore_...`) with `drop role`. **The sidecar detects accidents, not an attacker:** whoever
 can change the archive can change the sidecar. Keep a copy of the sidecar (or a signature of it) where the host
 cannot write. `pg_restore --list` alone is not an integrity check (it can accept a damaged dump).
 

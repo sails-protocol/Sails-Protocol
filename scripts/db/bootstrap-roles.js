@@ -12,7 +12,9 @@
  * database, of schema public and of every object already in it (an existing
  * installation created by `postgres` is handed over in place: ownership only,
  * no row is read or changed), and revokes the default PUBLIC rights on the
- * database and on schema public. Table privileges for the runtime are NOT set
+ * database and on schema public, where PUBLIC keeps USAGE only. Schema sails_meta, when another role owns it (a
+ * backup restored as the administrator), is handed over too: the schema and the two
+ * tables of runtime-grants.sql, nothing else; anything else in it stops the bootstrap. Table privileges for the runtime are NOT set
  * here: scripts/db/runtime-grants.sql does that as sails_migrator after each
  * migration run.
  *
@@ -26,6 +28,23 @@ const MIGRATOR = 'sails_migrator'
 const RUNTIME = 'sails_runtime'
 const LOCKDOWN = 'NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
 
+// Exactly what scripts/db/runtime-grants.sql creates in sails_meta. It runs as the migrator and writes to these tables, so code
+// attached to them (trigger, rule, policy, check, default) would run too: anything not listed here is refused.
+const META_TABLES = ['runtime_table_class', 'runtime_column_update']
+const META_OBJECTS = [
+  'table sails_meta.runtime_table_class',
+  'type sails_meta.runtime_table_class',
+  'column runtime_table_class.table_name text',
+  'column runtime_table_class.class text',
+  'table constraint runtime_table_class_pkey on sails_meta.runtime_table_class PRIMARY KEY (table_name)',
+  "table constraint runtime_table_class_class_check on sails_meta.runtime_table_class CHECK ((class = ANY (ARRAY['read'::text, 'append'::text, 'mutable'::text, 'append_delete'::text, 'mutable_delete'::text])))",
+  'table sails_meta.runtime_column_update',
+  'type sails_meta.runtime_column_update',
+  'column runtime_column_update.table_name text',
+  'column runtime_column_update.column_name text',
+  'table constraint runtime_column_update_pkey on sails_meta.runtime_column_update PRIMARY KEY (table_name, column_name)',
+]
+
 function required(name) {
   const value = process.env[name]
   if (!value) throw new Error(`${name} is required`)
@@ -38,10 +57,43 @@ async function upsertRole(client, role, password, extra) {
   await client.query(`${verb} ROLE ${client.escapeIdentifier(role)} WITH LOGIN ${LOCKDOWN} ${extra} PASSWORD ${client.escapeLiteral(password)}`)
 }
 
+/** Hands sails_meta to the migrator when another role owns the schema or one of its two tables; a normal installation is left as it is. */
+async function handOverMeta(client) {
+  const { rows } = await client.query(
+    `SELECT 'SCHEMA' AS kind, 'sails_meta' AS name FROM pg_namespace WHERE nspname = 'sails_meta' AND pg_get_userbyid(nspowner) <> $1
+     UNION ALL
+     SELECT 'TABLE', format('sails_meta.%I', relname) FROM pg_class
+      WHERE relnamespace = to_regnamespace('sails_meta') AND relname = ANY ($2) AND pg_get_userbyid(relowner) <> $1
+     ORDER BY 1`, [MIGRATOR, META_TABLES])
+  if (!rows.length) return
+  for (const { kind, name } of rows) await client.query(`ALTER ${kind} ${name} OWNER TO ${client.escapeIdentifier(MIGRATOR)}`)
+  // Checked after the change, inside the transaction: a refusal undoes everything. pg_depend lists whatever lives in the schema or hangs on the tables.
+  const found = await client.query(
+    `WITH t AS (SELECT oid, relname FROM pg_class WHERE relnamespace = to_regnamespace('sails_meta') AND relkind = 'r' AND relname = ANY ($1))
+     SELECT DISTINCT concat_ws(' ', i.type, i.identity, pg_get_constraintdef(k.oid)) AS object
+       FROM pg_depend d CROSS JOIN LATERAL pg_identify_object(d.classid, d.objid, 0) i
+       LEFT JOIN pg_constraint k ON d.classid = 'pg_constraint'::regclass AND k.oid = d.objid
+      WHERE ((d.refclassid = 'pg_namespace'::regclass AND d.refobjid = to_regnamespace('sails_meta'))
+          OR (d.refclassid = 'pg_class'::regclass AND d.refobjid IN (SELECT oid FROM t)))
+        AND i.type <> 'toast table' AND k.contype IS DISTINCT FROM 'n' -- NOT NULL is a constraint of its own from PostgreSQL 18 on
+     UNION ALL
+     SELECT format('column %s.%s %s', t.relname, a.attname, format_type(a.atttypid, a.atttypmod))
+       FROM t JOIN pg_attribute a ON a.attrelid = t.oid WHERE a.attnum > 0 AND NOT a.attisdropped
+     UNION ALL
+     SELECT format('%s is not an ordinary table without row security', relname) FROM pg_class
+      WHERE relnamespace = to_regnamespace('sails_meta') AND relname = ANY ($1) AND (relkind <> 'r' OR relispartition OR relrowsecurity OR relforcerowsecurity)`, [META_TABLES])
+  const unknown = found.rows.map((r) => r.object).filter((o) => !META_OBJECTS.includes(o))
+  if (unknown.length) {
+    throw new Error(`schema sails_meta holds what this kit did not create (${unknown.join('; ')}): nothing was changed. If you do not need it, run as the administrator: DROP SCHEMA sails_meta CASCADE; it also drops whatever depends on that schema. Then run this again (the grant step rebuilds the schema)`)
+  }
+}
+
 async function bootstrap() {
   const client = new Client({ connectionString: required('ADMIN_DATABASE_URL') })
   await client.connect()
   try {
+    // First statement: names resolve in the system catalog only.
+    await client.query('SET search_path = pg_catalog, pg_temp')
     const migratorPassword = required('SAILS_MIGRATOR_PASSWORD')
     const runtimePassword = required('SAILS_RUNTIME_PASSWORD')
     if (migratorPassword === runtimePassword) throw new Error('migrator and runtime passwords must differ')
@@ -73,6 +125,8 @@ async function bootstrap() {
     await client.query(`REVOKE ALL ON DATABASE ${client.escapeIdentifier(db)} FROM PUBLIC`)
     await client.query(`ALTER SCHEMA public OWNER TO ${m}`)
     await client.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC')
+    // The PostgreSQL default, lost when the schema is dropped and created again: the operator logins reach their functions through it.
+    await client.query('GRANT USAGE ON SCHEMA public TO PUBLIC')
 
     // Every object in public not yet owned by the migrator; extension members are left to their extension.
     const owned = await client.query(
@@ -96,6 +150,7 @@ async function bootstrap() {
     for (const { kind, name } of owned.rows) {
       await client.query(`ALTER ${kind} ${name} OWNER TO ${m}`)
     }
+    await handOverMeta(client)
     await client.query('COMMIT')
     console.log(`bootstrap-roles: ${MIGRATOR} and ${RUNTIME} ready on ${db}; ownership moved for ${owned.rowCount} object(s); ${memberships.rowCount} runtime membership(s) revoked`)
   } catch (err) {
