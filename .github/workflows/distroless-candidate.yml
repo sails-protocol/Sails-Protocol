@@ -20,6 +20,8 @@ on:
       - 'scripts/image-package-inventory.js'
       - 'scripts/production-image-audit*'
       - 'security/**'
+      - 'packages/sails-ui/**'
+      - 'Dockerfile'
       - '.github/workflows/distroless-candidate.yml'
 
 permissions:
@@ -54,7 +56,7 @@ jobs:
           set -euo pipefail
           source_sha="$(git rev-parse HEAD)"
           echo "source $source_sha | run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT" | tee -a "$GITHUB_STEP_SUMMARY"
-          for name in server migrate; do
+          for name in server migrate web; do
             id="$(docker image inspect "sails-$name:ci" --format '{{.Id}}')"
             platform="$(docker image inspect "sails-$name:ci" --format '{{.Os}}/{{.Architecture}}')"
             saved="$(docker save "sails-$name:ci" | sha256sum | cut -d' ' -f1)"
@@ -79,6 +81,10 @@ jobs:
             node scripts/production-image-audit.js npm-audit.json "inventory-$name.tsv" scripts/production-image-audit.exceptions.json
           done
 
+      # The web image is a static bundle: its advisories are those of the UI's production dependencies.
+      - name: Blocking audit of the dependencies bundled into the web image
+        run: npm audit --omit=dev --workspace=@sails/ui --audit-level=high
+
       - name: Self-hosting kit on the distroless images (install, update, failed update, rollback, restore, process contract)
         run: SAILS_SELF_HOST_TEST_TAG=ci SAILS_TEST_TLS=1 bash ./scripts/self-host-test.sh
 
@@ -90,10 +96,16 @@ jobs:
           TRIVY_GATE_CONFIG: security/trivy-gate.final.json
         run: bash ./scripts/trivy-scan-image.sh sails-server:ci sails-migrate:ci trivy-report-distroless
 
+      - name: Trivy scan of the web image (blocking, no exception)
+        run: |
+          set -euo pipefail
+          scanner="$(node -e "const s=require('./security/trivy-scanner.json');process.stdout.write(s.image+'@'+s.digest)")"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$scanner" image --quiet --scanners vuln --severity CRITICAL,HIGH --exit-code 1 sails-web:ci
+
       - name: The tags still name the images whose identity was recorded
         run: |
           set -euo pipefail
-          for name in server migrate; do
+          for name in server migrate web; do
             now="$(docker image inspect "sails-$name:ci" --format '{{.Id}}')"
             [ "$now" = "$(cat "$RUNNER_TEMP/id-$name")" ] || { echo "sails-$name:ci changed during the job"; exit 1; }
           done

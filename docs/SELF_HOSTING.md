@@ -60,6 +60,15 @@ automatic certificates: `COMPOSE_PROFILES=evidence-store,tls SAILS_DOMAIN=node.e
 that name must point at the host; ports 80/443 are then published). The profile's configuration is
 checked to render, but a real certificate issuance is **not** exercised by the test suite.
 
+### Web (Sails Market)
+
+`COMPOSE_PROFILES=evidence-store,web SAILS_DOMAIN=market.example.org` serves the Sails Market and the node on one
+HTTPS origin (use it instead of `tls`). `SAILS_API_UPSTREAM` points it at a node elsewhere (default
+`server:3000`); the kit itself still installs on one host.
+
+The audited images are `linux/amd64`. On the production host, check `uname -m` answers `x86_64` before the first
+pull, and run images by digest.
+
 ## Update
 
 ```bash

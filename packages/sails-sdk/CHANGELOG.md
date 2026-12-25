@@ -41,6 +41,12 @@ until either a real publish happens or every workspace consumer's
 declared range is widened at the same time — not something to do
 silently as a side effect of tagging a release candidate.
 
+## [Unreleased]
+
+### Fixed
+
+- Importing the SDK no longer evaluates a string at module level, so a page whose Content-Security-Policy has no `unsafe-eval` loads (the optional AWS KMS module is still loaded on demand).
+
 ## [0.1.2] - 2026-08-11
 
 ### Fixed
