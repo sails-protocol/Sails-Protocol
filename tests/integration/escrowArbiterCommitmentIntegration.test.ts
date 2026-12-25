@@ -60,6 +60,8 @@ import * as ecc from 'tiny-secp256k1'
 import { ECPairFactory } from 'ecpair'
 import { createHash } from 'crypto'
 import { MULTISIG_CAPABILITY_PROFILE_V1 } from '@satsails/p2p-schemas'
+import nacl from 'tweetnacl'
+import type { AuthorityDecisionPayload } from '../../src/modules/open-settlement/arbitration-authority'
 import { createBoundTrade } from './helpers/committedPairFixture'
 import { insertGen1Escrow } from './helpers/gen1EscrowFixture' // new Gen-1 creation is closed by code: an existing Gen-1 escrow row
 
@@ -257,10 +259,17 @@ describe('Signature-collection path — real triggeredBy/arbiter-context defense
     const txid = createHash('sha256').update(escrow.id).digest('hex')
     await prisma.escrow.update({ where: { id: escrow.id }, data: { status: 'DISPUTED', txLockId: txid, txLockVout: 0, fundedAmount: '0.001' } }) // what lockFunds() records for the stub's 100 000 sat funding
     await prisma.escrowFundingEvidence.create({ data: { escrowId: escrow.id, kind: 'OBSERVED_CONFIRMED', txid: txid, vout: 0 } }) // recorded by the lock in the same transaction
-    await prisma.dispute.create({
-      // A disputed round only executes a recorded ruling of the same kind (DISPUTE_RULING_REQUIRED): every case below initiates a release.
-      data: { tradeId: trade.id, escrowId: escrow.id, openedBy: buyer.id, reason: 'fixture', arbiterId: arbiterIdForDispute, status: 'RESOLVED', ruling: 'RELEASE' },
-    })
+    // A disputed round only executes a recorded ruling of the same kind, and is checked against its recorded outcome
+    // (DISPUTE_RULING_REQUIRED): every case below initiates a release, so the RELEASE is recorded the way the service records it.
+    const dispute = await prisma.dispute.create({ data: { tradeId: trade.id, escrowId: escrow.id, openedBy: buyer.id, reason: 'fixture', arbiterId: arbiterIdForDispute } })
+    const { payoutAddressService } = require('../../src/modules/open-settlement/payout-address.service')
+    await payoutAddressService.setPayoutAddress(buyer.id, 'BTC', RELEASE_ADDR)
+    const { commitAuthoritativeDisputeRuling } = require('../../src/modules/open-settlement/dispute-outcome')
+    const { signAuthorityDecision } = require('../../src/modules/open-settlement/arbitration-authority')
+    const arbiterKeys = nacl.sign.keyPair()
+    const ruling: AuthorityDecisionPayload = { disputeId: dispute.id, escrowId: escrow.id, appealRound: 0, authorityId: arbiterIdForDispute, outcome: 'RELEASE', buyerBps: null, issuedAt: new Date().toISOString() }
+    const recorded = await commitAuthoritativeDisputeRuling(dispute, ruling, signAuthorityDecision(ruling, arbiterKeys.secretKey), Buffer.from(arbiterKeys.publicKey).toString('hex'), '100000', 'BTC', buyer.id, seller.id)
+    expect(recorded.committed).toBe(true)
     return { escrow, buyer, seller, trade, txid }
   }
 
