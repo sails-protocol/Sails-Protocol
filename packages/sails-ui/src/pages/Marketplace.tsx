@@ -27,6 +27,7 @@ import { SlidersHorizontal, AlertTriangle, SearchX, Plus, ArrowDownUp } from 'lu
 import { SideArrow } from '../components/ui/StatusBadges'
 import { useAuth } from '../context/AuthContext'
 import { sailsClient } from '../lib/sailsClient'
+import { subscribeNodeReturn } from '../lib/nodeRecovery'
 import type { AssetType, FiatCurrency, MarketplaceFilters, TradeSide } from '../types'
 import { DEFAULT_FILTERS } from '../types'
 import { acceptsAnyMethod, offerPaymentMethods } from '../lib/paymentMethods'
@@ -125,12 +126,26 @@ export function Marketplace() {
   // so this reads its own hadError flag instead of a .catch().
   const [offersError, setOffersError] = useState(false)
 
+  // The node answers again after an outage: a list that failed is read again in place, so filters, search and scroll stay.
+  const quietReadRef = useRef(false)
+  useEffect(() => {
+    if (!offersError) return
+    return subscribeNodeReturn(() => {
+      quietReadRef.current = true
+      setReloadKey((k) => k + 1)
+    })
+  }, [offersError])
+
   useEffect(() => {
     let cancelled = false
-    setLoadingOffers(true)
+    const quiet = quietReadRef.current
+    quietReadRef.current = false
+    if (!quiet) setLoadingOffers(true)
     fetchOffers(asset, offerSideFor(side))
       .then(({ offers, hadError }) => {
         if (cancelled) return
+        // The error and its button give way to the list: the focus goes to the results instead of getting lost.
+        if (quiet && !hadError && document.activeElement?.closest('#marketplace-offer-grid [role=alert]')) focusResultsRef.current = 'now'
         // Demo: offers published inside a market are listed only in that market.
         setAllOffers(offers.filter((o) => !demoOfferMarket(o.id)))
         setOffersError(hadError)
