@@ -249,7 +249,8 @@ export function Marketplace() {
         // The market portal (DECISIONS.md "Modelo mundo aberto"): discreet, next to the title; Mercado aberto is the default.
         titleAside={<MarketPortalButton />}
         // Only the count is a live region (announced as filters change); the attribution is static.
-        meta={<><span role="status">{loadingOffers ? t('market.results.loading') : offers.length === 0 ? t('market.results.countZero') : t('market.results.count', { count: countOf(offers.length) })}</span> · Powered by Satsails</>}
+        // A failed read has no count: "0 ofertas" would state something the node did not say.
+        meta={<><span role="status">{loadingOffers ? t('market.results.loading') : offersError && offers.length === 0 ? null : <>{offers.length === 0 ? t('market.results.countZero') : t('market.results.count', { count: countOf(offers.length) })}</>}</span>{(loadingOffers || !offersError || offers.length > 0) && ' · '}Powered by Satsails</>}
         // Desktop: the side segment sits with the page title, which keeps every other filter plus sort and
         // search on one bar row at 1280. One solid primary per screen: signed out, that is the topbar's
         // "Conectar wallet" (it unlocks every action), so "Nova oferta" goes tonal until there is a session.
