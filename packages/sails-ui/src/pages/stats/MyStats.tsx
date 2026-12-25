@@ -16,6 +16,7 @@ import { LineAreaChart } from '../../components/charts/LineAreaChart'
 import { Skeleton } from '../../components/ui/skeleton'
 import { StateBlock } from '../../components/ui/StateBlock'
 import { Button } from '../../components/ui/button'
+import { PhoneFold } from '../../components/layout/PhoneFold'
 import { WirePlanned } from '../markets/shared'
 import { sailsClient } from '../../lib/sailsClient'
 import { errorMessage } from '../../lib/errors'
@@ -139,6 +140,7 @@ export function MyStatsSection({ user, className }: { user: User; className?: st
     return Number.isNaN(d.getTime()) ? now : d
   }, [user.createdAt, now])
   const start = accountStart
+  const [chartsOpen, setChartsOpen] = useState(false)
   const [period, setPeriod] = usePeriod('sails_dashboard_period_me')
   const resolved = useResolvedPeriod(period, start, now)
   const headingId = 'my-stats-title'
@@ -232,29 +234,31 @@ export function MyStatsSection({ user, className }: { user: User; className?: st
         />
         {body()}
       </div>
-      {ready && (
-        <div className={DASHBOARD_SECTION}>
-          <VolumeChart trades={trades} range={resolved.range} rangeText={resolved.rangeText} />
-        </div>
-      )}
-      <div className={DASHBOARD_SECTION}>
-        {fixture && fixture.reputation.some((p) => inRange(p.at, resolved.range) || p.at < resolved.range.from) ? (
-          <>
-            <h3 className="text-subheading text-brand-text">{t('stats.me.reputationTitle')}</h3>
-            <p className="mt-0.5 mb-3 text-caption text-brand-text-muted">{t('stats.me.reputationNote')}</p>
-            <LineAreaChart
-              labels={starts.map((d) => formatBucket(d, size, locale))}
-              series={[{ key: 'reputation', name: t('stats.me.reputationSeries'), slot: 1, values: repValues }]}
-              formatValue={(n) => n.toLocaleString(locale)}
-              formatTick={(n) => n.toLocaleString(locale)}
-              summary={t('stats.me.reputationSummary', { range: resolved.rangeText, first: (repValues[0] ?? 0).toLocaleString(locale), last: (repValues[repValues.length - 1] ?? 0).toLocaleString(locale) })}
-              copy={chartCopy(t('stats.chart.exploreReputation'))}
-            />
-          </>
-        ) : (
-          <WirePlanned id="personalStats" label={t('stats.me.reputationTitle')} description={t('stats.me.reputationNote')} />
+      <PhoneFold open={chartsOpen} onOpenChange={setChartsOpen} show={t('stats.me.showCharts')} hide={t('stats.me.hideCharts')} contentClassName="space-y-4">
+        {ready && (
+          <div className={DASHBOARD_SECTION}>
+            <VolumeChart trades={trades} range={resolved.range} rangeText={resolved.rangeText} />
+          </div>
         )}
-      </div>
+        <div className={DASHBOARD_SECTION}>
+          {fixture && fixture.reputation.some((p) => inRange(p.at, resolved.range) || p.at < resolved.range.from) ? (
+            <>
+              <h3 className="text-subheading text-brand-text">{t('stats.me.reputationTitle')}</h3>
+              <p className="mt-0.5 mb-3 text-caption text-brand-text-muted">{t('stats.me.reputationNote')}</p>
+              <LineAreaChart
+                labels={starts.map((d) => formatBucket(d, size, locale))}
+                series={[{ key: 'reputation', name: t('stats.me.reputationSeries'), slot: 1, values: repValues }]}
+                formatValue={(n) => n.toLocaleString(locale)}
+                formatTick={(n) => n.toLocaleString(locale)}
+                summary={t('stats.me.reputationSummary', { range: resolved.rangeText, first: (repValues[0] ?? 0).toLocaleString(locale), last: (repValues[repValues.length - 1] ?? 0).toLocaleString(locale) })}
+                copy={chartCopy(t('stats.chart.exploreReputation'))}
+              />
+            </>
+          ) : (
+            <WirePlanned id="personalStats" label={t('stats.me.reputationTitle')} description={t('stats.me.reputationNote')} />
+          )}
+        </div>
+      </PhoneFold>
     </section>
   )
 }

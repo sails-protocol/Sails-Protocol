@@ -6,7 +6,7 @@
  * person's real values where the account already has them (trades, reputation, member since) and "Ainda não medido"
  * elsewhere. No target, progress bar, ranking or streak. In the demo, the values come from demo data, marked "Simulado".
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { CheckCircle2, Minus } from 'lucide-react'
 import { Alert } from '../../components/ui/alert'
@@ -18,6 +18,7 @@ import { SimulatedBadge } from '../../components/ui/SimulatedBadge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { Button, buttonVariants } from '../../components/ui/button'
 import { MARKETS_ROUTES } from '../../components/layout/navMatch'
+import { PhoneFold } from '../../components/layout/PhoneFold'
 import { cn } from '../../lib/utils'
 import { demoRatingsOf, isDemoMode } from '../../lib/demoMarkers'
 import { formatMonthYear } from '../../lib/format'
@@ -191,9 +192,11 @@ function YourPath({ user, demo }: { user: User | null; demo: boolean }) {
 export function MerchantProgramSection({ user, className }: { user: User | null; className?: string }) {
   const demo = isDemoMode()
   const { hash } = useLocation()
-  // "/profile#merchant" (FAQ answers, the role links) brings the card into view.
+  const [detailOpen, setDetailOpen] = useState(hash === '#merchant')
+  // "/profile#merchant" (FAQ answers, the role links) brings the card into view, with its detail open.
   useEffect(() => {
     if (hash !== '#merchant') return
+    setDetailOpen(true)
     const timer = setTimeout(() => {
       const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
       document.getElementById('merchant')?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
@@ -234,33 +237,35 @@ export function MerchantProgramSection({ user, className }: { user: User | null;
         <LevelTrack levels={levels} label={t('profile.merchant.levels.label')} />
       </Card>
 
-      <h3 className="mb-2 mt-6 text-sm font-semibold text-brand-text">{t('profile.merchant.perks.title')}</h3>
-      <PerksMatrix />
+      <PhoneFold open={detailOpen} onOpenChange={setDetailOpen} show={m('detail.show')} hide={m('detail.hide')} className="mt-4 md:mt-6">
+        <h3 className="mb-2 text-sm font-semibold text-brand-text">{t('profile.merchant.perks.title')}</h3>
+        <PerksMatrix />
 
-      <div className="mt-6">
-        <YourPath user={user} demo={demo} />
-      </div>
+        <div className="mt-6">
+          <YourPath user={user} demo={demo} />
+        </div>
 
-      {/* CTO 38 complement 1: who gets what, as a proposal with no numbers; the protocol (never a node) sets base fee and benefits. */}
-      <h3 className="mt-6 text-sm font-semibold text-brand-text">{t('profile.merchant.incentives.title')}</h3>
-      <dl className="mt-1 divide-y divide-brand-border-subtle text-body-sm">
-        {INCENTIVES.map(([who, what, levelName]) => (
-          <div key={what} className="py-1.5 sm:grid sm:grid-cols-[14rem_minmax(0,1fr)] sm:gap-3">
-            <dt className="font-medium text-brand-text" translate={levelName ? 'no' : undefined}>{who}</dt>
-            <dd className="text-brand-text-secondary">{what}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="mt-1 text-caption text-brand-text-muted">{t('profile.merchant.incentives.note')}</p>
-      <p className="mt-3 max-w-[68ch] text-caption text-brand-text-secondary">{t('profile.merchant.globalPolicy')}</p>
-      <p className="mt-1 text-caption text-brand-text-muted">{t('profile.merchant.referenceFee')}</p>
-      <PlannedItem
-        className="mt-4"
-        icon={LOOSE_WIRES.merchantBadge.icon}
-        label={LOOSE_WIRES.merchantBadge.label}
-        soonLabel={t('common.soon')}
-        description={t('profile.merchant.badgeNote')}
-      />
+        {/* CTO 38 complement 1: who gets what, as a proposal with no numbers; the protocol (never a node) sets base fee and benefits. */}
+        <h3 className="mt-6 text-sm font-semibold text-brand-text">{t('profile.merchant.incentives.title')}</h3>
+        <dl className="mt-1 divide-y divide-brand-border-subtle text-body-sm">
+          {INCENTIVES.map(([who, what, levelName]) => (
+            <div key={what} className="py-1.5 sm:grid sm:grid-cols-[14rem_minmax(0,1fr)] sm:gap-3">
+              <dt className="font-medium text-brand-text" translate={levelName ? 'no' : undefined}>{who}</dt>
+              <dd className="text-brand-text-secondary">{what}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-1 text-caption text-brand-text-muted">{t('profile.merchant.incentives.note')}</p>
+        <p className="mt-3 max-w-[68ch] text-caption text-brand-text-secondary">{t('profile.merchant.globalPolicy')}</p>
+        <p className="mt-1 text-caption text-brand-text-muted">{t('profile.merchant.referenceFee')}</p>
+        <PlannedItem
+          className="mt-4"
+          icon={LOOSE_WIRES.merchantBadge.icon}
+          label={LOOSE_WIRES.merchantBadge.label}
+          soonLabel={t('common.soon')}
+          description={t('profile.merchant.badgeNote')}
+        />
+      </PhoneFold>
       <RoleLinks here="merchant" className="mt-3" />
     </section>
   )

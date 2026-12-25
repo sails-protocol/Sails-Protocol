@@ -525,6 +525,7 @@ Metas, ainda não cumpridas em todas as telas:
 
 - **Kit, linha de Configurações:** no celular, o valor de uma linha com descrição fica abaixo do texto, para não espremer a descrição.
 - **Kit, faixas de opções** (abas, controle segmentado, seletor de período): quando não cabem, o lado que ainda esconde opções some aos poucos, e a opção atual fica à vista.
+- **Perfil no celular** (abaixo de 768 px): os gráficos e os benefícios e critérios do Programa Merchant ficam atrás de um botão. O aviso de proposta, os níveis e os números do período continuam à vista, e o link direto para o Programa Merchant abre o detalhe.
 
 ## Pendente de decisão (não tratar como fechado)
 
