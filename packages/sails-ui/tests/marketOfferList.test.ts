@@ -137,4 +137,15 @@ describe('the list on the page', () => {
     expect(results).toContain('useDeferredValue(offers, offers.slice(0, FIRST_ROWS))')
     expect(src('pages/Marketplace.tsx')).not.toMatch(/<OfferTable|<OfferCard/)
   })
+
+  it('is not restyled or laid out again when a dialog blocks the page, only while the scrim covers it', () => {
+    const css = src('index.css')
+    expect(css).toContain('@property --removed-body-scroll-bar-size { syntax: "*"; inherits: false; }')
+    expect(css).toContain('body:has(> .bg-scrim) #marketplace-offer-grid { pointer-events: auto; }')
+    expect(src('pages/Marketplace.tsx')).toMatch(/id="marketplace-offer-grid"[^>]*className="relative /)
+    // The rule is safe only because this full-screen scrim takes every tap.
+    for (const overlay of ['components/ui/dialog.tsx', 'components/ui/sheet.tsx']) {
+      expect(src(overlay)).toContain('"fixed inset-0 z-50 bg-scrim ')
+    }
+  })
 })

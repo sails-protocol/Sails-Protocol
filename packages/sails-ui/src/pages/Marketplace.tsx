@@ -415,8 +415,10 @@ export function Marketplace() {
       )}
 
       {/* One surface; rows carry at most one hairline. lg+ is a real <table> (OfferTable); below lg the
-          same cells fold into compact rows (OfferCard). OfferResults builds only the one on screen. */}
-      <div id="marketplace-offer-grid" tabIndex={-1} aria-label={t('market.results.label')} className="mt-3 rounded-lg border border-brand-border-subtle overflow-hidden bg-brand-surface [&_li:last-child>a]:border-b-0">
+          same cells fold into compact rows (OfferCard). OfferResults builds only the one on screen.
+          `relative` keeps each row's hidden text inside this box: a dialog makes <body> relative, and without it
+          every row was laid out again. */}
+      <div id="marketplace-offer-grid" tabIndex={-1} aria-label={t('market.results.label')} className="relative mt-3 rounded-lg border border-brand-border-subtle overflow-hidden bg-brand-surface [&_li:last-child>a]:border-b-0">
         {loadingOffers ? (
           <ListSkeleton label={t('market.results.loading')} rows={5} rowClassName="h-[5.75rem] lg:h-[4.25rem] lg:px-5" />
         ) : (
