@@ -37,7 +37,7 @@ export const CATALOGS = Object.fromEntries(
   (['pt-BR', 'en', 'es', 'fr', 'de'] as const).map((l) => [l, Object.assign({}, ...Object.values(AREAS).map((a) => a.messages[l]))]),
 ) as Record<Locale, Record<MessageKey, Message>>
 
-/** All keys that need native review before en/es/fr/de ship, by review area. */
+/** Sensitive keys, by review area: a native review is welcome but does not hold back publication (DECISIONS.md, 2026-12-07). */
 export const NEEDS_NATIVE_REVIEW = Object.fromEntries(
   REVIEW_AREAS.map((r) => [r, Object.values(AREAS).flatMap((a) => ((a as Area<string>).review[r] ?? []) as MessageKey[])]),
 ) as Record<ReviewArea, MessageKey[]>
