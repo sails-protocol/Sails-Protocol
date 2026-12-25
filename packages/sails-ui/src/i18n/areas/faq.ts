@@ -27,7 +27,7 @@ export default defineArea(
     'faq.group.merchant': 'Programa Merchant',
 
     'faq.howItWorks.q': 'Como funciona uma negociação no Sails?',
-    'faq.howItWorks.a': 'Você escolhe uma oferta e abre um trade. O vendedor bloqueia os fundos no escrow. Você paga por fora (PIX, banco…) e marca “Pagamento enviado”. Quando o vendedor confirma o recebimento, os fundos são liberados.',
+    'faq.howItWorks.a': 'Você escolhe uma oferta e abre um trade. O vendedor bloqueia os fundos no escrow. Você paga por fora (PIX, banco…) e marca “Pagamento enviado”. O vendedor confere o recebimento na conta dele e libera os fundos.',
     'faq.d1.s1': 'Oferta aceita',
     'faq.d1.s2': 'Escrow bloqueado',
     'faq.d1.s3': 'Pagamento enviado',
@@ -152,7 +152,7 @@ export default defineArea(
       'faq.group.merchant': 'Merchant program',
 
       'faq.howItWorks.q': 'How does a trade work on Sails?',
-      'faq.howItWorks.a': 'You pick an offer and open a trade. The seller locks the funds in escrow. You pay outside the app (PIX, bank…) and mark “Payment sent”. Once the seller confirms receipt, the funds are released.',
+      'faq.howItWorks.a': 'You pick an offer and open a trade. The seller locks the funds in escrow. You pay outside the app (PIX, bank…) and mark “Payment sent”. The seller checks that the money reached their account and releases the funds.',
       'faq.d1.s1': 'Offer accepted',
       'faq.d1.s2': 'Escrow locked',
       'faq.d1.s3': 'Payment sent',
@@ -276,7 +276,7 @@ export default defineArea(
       'faq.group.merchant': 'Programa Merchant',
 
       'faq.howItWorks.q': '¿Cómo funciona una negociación en Sails?',
-      'faq.howItWorks.a': 'Eliges una oferta y abres un trade. El vendedor bloquea los fondos en el escrow. Pagas por fuera (PIX, banco…) y marcas “Pago enviado”. Cuando el vendedor confirma la recepción, los fondos se liberan.',
+      'faq.howItWorks.a': 'Eliges una oferta y abres un trade. El vendedor bloquea los fondos en el escrow. Pagas por fuera (PIX, banco…) y marcas “Pago enviado”. El vendedor comprueba que el dinero llegó a su cuenta y libera los fondos.',
       'faq.d1.s1': 'Oferta aceptada',
       'faq.d1.s2': 'Escrow bloqueado',
       'faq.d1.s3': 'Pago enviado',
@@ -400,7 +400,7 @@ export default defineArea(
       'faq.group.merchant': 'Programme Merchant',
 
       'faq.howItWorks.q': 'Comment fonctionne une transaction sur Sails ?',
-      'faq.howItWorks.a': 'Vous choisissez une offre et ouvrez un trade. Le vendeur bloque les fonds dans l’escrow. Vous payez en dehors de l’app (PIX, banque…) et marquez « Paiement envoyé ». Quand le vendeur confirme la réception, les fonds sont libérés.',
+      'faq.howItWorks.a': 'Vous choisissez une offre et ouvrez un trade. Le vendeur bloque les fonds dans l’escrow. Vous payez en dehors de l’app (PIX, banque…) et marquez « Paiement envoyé ». Le vendeur vérifie que l’argent est arrivé sur son compte et libère les fonds.',
       'faq.d1.s1': 'Offre acceptée',
       'faq.d1.s2': 'Escrow bloqué',
       'faq.d1.s3': 'Paiement envoyé',
@@ -483,7 +483,7 @@ export default defineArea(
       'faq.reputation.q': 'Comment la réputation est-elle calculée ?',
       'faq.reputation.a': 'C’est une somme sans plafond : +2 par trade terminé, −5 par litige perdu. Les étoiles sont les évaluations des personnes et comptent à part.',
       'faq.password.q': 'Et si je perds mon mot de passe ou ma clé ?',
-      'faq.password.a': 'Le mot de passe déverrouille votre clé, conservée dans ce navigateur. Sans le mot de passe, ou sans les données de ce navigateur et sans sauvegarde, votre identité et les opérations qui y sont liées ne peuvent pas être récupérées. Il n’existe pas encore de récupération automatique. Réinitialiser le mot de passe ne récupère pas la clé d’un escrow. La sauvegarde est en préparation. Pour restaurer, il vous faut le fichier de sauvegarde et sa phrase secrète, ensemble. Sails ne peut pas récupérer votre identité. La sauvegarde est une photo à un instant donné : les conversations, les transactions ouvertes en privé et les escrows créés après elle ne reviennent pas avec elle. Pour certains types d’escrow, les fonds peuvent être traités par un litige, avec la contrepartie ou l’arbitre ; cela ne remplace pas la sauvegarde.',
+      'faq.password.a': 'Le mot de passe déverrouille votre clé, conservée dans ce navigateur. Sans le mot de passe, ou sans les données de ce navigateur et sans sauvegarde, votre identité et les opérations qui y sont liées ne peuvent pas être récupérées. Il n’existe pas encore de récupération automatique. Réinitialiser le mot de passe ne récupère pas la clé d’un escrow. La sauvegarde est en préparation. Pour restaurer, il vous faut le fichier de sauvegarde et sa phrase de passe, ensemble. Sails ne peut pas récupérer votre identité. La sauvegarde est une photo à un instant donné : les conversations, les transactions ouvertes en privé et les escrows créés après elle ne reviennent pas avec elle. Pour certains types d’escrow, les fonds peuvent être traités par un litige, avec la contrepartie ou l’arbitre ; cela ne remplace pas la sauvegarde.',
       'faq.loseAll.q': 'Et si je perds tout ?',
       'faq.loseAll.a': 'Perdre l’accès à votre compte Sails ne déplace pas, à lui seul, vos fonds. La récupération dépend de la façon dont vous avez signé. Si vous avez utilisé un portefeuille externe, suivez la méthode de récupération de votre portefeuille. Si la transaction a utilisé une clé d’escrow conservée dans ce navigateur, perdre l’accès à cette clé peut vous empêcher de signer. Si vous avez déjà une sauvegarde, suivez les instructions de récupération de ce parcours. Ne partagez jamais votre phrase de récupération ni votre clé privée. Pour voir l’état et les options d’une transaction en escrow, ouvrez-la.',
 
@@ -524,7 +524,7 @@ export default defineArea(
       'faq.group.merchant': 'Merchant-Programm',
 
       'faq.howItWorks.q': 'Wie funktioniert ein Trade bei Sails?',
-      'faq.howItWorks.a': 'Du wählst ein Angebot und eröffnest einen Trade. Der Verkäufer sperrt die Mittel im Escrow. Du zahlst außerhalb der App (PIX, Bank …) und markierst „Zahlung gesendet“. Sobald der Verkäufer den Eingang bestätigt, werden die Mittel freigegeben.',
+      'faq.howItWorks.a': 'Du wählst ein Angebot und eröffnest einen Trade. Der Verkäufer sperrt die Mittel im Escrow. Du zahlst außerhalb der App (PIX, Bank …) und markierst „Zahlung gesendet“. Der Verkäufer prüft den Eingang auf seinem Konto und gibt die Mittel frei.',
       'faq.d1.s1': 'Angebot angenommen',
       'faq.d1.s2': 'Escrow gesperrt',
       'faq.d1.s3': 'Zahlung gesendet',
