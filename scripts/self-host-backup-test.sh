@@ -160,12 +160,13 @@ node_cmd cut-forged-sidecar nonzero verify-backup "$WORK/cut.dump"
 grep -qE "not a readable PostgreSQL custom-format dump|not restorable" "$LASTLOG" || fail "a truncated dump with a forged sidecar was not refused for its structure: $(tail -n 3 "$LASTLOG")"
 # A corruption that leaves the table of contents readable (only data damaged) with a FORGED sidecar: the sha256 check cannot
 # tell, the shallow structure check passes, and only the scratch restore of --deep catches it. Find such a position.
+# Counted from the END: the data comes last, after a table of contents that grows with the schema (97% of this nearly empty dump).
 CORRUPT=""
-for pct in 20 35 50 65 80; do
+for back in 64 1024 4096; do
   cp "$DUMP" "$WORK/data.dump"
-  printf '\377\377\377\377\377\377\377\377' | dd of="$WORK/data.dump" bs=1 seek=$((SIZE * pct / 100)) conv=notrunc 2>/dev/null
+  printf '\377\377\377\377\377\377\377\377' | dd of="$WORK/data.dump" bs=1 seek=$((SIZE - back)) conv=notrunc 2>/dev/null
   printf '%s  %s\n' "$(sha "$WORK/data.dump")" data.dump >"$WORK/data.dump.sha256"
-  if bash "$NODE_CMD" verify-backup "$WORK/data.dump" >/dev/null 2>&1 && ! bash "$NODE_CMD" verify-backup "$WORK/data.dump" --deep >/dev/null 2>&1; then CORRUPT=$pct; break; fi
+  if bash "$NODE_CMD" verify-backup "$WORK/data.dump" >/dev/null 2>&1 && ! bash "$NODE_CMD" verify-backup "$WORK/data.dump" --deep >/dev/null 2>&1; then CORRUPT=$back; break; fi
 done
 [ -n "$CORRUPT" ] || fail "could not build a dump that passes the shallow check and fails --deep"
 node_cmd data-forged-shallow 0 verify-backup "$WORK/data.dump"
@@ -175,7 +176,7 @@ printf '\377\377\377\377' | dd of="$WORK/flip.dump" bs=1 seek=$((SIZE / 2)) conv
 node_cmd flipped nonzero verify-backup "$WORK/flip.dump"; expect_in_log "does NOT match its sha256 sidecar"
 cp "$DUMP" "$WORK/nosidecar.dump"
 node_cmd nosidecar nonzero verify-backup "$WORK/nosidecar.dump"; expect_in_log "sha256 is missing"
-pass "stale sidecar, flipped byte and missing sidecar are refused; a truncated dump is refused for its structure; damaged DATA with a forged sidecar passes the shallow check (offset ${CORRUPT}%) and is caught by --deep (the documented limit of a sha256 sidecar)"
+pass "stale sidecar, flipped byte and missing sidecar are refused; a truncated dump is refused for its structure; damaged DATA with a forged sidecar passes the shallow check (${CORRUPT} bytes before the end) and is caught by --deep (the documented limit of a sha256 sidecar)"
 
 step "G2 a failed restore is atomic: nothing partial survives, and a retry with a good backup works"
 docker rm -f "$SERVER" >/dev/null
