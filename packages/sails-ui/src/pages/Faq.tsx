@@ -172,8 +172,8 @@ export function Faq() {
     // After the open answer renders (a timeout, not rAF: it also runs in a background tab).
     const timer = setTimeout(() => {
       const el = document.getElementById(faqAnchor(slug))
-      const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      el?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
+      // At once, not smooth: a smooth scroll was cut short while the page settled, leaving the answer below the fold.
+      el?.scrollIntoView({ block: 'start' })
       document.getElementById(`${faqAnchor(slug)}-button`)?.focus({ preventScroll: true })
     }, 0)
     return () => clearTimeout(timer)
