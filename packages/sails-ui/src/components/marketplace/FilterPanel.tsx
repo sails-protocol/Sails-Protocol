@@ -18,6 +18,7 @@ import type { FiatCurrency, MarketplaceFilters, PaymentMethod } from '../../type
 import { AMOUNT_PRESETS, formatByCurrency } from '../../lib/currency'
 import { COUNTRIES, PAYMENT_METHODS_FILTERABLE, countryLabel } from '../../data/mock'
 import { PAYMENT_METHOD_LABELS } from '../../lib/labels'
+import { isPaymentMethodAvailable } from '../../lib/paymentMethods'
 import {
   PAYMENT_METHOD_CATEGORY,
   PAYMENT_METHOD_CATEGORY_LABELS,
@@ -298,7 +299,7 @@ function PaymentMethodSection({
   const q = search.trim().toLowerCase()
   const remaining = React.useMemo(() => {
     const shown = new Set<PaymentMethod>([...value, ...suggested])
-    return PAYMENT_METHODS_FILTERABLE.filter((m) => !shown.has(m))
+    return PAYMENT_METHODS_FILTERABLE.filter((m) => !shown.has(m) && isPaymentMethodAvailable(m))
   }, [value, suggested])
 
   const filteredRemaining = q
