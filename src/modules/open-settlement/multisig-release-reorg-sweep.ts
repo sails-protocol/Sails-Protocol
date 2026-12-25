@@ -99,7 +99,7 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
     // confirmed refund's capacity back. Never for COMPLETED/SPLIT (kept by rule); idempotent; a failure never stops the pass.
     // Every branch asks through here, so a refund is always observed again first (refundStillDeep below).
     const giveBackCapacity = async (pastSafetyWindow = false) => {
-      if (escrow.status === 'REFUNDED' && (await refundStillDeep(pastSafetyWindow))) result.capacity.push({ escrowId: escrow.id, outcome: await releaseOfferCapacityForEscrow(escrow.id) })
+      if ((await refundStillDeep(pastSafetyWindow)) && escrow.status === 'REFUNDED') result.capacity.push({ escrowId: escrow.id, outcome: await releaseOfferCapacityForEscrow(escrow.id) })
     }
     // The depth the release proof requires: the pilot rule for Gen-2 (L4), the escrow's own fee policy for Gen-1 (L3). 0 = no
     // policy: nothing is deepened and nothing is asked.
@@ -129,11 +129,14 @@ export async function sweepMultisigReleaseReorgs(): Promise<ReleaseReorgSweepRes
     // block ends higher, so the refund is still deep: a lower tip is a late explorer). Past the safety window, only a
     // reservation still held or an open block is observed. While an unblock request is pending (read BEFORE the explorer), a refund
     // seen again in its canonical block and deep enough is recorded once per pass: the unblock needs an observation after the request.
+    // The release rule before 20261222130000 also gave back COMPLETED and SPLIT (MULTISIG): their open block is reviewed the same way,
+    // so with a request pending they are observed too, and only then; nothing is given back for them.
     let lastAtStart: string | undefined
     const refundStillDeep = async (pastSafetyWindow: boolean): Promise<boolean> => {
       if (need < 1) return false
       try {
         const capacity = await offerCapacityStateForEscrow(escrow.id)
+        if (escrow.status !== 'REFUNDED' && !(capacity.blocked && capacity.reviewPending)) return false
         const givenBack = capacity.released && !capacity.blocked
         if (!capacity.reserved && !capacity.blocked && (!givenBack || pastSafetyWindow)) return true // nothing to give back, watch or review: no explorer read
         const evidence = await escrowReleaseEvidenceRepository.listForEscrow(escrow.id)

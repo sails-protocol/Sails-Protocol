@@ -395,15 +395,33 @@ describe('sweepMultisigReleaseReorgs() — Sails M9-F, C18 closure', () => {
       })
     })
 
-    it("a completed sale is never asked: no reservation read, no block read", async () => {
-      mockEscrowFindMany.mockResolvedValue([escrowFixture({ type, status: 'COMPLETED' })])
+    it.each(['COMPLETED', 'SPLIT'])("%s: never asked and no block read without an open block and a pending request", async (status) => {
+      mockEscrowFindMany.mockResolvedValue([escrowFixture({ type, status })])
       mockListForEscrow.mockResolvedValue([deep()])
-      chain({ tip: 800_010, status: [at(800_009)] })
-      await sweepMultisigReleaseReorgs()
-      expect(reserved).not.toHaveBeenCalled()
+      for (const state of [{ reserved: true, released: false, blocked: false }, { reserved: false, released: true, blocked: false }, { reserved: false, released: true, blocked: true }]) {
+        reserved.mockResolvedValue({ ...state, reviewPending: false })
+        chain({ tip: 800_010, status: [at(800_009)] })
+        await sweepMultisigReleaseReorgs()
+      }
       expect(blockReads).toEqual([])
       expect(mockRecord).not.toHaveBeenCalled()
       expect(giveBack).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['COMPLETED', "deep in its canonical block: one new observation", {}, 1],
+      ['SPLIT', "deep in its canonical block: one new observation", {}, 1],
+      ['COMPLETED', "its block is not the canonical one", { canonical: 'cd'.repeat(32) }, 0],
+      ['SPLIT', "shallower than required", { tip: 800_000 + need - 2 }, 0],
+    ])("%s given back by the previous rule, blocked, request pending, %s", async (status, _label, over, rows) => {
+      mockEscrowFindMany.mockResolvedValue([escrowFixture({ type, status })])
+      reserved.mockResolvedValue({ reserved: false, released: true, blocked: true, reviewPending: true })
+      mockListForEscrow.mockResolvedValue([deep({ id: 'row-1' })])
+      const tip = 800_000 + need - 1
+      chain({ tip, status: [at(800_000)], ...over })
+      await sweepMultisigReleaseReorgs()
+      expect(mockRecord.mock.calls).toEqual(Array(rows).fill([{ escrowId: 'escrow-1', kind: 'OBSERVED_CONFIRMED', txid: TXID, observedAtHeight: 800_000, tipHeightAtObservation: tip }]))
+      expect(giveBack).not.toHaveBeenCalled() // a sale or a split never asks for capacity
     })
 
     if (type === 'MULTISIG') {
