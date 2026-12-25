@@ -569,7 +569,7 @@ export default defineArea(
 
       'settings.help.tour': 'Einführung wiederholen',
       'settings.help.tourDescription': 'Einführung in Sails Market',
-      'settings.help.supportDescription': 'Per E-Mail. Liegt das Problem bei der Gegenseite, eröffnen Sie im Trade einen Streitfall.',
+      'settings.help.supportDescription': 'Per E-Mail. Liegt das Problem bei der Gegenpartei, eröffne im Trade einen Streitfall.',
       'settings.notifications.soon': 'Hinweise zu Trades, Chat und Streitfällen',
       'settings.help.reputationDescription': 'Punktesumme ohne Höchstwert: +2 pro abgeschlossenem Trade, −5 pro verlorenem Streitfall',
       'settings.help.details': 'Details ansehen',

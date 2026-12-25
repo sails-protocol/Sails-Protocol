@@ -72,7 +72,7 @@ export default defineArea(
     'identity.groups.valid': 'Participação válida',
     'identity.groups.expired': 'Participação expirada ou revogada',
     'identity.groups.expiredAction': 'Peça um novo convite',
-    'identity.groups.unavailable': 'Grupo indisponível',
+    'identity.groups.unavailable': 'Grupo não disponível',
     'identity.markets.title': 'Seus mercados',
     'identity.about.title': 'Propriedade e recuperação',
     'identity.markets.principle': 'Um mercado pertence à identidade autorizada, não ao aparelho, à carteira nem ao nó.',
