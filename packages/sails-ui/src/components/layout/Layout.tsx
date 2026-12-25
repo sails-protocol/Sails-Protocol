@@ -16,7 +16,6 @@ import { SailsLogo } from '../brand/SailsLogo'
 import { useNavPosition } from '../../lib/navPosition'
 import { pageTitle } from '../../lib/pageTitle'
 import { t } from '../../i18n'
-import { isDemoMode } from '../../lib/demoMarkers'
 import { SkipLink } from './SkipLink'
 import { PageBoundary } from './PageBoundary'
 
@@ -81,9 +80,8 @@ export function Layout() {
     // reserves its width. Mobile is completely untouched: same header +
     // BottomNav, `medium:hidden`-gated (bottom nav below 600 px, the rail from 600: PO 2026-11-27).
     <div className="min-h-screen bg-brand-bg medium:flex">
-      {/* First stop for keyboard users in both menu positions: jump past the navigation. In the demo the demo
-          root renders it before its banner (demo/install.tsx), so it stays first. */}
-      {!isDemoMode() && <SkipLink />}
+      {/* First stop for keyboard users in both menu positions: jump past the navigation. */}
+      <SkipLink />
       <Sidebar hideFromLg={topNav} />
       {/* From 600 px a column as tall as the screen, so the status bar sits at the bottom even on a short page. */}
       <div className="flex-1 min-w-0 medium:flex medium:flex-col medium:min-h-screen">

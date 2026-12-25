@@ -1,3 +1,4 @@
+import { lazy, Suspense, useState } from 'react'
 import { useNodeConnection } from '../../hooks/useNodeConnection'
 import type { NodeConnectionStatus } from '../../lib/nodeConnection'
 import { isDemoMode } from '../../lib/demoMarkers'
@@ -5,6 +6,9 @@ import { DOCS_URL, SUPPORT_EMAIL } from '../../lib/docs'
 import { SAFETY_CENTER_LINK_PROPS, SafetyCenterNewTab, safetyCenterHref } from '../safety/SafetyCenterLink'
 import { cn } from '../../lib/utils'
 import { getLocale, t } from '../../i18n'
+
+// Demo tools exist only in dev builds: in production this is null and the chunk is dropped.
+const DemoPanel = import.meta.env.DEV ? lazy(() => import('../../demo/DemoPanel').then((m) => ({ default: m.DemoPanel }))) : null
 
 const DOT: Record<NodeConnectionStatus, string> = {
   online: 'bg-brand-success-fg',
@@ -22,20 +26,27 @@ const DOT: Record<NodeConnectionStatus, string> = {
 export function StatusFooter() {
   const status = useNodeConnection()
   const demo = isDemoMode()
+  const [demoOpen, setDemoOpen] = useState(false)
   const link = 'rounded-sm text-brand-text-secondary hover:text-brand-text underline-offset-2 hover:underline'
   const soon = (label: string) => (
     <span className="text-brand-text-muted">
       {label} ({t('common.soon')})
     </span>
   )
+  const openDemo = (className: string) => (
+    <button type="button" aria-haspopup="dialog" onClick={() => setDemoOpen(true)} className={cn(link, className)}>{t('shell.footer.demo')}</button>
+  )
   return (
+    <>
+    {/* Phones have no status bar: in the demo the same button ends the page, inside the space kept for the bottom nav. */}
+    {demo && openDemo('medium:hidden mx-auto flex min-h-11 items-center px-3 text-caption -mt-[calc(6rem+env(safe-area-inset-bottom))] mb-[calc(5rem+env(safe-area-inset-bottom))]')}
     <footer
       aria-label={t('shell.footer.label')}
       className="hidden medium:flex lg:sticky lg:bottom-0 z-30 min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-brand-border-subtle bg-brand-bg/95 px-4 py-1 text-caption backdrop-blur"
     >
       <span className="inline-flex items-center gap-1.5 text-brand-text-secondary">
         <span aria-hidden="true" className={cn('size-2 rounded-full', demo ? 'bg-brand-text-muted' : DOT[status])} />
-        {demo ? t('shell.footer.demo') : t('shell.footer.nodeStatus', { status: t(`settings.network.status.${status}`) })}
+        {demo ? openDemo('touch:hit-area') : t('shell.footer.nodeStatus', { status: t(`settings.network.status.${status}`) })}
       </span>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" className={link}>
@@ -52,5 +63,7 @@ export function StatusFooter() {
         ))}
       </div>
     </footer>
+    {DemoPanel && demo && <Suspense fallback={null}><DemoPanel open={demoOpen} onOpenChange={setDemoOpen} /></Suspense>}
+    </>
   )
 }
