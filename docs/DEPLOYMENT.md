@@ -627,9 +627,24 @@ comes; rehearsed above against a local instance via a throwaway
 
 ### Restoration order
 
+Restore only backups you took and kept yourself.
+
 1. Provision a genuinely fresh, empty Postgres instance/database — never
    restore on top of an existing one (a partial restore into a
    non-empty database is a real corruption risk, not a shortcut).
+   Prepare the database's permissions before loading any data: as the
+   administrator, connected to another database (for example `postgres`),
+   run these on the new, empty database only, in this order:
+
+   ```sql
+   REVOKE ALL ON DATABASE <database> FROM PUBLIC;
+   SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '<database>';
+   SELECT count(*) FROM pg_stat_activity WHERE datname = '<database>'; -- expected: 0
+   ```
+
+   If it is not 0, run the last two statements again; do not go on until it
+   is 0. Until step 8 passes, only the administrator, the login of the load
+   (step 2) and the migrator use this database.
 2. As the administrator, run `scripts/db/bootstrap-roles.js` on it, then
    create a login only for this load, with a random password and no other
    right (the load never runs as the administrator):
@@ -643,13 +658,17 @@ comes; rehearsed above against a local instance via a throwaway
    On a managed provider, where the administrator is not a superuser, run
    `GRANT restore_load TO <administrator>` after the `CREATE ROLE` and before
    the `ALTER SCHEMA`: changing owners here and in step 4 needs it.
+
+   If the source had a requester's login (§6.3), create it now, with its
+   `CREATE ROLE` only: the backup names it, and the load stops at the first
+   role that does not exist.
 3. `pg_restore -h <host> -p <port> -U restore_load -d sails_protocol \
    --no-owner --single-transaction --exit-on-error \
    sails_protocol_<timestamp>.dump` —
    `--no-owner` because the source's owners may not exist on the target. Do
-   not add `--no-privileges`: the backup's permissions are what keeps some
-   functions closed to every other login, and nothing later closes them again.
-   They name the roles step 2 created.
+   not add `--no-privileges`: the backup's permissions, which name the roles
+   of step 2, are part of what is restored, and the later steps close again
+   only the functions that `scripts/db/runtime-grants.sql` lists.
 4. As the administrator, whatever the result. The first line of this session,
    before anything else, so that no name resolves to content of the backup:
 
@@ -660,8 +679,9 @@ comes; rehearsed above against a local instance via a throwaway
    SELECT count(*) FROM pg_stat_activity WHERE usename = 'restore_load';
    ```
 
-   Go on only when the count is 0. If the load failed, start again from step 1.
-   If it worked, in the same session:
+   Go on only when the count is 0. If the load failed, drop this new database,
+   then `DROP ROLE restore_load`, and start again from step 1. If it worked, in
+   the same session:
 
    ```sql
    DROP SCHEMA IF EXISTS sails_meta CASCADE;
@@ -674,7 +694,7 @@ comes; rehearsed above against a local instance via a throwaway
    `scripts/db/bootstrap-roles.js` again and the migration job (section 6.0),
    which rebuilds the runtime's permissions and `sails_meta`.
 
-   Steps 5 and 6 connect as `sails_migrator`, never as the administrator: a
+   From step 5 on, connect as `sails_migrator`, never as the administrator: a
    view in the backup can stand where a table is expected, and it runs with the
    power of whoever reads it.
 5. `npx prisma migrate status` against the restored database — must
@@ -683,8 +703,12 @@ comes; rehearsed above against a local instance via a throwaway
 6. Spot-check row counts against whatever monitoring/last-known-good
    numbers exist for the source (exact match is the expected outcome —
    `pg_dump`/`pg_restore` do not silently drop rows).
-7. Only then repoint the application's own `DATABASE_URL` at the
-   restored instance.
+7. Give the requester's and the reviewer's logins their permissions again: the
+   `GRANT` statements of §6.3 (`CONNECT` is not in the backup). A login that does
+   not exist yet is created by the administrator, connected to another database.
+8. Check them with the query in §6.3.
+9. Only after that check, repoint the application's own `DATABASE_URL` at
+   the restored instance and start it.
 
 ### Verification procedure (what "restore succeeded" actually means)
 
@@ -745,6 +769,36 @@ roles, never shared:
 | cluster administrator (`postgres`; RDS master) | superuser / `rds_superuser` | `scripts/db/bootstrap-roles.js` only, once |
 | `sails_migrator` | login; no superuser, CREATEDB, CREATEROLE, REPLICATION or BYPASSRLS; owns the database, schema `public` and every object | `prisma migrate deploy` and `scripts/db/runtime-grants.sql` (`MIGRATION_DATABASE_URL`) |
 | `sails_runtime` | login, NOINHERIT; no elevated attribute; owns nothing; member of no role | the application (`DATABASE_URL`) |
+
+Two people clear an Offer's capacity block, each with their own login, created by the cluster administrator and never shared
+with the application. The reviewer's login is a member of `sails_capacity_reviewer`. The requester's login is a member of no
+role and gets one permission, granted directly to it after the migrations ran:
+
+```sql
+CREATE ROLE <requester> LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<secret>';
+GRANT CONNECT ON DATABASE <database> TO <requester>;
+GRANT EXECUTE ON FUNCTION public.offer_capacity_request_unblock(text, jsonb, text) TO <requester>;
+
+CREATE ROLE <reviewer> LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '<secret>' IN ROLE sails_capacity_reviewer;
+GRANT CONNECT ON DATABASE <database> TO <reviewer>;
+GRANT EXECUTE ON FUNCTION public.offer_capacity_execute_unblock(text, text, text) TO sails_capacity_reviewer; -- set by the migrations; repeat it after a restore (§6.2)
+```
+
+Check (superusers and `sails_migrator`, the owner, aside). Expected: `request_unblock` only the requester; `execute_unblock` only
+the reviewer and `sails_capacity_reviewer`; `try_release` and `gen2_record_deposit_absence` only `sails_runtime`;
+`settlement_proof` nobody. On RDS the administrator is also listed, as a member of `sails_migrator`.
+
+```sql
+SELECT p.proname, r.rolname FROM pg_proc p CROSS JOIN pg_roles r
+ WHERE p.proname IN ('offer_capacity_request_unblock', 'offer_capacity_execute_unblock', 'offer_capacity_try_release',
+   'gen2_record_deposit_absence', 'offer_capacity_settlement_proof') AND NOT r.rolsuper
+   AND r.rolname <> 'sails_migrator' AND has_function_privilege(r.oid, p.oid, 'EXECUTE') ORDER BY 1, 2;
+```
+
+The self-host kit and the manual restore (§6.2) load the backup with its own permissions and stop at the first error: on a new
+machine, create the requester's login (`CREATE ROLE` only) before restoring.
+
+The requester reads no table: whoever operates the node gives it the block's id. Procedure: `docs/GEN2_SPEND_RECONCILIATION_RUNBOOK.md`.
 
 Runtime privileges are per table, from the explicit classification in
 `scripts/db/runtime-grants.sql`: `read` (SELECT), `append` (SELECT, INSERT),

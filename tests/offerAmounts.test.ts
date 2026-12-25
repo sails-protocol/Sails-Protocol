@@ -30,7 +30,7 @@ import { publishOfferEnvelope } from '../src/modules/open-liquidity/offer-envelo
 import { signOfferEnvelope } from '../src/modules/open-liquidity/offer-envelope'
 
 beforeEach(() => {
-  mockConfig = { app: {}, features: { gen2TaprootEscrow: true }, multisig: { network: 'regtest' } }
+  mockConfig = { app: {}, features: { gen2TaprootEscrow: true, multisigReleaseReorgSweeper: true }, multisig: { network: 'regtest' } }
   mockOfferCreate.mockReset()
   mockIntentCreate.mockReset()
   mockEnvelopeTx.mockReset()
@@ -59,6 +59,9 @@ describe("offer floor: on-chain BTC on the open Gen-2 rail only", () => {
   it("other assets, and BTC with the rail closed, are not affected; the range still applies to every asset", async () => {
     for (const asset of ['LN_BTC', 'LIQUID_BTC', 'SPARK', 'USDT_ERC20', 'USDT_TRC20', 'USDT_LIQUID']) await assertOfferAmounts(asset, '1', '2')
     mockConfig.features.gen2TaprootEscrow = false
+    await assertOfferAmounts('BTC', '0.00000001', '0.01')
+    expect(mockViable).not.toHaveBeenCalled()
+    mockConfig.features.gen2TaprootEscrow = true; mockConfig.features.multisigReleaseReorgSweeper = false // admission closed: no Gen-2 floor
     await assertOfferAmounts('BTC', '0.00000001', '0.01')
     expect(mockViable).not.toHaveBeenCalled()
     await expect(assertOfferAmounts('USDT_ERC20', '3', '2')).rejects.toMatchObject({ code: 'OFFER_MIN_ABOVE_MAX' })

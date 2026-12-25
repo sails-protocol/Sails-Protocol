@@ -39,12 +39,13 @@ export {} // see chatUnification.test.ts's identical comment
 let mockEscrowFeatureFlag = false // MULTISIG/LIGHTNING_HODL only matter with mockEscrow off
 let isProductionFlag = false // Issue #229 — MOCK escrow production-eligibility gate
 let gen2Flag: boolean | undefined // Gen-2 creation gate (GEN2_TAPROOT_ESCROW)
+let releaseSweeperFlag: boolean | undefined = true // Gen-2 admission also needs MULTISIG_RELEASE_REORG_SWEEPER
 let gen2Network: string | undefined // config.multisig.network, only for the Gen-2 tests
 jest.mock('../src/config', () => ({
   get config() {
     return {
       isProduction: isProductionFlag,
-      features: { fundingOpen: true, mockEscrow: mockEscrowFeatureFlag, enforceCapabilities: false, requireDualApprovalForRelease: false, gen2TaprootEscrow: gen2Flag },
+      features: { fundingOpen: true, mockEscrow: mockEscrowFeatureFlag, enforceCapabilities: false, requireDualApprovalForRelease: false, gen2TaprootEscrow: gen2Flag, multisigReleaseReorgSweeper: releaseSweeperFlag },
       ...(gen2Network ? { multisig: { network: gen2Network } } : {}),
       trade: { defaultTimelockHours: 24 },
       settlement: { trustedArbitrators: ['arb-1'] },
@@ -1983,6 +1984,7 @@ describe("MULTISIG_TAPROOT — explicit, gated, never swapped, moves nothing", (
     isProductionFlag = false
     gen2Flag = true
     gen2Network = 'regtest'
+    releaseSweeperFlag = true
   })
   afterAll(() => { gen2Flag = undefined; gen2Network = undefined })
   const create = (tradeId: string, type?: string, asset = 'BTC', amount = '0.001') =>
@@ -1995,6 +1997,9 @@ describe("MULTISIG_TAPROOT — explicit, gated, never swapped, moves nothing", (
     gen2Flag = true
     gen2Network = 'testnet'
     await expect(create('trade-tr-1', 'MULTISIG_TAPROOT')).rejects.toThrow(/do not run on/)
+    gen2Network = 'regtest'; releaseSweeperFlag = false
+    await expect(create('trade-tr-1', 'MULTISIG_TAPROOT')).rejects.toThrow(/needs the release reorg sweeper/)
+    releaseSweeperFlag = true
     expect(mockEscrowCreate).not.toHaveBeenCalled()
   })
 
@@ -2068,6 +2073,7 @@ describe("Gen-1 creation closed by code: GEN1_CREATION_CLOSED, no fallback, read
     isProductionFlag = false
     gen2Flag = true
     gen2Network = 'regtest'
+    releaseSweeperFlag = true
   })
   afterAll(() => { gen2Flag = undefined; gen2Network = undefined })
   const create = (tradeId: string, type?: string) =>

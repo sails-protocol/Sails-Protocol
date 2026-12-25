@@ -24,7 +24,7 @@ describe("gen-2 payment window (real PostgreSQL)", () => {
   let zeroFeePolicyId: string
 
   beforeAll(async () => {
-    Object.assign(process.env, { MOCK_ESCROW: 'false', GEN2_TAPROOT_ESCROW: 'true', MULTISIG_NETWORK: 'regtest', TRUSTED_ARBITRATORS: OPERATORS.join(',') })
+    Object.assign(process.env, { MOCK_ESCROW: 'false', GEN2_TAPROOT_ESCROW: 'true', MULTISIG_RELEASE_REORG_SWEEPER: 'true', MULTISIG_NETWORK: 'regtest', TRUSTED_ARBITRATORS: OPERATORS.join(',') })
     process.env.MULTISIG_SEED = process.env.MULTISIG_SEED || 'gen2-window-test-seed'
     await pg.probe()
     if (!pg.isAvailable()) return

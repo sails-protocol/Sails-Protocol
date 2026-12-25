@@ -13,6 +13,7 @@ import { prisma } from '../../common/database'
 import { AppError, NotFoundError, ValidationError, ForbiddenError } from '../../common/errors'
 import { assertRailOpen } from '../../common/day0-closed-rails'
 import { signedOfferRequired } from '../open-liquidity/signed-offer-policy'
+import { releaseOfferCapacityAfterCancel } from '../open-liquidity/offer-capacity-release'
 import { eventBus } from '../../common/events/event-bus'
 import type { DurableEvent } from '../../common/events/event-store'
 import { childLogger } from '../../common/logger'
@@ -401,7 +402,11 @@ export class TradeService {
     // CANCELLED is a valid direct transition from every pre-COMMITTED
     // state (core/state-machine.ts), so this is safe regardless of
     // which one the Intent is actually in.
-    if (status === 'CANCELLED') await this.cancelLifecycleIntent(trade, triggeredBy)
+    if (status === 'CANCELLED') {
+      await this.cancelLifecycleIntent(trade, triggeredBy)
+      // Offer capacity L1 (L5 disabled pending design), after the cancellation committed; never throws (the cancelled-trade sweep asks again).
+      await releaseOfferCapacityAfterCancel(tradeId)
+    }
 
     return updated
   }

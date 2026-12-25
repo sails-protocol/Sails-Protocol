@@ -143,6 +143,10 @@ the migration role, and the migration job verifies the result. If the load fails
 the tables and says whether the database is empty again. A dump is as sensitive as the database. Restore only backups
 you took and kept yourself.
 
+If the load stops with `role "..." does not exist`, the source had a requester's login (`docs/DEPLOYMENT.md` 6.3): create it
+with its `CREATE ROLE` only, and restore again. After a restore on a new host, run the `GRANT` statements of that section
+again: the permission to connect is not in the backup.
+
 If the kit was interrupted, or says that it could not finish, do not start the server. Empty the database, with the name of
 the login the kit printed (`select rolname from pg_roles where rolname like 'restore\_%'` lists them), and restore again:
 

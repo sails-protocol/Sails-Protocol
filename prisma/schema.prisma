@@ -548,6 +548,7 @@ model Escrow {
   gen2SpendSignatures Gen2SpendSignature[]
   gen2SpendPlans      Gen2SpendPlan[]
   gen2SpendBroadcast  Gen2SpendBroadcast?
+  gen2DepositAbsenceChecks Gen2DepositAbsenceCheck[]
   gen2Confirmations  Gen2DescriptorConfirmation[]
   gen2RecoveryFiles  Gen2RecoveryFileRecord[]
   pendingTransaction EscrowPendingTransaction?
@@ -1113,6 +1114,7 @@ model EscrowReleaseEvidence {
   tipHeightAtObservation Int?
   note                   String?
   recordedAt             DateTime                  @default(now())
+  dbRecordedAt           DateTime?                 @db.Timestamptz(3) // set by a database trigger (database clock); null = row older than migration 20261223200000
 
   @@index([escrowId, recordedAt])
   @@map("escrow_release_evidence")
@@ -3069,6 +3071,23 @@ model Gen2SpendBroadcast {
   createdAt DateTime      @default(now())
 
   @@map("gen2_spend_broadcasts")
+}
+
+// Deposit absence facts of a Gen-2 escrow address (offer capacity release L5). Append-only; written ONLY through the
+// SECURITY DEFINER function gen2_record_deposit_absence (migration 20261222130000), which stamps checkedAt from the database clock.
+model Gen2DepositAbsenceCheck {
+  id             String   @id @default(uuid())
+  escrowId       String
+  escrow         Escrow   @relation(fields: [escrowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  address        String
+  chainTxCount   Int
+  mempoolTxCount Int
+  tipHeight      Int
+  checkedAt      DateTime @default(now())
+  source         String
+
+  @@index([escrowId, checkedAt])
+  @@map("gen2_deposit_absence_checks")
 }
 
 // A party read its saved descriptor back and returned its checksum; accepted only when it matches the policy.

@@ -18,7 +18,7 @@ import { spawn } from 'child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import os from 'os'
 import path from 'path'
-import { createHash, randomBytes } from 'crypto'
+import { createHash, randomBytes, randomUUID } from 'crypto'
 import { Prisma, PrismaClient } from '@prisma/client'
 // The first link of a real escrow transition chain (escrow-lifecycle.ts's computeEscrowEventHash()). Settlement
 // provenance proves a cooperative settlement from this chain, so a fixture's hash must be one the writer would compute.
@@ -37,11 +37,14 @@ export const AMOUNT_SATS = SATS(AMOUNT)
 export const FEE_SATS = SATS(FEE)
 export const CROSS_INSTANCE_CHANNEL = 'sails:cross-instance-events'
 
-export type Kind = 'RELEASE_RULED' | 'REFUND_CLEAN' | 'SPLIT'
+// REFUND_GEN2 is never in CYCLE: only seedGen2Refund() makes one (a real committed pair, so a real capacity reservation).
+export type Kind = 'RELEASE_RULED' | 'REFUND_CLEAN' | 'SPLIT' | 'REFUND_GEN2'
 export const CYCLE: Kind[] = ['RELEASE_RULED', 'REFUND_CLEAN', 'SPLIT']
+export const isRefund = (k: Kind) => k === 'REFUND_CLEAN' || k === 'REFUND_GEN2'
 export const SPEC = {
   RELEASE_RULED: { from: 'DISPUTED', to: 'COMPLETED', eventName: 'settlement.escrow.released' },
   REFUND_CLEAN: { from: 'FUNDS_LOCKED', to: 'REFUNDED', eventName: 'settlement.escrow.refunded' },
+  REFUND_GEN2: { from: 'FUNDS_LOCKED', to: 'REFUNDED', eventName: 'settlement.escrow.refunded' },
   SPLIT: { from: 'DISPUTED', to: 'SPLIT', eventName: 'settlement.escrow.split' },
 } as const
 
@@ -52,6 +55,9 @@ export const EXPECTED_CLAIMS: Record<Kind | 'RELEASE_HELD', string[]> = {
   RELEASE_HELD: ['fee-floor', 'settlement.provenance-held', 'trade.completed-notification', 'trade.completion-counters', 'trade.status', 'transition.claimed', 'transition.projected'],
   REFUND_CLEAN: ['reputation.outcome', 'reputation.outcome', 'trade.status', 'transition.claimed', 'transition.projected'],
   SPLIT: ['reputation.outcome', 'reputation.outcome', 'trade.completed-notification', 'trade.completion-counters', 'trade.status', 'transition.claimed', 'transition.projected'],
+  // The same refund on the Gen-2 rail, with a real reservation and depth-3 refund evidence: no capacity projection (only the reorg
+  // sweep, which observes the spend again, gives a recorded refund back).
+  REFUND_GEN2: ['reputation.outcome', 'reputation.outcome', 'trade.status', 'transition.claimed', 'transition.projected'],
 }
 
 export interface Seeded {
@@ -64,6 +70,8 @@ export interface Seeded {
   transitionId: string
   mode: SeedMode
   live: { escrowId: string; tradeId: string; from: string; to: string; triggeredBy: string; eventName: string; disputeId?: string }
+  /** REFUND_GEN2 only: the trade anchor of its capacity reservation and the logical Offer it reserves. */
+  capacity?: { anchorRef: string; logicalOfferId: string }
 }
 export type SeedMode = 'claimed' | 'published-twice' | 'unclaimed'
 
@@ -352,23 +360,80 @@ export class Fixtures {
         disputeId = (await this.prisma.dispute.create({ data: { tradeId: trade.id, escrowId: escrow.id, openedBy: buyerId, reason: 'os-process', status: 'RESOLVED', ruling: 'RELEASE', arbiterId: 'k6-test-arbiter', resolvedAt: new Date() } })).id
         await this.prisma.vouch.create({ data: { voucherId: voucher.id, voucheeId: seller.id } })
       }
-      let transitionId = ''
-      if (mode !== 'unclaimed') {
-        const transition = await this.prisma.escrowEvent.create({
-          data: { escrowId: escrow.id, fromStatus: spec.from as never, toStatus: spec.to as never, triggeredBy: seller.id, entryHash: genesisEscrowHash(spec.from, spec.to, seller.id), prevHash: 'genesis' },
-        })
-        transitionId = transition.id
-        await this.prisma.eventProjectionClaim.create({ data: { eventId: transition.id, projectionKey: 'transition.claimed', subjectId: escrow.id, appliedAt: new Date(Date.now() - 600_000) } })
-        // What emitEscrowTransition() records for a ruled settlement, so recovery can prove it was disputed.
-        if (disputeId) await this.prisma.eventProjectionClaim.create({ data: { eventId: transition.id, projectionKey: 'transition.dispute-provenance', subjectId: disputeId } })
-        if (mode === 'published-twice') {
-          // Twice: a live publish overlapping PASS 3 leaves two durable eventIds for one source transition.
-          for (let copy = 0; copy < 2; copy++) await this.eventBus.emit(spec.eventName, { escrowId: escrow.id, tradeId: trade.id, from: spec.from, to: spec.to, triggeredBy: seller.id, transitionId: transition.id, ...(disputeId ? { disputeId } : {}) }, trade.id)
-        }
-      }
-      seeded.push({ kind, tradeId: trade.id, escrowId: escrow.id, sellerId: seller.id, voucherId, transitionId, mode, live: { escrowId: escrow.id, tradeId: trade.id, from: spec.from, to: spec.to, triggeredBy: seller.id, eventName: spec.eventName, ...(disputeId ? { disputeId } : {}) } })
+      seeded.push(await this.recordTransition(kind, mode, trade.id, escrow.id, seller.id, voucherId, disputeId))
     }
     return seeded
+  }
+
+  /** The transition of a seed in its final status, claimed (or not) and published as `mode` says. */
+  private async recordTransition(kind: Kind, mode: SeedMode, tradeId: string, escrowId: string, sellerId: string, voucherId: string | null, disputeId?: string): Promise<Seeded> {
+    const spec = SPEC[kind]
+    let transitionId = ''
+    if (mode !== 'unclaimed') {
+      const transition = await this.prisma.escrowEvent.create({
+        data: { escrowId, fromStatus: spec.from as never, toStatus: spec.to as never, triggeredBy: sellerId, entryHash: genesisEscrowHash(spec.from, spec.to, sellerId), prevHash: 'genesis' },
+      })
+      transitionId = transition.id
+      await this.prisma.eventProjectionClaim.create({ data: { eventId: transition.id, projectionKey: 'transition.claimed', subjectId: escrowId, appliedAt: new Date(Date.now() - 600_000) } })
+      // What emitEscrowTransition() records for a ruled settlement, so recovery can prove it was disputed.
+      if (disputeId) await this.prisma.eventProjectionClaim.create({ data: { eventId: transition.id, projectionKey: 'transition.dispute-provenance', subjectId: disputeId } })
+      if (mode === 'published-twice') {
+        // Twice: a live publish overlapping PASS 3 leaves two durable eventIds for one source transition.
+        for (let copy = 0; copy < 2; copy++) await this.eventBus.emit(spec.eventName, { escrowId, tradeId, from: spec.from, to: spec.to, triggeredBy: sellerId, transitionId: transition.id, ...(disputeId ? { disputeId } : {}) }, tradeId)
+      }
+    }
+    return { kind, tradeId, escrowId, sellerId, voucherId, transitionId, mode, live: { escrowId, tradeId, from: spec.from, to: spec.to, triggeredBy: sellerId, eventName: spec.eventName, ...(disputeId ? { disputeId } : {}) } }
+  }
+
+  /** A participant with a real Ed25519 key, as a committed pair needs (user() has a random key and no secret). */
+  async keyedUser(): Promise<{ id: string; secretKey: string }> {
+    const nacl = require('tweetnacl')
+    const k = nacl.sign.keyPair()
+    const u = await this.prisma.user.create({ data: { publicKey: Buffer.from(k.publicKey).toString('hex') } })
+    return { id: u.id, secretKey: Buffer.from(k.secretKey).toString('hex') }
+  }
+
+  /**
+   * One Gen-2 refund whose capacity the database would give back: an admitted trade with a REAL committed pair (the commitment_pairs trigger
+   * reserves AMOUNT of the seller's logical Offer), a MULTISIG_TAPROOT escrow REFUNDED through a recorded REFUND plan and broadcast,
+   * and confirmed refund evidence at depth 3, so offer_capacity_try_release itself would answer RELEASED:L4_GEN2_CONFIRMED_REFUND (the same rows
+   * as gen2Refunded() in offerCapacityOutcomeRule.test.ts). The transition itself is seeded like every other kind.
+   */
+  async seedGen2Refund(buyer: { id: string; secretKey: string }, mode: SeedMode = 'claimed'): Promise<Seeded> {
+    const seller = await this.keyedUser()
+    const { createCommitmentFixture } = require('./helpers/committedPairFixture')
+    // amount = AMOUNT, in the envelope's 8-decimal form
+    const cfx = await createCommitmentFixture(this.prisma, { rail: 'MULTISIG_TAPROOT', amount: '0.00100000', minAmount: '0.00100000', maker: seller, taker: buyer })
+    const { tradeId, anchorRef, pairId } = await cfx.committedPair('ACTIVE')
+    const escrow = await cfx.createTestEscrow({ type: 'MULTISIG_TAPROOT', status: 'CREATED' }, { tradeId, pairId })
+    await this.prisma.trade.update({ where: { id: tradeId }, data: { escrowId: escrow.id } })
+    // A funded escrow means its trade's Intent is COMMITTED (what the funding path leaves); the refund then moves it to FAILED.
+    await this.prisma.intent.update({ where: { id: anchorRef }, data: { status: 'COMMITTED' } })
+    const hex32 = () => randomBytes(32).toString('hex')
+    const txid = hex32()
+    await this.prisma.$executeRawUnsafe(`INSERT INTO gen2_escrow_public_policies ("escrowId",network,"internalXpub","leafKeys",descriptor,"policyVersion",address,"outputScript") VALUES ($1,'regtest',$2,array_fill('k'::text, ARRAY[10]),'tr(test)','pk2-qpzry9x8',$3,$4)`,
+      escrow.id, `xpub-${hex32()}`, `bcrt1p${randomBytes(20).toString('hex')}`, `5120${hex32()}`)
+    // The terminal status is set once: the database freezes it as soon as the settlement result exists.
+    await this.prisma.$executeRawUnsafe(`UPDATE escrows SET status='REFUNDED'::"EscrowStatus", "txLockId"=$2, "txLockVout"=0, "txReleaseId"=$3 WHERE id=$1`, escrow.id, hex32(), txid)
+    const planId = randomUUID()
+    await this.prisma.$executeRawUnsafe(`INSERT INTO gen2_spend_plans (id,"escrowId",kind,path,payee,address,"valueSats","feeSats","maxFeeRateSatPerVb",txid,psbt) VALUES ($1,$2,'REFUND','BILATERAL','SELLER','bcrt1qpayee',1000,100,5,$3,'psbt')`, planId, escrow.id, txid)
+    await this.prisma.$executeRawUnsafe(`INSERT INTO gen2_spend_broadcasts (id,"escrowId","planId",txid,"rawHex") VALUES ($1,$2,$3,$4,'00')`, randomUUID(), escrow.id, planId, txid)
+    // 3 confirmations (observed at 100, tip 102) = GEN2_SPEND_CONFIRMATIONS.
+    await this.prisma.$executeRawUnsafe(`INSERT INTO escrow_release_evidence (id,"escrowId",kind,txid,"observedAtHeight","tipHeightAtObservation","recordedAt") VALUES ($1,$2,'OBSERVED_CONFIRMED'::"EscrowFundingEvidenceKind",$3,100,102,now())`, randomUUID(), escrow.id, txid)
+    const s = await this.recordTransition('REFUND_GEN2', mode, tradeId, escrow.id, seller.id, null)
+    return { ...s, capacity: { anchorRef, logicalOfferId: cfx.logicalOfferId } }
+  }
+
+  /** The capacity reservation of a seed that has one (asserted to be exactly one) and what its logical Offer still holds open. */
+  async capacityOf(s: Seeded): Promise<{ state: string; releaseKind: string | null; releasedAt: Date | null; amountSats: bigint; openSats: bigint }> {
+    const rows = await this.prisma.$queryRaw<Array<{ state: string; releaseKind: string | null; releasedAt: Date | null; amount: string }>>`
+      SELECT state::text AS state, "releaseKind"::text AS "releaseKind", "releasedAt", amount::text AS amount
+      FROM offer_capacity_reservations WHERE "tradeIntentId" = ${s.capacity!.anchorRef}`
+    expect({ tradeId: s.tradeId, reservations: rows.length }).toEqual({ tradeId: s.tradeId, reservations: 1 })
+    const [o] = await this.prisma.$queryRaw<Array<{ open: string }>>`
+      SELECT coalesce(sum(amount), 0)::text AS open FROM offer_capacity_reservations WHERE "logicalOfferId" = ${s.capacity!.logicalOfferId} AND state = 'RESERVED'`
+    const r = rows[0]
+    return { state: r.state, releaseKind: r.releaseKind, releasedAt: r.releasedAt, amountSats: SATS(r.amount), openSats: SATS(o.open) }
   }
 
   /** The transition ids as they are in the database now (an unclaimed seed has one only after a worker claimed it). */
@@ -385,7 +450,7 @@ export class Fixtures {
     for (const s of seeded) {
       const seller = get(s.sellerId)
       if (s.voucherId) get(s.voucherId, 10, 5)
-      if (s.kind === 'REFUND_CLEAN') continue
+      if (isRefund(s.kind)) continue
       for (const u of [get(buyerId), seller]) { u.trades += 1; u.volume += AMOUNT_SATS }
       if (s.kind === 'RELEASE_RULED') {
         for (const u of [get(buyerId), seller]) u.fees += FEE_SATS
@@ -460,10 +525,17 @@ export class Fixtures {
     for (const s of seeded) {
       const spec = SPEC[s.kind]
       const trade = (await this.prisma.trade.findUnique({ where: { id: s.tradeId } }))!
-      expect(trade.status).toBe(s.kind === 'REFUND_CLEAN' ? 'CANCELLED' : 'COMPLETED')
+      expect(trade.status).toBe(isRefund(s.kind) ? 'CANCELLED' : 'COMPLETED')
       const escrow = (await this.prisma.escrow.findUnique({ where: { id: s.escrowId } }))!
       expect({ type: escrow.type, status: escrow.status, locked: sats(escrow.lockedAmount), fee: sats(escrow.feeCharged) })
-        .toEqual({ type: 'MOCK', status: spec.to, locked: AMOUNT_SATS, fee: s.kind === 'RELEASE_RULED' ? FEE_SATS : null })
+        .toEqual({ type: s.kind === 'REFUND_GEN2' ? 'MULTISIG_TAPROOT' : 'MOCK', status: spec.to, locked: AMOUNT_SATS, fee: s.kind === 'RELEASE_RULED' ? FEE_SATS : null })
+      // A refund with a recorded spend keeps its offer capacity here, whatever its evidence says: only the reorg sweep gives it back.
+      // Checked before the claim list, so a wrong answer fails here, by name.
+      if (s.capacity) {
+        const c = await this.capacityOf(s)
+        expect({ tradeId: s.tradeId, state: c.state, releaseKind: c.releaseKind, released: c.releasedAt !== null, amountSats: c.amountSats, openSats: c.openSats })
+          .toEqual({ tradeId: s.tradeId, state: 'RESERVED', releaseKind: null, released: false, amountSats: AMOUNT_SATS, openSats: AMOUNT_SATS })
+      }
       const transitions = await this.prisma.escrowEvent.findMany({ where: { escrowId: s.escrowId } })
       expect(transitions).toHaveLength(1)
       const claims = await this.prisma.eventProjectionClaim.findMany({ where: { eventId: transitions[0].id } })
@@ -492,7 +564,7 @@ export class Fixtures {
       for (const n of list) expect(n.newScore >= Math.min(baseline(userId), persisted) && n.newScore <= Math.max(baseline(userId), persisted)).toBe(true)
     }
     const completed = await this.countEvents('openp2p.trade.completed', seeded.map((s) => s.tradeId))
-    for (const s of seeded) surplus(`completed notification of ${s.tradeId}`, `${s.transitionId}:completed:${s.tradeId}`, completed.get(s.tradeId) ?? 0, s.kind === 'REFUND_CLEAN' ? 0 : 1)
+    for (const s of seeded) surplus(`completed notification of ${s.tradeId}`, `${s.transitionId}:completed:${s.tradeId}`, completed.get(s.tradeId) ?? 0, isRefund(s.kind) ? 0 : 1)
     const burned = await this.countEvents('reputation.vouch.burned', seeded.map((s) => s.sellerId))
     for (const s of seeded) surplus(`vouch.burned notification of ${s.sellerId}`, `${s.transitionId}:burned:${s.sellerId}`, burned.get(s.sellerId) ?? 0, s.kind === 'RELEASE_RULED' && !held.has(s.escrowId) ? 1 : 0)
     const allowedRepeats = o.excused?.length ?? o.maxRepeatedNotifications ?? 0

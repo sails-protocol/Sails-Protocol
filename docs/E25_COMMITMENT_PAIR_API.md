@@ -132,7 +132,7 @@ affected.
   arbitration capability). For now it is enabled only on regtest.
 - A second BTC rail, MULTISIG_TAPROOT (Gen-2, regtest candidate), is used only when asked for by name
   (`GET .../commitment-terms?rail=MULTISIG_TAPROOT`, or `rail` in the proposed commitment) and only while
-  `GEN2_TAPROOT_ESCROW=true` on regtest, or on the signet rehearsal (`GEN2_REHEARSAL_NETWORK=signet` with
+  `GEN2_TAPROOT_ESCROW=true` and `MULTISIG_RELEASE_REORG_SWEEPER=true` on regtest, or on the signet rehearsal (`GEN2_REHEARSAL_NETWORK=signet` with
   `MULTISIG_NETWORK=testnet`), where MULTISIG_TAPROOT is the only rail. BTC stays on MULTISIG by default; a rail that is not open is refused
   (`E25_RAIL_NOT_ENABLED`), never replaced by the other.
 - The two rails sign different arbitration policies:

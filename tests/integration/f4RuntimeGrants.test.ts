@@ -170,11 +170,10 @@ describe('F4 S1 - runtime track (sails_runtime, column-level grants)', () => {
     for (const p of ['INSERT', 'UPDATE', 'DELETE']) expect([p, await tbl(p)]).toEqual([p, false])
     expect(await colUpdate('offer_capacity', 'unblockProof')).toBe(false)
     for (const c of ['capacityTotal', 'capacityRevision', 'declaration', 'declarationSignature']) expect([c, await colUpdate('offer_capacity', c)]).toEqual([c, true])
-    // GK B8: the runtime may call only try_release and request_unblock (grants really applied here); the internals are for no application role
+    // GK B8: the runtime may call only try_release (grants really applied here); the internals are for no application role
     const can = async (fn: string) => (await su.query(`SELECT has_function_privilege('sails_runtime', $1, 'EXECUTE') AS ok`, [fn])).rows[0].ok as boolean
     expect(await can('offer_capacity_try_release(text)')).toBe(true)
-    expect(await can('offer_capacity_request_unblock(text, jsonb, text)')).toBe(true)
-    for (const fn of ['offer_capacity_settlement_proof(text)', 'offer_capacity_execute_unblock(text, text, text)', 'offer_capacity_block_on_evidence()',
+    for (const fn of ['offer_capacity_request_unblock(text, jsonb, text)', 'offer_capacity_settlement_proof(text)', 'offer_capacity_execute_unblock(text, text, text)', 'offer_capacity_block_on_evidence()',
       'offer_capacity_unblock_digest(text, text, text, text, timestamptz, jsonb, text)', 'commitment_pairs_reserve_capacity()']) expect([fn, await can(fn)]).toEqual([fn, false])
     // GK posterior: the reviewer role holds EXECUTE only on execute_unblock; it cannot file a request nor release (today only the migration guarantees it)
     const reviewerCan = async (fn: string) => (await su.query(`SELECT has_function_privilege('sails_capacity_reviewer', $1, 'EXECUTE') AS ok`, [fn])).rows[0].ok as boolean
@@ -185,10 +184,100 @@ describe('F4 S1 - runtime track (sails_runtime, column-level grants)', () => {
       VALUES (gen_random_uuid()::text,'o','l','a','p',0.00000001,1,1000000,1,'x')`))).toBe('42501')
   })
 
+  it("7b. filing an unblock request: the requester's own login only, directly granted; never the runtime (also on a database where it or PUBLIC held it before the grants file ran), the reviewer or PUBLIC, not even through a role; the grants file leaves none of the five callable functions to PUBLIC", async () => {
+    const FN = 'offer_capacity_request_unblock(text, jsonb, text)', requester = `f4_req_${NAME.slice(-8)}`
+    const can = async (role: string, fn = FN) => (await su.query(`SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok`, [role, fn])).rows[0].ok as boolean
+    const call = (c: Client) => code(c.query(`SELECT offer_capacity_request_unblock('no-such-block', '{}'::jsonb, 'k')`))
+    // a new database: the grants file ran once, in beforeAll
+    expect(await can('sails_runtime')).toBe(false)
+    expect(await call(rt)).toBe('42501')
+    await su.query(`CREATE ROLE ${requester} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'p'`)
+    try {
+      // as docs/DEPLOYMENT.md 6.3 creates it (bootstrap revoked every database privilege from PUBLIC: CONNECT is needed)
+      await su.query(`GRANT CONNECT ON DATABASE ${NAME} TO ${requester}`)
+      await su.query(`GRANT EXECUTE ON FUNCTION public.${FN} TO ${requester}`)
+      const req = new Client({ connectionString: urlFor(requester, 'p') }); await req.connect()
+      try {
+        expect(await call(req)).toBe('E2510') // the function itself answers: unknown block
+        // a database where PUBLIC holds the five callable functions and the runtime this one, then the grants file again
+        const EXEC = 'offer_capacity_execute_unblock(text, text, text)', RELEASE = 'offer_capacity_try_release(text)', PROOF = 'offer_capacity_settlement_proof(text)'
+        const ABSENCE = 'gen2_record_deposit_absence(text, text, integer, integer, integer, text)', FIVE = [FN, EXEC, RELEASE, PROOF, ABSENCE]
+        const allowed = async (role: string) => { const out: string[] = []; for (const f of FIVE) if (await can(role, f)) out.push(f); return out }
+        await su.query(`GRANT EXECUTE ON FUNCTION ${FIVE.join(', ')} TO PUBLIC`)
+        await su.query(`GRANT EXECUTE ON FUNCTION ${FN} TO sails_runtime`)
+        for (const role of ['public', 'sails_runtime', 'sails_capacity_reviewer', requester]) expect([role, await allowed(role)]).toEqual([role, FIVE])
+        const mig = new Client({ connectionString: urlFor('sails_migrator', MIGRATOR_PW) }); await mig.connect()
+        try { await mig.query(readFileSync(path.join(ROOT, 'scripts', 'db', 'runtime-grants.sql'), 'utf8')) } finally { await mig.end() }
+        expect(await allowed('public')).toEqual([])
+        expect(await allowed('sails_runtime')).toEqual([RELEASE, ABSENCE])
+        expect(await allowed('sails_capacity_reviewer')).toEqual([EXEC])
+        expect(await allowed(requester)).toEqual([FN])
+        expect(await call(rt)).toBe('42501')
+        expect(await call(req)).toBe('E2510') // the requester's own grant stays
+      } finally { await req.end() }
+      // effective privileges: nobody else, whatever the path (superusers aside; the owner is the migration role)
+      const holders = (await su.query(`SELECT rolname FROM pg_roles WHERE NOT rolsuper AND has_function_privilege(oid, $1::regprocedure, 'EXECUTE') ORDER BY 1`, [FN])).rows.map((r) => r.rolname)
+      expect(holders).toEqual([requester, 'sails_migrator'])
+      expect([await can('public'), await can('sails_capacity_reviewer')]).toEqual([false, false])
+      // no indirect path: neither login is a member of any role, so SET ROLE reaches nothing either
+      expect((await su.query(`SELECT count(*)::int AS n FROM pg_auth_members WHERE member IN ('sails_runtime'::regrole, $1::regrole)`, [requester])).rows[0].n).toBe(0)
+      await su.query('SET ROLE sails_capacity_reviewer')
+      try { expect(await call(su)).toBe('42501') } finally { await su.query('RESET ROLE') }
+    } finally {
+      await su.query(`DROP OWNED BY ${requester}`); await su.query(`DROP ROLE ${requester}`)
+    }
+    // what the node does need stays: it releases capacity, and its reorg sweep reads blocks and requests
+    expect((await rt.query(`SELECT offer_capacity_try_release('no-such-anchor') AS r`)).rows[0].r).toBe('NOOP:no_reservation')
+    expect((await rt.query(`SELECT (SELECT count(*) FROM offer_capacity_blocks)::int + (SELECT count(*) FROM offer_capacity_unblock_requests)::int AS n`)).rows[0].n).toBe(0)
+  })
+
   it("8. the recovery-file records (raw replay of their migration, classified 'append'): the runtime reads and inserts only; nobody truncates them", async () => {
     const tbl = async (p: string) => (await su.query(`SELECT has_table_privilege('sails_runtime', 'public.gen2_recovery_file_records', $1) AS ok`, [p])).rows[0].ok as boolean
     expect([await tbl('SELECT'), await tbl('INSERT'), await tbl('UPDATE'), await tbl('DELETE'), await tbl('TRUNCATE')]).toEqual([true, true, false, false, false])
     expect(await code(rt.query(`DELETE FROM gen2_recovery_file_records`))).toBe('42501')
     await expect(su.query(`TRUNCATE gen2_recovery_file_records`)).rejects.toThrow() // the append-only trigger binds the superuser too
+  })
+
+  it("9. capacity L5 (migration 20261222130000, classified 'read'): the runtime reads deposit absence facts and writes them ONLY through gen2_record_deposit_absence (DEFINER, fixed search_path); release_proof is for nobody", async () => {
+    const tbl = async (p: string) => (await su.query(`SELECT has_table_privilege('sails_runtime', 'public.gen2_deposit_absence_checks', $1) AS ok`, [p])).rows[0].ok as boolean
+    expect([await tbl('SELECT'), await tbl('INSERT'), await tbl('UPDATE'), await tbl('DELETE'), await tbl('TRUNCATE')]).toEqual([true, false, false, false, false])
+    expect(await code(rt.query(`INSERT INTO gen2_deposit_absence_checks (id,"escrowId",address,"chainTxCount","mempoolTxCount","tipHeight",source) VALUES ('x','e','a',0,0,1,'s')`))).toBe('42501')
+    const can = async (role: string, fn: string) => (await su.query(`SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok`, [role, fn])).rows[0].ok as boolean
+    const record = 'gen2_record_deposit_absence(text, text, integer, integer, integer, text)'
+    expect(await can('sails_runtime', record)).toBe(true)
+    for (const fn of ['offer_capacity_release_proof(text)', 'gen2_deposit_absence_checks_stamp()']) expect([fn, await can('sails_runtime', fn)]).toEqual([fn, false])
+    for (const fn of ['gen2_record_deposit_absence', 'offer_capacity_release_proof', 'gen2_deposit_absence_checks_stamp']) {
+      const publicCan = (await su.query(`SELECT EXISTS (SELECT 1 FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a WHERE p.proname = $1 AND a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS ok`, [fn])).rows[0].ok as boolean
+      expect([fn, publicCan]).toEqual([fn, false])
+    }
+    const meta = async (fn: string) => (await su.query(`SELECT prosecdef, proconfig FROM pg_proc WHERE proname = $1`, [fn])).rows[0]
+    expect(await meta('gen2_record_deposit_absence')).toEqual({ prosecdef: true, proconfig: ['search_path=pg_catalog, public, pg_temp'] })
+    expect((await meta('offer_capacity_release_proof')).prosecdef).toBe(false)
+    // the runtime really reaches the function, and the function validates: an unknown escrow is refused
+    expect(await code(rt.query(`SELECT gen2_record_deposit_absence('no-such-escrow','a',0,0,1,'s')`))).toBe('23514')
+  })
+
+  it("10. after a run of runtime-grants.sql on a database with default function permissions, PUBLIC executes none of the capacity functions and the direct grants are the same", async () => {
+    const publicOnes = async () => (await su.query(`SELECT p.proname FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+      WHERE p.pronamespace = 'public'::regnamespace AND p.proname ~ '^(offer_capacity_(request|execute)_unblock|offer_capacity_(try_release|settlement_proof|release_proof|unblock_digest|block_on_evidence|observation_is_fresh|observation_is_latest)|commitment_pairs_reserve_capacity|gen2_record_deposit_absence|gen2_deposit_absence_checks_stamp|escrow_release_evidence_stamp)$'
+        AND a.grantee = 0 AND a.privilege_type = 'EXECUTE' ORDER BY 1`)).rows.map((r) => r.proname as string)
+    const direct = async () => (await su.query(`SELECT p.oid::regprocedure::text AS f, a.grantee::regrole::text AS r FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+      WHERE p.pronamespace = 'public'::regnamespace AND a.grantee <> 0 AND a.privilege_type = 'EXECUTE' ORDER BY 1, 2`)).rows
+    const before = await direct()
+    expect(await publicOnes()).toEqual([])
+    const names = (await su.query(`SELECT p.oid::regprocedure::text AS f FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname ~ '^(offer_capacity_|commitment_pairs_reserve_capacity$|gen2_record_deposit_absence$|gen2_deposit_absence_checks_stamp$|escrow_release_evidence_stamp$)'`)).rows
+    for (const { f } of names) await su.query(`GRANT EXECUTE ON FUNCTION ${f} TO PUBLIC`)
+    expect(await publicOnes()).toHaveLength(13)
+    await conns[1].query(readFileSync(path.join(ROOT, 'scripts', 'db', 'runtime-grants.sql'), 'utf8'))
+    expect(await publicOnes()).toEqual([])
+    expect(await direct()).toEqual(before)
+  })
+
+  it("11. every SECURITY DEFINER function sets search_path, and every function that sets it uses the project's form", async () => {
+    const fns = (await su.query(`SELECT p.oid::regprocedure::text AS f, p.prosecdef AS definer, coalesce(array_to_string(p.proconfig, ';'), '') AS cfg FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace AND (p.prosecdef OR array_to_string(p.proconfig, ';') ~ 'search_path') ORDER BY 1`)).rows
+    expect(fns.filter((x) => x.definer).length).toBeGreaterThanOrEqual(8)
+    expect(fns.length).toBeGreaterThanOrEqual(13)
+    expect(fns.filter((x) => !/^search_path=pg_catalog, (public, )?pg_temp$/.test(x.cfg))).toEqual([])
   })
 })

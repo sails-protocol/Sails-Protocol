@@ -214,8 +214,8 @@ describe('Fee snapshot pre-funding waiver + fail-closed (Missão 11 Fase 4.1, re
     // New Gen-1 creation is closed by code: the duplicate guard is proven on the open rail, MULTISIG_TAPROOT, with its
     // exactly-zero committed policy (the same set-up as gen2EscrowRecords.test.ts), configured for this test only.
     const OPERATORS = ['fee-snap-op-1', 'fee-snap-op-2', 'fee-snap-op-3']
-    const saved = { gen2: config.features.gen2TaprootEscrow, network: config.multisig.network, operators: config.settlement.trustedArbitrators }
-    Object.assign(config.features, { gen2TaprootEscrow: true })
+    const saved = { gen2: config.features.gen2TaprootEscrow, sweeper: config.features.multisigReleaseReorgSweeper, network: config.multisig.network, operators: config.settlement.trustedArbitrators }
+    Object.assign(config.features, { gen2TaprootEscrow: true, multisigReleaseReorgSweeper: true }) // Gen-2 admission needs the release reorg sweeper
     Object.assign(config.multisig, { network: 'regtest' })
     Object.assign(config.settlement, { trustedArbitrators: OPERATORS })
     try {
@@ -255,7 +255,7 @@ describe('Fee snapshot pre-funding waiver + fail-closed (Missão 11 Fase 4.1, re
       const rows = await prisma.escrow.findMany({ where: { tradeId: trade.id } })
       expect(rows).toHaveLength(1) // exactly one snapshot, ever, for this trade
     } finally {
-      Object.assign(config.features, { gen2TaprootEscrow: saved.gen2 })
+      Object.assign(config.features, { gen2TaprootEscrow: saved.gen2, multisigReleaseReorgSweeper: saved.sweeper })
       Object.assign(config.multisig, { network: saved.network })
       Object.assign(config.settlement, { trustedArbitrators: saved.operators })
     }

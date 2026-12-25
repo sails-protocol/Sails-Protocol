@@ -67,7 +67,9 @@ describe('commitment pair routes', () => {
 
 describe('commitment pair rail and policy rules', () => {
   const BTC_TRADE = { id: 't1', buyerId: 'u1', sellerId: 'u2', asset: 'BTC', amount: 1, tradeIntentId: 'i1', acceptedEnvelopeId: null, offer: { userId: 'u2' } }
-  const load = (env: Record<string, string | undefined>) => {
+  // Gen-2 admission needs the release reorg sweeper (gen2-gate.ts); on unless a case turns it off.
+  const load = (given: Record<string, string | undefined>) => {
+    const env = { MULTISIG_RELEASE_REORG_SWEEPER: 'true', ...given }
     for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
     let mod: any
     jest.isolateModules(() => {
@@ -93,6 +95,9 @@ describe('commitment pair rail and policy rules', () => {
     expect(rails({ MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true' })).toEqual(['MULTISIG', 'MULTISIG_TAPROOT'])
     expect(rails({ MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: undefined, GEN2_TAPROOT_ESCROW: 'true' })).toEqual([]) // rulings are signed by that key on both rails
     expect(rails({ MULTISIG_NETWORK: 'testnet', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true' })).toEqual([])
+    // without the release reorg sweeper Gen-2 is not offered; MULTISIG is unaffected
+    expect(rails({ MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true', MULTISIG_RELEASE_REORG_SWEEPER: undefined })).toEqual(['MULTISIG'])
+    expect(rails({ MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true', MULTISIG_RELEASE_REORG_SWEEPER: 'false' })).toEqual(['MULTISIG'])
   })
 
   it("item 1d: the signet rehearsal (explicit) opens Gen-2 alone; the legacy rail never runs off regtest; nothing on mainnet", () => {
@@ -100,6 +105,7 @@ describe('commitment pair rail and policy rules', () => {
     expect(rails({ MULTISIG_NETWORK: 'testnet', GEN2_REHEARSAL_NETWORK: 'signet' })).toEqual(['MULTISIG_TAPROOT'])
     expect(rails({ MULTISIG_NETWORK: 'testnet', GEN2_REHEARSAL_NETWORK: 'signet', GEN2_TAPROOT_ESCROW: undefined })).toEqual([])
     expect(rails({ MULTISIG_NETWORK: 'regtest', GEN2_REHEARSAL_NETWORK: undefined })).toEqual(['MULTISIG', 'MULTISIG_TAPROOT'])
+    expect(rails({ MULTISIG_NETWORK: 'testnet', GEN2_REHEARSAL_NETWORK: 'signet', MULTISIG_RELEASE_REORG_SWEEPER: undefined })).toEqual([])
   })
 
   it("item 1e: the signet rehearsal refuses to boot without its required settings (the mock escrow skips the pair)", () => {
@@ -163,7 +169,7 @@ describe('gen-2 commitment terms: zero-fee policy and the operator set in the si
   const saved = { ...process.env }
   afterEach(() => { process.env = { ...saved } })
   const load = (live: { id: string } | null) => {
-    Object.assign(process.env, { NODE_ENV: 'development', MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true', TRUSTED_ARBITRATORS: 'op-1,op-2,op-3' })
+    Object.assign(process.env, { NODE_ENV: 'development', MULTISIG_NETWORK: 'regtest', ARBITER_RULING_PUBLIC_KEY: RULING, GEN2_TAPROOT_ESCROW: 'true', MULTISIG_RELEASE_REORG_SWEEPER: 'true', TRUSTED_ARBITRATORS: 'op-1,op-2,op-3' })
     const envelope = { id: 'env-1', ownerPublicKey: 'o'.repeat(64), logicalOfferId: 'l1', contentDigest: 'c'.repeat(64), revision: 1, expiresAt: new Date(Date.now() + 3_600_000) }
     let mod: any
     jest.isolateModules(() => {

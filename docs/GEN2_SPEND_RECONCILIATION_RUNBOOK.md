@@ -82,14 +82,30 @@ npx ts-node --transpile-only scripts/resolve-held-settlement-provenance.ts --eff
   `MOCK_ESCROW=false`.
   On signet, the explorer's genesis block must be the public signet's before any operation; otherwise nothing is done.
   An address never tells signet from testnet: proofs, destinations and recovery files name the network. `GEN2_TAPROOT_ESCROW` gates creation
-  only: with it off, escrows already created keep their whole lifecycle (keys, proofs, deposit, destination, spend,
+  only, and creation also needs `MULTISIG_RELEASE_REORG_SWEEPER=true` (below; without it the node logs an error at
+  boot and refuses new Gen-2 escrows): with it off, escrows already created keep their whole lifecycle (keys, proofs, deposit, destination, spend,
   reconciliation) under the same authorizations.
 - The escrow moves after 3 confirmations of the spend. A reorganization before that leaves it open ("waiting for
   confirmation"): the recorded spend stays the only one, and it closes once that spend reaches 3 confirmations again.
 - A reorganization after that is detected by the release reorg sweeper (`MULTISIG_RELEASE_REORG_SWEEPER`, off by
-  default: enable it for Gen-2). For a Gen-2 escrow whose payout falls back to the mempool, it records the payout as
+  default; required for Gen-2 creation). It is also what gives a refunded escrow's offer capacity back, once the refund
+  is 3 deep. For a Gen-2 escrow whose payout falls back to the mempool, it records the payout as
   no longer confirmed (`REORGED_INVALIDATED`), logs a warning for manual review, and records `RECONFIRMED` once the
   payout is mined again. It never moves the escrow or authorizes another spend. The recorded transaction stays the
-  outpoint's only valid spend, and re-broadcasting it (a re-drive) is the recovery. Gen-1 (`MULTISIG`) escrows keep
-  the sweeper's existing behaviour.
+  outpoint's only valid spend, and re-broadcasting it (a re-drive) is the recovery. A Gen-1 (`MULTISIG`) refund that
+  falls back to the mempool is recorded and flagged the same way; other Gen-1 payouts are not.
+- A refunded escrow's offer capacity comes back only through this sweeper, which observes the refund again first (3 deep
+  for Gen-2, the fee policy's confirmations for Gen-1). With the sweeper off, that capacity stays reserved, even if its
+  evidence was already recorded. To resume, set `MULTISIG_RELEASE_REORG_SWEEPER=true` and restart the node: the next pass
+  observes every refund still reserved and gives back what qualifies. No manual step.
+  A refund already given back that shows up in another block with fewer confirmations than that is recorded
+  (`REORGED_INVALIDATED`), logged for manual review, and blocks its Offer for new trades until an independent reviewer
+  clears it; existing trades, refunds and exits are not affected. The check runs once per pass, within the reorg safety
+  window, against one explorer: it is not a finality guarantee.
+  While an Offer is blocked after such a release, the sweeper keeps following that refund's block. To unblock: the requester
+  files the request, the next sweeper pass observes the refund again, and the reviewer executes within 15 minutes of that
+  observation. Otherwise the unblock answers `E2520` and nothing changes: wait for the next pass and execute again. A request
+  older than 24 hours no longer triggers new observations: file a new one. Keep `MULTISIG_RELEASE_REORG_SWEEP_INTERVAL_MS` well
+  below 15 minutes (default 5) and the clocks of the database and of the node synchronized. The same steps clear a block left
+  by a completed or split Gen-1 trade whose capacity was given back before migration `20261222130000`.
 - A recorded spend that the network refuses for good (a defect) keeps the outpoint locked until reviewed code resolves it.

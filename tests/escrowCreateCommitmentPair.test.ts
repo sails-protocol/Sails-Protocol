@@ -18,7 +18,7 @@ const mockFindById = jest.fn()
 jest.mock('../src/modules/open-p2p/trade-repository', () => ({ tradeRepository: { findById: (...a: unknown[]) => mockFindById(...a) } }))
 jest.mock('../src/modules/open-settlement/escrow-fee-snapshot.service', () => ({ escrowFeeSnapshotService: { computeSnapshotFields: jest.fn(async () => null), computeCommittedSnapshotFields: jest.fn(async () => null) } }))
 jest.mock('../src/common/events/event-bus', () => ({ eventBus: { emit: jest.fn(async () => undefined) } }))
-jest.mock('../src/config', () => ({ get config() { return { isProduction: false, features: { fundingOpen: true, gen2TaprootEscrow: true, mockEscrow: false, enforceCapabilities: false, requireDualApprovalForRelease: false }, trade: { defaultTimelockHours: 24 }, settlement: { trustedArbitrators: [] }, multisig: { network: 'regtest' }, arkade: { seed: '' } } } }))
+jest.mock('../src/config', () => ({ get config() { return { isProduction: false, features: { fundingOpen: true, gen2TaprootEscrow: true, multisigReleaseReorgSweeper: true, mockEscrow: false, enforceCapabilities: false, requireDualApprovalForRelease: false }, trade: { defaultTimelockHours: 24 }, settlement: { trustedArbitrators: [] }, multisig: { network: 'regtest' }, arkade: { seed: '' } } } }))
 jest.mock('@tetherto/wdk-wallet-evm', () => ({ __esModule: true, default: class FakeWalletManagerEvm {} }))
 jest.mock('@arkade-os/sdk', () => ({ SeedIdentity: { fromSeed: jest.fn() }, MultisigTapscript: { encode: jest.fn() }, CSVMultisigTapscript: { encode: jest.fn() }, VtxoScript: class {} }))
 // New Gen-1 (MULTISIG) creation is closed by code: the real type of these binding checks is MULTISIG_TAPROOT, whose floor is out of scope here.

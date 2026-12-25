@@ -319,4 +319,17 @@ describe('Issue #253 - independent OS-process reconcilers, Redis off, SIGKILL (r
       await fx.verify(buyer.id, seeded, { label: `O5 pool ${poolMax} recovered`, excused: sync.rolledBackNotices(`O5 pool ${poolMax}`, ['p0', 'p1', 'h']) })
     })
   }
+
+  // O6 - offer capacity of a Gen-2 refund (REFUND_GEN2: a real committed pair reserves AMOUNT, evidence recorded at depth 3).
+  // The refunded projection never touches it: the refund has a recorded spend, which only the reorg sweep gives back.
+  const RESERVED = { state: 'RESERVED', releaseKind: null, releasedAt: null, amountSats: AMOUNT_SATS, openSats: AMOUNT_SATS }
+
+  it('O6 baseline: with no crash the refunded handler keeps the capacity of a Gen-2 refund, even with depth-3 evidence recorded', async () => {
+    pg.requirePostgres('O6 baseline')
+    const buyer = await fx.keyedUser()
+    const seeded = [await fx.seedGen2Refund(buyer)]
+    expect(await fx.capacityOf(seeded[0])).toEqual(RESERVED)
+    exited(await startWorker({ label: 'r', escrowIds: ids(seeded), sync }).done)
+    await fx.verify(buyer.id, seeded, { label: 'O6 baseline', maxRepeatedNotifications: 0 })
+  })
 })

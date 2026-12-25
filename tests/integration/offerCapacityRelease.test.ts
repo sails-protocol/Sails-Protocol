@@ -96,7 +96,9 @@ describe('M-1b release: L1/L2/L3 fail-closed (real PG)', () => {
     }
   })
 
-  run('L3: COMPLETED/SPLIT/REFUNDED after funding release ONLY with confirmed release evidence at the policy depth (2); depth, reorg, tie, dispute and nominal status all KEEP', async () => {
+  // Outcome rule (migration 20261222130000): only a REFUNDED escrow can release by L3; a completed sale consumes its capacity and a split
+  // stays retained, both KEEP even with confirmed release evidence at the policy depth. The depth/reorg/tie/funding/status checks keep their meaning.
+  run('L3: only REFUNDED after funding releases, ONLY with confirmed release evidence at the policy depth (2); COMPLETED and SPLIT KEEP even when final; depth, reorg, tie, dispute and nominal status all KEEP', async () => {
     // fixture fee policy requiredConfirmations = 2
     const mk = async (seed: number, status: string) => {
       const s = await reserved(seed, { status: 'CREATED', multisigAddr: `tb1qfunded-${randomUUID()}`, txLockId: `lock-${seed}`, txLockVout: 0 })
@@ -104,7 +106,7 @@ describe('M-1b release: L1/L2/L3 fail-closed (real PG)', () => {
       await funding(s.escrow.id, 'OBSERVED_CONFIRMED', T(1))
       return s
     }
-    const ok = await mk(0xa1, 'COMPLETED')
+    const ok = await mk(0xa1, 'REFUNDED')
     expect(await release(db, ok.anchorRef)).toBe('KEEP:no_release_evidence')
     await releaseEv(ok.escrow.id, 'OBSERVED_CONFIRMED', 100, 100, T(2)) // depth 1 < 2
     expect(await release(db, ok.anchorRef)).toBe('KEEP:release_not_deep_enough')
@@ -112,7 +114,15 @@ describe('M-1b release: L1/L2/L3 fail-closed (real PG)', () => {
     expect(await release(db, ok.anchorRef)).toBe('RELEASED:L3_FINALIZED_SETTLEMENT')
     expect(await open(ok.fx.logicalOfferId)).toBe(0)
 
-    const reorg = await mk(0xa2, 'SPLIT')
+    for (const [seed, st, reason] of [[0xaa, 'COMPLETED', 'KEEP:sale_consumes_capacity'], [0xab, 'SPLIT', 'KEEP:split_retained_until_rule']] as const) {
+      const final = await mk(seed, st)
+      await releaseEv(final.escrow.id, 'OBSERVED_CONFIRMED', 100, 110, T(2)) // final at depth 11 >= 2: still kept by outcome
+      expect(await release(db, final.anchorRef)).toBe(reason)
+      expect(await state(final.anchorRef)).toMatchObject({ state: 'RESERVED' })
+      expect(await open(final.fx.logicalOfferId)).toBeGreaterThan(0)
+    }
+
+    const reorg = await mk(0xa2, 'REFUNDED')
     await releaseEv(reorg.escrow.id, 'OBSERVED_CONFIRMED', 100, 110, T(2))
     await releaseEv(reorg.escrow.id, 'REORGED_INVALIDATED', null, null, T(3)) // a LATER reorg fact beats the earlier deep confirmation
     expect(await release(db, reorg.anchorRef)).toBe('KEEP:release_not_confirmed_or_reorged')
@@ -122,12 +132,12 @@ describe('M-1b release: L1/L2/L3 fail-closed (real PG)', () => {
     await releaseEv(tie.escrow.id, 'AMBIGUOUS', null, null, T(2)) // same instant: ambiguous order, never picked in favour of release
     expect(await release(db, tie.anchorRef)).toBe('KEEP:release_evidence_tie')
 
-    const unc = await mk(0xa4, 'COMPLETED')
+    const unc = await mk(0xa4, 'REFUNDED')
     await funding(unc.escrow.id, 'REORGED_INVALIDATED', T(5)) // funding became uncertain later
     await releaseEv(unc.escrow.id, 'OBSERVED_CONFIRMED', 100, 110, T(6))
     expect(await release(db, unc.anchorRef)).toBe('KEEP:funding_uncertain')
 
-    const nominal = await mk(0xa5, 'COMPLETED') // nominal status alone is not proof
+    const nominal = await mk(0xa5, 'REFUNDED') // nominal status alone is not proof
     expect(await release(db, nominal.anchorRef)).toBe('KEEP:no_release_evidence')
 
     for (const [seed, st] of [[0xa6, 'DISPUTED'], [0xa7, 'EXPIRED'], [0xa8, 'FUNDS_LOCKED'], [0xa9, 'PAYMENT_PENDING']] as const) {
@@ -157,9 +167,9 @@ describe('M-1b release: L1/L2/L3 fail-closed (real PG)', () => {
     expect(await release(db, s.anchorRef)).toBe('RELEASED:L1_TRADE_CANCELLED_NO_ESCROW')
   })
 
-  run('guard: a release without one of the three kinds and a proof is refused even for a privileged writer; RELEASED is terminal', async () => {
+  run('guard: a release without one of the five kinds and a proof is refused even for a privileged writer; RELEASED is terminal', async () => {
     const s = await reserved(0xb3)
-    await expect(db.query(`UPDATE offer_capacity_reservations SET state='RELEASED', "releasedAt"=now(), "releaseKind"='ADMIN', "releaseProof"='whatever proof' WHERE "tradeIntentId"=$1`, [s.anchorRef])).rejects.toThrow(/three release kinds/)
+    await expect(db.query(`UPDATE offer_capacity_reservations SET state='RELEASED', "releasedAt"=now(), "releaseKind"='ADMIN', "releaseProof"='whatever proof' WHERE "tradeIntentId"=$1`, [s.anchorRef])).rejects.toThrow(/five release kinds/)
     await db.query(`UPDATE trades SET status='CANCELLED' WHERE id=$1`, [s.tradeId])
     await release(db, s.anchorRef)
     await expect(db.query(`UPDATE offer_capacity_reservations SET state='RESERVED', "releasedAt"=NULL, "releaseKind"=NULL, "releaseProof"=NULL WHERE "tradeIntentId"=$1`, [s.anchorRef])).rejects.toThrow(/terminal/)

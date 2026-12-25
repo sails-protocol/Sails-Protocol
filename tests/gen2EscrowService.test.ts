@@ -99,7 +99,7 @@ const ROLE_IDS: Record<string, string> = { BUYER: 'buyer-1', SELLER: 'seller-1',
 const ROLES = ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']
 
 beforeEach(() => {
-  mockConfig = { features: { gen2TaprootEscrow: true, fundingOpen: true }, multisig: { network: 'regtest' }, settlement: { trustedArbitrators: ['arb-1', 'arb-2', 'arb-3'] } }
+  mockConfig = { features: { gen2TaprootEscrow: true, multisigReleaseReorgSweeper: true, fundingOpen: true }, multisig: { network: 'regtest' }, settlement: { trustedArbitrators: ['arb-1', 'arb-2', 'arb-3'] } }
   for (const k of Object.keys(tables)) tables[k] = []
   kv.clear()
   ttls.clear()
@@ -152,6 +152,14 @@ describe("gen-2 creation gate", () => {
     mockConfig.features.gen2TaprootEscrow = undefined
     expect(() => assertGen2CreationOpen()).toThrow(/turned off/)
     mockConfig.features.gen2TaprootEscrow = true
+    // the release reorg sweeper is a precondition of admission (capacity L4 and the closed-escrow reorg watch)
+    for (const v of [undefined, false]) {
+      mockConfig.features.multisigReleaseReorgSweeper = v
+      expect(() => assertGen2CreationOpen()).toThrow(/needs the release reorg sweeper/)
+      expect(gen2CreationOpen()).toBe(false)
+    }
+    mockConfig.features.multisigReleaseReorgSweeper = true
+    expect(gen2CreationOpen()).toBe(true)
     for (const n of ['testnet', 'mainnet', 'signet', 'Regtest', '', undefined]) {
       mockConfig.multisig.network = n
       expect(() => assertGen2CreationOpen()).toThrow(/do not run on/)
@@ -375,6 +383,14 @@ describe("gen-2 possession, descriptor confirmation and deposit offer", () => {
     mockConfig.features.gen2TaprootEscrow = false
     expect(() => assertGen2CreationOpen()).toThrow(/turned off/)
     const challenge = await issueGen2PossessionChallenge(ESCROW_ID, 'BUYER', 'buyer-1')
+    expect(challenge).toEqual(expect.objectContaining({ challenge: expect.stringMatching(/^[0-9a-f]{64}$/) }))
+  })
+
+  it("with the release reorg sweeper off, an escrow already created keeps its lifecycle (only admission closes)", async () => {
+    await registerAll()
+    mockConfig.features.multisigReleaseReorgSweeper = false
+    expect(() => assertGen2CreationOpen()).toThrow(/needs the release reorg sweeper/)
+    const challenge = await issueGen2PossessionChallenge(ESCROW_ID, 'SELLER', 'seller-1')
     expect(challenge).toEqual(expect.objectContaining({ challenge: expect.stringMatching(/^[0-9a-f]{64}$/) }))
   })
 })
