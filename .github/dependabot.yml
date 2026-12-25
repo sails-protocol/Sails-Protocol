@@ -4,7 +4,7 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     # CTO 403: automatic rebase of existing Dependabot PRs disabled (manual: update the branch, or `@dependabot recreate`).
     rebase-strategy: disabled
     # Maintain SHA-pinned Actions via reviewed Dependabot PRs.
@@ -12,7 +12,7 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 3
     # CTO 403: automatic rebase of existing Dependabot PRs disabled (manual: update the branch, or `@dependabot recreate`).
     rebase-strategy: disabled
     # Mission 9.10 (docs/GITHUB_PROJECT.md §9) — replaces the previous
@@ -87,6 +87,6 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     # CTO 403: automatic rebase of existing Dependabot PRs disabled (manual: update the branch, or `@dependabot recreate`).
     rebase-strategy: disabled
