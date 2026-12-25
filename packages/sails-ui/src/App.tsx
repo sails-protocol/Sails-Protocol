@@ -46,6 +46,8 @@ const DepositStatusPreview = import.meta.env.DEV ? lazy(() => import('./pages/de
 const MarketContextPreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/MarketContextPreview').then((m) => ({ default: m.MarketContextPreview }))) : null
 const DesignSystemPreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/DesignSystemPreview').then((m) => ({ default: m.DesignSystemPreview }))) : null
 const ConsolePreview = import.meta.env.DEV ? lazy(() => import('./pages/dev/ConsolePreview').then((m) => ({ default: m.ConsolePreview }))) : null
+// Draft: the Console entry is registered in development only until its release is decided.
+const ConsoleHome = import.meta.env.DEV ? lazy(() => import('./pages/console/ConsoleHome').then((m) => ({ default: m.ConsoleHome }))) : null
 const WiringMap = import.meta.env.DEV ? lazy(() => import('./pages/dev/WiringMap').then((m) => ({ default: m.WiringMap }))) : null
 
 // Mobile: top, so a toast never covers the page's primary action or the bottom nav.
@@ -136,6 +138,7 @@ export default function App() {
                 {DepositStatusPreview && <Route path="/dev/deposit-status" element={<Suspense fallback={<RouteFallback />}><DepositStatusPreview /></Suspense>} />}
                 {MarketContextPreview && <Route path="/dev/market-context" element={<Suspense fallback={<RouteFallback />}><MarketContextPreview /></Suspense>} />}
                 {DesignSystemPreview && <Route path="/dev/design-system" element={<Suspense fallback={<RouteFallback />}><DesignSystemPreview /></Suspense>} />}
+                {ConsoleHome && <Route path="/console" element={<Suspense fallback={<RouteFallback />}><ConsoleHome /></Suspense>} />}
                 {WiringMap && <Route path="/dev/wiring" element={<Suspense fallback={<RouteFallback />}><WiringMap /></Suspense>} />}
                 <Route path="*" element={<NotFound />} />
               </Route>
