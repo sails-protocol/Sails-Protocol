@@ -108,7 +108,7 @@ export default defineArea(
     'faq.t6.c3': 'Veio da conta de outra pessoa',
     'faq.t6.d3': 'Não libere. Fale com o comprador no chat do trade. Não envie o dinheiro para outra conta indicada por mensagem.',
     'faq.t6.c4': 'Vocês não se entenderam',
-    'faq.t6.d4': 'Abra uma disputa no trade e junte o comprovante do seu banco.',
+    'faq.t6.d4': 'Abra uma disputa no trade e escreva o que aconteceu, com o valor e a data. Guarde o comprovante do seu banco.',
 
     'faq.fees.q': 'Pago taxa para negociar?',
     'faq.fees.answer': 'O Sails Protocol está estruturando uma política global de taxas, com referência inicial de 0,40% sobre as negociações. Essa política financiará a infraestrutura, os integradores, o desenvolvimento do protocolo e os mecanismos de resolução de disputas. A cobrança ainda depende de ativação. Quando aplicável, a taxa efetiva será informada antes da confirmação da negociação. Taxas de rede e de serviços externos poderão ser cobradas separadamente.',
@@ -266,7 +266,7 @@ export default defineArea(
       'faq.t6.c3': 'It came from someone else’s account',
       'faq.t6.d3': 'Do not release. Talk to the buyer in the trade chat. Do not send the money to another account given in a message.',
       'faq.t6.c4': 'You could not agree',
-      'faq.t6.d4': 'Open a dispute in the trade and add your bank’s receipt.',
+      'faq.t6.d4': 'Open a dispute in the trade and write what happened, with the amount and the date. Keep your bank’s receipt.',
 
       'faq.fees.q': 'Do I pay a fee to trade?',
       'faq.fees.answer': 'Sails Protocol is setting up a global fee policy, with an initial reference of 0.40% on trades. This policy will fund the infrastructure, the integrators, the protocol’s development and the dispute resolution mechanisms. Charging still depends on activation. When applicable, the effective fee will be shown before you confirm the trade. Network and external service fees may be charged separately.',
@@ -423,7 +423,7 @@ export default defineArea(
       'faq.t6.c3': 'Vino de la cuenta de otra persona',
       'faq.t6.d3': 'No liberes. Habla con el comprador en el chat del trade. No envíes el dinero a otra cuenta indicada por mensaje.',
       'faq.t6.c4': 'No se pusieron de acuerdo',
-      'faq.t6.d4': 'Abre una disputa en el trade y añade el comprobante de tu banco.',
+      'faq.t6.d4': 'Abre una disputa en el trade y escribe qué pasó, con el importe y la fecha. Guarda el comprobante de tu banco.',
 
       'faq.fees.q': '¿Pago comisión por negociar?',
       'faq.fees.answer': 'Sails Protocol está estructurando una política global de comisiones, con una referencia inicial del 0,40 % sobre las negociaciones. Esa política financiará la infraestructura, los integradores, el desarrollo del protocolo y los mecanismos de resolución de disputas. El cobro todavía depende de su activación. Cuando corresponda, la comisión efectiva se informará antes de confirmar la negociación. Las comisiones de red y de servicios externos podrán cobrarse por separado.',
@@ -580,7 +580,7 @@ export default defineArea(
       'faq.t6.c3': 'Il vient du compte d’une autre personne',
       'faq.t6.d3': 'Ne libérez pas. Parlez à l’acheteur dans le chat du trade. N’envoyez pas l’argent vers un autre compte indiqué par message.',
       'faq.t6.c4': 'Vous n’êtes pas d’accord',
-      'faq.t6.d4': 'Ouvrez un litige dans le trade et ajoutez le justificatif de votre banque.',
+      'faq.t6.d4': 'Ouvrez un litige dans le trade et écrivez ce qui s’est passé, avec le montant et la date. Conservez le justificatif de votre banque.',
 
       'faq.fees.q': 'Est-ce que je paie des frais pour échanger ?',
       'faq.fees.answer': 'Sails Protocol met en place une politique de frais globale, avec une référence initiale de 0,40 % sur les transactions. Cette politique financera l’infrastructure, les intégrateurs, le développement du protocole et les mécanismes de résolution des litiges. La perception dépend encore de son activation. Le cas échéant, les frais effectifs seront indiqués avant la confirmation de la transaction. Les frais de réseau et de services externes pourront être facturés séparément.',
@@ -737,7 +737,7 @@ export default defineArea(
       'faq.t6.c3': 'Es kam vom Konto einer anderen Person',
       'faq.t6.d3': 'Gib nicht frei. Sprich mit dem Käufer im Trade-Chat. Schick das Geld nicht an ein anderes Konto, das dir per Nachricht genannt wird.',
       'faq.t6.c4': 'Ihr werdet euch nicht einig',
-      'faq.t6.d4': 'Eröffne im Trade einen Streitfall und füge den Beleg deiner Bank hinzu.',
+      'faq.t6.d4': 'Eröffne im Trade einen Streitfall und schreib, was passiert ist, mit Betrag und Datum. Bewahre den Beleg deiner Bank auf.',
 
       'faq.fees.q': 'Zahle ich eine Gebühr für den Handel?',
       'faq.fees.answer': 'Das Sails Protocol erarbeitet eine globale Gebührenrichtlinie, mit einem anfänglichen Richtwert von 0,40 % auf Trades. Diese Richtlinie wird die Infrastruktur, die Integratoren, die Entwicklung des Protokolls und die Mechanismen zur Streitbeilegung finanzieren. Die Erhebung hängt noch von der Aktivierung ab. Falls zutreffend, wird die tatsächliche Gebühr vor der Bestätigung des Trades angezeigt. Netzwerkgebühren und Gebühren externer Dienste können separat berechnet werden.',
