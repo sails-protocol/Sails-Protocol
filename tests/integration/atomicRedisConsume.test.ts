@@ -13,7 +13,8 @@
 // server-side atomicity" discipline
 // tests/integration/redisStreamsEventStore.test.ts already establishes
 // in this codebase. Skips gracefully (same pattern) when no Redis is
-// reachable, since most environments this runs in won't have one.
+// reachable, since most environments this runs in won't have one; in CI
+// it fails instead.
 
 import Redis from 'ioredis'
 import { randomUUID } from 'crypto'
@@ -63,6 +64,10 @@ describe('Atomic Redis consume primitives (Issue #301, real Redis)', () => {
       redisAvailable = true
     } catch {
       redisAvailable = false
+      // In CI an unreachable Redis must fail, not skip: a skipped suite passes green without testing anything.
+      if (process.env.CI) {
+        throw new Error('No Redis reachable at REDIS_URL (default redis://localhost:6379): this real-Redis suite must run in CI, not skip')
+      }
     }
   })
 
