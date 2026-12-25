@@ -4,6 +4,7 @@ import { PAYMENT_METHODS_FILTERABLE } from '../data/mock'
 import { fetchOffers } from '../lib/realOffers'
 import { demoOfferMarket } from '../lib/demoMarkers'
 import { countActiveFilters } from '../lib/filters'
+import { lastMarketView, rememberMarketView } from '../lib/marketView'
 import { isTradableCurrency } from '../lib/currency'
 import { OfferResults } from '../components/marketplace/OfferResults'
 import { compareOffers, offerAcceptsUsdAmount, offerSideFor } from '../components/marketplace/offerList'
@@ -58,10 +59,10 @@ export function MarketHome() {
 }
 
 export function Marketplace() {
-  const [asset, setAsset] = useState<AssetType | 'Todos'>('Todos')
-  const [currency, setCurrency] = useState<FiatCurrency | 'Todas'>('Todas')
-  const [side, setSide] = useState<TradeSide | 'Todos'>('Todos')
-  const [search, setSearch] = useState('')
+  const [asset, setAsset] = useState<AssetType | 'Todos'>(() => lastMarketView()?.asset ?? 'Todos')
+  const [currency, setCurrency] = useState<FiatCurrency | 'Todas'>(() => lastMarketView()?.currency ?? 'Todas')
+  const [side, setSide] = useState<TradeSide | 'Todos'>(() => lastMarketView()?.side ?? 'Todos')
+  const [search, setSearch] = useState(() => lastMarketView()?.search ?? '')
   const [filterPanelOpen, setFilterPanelOpen] = useState(false)
   // Mobile (<md): side segment + one "Filtros" button opening this bottom sheet.
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
@@ -72,6 +73,8 @@ export function Marketplace() {
   // ('afterLoad' waits for the refetch that an asset/side reset triggers).
   const focusResultsRef = useRef<null | 'now' | 'afterLoad'>(null)
   const [filters, setFilters] = useState<MarketplaceFilters>(() => {
+    const left = lastMarketView()
+    if (left) return left.filters
     // Real bug found live: an unguarded JSON.parse in a useState
     // initializer throws synchronously during render — a corrupted or
     // pre-existing-incompatible-shape stored value would crash this whole
@@ -95,6 +98,7 @@ export function Marketplace() {
       // ignore — filters still work for this session, just won't survive a reload
     }
   }, [filters])
+  useEffect(() => rememberMarketView({ asset, currency, side, search, filters }), [asset, currency, side, search, filters])
 
   // NAVIGATION-FILTER-1 §4.5 — moved to lib/filters.ts so the toolbar
   // badge here and FilterPanel's own in-drawer summary count the exact

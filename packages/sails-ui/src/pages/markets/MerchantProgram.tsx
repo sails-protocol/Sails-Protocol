@@ -16,7 +16,7 @@ import { LevelTrack } from '../../components/ui/LevelTrack'
 import { PlannedItem } from '../../components/ui/PlannedItem'
 import { SimulatedBadge } from '../../components/ui/SimulatedBadge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
-import { buttonVariants } from '../../components/ui/button'
+import { Button, buttonVariants } from '../../components/ui/button'
 import { MARKETS_ROUTES } from '../../components/layout/navMatch'
 import { cn } from '../../lib/utils'
 import { demoRatingsOf, isDemoMode } from '../../lib/demoMarkers'
@@ -112,7 +112,7 @@ function PerksMatrix() {
 
 /** "Seu caminho": the criteria under study, real values only, "Meta: a homologar" on every row. */
 function YourPath({ user, demo }: { user: User | null; demo: boolean }) {
-  const [load] = useOwnTrades(user?.publicKey)
+  const [load, retry] = useOwnTrades(user?.publicKey)
   const heading = (
     <div className="flex flex-wrap items-center gap-2">
       <h3 className="text-sm font-semibold text-brand-text">{m('path.title')}</h3>
@@ -133,14 +133,16 @@ function YourPath({ user, demo }: { user: User | null; demo: boolean }) {
   }
   const ratings = sellerRatings({ demoRatings: demoRatingsOf(user) }) // dev demo only; null for real data
   const since = formatMonthYear(user.createdAt)
-  // Same figures as "Minhas estatísticas" (all time, from the person's own trades); until they load, "Ainda não medido".
+  // Same figures as "Minhas estatísticas" (all time, from the person's own trades). "Ainda não medido" only once they loaded:
+  // while they load, or when the reading fails, the row says that instead.
   const fig = load.state === 'ready' ? periodFigures(load.trades, { from: new Date(0), to: new Date() }) : null
   const volume = fig && fig.amountByUnit.size ? orderUnits(fig.amountByUnit.keys()).map((u) => formatUnitAmount(u, fig.amountByUnit.get(u) ?? 0)).join(' · ') : null
   const completion = fig?.completionRate != null ? new Intl.NumberFormat(getLocale(), { style: 'percent', maximumFractionDigits: 0 }).format(fig.completionRate) : null
-  const rows: [label: string, value: string | null, hint?: string][] = [
+  const unread = load.state === 'loading' ? t('common.loading') : load.state === 'error' ? t('stats.kpi.releaseError') : undefined
+  const rows: [label: string, value: string | null, hint?: string, unread?: string][] = [
     [m('path.trades'), String(user.totalTrades)],
-    [m('path.volume'), volume],
-    [m('path.completion'), completion],
+    [m('path.volume'), volume, undefined, unread],
+    [m('path.completion'), completion, undefined, unread],
     // Ratings cannot be read back yet (LOOSE_WIRES.readRatings): the real value is the reputation score.
     [m('path.quality'), ratings ? ratingFullText(ratings) : formatReputation(user.reputationScore)],
     [m('path.tenure'), since ? m('path.tenureSince', { date: since }) : null],
@@ -156,19 +158,27 @@ function YourPath({ user, demo }: { user: User | null; demo: boolean }) {
         </p>
       )}
       <ul className="mt-3 divide-y divide-brand-border-subtle">
-        {rows.map(([label, value, hint]) => (
+        {rows.map(([label, value, hint, unread]) => (
           <li key={label} className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
             <div className="min-w-0">
               <p className="text-sm font-medium text-brand-text">{label}</p>
               {hint && <p className="text-caption text-brand-text-muted">{hint}</p>}
             </div>
             <div className="shrink-0 sm:text-right">
-              <p className={cn('text-body-sm tabular-nums', value ? 'text-brand-text' : 'text-brand-text-muted')}>{value ? m('path.today', { value }) : m('path.notMeasured')}</p>
+              <p className={cn('text-body-sm tabular-nums', value ? 'text-brand-text' : 'text-brand-text-muted')}>{value ? m('path.today', { value }) : unread ?? m('path.notMeasured')}</p>
               <p className="text-caption text-brand-text-muted">{m('path.target')}</p>
             </div>
           </li>
         ))}
       </ul>
+      {load.state === 'error' && (
+        <Alert tone="warning" size="sm" live className="mt-2">
+          <span className="flex flex-wrap items-center justify-between gap-2">
+            {t('stats.me.error')}
+            <Button type="button" variant="secondary" size="sm" onClick={retry} className="touch:min-h-11">{t('trades.retry')}</Button>
+          </span>
+        </Alert>
+      )}
       <div className="mt-2 flex flex-wrap gap-x-4">
         <Link to="/profile#my-stats" className={LINK}>{t('stats.me.link')}</Link>
         <Link to={faqPath('merchant-how')} className={LINK}>{m('path.faq')}</Link>

@@ -106,7 +106,7 @@ Regras:
 
 Regras de aplicação (2026-11-21; consolidam as regras acima e o `DECISIONS.md`):
 - **Ferramenta de demonstração nunca é laranja** (ratificado pelo Architect 2026-11-21, item 27): o "Simular"
-  do `DemoControls` é `secondary`, porque a ação da etapa do trade é o único sólido.
+  do `DemoPanel` é `secondary`, porque a ação da etapa do trade é o único sólido.
 - **Selo "Verificado" (escondido até existir critério, DECISIONS.md).** Receita
   para quando voltar (ratificado pelo Architect 2026-11-21, N1): pílula `TONE_CLASS.info` com `BadgeCheck`
   (`size-icon-xs`), rótulo visível "Verificado" e `ExplanationPopover` com o

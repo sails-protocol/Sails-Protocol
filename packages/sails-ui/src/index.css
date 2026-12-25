@@ -476,7 +476,7 @@ body {
   @media (max-width: 767.98px) { @slot; }
 }
 
-/* A control that keeps a small look (the 44x24 switch, the thin demo banner's links) gets a 44 px hit
+/* A control that keeps a small look (the 44x24 switch, the status bar's demo button) gets a 44 px hit
    area from an invisible ::after centered on it. Use as `touch:hit-area`. */
 @utility hit-area {
   position: relative;
@@ -739,9 +739,6 @@ body:has(> .bg-scrim) #marketplace-offer-grid { pointer-events: auto; }
      row, action on the right, one hairline between rows. */
   .offer-row {
     @apply flex items-center gap-3 border-b border-brand-border-subtle px-4 py-3 transition-colors state-layer focus-visible:-outline-offset-2;
-  }
-  .btn-dark {
-    @apply bg-brand-text text-brand-bg hover:opacity-85 font-semibold rounded-lg transition-opacity;
   }
   /* Real form inputs keep the full-strength, WCAG-1.4.11-fixed border —
      unchanged. This IS the kind of interactive component boundary that
