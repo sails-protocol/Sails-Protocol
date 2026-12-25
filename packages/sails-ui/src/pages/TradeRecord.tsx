@@ -8,7 +8,7 @@ import type { Escrow, Trade } from '@satsails/p2p-trading-sdk'
 import { useAuth } from '../context/AuthContext'
 import { sailsClient } from '../lib/sailsClient'
 import { chainEvents, depositConfirmations, download, rulingKey, type ChainEvent } from '../lib/tradeRecord'
-import { formatDateTime } from '../lib/format'
+import { formatDateTime, formatUsdExact } from '../lib/format'
 import { ESCROW_STATE_LABEL } from '../lib/tradeState'
 import { getLocale, t } from '../i18n'
 import { depositsReadShown, type EscrowDepositsRead } from '../lib/depositStatus'
@@ -43,15 +43,15 @@ function sections(trade: Trade, escrow: Escrow | null, deposits: EscrowDepositsR
         [t('record.date'), formatDateTime(trade.createdAt)],
         [t('record.side'), t(trade.buyerId === viewerId ? 'trades.role.buyer' : 'trades.role.seller')],
         [t('record.crypto'), `${trade.amount} ${trade.asset}`],
-        [t('record.price'), trade.priceUsd],
-        [t('record.total'), trade.totalUsd],
+        [t('record.price'), formatUsdExact(trade.priceUsd)],
+        [t('record.total'), formatUsdExact(trade.totalUsd)],
         [t('record.network'), trade.network ?? unavailable],
         // Only a frozen rate above zero is a determined fee; anything else is unknown, never zero.
         [t('trade.record.protocolFee'), (escrow && protocolFeeRateLabel(escrow.snapshotProtocolFeeRate, getLocale())) || unavailable],
         [t('record.status'), escrow ? ESCROW_STATE_LABEL[escrow.status] : t(`labels.tradeStatus.${trade.status.toLowerCase() as Lowercase<Trade['status']>}`)],
       ],
     },
-    { title: t('record.payment'), rows: [[t('record.total'), trade.totalUsd]], note: t('record.paymentNote') },
+    { title: t('record.payment'), rows: [[t('record.total'), formatUsdExact(trade.totalUsd)]], note: t('record.paymentNote') },
     { title: t('record.deposit'), rows: eventRows(chain.deposit, seen ? t('record.confirmationCount', { count: String(seen.count), required: String(seen.required), time: formatDateTime(seen.checkedAt) }) : unavailable), event: chain.deposit },
     ...(dispute
       ? [

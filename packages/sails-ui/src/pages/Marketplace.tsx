@@ -32,6 +32,7 @@ import type { AssetType, FiatCurrency, MarketplaceFilters, TradeSide } from '../
 import { DEFAULT_FILTERS } from '../types'
 import { acceptsAnyMethod, offerPaymentMethods } from '../lib/paymentMethods'
 import { MarketPortalButton, MarketsCallToAction, MarketsDiscoveryCard } from './markets/MarketsEntry'
+import { normalize } from '../lib/combobox'
 import { readDefaultMarketChoice, useVisibleMarkets } from './markets/shared'
 import { defaultMarketTarget } from '../lib/myMarkets'
 import { t } from '../i18n'
@@ -195,7 +196,7 @@ export function Marketplace() {
       if (asset !== 'Todos' && o.asset !== asset) return false
       if (currency !== 'Todas' && o.fiatCurrency !== currency) return false
       if (side !== 'Todos' && o.side !== offerSideFor(side)) return false
-      if (search && !o.user.displayName?.toLowerCase().includes(search.toLowerCase())) return false
+      if (normalize(search) && !normalize(o.user.displayName ?? '').includes(normalize(search))) return false
       if (filters.negotiableOnly && o.blockedRelationship) return false
       if (filters.previouslyTradedOnly && !o.tradedWithCurrentUser) return false
       if (filters.country !== 'Todos' && o.country !== filters.country) return false

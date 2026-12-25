@@ -25,7 +25,7 @@ export function ExportTrades({ viewerId }: { viewerId: string }) {
         tr.network ?? t('record.unavailable'), tr.priceUsd, tr.totalUsd, t('record.unavailable'), t(`labels.tradeStatus.${tr.status.toLowerCase() as Lowercase<Trade['status']>}`),
         tr.completedAt ?? t(tr.status === 'CANCELLED' ? 'record.none' : tr.status === 'COMPLETED' ? 'record.unavailable' : 'record.stillPending'),
       ])
-      download('sails-trades.csv', csv([head.map((k) => t(k)), ...body]), 'text/csv;charset=utf-8')
+      download('sails-trades.csv', csv([head.map((k) => (k === 'record.date' || k === 'record.completedAt' ? `${t(k)} (UTC)` : t(k))), ...body]), 'text/csv;charset=utf-8')
     } catch {
       setMessage(t('record.csvFailed'))
     } finally {
