@@ -13,6 +13,7 @@ import { AssetPicker } from '../components/marketplace/AssetPicker'
 import { CurrencyPicker } from '../components/marketplace/CurrencyPicker'
 import { PaymentMethodPicker } from '../components/marketplace/PaymentMethodPicker'
 import { FilterPanel, SORT_OPTIONS } from '../components/marketplace/FilterPanel'
+import { FirstVisit } from '../components/marketplace/FirstVisit'
 import { AgentIntentionPanel } from '../components/agent/AgentIntentionPanel'
 import { Button, buttonVariants } from '../components/ui/button'
 import { ListSkeleton } from '../components/ui/skeleton'
@@ -280,6 +281,8 @@ export function Marketplace() {
       {/* Discovery at the right moment: dismissible, back after 30 days (lib/discoveryCard.ts). */}
       {/* Phones: after the list, so the first offer stays in the first viewport. */}
       <MarketsDiscoveryCard className="mb-4 hidden md:flex" />
+
+      {!user && <FirstVisit className="mb-3" />}
 
       <div>
         <AgentIntentionPanel
