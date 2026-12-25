@@ -273,6 +273,7 @@ Origem: `ui-backend-gaps-2026-11-20.md`, o Despacho 039, o Despacho 051 com o Co
   - Módulo: OpenIdentity. Avaliar Pubky/Pear, com os trabalhos anteriores #542, #543 e #545.
   - Contrato: não há fluxo de exportar ou importar a chave.
   - Proposta: recuperação segura, sem custódia central obrigatória, com revisão de senha e de armazenamento de chaves (Despacho 037).
+  - Direção (CTO, 2026-12-04), ainda candidata a especificação e com revisão do GK antes de implementar: carteiras nativas e Sails Market, no computador e no celular, usam o mesmo contrato opcional de vínculo com a identidade Pubky, com entrada por Passport ou Ring. Quem já tem identidade Pubky a recupera; não se cria outra por falha de busca. Isso não recupera a chave Sails nem a reputação (ADR-008). As jornadas e o aceite estão na [#742](https://github.com/sails-protocol/Sails-Protocol/issues/742#issuecomment-7399048163). O [ADR-008](../adr/ADR-008-portable-identity-market-ownership.md) prevalece. Nada disso está implementado, e Pubky não é obrigatório no protocolo ([SYSTEM_DESIGN §14.3](../SYSTEM_DESIGN.md)).
   - Prioridade: P1.
   - Estado: requisito aprovado (051).
   - Issue: #742.
