@@ -81,6 +81,18 @@ describe('CTO 225 - runtime role cannot bypass write-once guarantees (disposable
     })
   }
 
+  /** Runs the bootstrap again; returns its error output, '' when it worked. */
+  function bootstrap(): string {
+    try {
+      execFileSync(process.execPath, ['scripts/db/bootstrap-roles.js'], {
+        cwd: ROOT, env: { ...process.env, ADMIN_DATABASE_URL: adminUrl, SAILS_MIGRATOR_PASSWORD: MIGRATOR_PASSWORD, SAILS_RUNTIME_PASSWORD: RUNTIME_PASSWORD }, encoding: 'utf8', stdio: 'pipe',
+      })
+      return ''
+    } catch (err) {
+      return String((err as { stderr?: string }).stderr ?? '')
+    }
+  }
+
   beforeAll(async () => {
     await pg.probe()
     pg.requirePostgres('runtime privilege segregation')
@@ -315,6 +327,37 @@ describe('CTO 225 - runtime role cannot bypass write-once guarantees (disposable
       cwd: ROOT, env: { ...process.env, MIGRATION_DATABASE_URL: '', SAILS_LEGACY_SINGLE_CREDENTIAL: '1', DATABASE_URL: adminUrl }, encoding: 'utf8', stdio: 'pipe',
     })
     expect(legacy).toMatch(/SAILS_LEGACY_SINGLE_CREDENTIAL=1: legacy single-credential database, runtime grants NOT applied/)
+  })
+
+  it("bootstrap hands sails_meta to the migrator when the administrator owns it, and refuses it with a trigger planted", async () => {
+    const owners = async () => (await admin.query(`
+      SELECT pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname = 'sails_meta'
+      UNION ALL SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relnamespace = 'sails_meta'::regnamespace AND relkind = 'r'`)).rows.map((r) => r.owner)
+    const toAdmin = async () => {
+      const role = admin.escapeIdentifier(adminUser)
+      await admin.query(`ALTER SCHEMA sails_meta OWNER TO ${role}; ALTER TABLE sails_meta.runtime_table_class OWNER TO ${role}; ALTER TABLE sails_meta.runtime_column_update OWNER TO ${role}`)
+    }
+    try {
+      await toAdmin()
+      expect(() => grant({ MIGRATION_DATABASE_URL: migratorUrl })).toThrow(/permission denied for schema sails_meta/)
+      await admin.query(`CREATE FUNCTION public.zz_meta() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$`)
+      await admin.query('CREATE TRIGGER zz_meta BEFORE INSERT ON sails_meta.runtime_table_class FOR EACH ROW EXECUTE FUNCTION public.zz_meta()')
+      expect(bootstrap()).toMatch(/did not create \(trigger zz_meta on sails_meta\.runtime_table_class\): nothing was changed/)
+      expect(await owners()).toEqual([adminUser, adminUser, adminUser])
+    } finally {
+      await admin.query('DROP FUNCTION IF EXISTS public.zz_meta() CASCADE')
+    }
+    expect(bootstrap()).toBe('')
+    expect(await owners()).toEqual(['sails_migrator', 'sails_migrator', 'sails_migrator'])
+    expect(grant({ MIGRATION_DATABASE_URL: migratorUrl })).toBeDefined()
+  })
+
+  it("bootstrap gives PUBLIC back USAGE on schema public, and never CREATE", async () => {
+    const reviewer = async () => (await admin.query(`SELECT has_schema_privilege('sails_capacity_reviewer', 'public', 'USAGE') AS usage, has_schema_privilege('sails_capacity_reviewer', 'public', 'CREATE') AS create`)).rows[0]
+    await admin.query('REVOKE ALL ON SCHEMA public FROM PUBLIC') // what "drop schema public; create schema public" leaves
+    expect(await reviewer()).toEqual({ usage: false, create: false })
+    expect(bootstrap()).toBe('')
+    expect(await reviewer()).toEqual({ usage: true, create: false })
   })
 
   it('the runtime ingests and reads offers and tombstones through the real repository', async () => {

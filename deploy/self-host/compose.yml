@@ -83,6 +83,8 @@ services:
     # Creates the database roles (scripts/db/bootstrap-roles.js, idempotent). The ONLY service that reads admin.env.
     entrypoint: ["${SAILS_IMAGE_NODE:-node}", "scripts/db/bootstrap-roles.js"]
     env_file: ${SAILS_HOME_HOST:?}/secrets/admin.env
+    environment:
+      PGOPTIONS: "-c search_path=pg_catalog,pg_temp"
     depends_on:
       postgres: { condition: service_healthy }
     security_opt: ["no-new-privileges:true"]

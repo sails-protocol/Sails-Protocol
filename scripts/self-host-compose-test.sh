@@ -44,6 +44,7 @@ ep() { printf '%s' "$1" | node -e 'const c=JSON.parse(require("fs").readFileSync
 [ "$(ep "$json")" = "node scripts/db/bootstrap-roles.js" ] || fail "debian bootstrap entrypoint: $(ep "$json")"
 dj="$(MSYS2_ENV_CONV_EXCL=SAILS_IMAGE_NODE SAILS_IMAGE_NODE=/nodejs/bin/node render --profile jobs)"
 [ "$(ep "$dj")" = "/nodejs/bin/node scripts/db/bootstrap-roles.js" ] || fail "distroless bootstrap entrypoint: $(ep "$dj")"
+printf '%s' "$json" | node -e 'process.exit(JSON.parse(require("fs").readFileSync(0)).services.bootstrap.environment.PGOPTIONS==="-c search_path=pg_catalog,pg_temp"?0:1)' || fail "bootstrap must connect with a fixed search_path"
 pass "bootstrap runs node scripts/db/bootstrap-roles.js (node path from SAILS_IMAGE_NODE)"
 
 dro="$(docker compose -f deploy/self-host/compose.yml -f deploy/self-host/compose.distroless.yml --profile jobs config --format json | node -e 'const c=JSON.parse(require("fs").readFileSync(0));console.log(["server","migrate","bootstrap"].map(s=>c.services[s].read_only===true).join())')"

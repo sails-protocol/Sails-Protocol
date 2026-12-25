@@ -23,7 +23,7 @@ case "$*" in
   *rolsuper*) echo t ;;
   *to_regclass*) [ "${HAS_DB:-1}" = 1 ] && echo public._prisma_migrations ;;
   *pg_dump*) echo PGDMP-complete ;;
-  *"from _prisma_migrations"*)
+  *"from public._prisma_migrations"*)
     # APPLIED_BEFORE (when set) answers the FIRST read of a run (the snapshot `update` takes before it changes anything); APPLIED every later one.
     if [ -n "${APPLIED_BEFORE:-}" ] && [ ! -e "$CALL_LOG.cnt" ]; then touch "$CALL_LOG.cnt"; printf '%s' "$APPLIED_BEFORE" | tr ',' '\n'; exit 0; fi
     [ "${APPLIED:-}" = unreadable ] && exit 1

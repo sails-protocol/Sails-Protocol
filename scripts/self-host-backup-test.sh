@@ -121,7 +121,31 @@ expect_in_log "sha256 sidecar written"; expect_in_log "NOT in this backup"
 DUMP="$(ls -t "$SAILS_NODE_HOME"/backups/sails-*.dump | head -n1)"
 [ -s "$DUMP.sha256" ] && [ "$(cut -d' ' -f1 <"$DUMP.sha256")" = "$(sha "$DUMP")" ] || fail "the sidecar is missing or wrong"
 node_cmd verify 0 verify-backup "$DUMP"
-node_cmd verify-deep 0 verify-backup "$DUMP" --deep
+# The real docker, plus three probes, each at its own moment of --deep: an application login right after the scratch database is created (connection limit 0) and again right
+# after PUBLIC lost its access (no CONNECT), and an administrator session left open, seen by the server before the removal goes on. Not seen in 60 s: the removal, and this test, fail.
+mkdir -p "$WORK/shim"; cat >"$WORK/shim/docker" <<'SH'
+#!/usr/bin/env bash
+db="$(printf '%s' "$*" | grep -oE 'verify_[0-9]+_[0-9]+' | head -n1)"
+login() { "$REAL_DOCKER" exec "$PG" psql -h 127.0.0.1 -U sails_runtime -d "$db" -Atc 'select 1' >"$WORK/$1" 2>&1 </dev/null || true; }
+case "$*" in
+  *"create database verify_"*) "$REAL_DOCKER" "$@" || exit; login login-limit ;;
+  *"revoke all on database verify_"*) "$REAL_DOCKER" "$@" || exit; login login-connect ;;
+  *"drop database verify_"*)
+    ( "$REAL_DOCKER" exec "$PG" psql -h 127.0.0.1 -U sails -d "$db" -qc 'select pg_sleep(600)' >"$WORK/scratch-session" 2>&1 </dev/null; touch "$WORK/scratch-session.done" ) >/dev/null 2>&1 &
+    for _ in $(seq 120); do
+      [ "$("$REAL_DOCKER" exec "$PG" psql -h 127.0.0.1 -U sails -d sails -Atc "select count(*) from pg_stat_activity where datname = '$db' and query like 'select pg_sleep%'" </dev/null)" = 1 ] && exec "$REAL_DOCKER" "$@"
+      sleep 0.5
+    done
+    echo "test shim: the administrator session never reached $db" >&2; exit 1 ;;
+  *) exec "$REAL_DOCKER" "$@" ;;
+esac
+SH
+chmod +x "$WORK/shim/docker"
+REAL_DOCKER="$(command -v docker)" WORK="$WORK" PG="$PG" PATH="$WORK/shim:$PATH" node_cmd verify-deep 0 verify-backup "$DUMP" --deep
+grep -qE 'FATAL:  too many connections for database "verify_[0-9]+_[0-9]+"$' "$WORK/login-limit" || fail "the new scratch database did not refuse an application login: $(cat "$WORK/login-limit")"
+grep -qE 'FATAL:  permission denied for database "verify_[0-9]+_[0-9]+"$' "$WORK/login-connect" || fail "the scratch database did not refuse an application login after PUBLIC lost its access: $(cat "$WORK/login-connect")"
+for _ in $(seq 60); do [ -e "$WORK/scratch-session.done" ] && break; sleep 0.5; done
+grep -q "terminating connection due to administrator command" "$WORK/scratch-session" || fail "the open session was not ended by the removal: $(cat "$WORK/scratch-session")"
 [ "$(tables)" -gt 30 ] || fail "verify-backup --deep touched the live database"
 [ -z "$(sql "select datname from pg_database where datname like 'verify_%'")" ] || fail "the scratch database was not dropped"
 pass "sidecar matches; verify-backup and verify-backup --deep pass; the live database and the scratch cleanup are intact"
@@ -136,12 +160,13 @@ node_cmd cut-forged-sidecar nonzero verify-backup "$WORK/cut.dump"
 grep -qE "not a readable PostgreSQL custom-format dump|not restorable" "$LASTLOG" || fail "a truncated dump with a forged sidecar was not refused for its structure: $(tail -n 3 "$LASTLOG")"
 # A corruption that leaves the table of contents readable (only data damaged) with a FORGED sidecar: the sha256 check cannot
 # tell, the shallow structure check passes, and only the scratch restore of --deep catches it. Find such a position.
+# Counted from the END: the data comes last, after a table of contents that grows with the schema (97% of this nearly empty dump).
 CORRUPT=""
-for pct in 20 35 50 65 80; do
+for back in 64 1024 4096; do
   cp "$DUMP" "$WORK/data.dump"
-  printf '\377\377\377\377\377\377\377\377' | dd of="$WORK/data.dump" bs=1 seek=$((SIZE * pct / 100)) conv=notrunc 2>/dev/null
+  printf '\377\377\377\377\377\377\377\377' | dd of="$WORK/data.dump" bs=1 seek=$((SIZE - back)) conv=notrunc 2>/dev/null
   printf '%s  %s\n' "$(sha "$WORK/data.dump")" data.dump >"$WORK/data.dump.sha256"
-  if bash "$NODE_CMD" verify-backup "$WORK/data.dump" >/dev/null 2>&1 && ! bash "$NODE_CMD" verify-backup "$WORK/data.dump" --deep >/dev/null 2>&1; then CORRUPT=$pct; break; fi
+  if bash "$NODE_CMD" verify-backup "$WORK/data.dump" >/dev/null 2>&1 && ! bash "$NODE_CMD" verify-backup "$WORK/data.dump" --deep >/dev/null 2>&1; then CORRUPT=$back; break; fi
 done
 [ -n "$CORRUPT" ] || fail "could not build a dump that passes the shallow check and fails --deep"
 node_cmd data-forged-shallow 0 verify-backup "$WORK/data.dump"
@@ -151,7 +176,7 @@ printf '\377\377\377\377' | dd of="$WORK/flip.dump" bs=1 seek=$((SIZE / 2)) conv
 node_cmd flipped nonzero verify-backup "$WORK/flip.dump"; expect_in_log "does NOT match its sha256 sidecar"
 cp "$DUMP" "$WORK/nosidecar.dump"
 node_cmd nosidecar nonzero verify-backup "$WORK/nosidecar.dump"; expect_in_log "sha256 is missing"
-pass "stale sidecar, flipped byte and missing sidecar are refused; a truncated dump is refused for its structure; damaged DATA with a forged sidecar passes the shallow check (offset ${CORRUPT}%) and is caught by --deep (the documented limit of a sha256 sidecar)"
+pass "stale sidecar, flipped byte and missing sidecar are refused; a truncated dump is refused for its structure; damaged DATA with a forged sidecar passes the shallow check (${CORRUPT} bytes before the end) and is caught by --deep (the documented limit of a sha256 sidecar)"
 
 step "G2 a failed restore is atomic: nothing partial survives, and a retry with a good backup works"
 docker rm -f "$SERVER" >/dev/null

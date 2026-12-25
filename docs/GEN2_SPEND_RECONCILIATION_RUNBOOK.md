@@ -106,5 +106,6 @@ npx ts-node --transpile-only scripts/resolve-held-settlement-provenance.ts --eff
   files the request, the next sweeper pass observes the refund again, and the reviewer executes within 15 minutes of that
   observation. Otherwise the unblock answers `E2520` and nothing changes: wait for the next pass and execute again. A request
   older than 24 hours no longer triggers new observations: file a new one. Keep `MULTISIG_RELEASE_REORG_SWEEP_INTERVAL_MS` well
-  below 15 minutes (default 5) and the clocks of the database and of the node synchronized.
+  below 15 minutes (default 5) and the clocks of the database and of the node synchronized. The same steps clear a block left
+  by a completed or split Gen-1 trade whose capacity was given back before migration `20261222130000`.
 - A recorded spend that the network refuses for good (a defect) keeps the outpoint locked until reviewed code resolves it.
