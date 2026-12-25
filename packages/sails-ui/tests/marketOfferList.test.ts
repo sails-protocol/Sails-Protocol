@@ -122,7 +122,7 @@ describe('Market side filter', () => {
 
   it('is used both to ask the node and to filter the list', () => {
     const page = readFileSync(join(__dirname, '../src/pages/Marketplace.tsx'), 'utf8')
-    expect(page).toContain('fetchOffers(asset, offerSideFor(side))')
+    expect(page).toMatch(/const offerSide = offerSideFor\(side\)[\s\S]*fetchOffers\(asset, offerSide\)/)
     expect(page).toContain('o.side !== offerSideFor(side)')
   })
 })
@@ -147,5 +147,9 @@ describe('the list on the page', () => {
     for (const overlay of ['components/ui/dialog.tsx', 'components/ui/sheet.tsx']) {
       expect(src(overlay)).toContain('"fixed inset-0 z-50 bg-scrim ')
     }
+  })
+
+  it('ends the loading early only when there is a list to show', () => {
+    expect(src('pages/Marketplace.tsx')).toMatch(/if \(kept\) setLoadingOffers\(false\)\s*else if \(!quiet\) setLoadingOffers\(true\)/)
   })
 })

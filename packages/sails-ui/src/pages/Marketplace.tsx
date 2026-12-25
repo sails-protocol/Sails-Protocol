@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { PAYMENT_METHODS_FILTERABLE } from '../data/mock'
 import { fetchOffers } from '../lib/realOffers'
+import { forgetHeldOffers, heldOffers, heldOwnOffers, holdOffers, holdOwnOffers } from '../lib/heldOffers'
 import { demoOfferMarket } from '../lib/demoMarkers'
 import { countActiveFilters } from '../lib/filters'
 import { lastMarketView, rememberMarketView } from '../lib/marketView'
@@ -123,8 +124,8 @@ export function Marketplace() {
   // filtering below (country/paymentMethods/etc.) stays, since the real
   // route doesn't support those filters server-side either (verified
   // against liquidity.routes.ts directly).
-  const [allOffers, setAllOffers] = useState<import('../types').Offer[]>([])
-  const [loadingOffers, setLoadingOffers] = useState(true)
+  const [allOffers, setAllOffers] = useState<import('../types').Offer[]>(() => heldOffers(asset, offerSideFor(side)) ?? [])
+  const [loadingOffers, setLoadingOffers] = useState(() => heldOffers(asset, offerSideFor(side)) === null)
   // hadError (2026-08-02) — distinguishes "backend unreachable" from
   // "no offers match" (SLC audit's own 🟡 finding: these rendered
   // identically before). fetchOffers() never throws itself (it fans out
@@ -144,16 +145,27 @@ export function Marketplace() {
 
   useEffect(() => {
     let cancelled = false
-    const quiet = quietReadRef.current
+    const offerSide = offerSideFor(side)
+    const kept = heldOffers(asset, offerSide)
+    const quiet = quietReadRef.current || kept !== null
     quietReadRef.current = false
-    if (!quiet) setLoadingOffers(true)
-    fetchOffers(asset, offerSideFor(side))
+    if (kept) {
+      setAllOffers(kept)
+      if (focusResultsRef.current === 'afterLoad') focusResultsRef.current = 'now'
+    }
+    // The node's return can land while a new filter is still loading: only a list to show ends the loading early.
+    if (kept) setLoadingOffers(false)
+    else if (!quiet) setLoadingOffers(true)
+    fetchOffers(asset, offerSide)
       .then(({ offers, hadError }) => {
         if (cancelled) return
         // The error and its button give way to the list: the focus goes to the results instead of getting lost.
         if (quiet && !hadError && document.activeElement?.closest('#marketplace-offer-grid [role=alert]')) focusResultsRef.current = 'now'
         // Demo: offers published inside a market are listed only in that market.
-        setAllOffers(offers.filter((o) => !demoOfferMarket(o.id)))
+        const listed = offers.filter((o) => !demoOfferMarket(o.id))
+        if (!hadError) setAllOffers(holdOffers(asset, offerSide, listed))
+        // A failed read never empties a list that is still recent; the banner says that some offers may be missing.
+        else if (!heldOffers(asset, offerSide)) setAllOffers(listed)
         setOffersError(hadError)
       })
       .finally(() => {
@@ -174,16 +186,14 @@ export function Marketplace() {
   // The viewer's own offer ids (getMyOffers()): the public list carries no owner id, and an own offer
   // shows "Sua oferta" instead of a trade action. A failed read leaves every row with its normal action.
   const { user } = useAuth()
-  const [ownOfferIds, setOwnOfferIds] = useState<ReadonlySet<string>>(new Set())
+  const [ownOfferIds, setOwnOfferIds] = useState<ReadonlySet<string>>(() => heldOwnOffers(user?.id))
   useEffect(() => {
-    if (!user) {
-      setOwnOfferIds(new Set())
-      return
-    }
+    setOwnOfferIds(heldOwnOffers(user?.id))
+    if (!user) return
     let cancelled = false
     sailsClient.liquidity
       .getMyOffers()
-      .then((mine) => { if (!cancelled) setOwnOfferIds(new Set(mine.map((o) => o.id))) })
+      .then((mine) => { if (!cancelled) setOwnOfferIds(holdOwnOffers(user.id, mine.map((o) => o.id))) })
       .catch(() => {})
     return () => { cancelled = true }
   }, [user])
@@ -460,7 +470,7 @@ export function Marketplace() {
                 title={offersError ? t('market.error.title') : t('market.empty.title')}
                 description={offersError ? t('market.error.description') : t('market.empty.description')}
                 action={offersError ? (
-                  <Button variant="outline" onClick={() => setReloadKey((k) => k + 1)} className="min-h-9 touch:min-h-11 px-4">{t('market.retry')}</Button>
+                  <Button variant="outline" onClick={() => { forgetHeldOffers(); setReloadKey((k) => k + 1) }} className="min-h-9 touch:min-h-11 px-4">{t('market.retry')}</Button>
                 ) : hasAnyFilter ? (
                   <Button variant="outline" onClick={() => clearAll(true)} className="min-h-9 touch:min-h-11 px-4">{t('market.clearFilters')}</Button>
                 ) : undefined}
