@@ -32,3 +32,7 @@ it('the demo opens in the language and theme chosen in the app, before it takes 
   expect(seed).toBeGreaterThan(0)
   expect(seed).toBeLessThan(demo.indexOf('proto.getItem = function'))
 })
+
+it('signing out forgets the view, so the next person on the tab starts clean', () => {
+  expect(src('components/layout/Layout.tsx')).toMatch(/signedInAs\.current !== user\?\.id\) \{\s*rememberMarketView\(null\)/)
+})

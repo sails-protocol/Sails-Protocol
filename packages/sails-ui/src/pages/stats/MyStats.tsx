@@ -142,6 +142,11 @@ export function MyStatsSection({ user, className }: { user: User; className?: st
   const [period, setPeriod] = usePeriod('sails_dashboard_period_me')
   const resolved = useResolvedPeriod(period, start, now)
   const headingId = 'my-stats-title'
+  // The retry button leaves with the error: focus waits on the section's heading instead of falling to the top of the page.
+  const retryFromHeading = (again: () => void) => () => {
+    document.getElementById(headingId)?.focus({ preventScroll: true })
+    again()
+  }
   const { hash } = useLocation()
   // "/profile#my-stats" (Programa Merchant › Seu caminho) brings the section into view, as #merchant does.
   useEffect(() => {
@@ -166,7 +171,7 @@ export function MyStatsSection({ user, className }: { user: User; className?: st
       return (
         <span className="flex flex-wrap items-center gap-2">
           {muted(t('stats.kpi.releaseError'))}
-          <Button type="button" variant="secondary" size="sm" onClick={retryRelease} className="touch:min-h-11">{t('trades.retry')}</Button>
+          <Button type="button" variant="secondary" size="sm" onClick={retryFromHeading(retryRelease)} className="touch:min-h-11">{t('trades.retry')}</Button>
         </span>
       )
     }
@@ -182,7 +187,7 @@ export function MyStatsSection({ user, className }: { user: User; className?: st
       )
     }
     if (load.state === 'error') {
-      return <StateBlock bare kind="error" title={t('stats.me.error')} description={load.message} action={<Button type="button" variant="secondary" size="sm" onClick={retry} className="touch:min-h-11">{t('trades.retry')}</Button>} />
+      return <StateBlock bare kind="error" title={t('stats.me.error')} description={load.message} action={<Button type="button" variant="secondary" size="sm" onClick={retryFromHeading(retry)} className="touch:min-h-11">{t('trades.retry')}</Button>} />
     }
     const fig = periodFigures(trades, resolved.range)
     const prev = resolved.previous ? periodFigures(trades, resolved.previous) : null

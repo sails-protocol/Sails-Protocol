@@ -708,8 +708,7 @@ body:has(> .bg-scrim) #marketplace-offer-grid { pointer-events: auto; }
    editing these rules, not every component file. Buttons (.btn-primary/
    .btn-ghost) were migrated to shadcn/ui's Button (components/ui/button.tsx)
    2026-08-01 and removed from here — see feedback_slc_ui_philosophy memory
-   for why (single design system end to end). .btn-dark stays: dead before
-   this migration too, unrelated, out of scope to remove here. */
+   for why (single design system end to end). */
 @layer components {
   /* rounded-xl -> rounded-lg (2026-07-28 visual redesign): the large,
      uniform bubble radius on every single container was called out

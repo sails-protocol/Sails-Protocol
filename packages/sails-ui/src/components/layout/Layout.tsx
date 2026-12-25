@@ -14,6 +14,7 @@ import { cn } from '../../lib/utils'
 import { hasSeenOnboarding, markOnboardingSeen } from '../../lib/onboarding'
 import { SailsLogo } from '../brand/SailsLogo'
 import { useNavPosition } from '../../lib/navPosition'
+import { rememberMarketView } from '../../lib/marketView'
 import { pageTitle } from '../../lib/pageTitle'
 import { t } from '../../i18n'
 import { SkipLink } from './SkipLink'
@@ -66,6 +67,17 @@ export function Layout() {
     if (location.pathname !== TRADES_ROUTES.newOffer) setReloadKey((k) => k + 1)
     document.getElementById('main-content')?.focus()
   }
+
+  // The Market's filters and search belong to who was signed in: the next person on this tab starts clean.
+  const signedInAs = useRef(user?.id)
+  useEffect(() => {
+    if (signedInAs.current && signedInAs.current !== user?.id) {
+      rememberMarketView(null)
+      if (location.pathname === '/') setReloadKey((k) => k + 1)
+    }
+    signedInAs.current = user?.id
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the person changes
+  }, [user?.id])
 
   const closeTour = (open: boolean) => {
     setTourOpen(open)

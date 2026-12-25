@@ -6,7 +6,7 @@
  * person's real values where the account already has them (trades, reputation, member since) and "Ainda não medido"
  * elsewhere. No target, progress bar, ranking or streak. In the demo, the values come from demo data, marked "Simulado".
  */
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router'
 import { CheckCircle2, Minus } from 'lucide-react'
 import { Alert } from '../../components/ui/alert'
@@ -113,9 +113,10 @@ function PerksMatrix() {
 /** "Seu caminho": the criteria under study, real values only, "Meta: a homologar" on every row. */
 function YourPath({ user, demo }: { user: User | null; demo: boolean }) {
   const [load, retry] = useOwnTrades(user?.publicKey)
+  const title = useRef<HTMLHeadingElement>(null)
   const heading = (
     <div className="flex flex-wrap items-center gap-2">
-      <h3 className="text-sm font-semibold text-brand-text">{m('path.title')}</h3>
+      <h3 ref={title} tabIndex={-1} className="text-sm font-semibold text-brand-text">{m('path.title')}</h3>
       {user && demo && <SimulatedBadge label={t('spaces.simulated')} />}
     </div>
   )
@@ -175,7 +176,7 @@ function YourPath({ user, demo }: { user: User | null; demo: boolean }) {
         <Alert tone="warning" size="sm" live className="mt-2">
           <span className="flex flex-wrap items-center justify-between gap-2">
             {t('stats.me.error')}
-            <Button type="button" variant="secondary" size="sm" onClick={retry} className="touch:min-h-11">{t('trades.retry')}</Button>
+            <Button type="button" variant="secondary" size="sm" onClick={() => { title.current?.focus({ preventScroll: true }); retry() }} className="touch:min-h-11">{t('trades.retry')}</Button>
           </span>
         </Alert>
       )}
