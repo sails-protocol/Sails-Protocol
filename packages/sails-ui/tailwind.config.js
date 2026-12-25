@@ -73,6 +73,8 @@ export default {
           selected: 'rgb(var(--color-selected) / var(--selected-a))',
           link: 'rgb(var(--color-link) / <alpha-value>)',
           'segment-track': 'rgb(var(--color-text) / var(--segment-track-a))',
+          'segment-buy': 'rgb(var(--segment-buy) / <alpha-value>)',
+          'segment-sell': 'rgb(var(--segment-sell) / <alpha-value>)',
           'segment-selected-border': 'rgb(var(--color-text-muted) / var(--segment-selected-border-a))',
           'inverse-link': 'rgb(var(--color-inverse-link) / <alpha-value>)',
           'inverse-success': 'rgb(var(--color-inverse-success) / <alpha-value>)',

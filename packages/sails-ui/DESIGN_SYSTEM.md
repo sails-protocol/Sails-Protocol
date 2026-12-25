@@ -127,8 +127,10 @@ Regras de aplicação (2026-11-21; consolidam as regras acima e o `DECISIONS.md`
   (`SIDE_SEGMENT_SELECTED`, `segmentItemClass(selecionado, side)`); o lado não
   selecionado fica com texto secundário e a seta na cor base. Texto `-fg` no
   thumb branco do claro ≥ 6.00 (compra) e ≥ 6.19 (venda), porque o thumb é a
-  superfície; no escuro o thumb é translúcido e o par ainda não foi medido
-  (medir em `/dev/design-system`). "Sua oferta" fica neutra.
+  superfície. No escuro o thumb é translúcido e o `-fg` media só 3.70 / 3.16 /
+  2.76 (venda) sobre fundo, superfície e elevado: ali o texto usa um tom mais
+  claro do lado, `--segment-buy` / `--segment-sell` (≥ 4.5:1 nos três; trava em
+  `tests/contrast.test.ts`). "Sua oferta" fica neutra.
 - **Status = tint + ícone + rótulo.** Chips e badges usam `TONE_CLASS` com o
   ícone do estado (`TradeStatusBadge`, `EscrowStatusBadge`, `OfferStatusBadge`);
   avisos usam `Alert` (tint + ícone, sem borda). Nenhum status novo nasce só com

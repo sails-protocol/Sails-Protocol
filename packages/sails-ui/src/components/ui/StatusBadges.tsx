@@ -69,8 +69,8 @@ export function SideArrow({ side }: { side: TradeSide }) {
  * semibold text. No tint: 10% over the gray track washed out in light.
  */
 export const SIDE_SEGMENT_SELECTED: Record<TradeSide, string> = {
-  BUY: 'bg-brand-raised shadow-elevation-1 font-semibold text-brand-buy-fg',
-  SELL: 'bg-brand-raised shadow-elevation-1 font-semibold text-brand-sell-fg',
+  BUY: 'bg-brand-raised shadow-elevation-1 font-semibold text-brand-segment-buy',
+  SELL: 'bg-brand-raised shadow-elevation-1 font-semibold text-brand-segment-sell',
 }
 
 /** Quiet payment method: secondary text after a thin neutral tick (the Market table style), not a filled pill. Orange is never decoration. */
