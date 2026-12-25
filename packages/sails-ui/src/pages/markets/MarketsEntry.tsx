@@ -6,7 +6,7 @@
  * - MarketsDiscoveryCard: a small card in the Market, shown until dismissed, then hidden for 30 days.
  * - MarketsCallToAction: the same invitation in natural places (empty offer list, Perfil).
  */
-import { useId, useState } from 'react'
+import { useId } from 'react'
 import { Link } from 'react-router'
 import { UsersRound, X } from 'lucide-react'
 import { MarketPortal, type MarketPortalAction, type MarketPortalCopy } from '../../components/markets/MarketPortal'
@@ -14,7 +14,7 @@ import { ActionIcon, MARKET_ACTION_ICON } from '../../components/markets/MarketI
 import { IconButton } from '../../components/ui/icon-button'
 import { buttonVariants } from '../../components/ui/button'
 import { MARKETS_ROUTES } from '../../components/layout/navMatch'
-import { dismissDiscovery, readDiscoveryDismissedAt, shouldShowDiscovery } from '../../lib/discoveryCard'
+import { dismissDiscovery, useDiscoveryVisible } from '../../lib/discoveryCard'
 import { ownMarkets } from '../../lib/myMarkets'
 import { cn } from '../../lib/utils'
 import { marketsValueLine, useVisibleMarkets } from './shared'
@@ -58,7 +58,7 @@ export function MarketPortalButton({ className }: { className?: string }) {
 }
 
 export function MarketsDiscoveryCard({ className }: { className?: string }) {
-  const [visible, setVisible] = useState(() => shouldShowDiscovery(Date.now(), readDiscoveryDismissedAt()))
+  const visible = useDiscoveryVisible()
   const titleId = useId()
   if (!visible) return null
   return (
@@ -72,7 +72,7 @@ export function MarketsDiscoveryCard({ className }: { className?: string }) {
           <Link to={MARKETS_ROUTES.create} className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'touch:min-h-11 h-auto min-h-9 max-w-full whitespace-normal')}>{t('markets.action.create')}</Link>
         </div>
       </div>
-      <IconButton label={t('common.close')} size="sm" onClick={() => { dismissDiscovery(Date.now()); setVisible(false) }}>
+      <IconButton label={t('common.close')} size="sm" onClick={() => dismissDiscovery(Date.now())}>
         <X />
       </IconButton>
     </aside>
