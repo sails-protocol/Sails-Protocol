@@ -8,7 +8,7 @@ import { countActiveFilters } from '../lib/filters'
 import { isTradableCurrency } from '../lib/currency'
 import { OfferCard } from '../components/marketplace/OfferCard'
 import { OfferTable } from '../components/marketplace/OfferTable'
-import { compareOffers, isOwnOffer, offerAcceptsUsdAmount } from '../components/marketplace/offerList'
+import { compareOffers, isOwnOffer, offerAcceptsUsdAmount, offerSideFor } from '../components/marketplace/offerList'
 import { CountBadge, MobileField, MobileFiltersSheet } from '../components/marketplace/MobileFiltersSheet'
 import { AssetPicker } from '../components/marketplace/AssetPicker'
 import { CurrencyPicker } from '../components/marketplace/CurrencyPicker'
@@ -39,6 +39,7 @@ import { readDefaultMarketChoice, useVisibleMarkets } from './markets/shared'
 import { defaultMarketTarget } from '../lib/myMarkets'
 import { t } from '../i18n'
 
+// What the visitor wants to do, the same word as the button on each offer. `offerSideFor` turns it into the offer's side.
 const SIDE_FILTERS: { value: TradeSide | 'Todos'; label: () => string }[] = [
   { value: 'Todos', label: () => t('market.side.all') },
   { value: 'BUY', label: () => t('labels.side.buy') },
@@ -131,7 +132,7 @@ export function Marketplace() {
   useEffect(() => {
     let cancelled = false
     setLoadingOffers(true)
-    fetchOffers(asset, side)
+    fetchOffers(asset, offerSideFor(side))
       .then(({ offers, hadError }) => {
         if (cancelled) return
         // Demo: offers published inside a market are listed only in that market.
@@ -185,7 +186,7 @@ export function Marketplace() {
       if (o.status !== 'ACTIVE') return false
       if (asset !== 'Todos' && o.asset !== asset) return false
       if (currency !== 'Todas' && o.fiatCurrency !== currency) return false
-      if (side !== 'Todos' && o.side !== side) return false
+      if (side !== 'Todos' && o.side !== offerSideFor(side)) return false
       if (search && !o.user.displayName?.toLowerCase().includes(search.toLowerCase())) return false
       if (filters.negotiableOnly && o.blockedRelationship) return false
       if (filters.previouslyTradedOnly && !o.tradedWithCurrentUser) return false

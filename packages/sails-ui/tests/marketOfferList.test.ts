@@ -1,4 +1,6 @@
-import { compareOffers, isOwnOffer, offerAcceptsUsdAmount, sellerTrust } from '../src/components/marketplace/offerList'
+import { readFileSync } from 'fs'
+import { join } from 'path'
+import { compareOffers, isOwnOffer, offerAcceptsUsdAmount, offerSideFor, sellerTrust } from '../src/components/marketplace/offerList'
 import { DEFAULT_FILTERS } from '../src/types'
 import type { Offer, User } from '../src/types'
 
@@ -107,5 +109,20 @@ describe('isOwnOffer', () => {
     expect(isOwnOffer(offer('a', { userId: 'me' }), new Set(), 'me')).toBe(true)
     expect(isOwnOffer(offer('a'), new Set(), 'unknown')).toBe(false)
     expect(isOwnOffer(offer('a', { userId: 'me' }), new Set(), null)).toBe(false)
+  })
+})
+
+describe('Market side filter', () => {
+  it('shows offers whose button says what the visitor chose', () => {
+    // The offer button (OfferTable, OfferCard) reads "Comprar" on a SELL offer and "Vender" on a BUY offer.
+    expect(offerSideFor('BUY')).toBe('SELL')
+    expect(offerSideFor('SELL')).toBe('BUY')
+    expect(offerSideFor('Todos')).toBe('Todos')
+  })
+
+  it('is used both to ask the node and to filter the list', () => {
+    const page = readFileSync(join(__dirname, '../src/pages/Marketplace.tsx'), 'utf8')
+    expect(page).toContain('fetchOffers(asset, offerSideFor(side))')
+    expect(page).toContain('o.side !== offerSideFor(side)')
   })
 })

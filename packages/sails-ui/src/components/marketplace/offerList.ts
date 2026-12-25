@@ -1,4 +1,4 @@
-import type { MarketplaceSort, Offer } from '../../types'
+import type { MarketplaceSort, Offer, TradeSide } from '../../types'
 import { trustItems } from '../../lib/reputation'
 import type { TrustLineItem } from '../ui/trustTypes'
 
@@ -41,4 +41,13 @@ export function offerAcceptsUsdAmount(offer: Offer, usd: number): boolean {
 export function isOwnOffer(offer: Offer, ownOfferIds: ReadonlySet<string>, userId?: string | null): boolean {
   if (ownOfferIds.has(offer.id)) return true
   return !!userId && offer.userId !== 'unknown' && offer.userId === userId
+}
+
+/**
+ * The offers that serve what the visitor wants to do: to buy, someone has to be selling, and the reverse.
+ * The filter says "Comprar" and "Vender" from the visitor's point of view, like the button on each offer.
+ */
+export function offerSideFor(wanted: TradeSide | 'Todos'): TradeSide | 'Todos' {
+  if (wanted === 'Todos') return wanted
+  return wanted === 'BUY' ? 'SELL' : 'BUY'
 }
