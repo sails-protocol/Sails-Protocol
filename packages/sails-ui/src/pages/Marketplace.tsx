@@ -369,7 +369,8 @@ export function Marketplace() {
         footer={<>
           <Button variant="outline" onClick={() => clearAll()} disabled={!hasAnyFilter} className="flex-1 min-h-11 text-sm">{t('market.clear')}</Button>
           <Button onClick={() => setMobileFiltersOpen(false)} className="flex-1 min-h-11 text-sm">
-            {loadingOffers ? t('market.results.show') : offers.length === 0 ? t('market.results.showCountZero') : t('market.results.showCount', { count: countOf(offers.length) })}
+            {/* A failed read has no count to show. */}
+            {loadingOffers || (offersError && offers.length === 0) ? t('market.results.show') : offers.length === 0 ? t('market.results.showCountZero') : t('market.results.showCount', { count: countOf(offers.length) })}
           </Button>
         </>}
       >
