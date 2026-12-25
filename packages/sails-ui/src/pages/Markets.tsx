@@ -498,8 +498,10 @@ function CreateView() {
               <h2 className="text-section-title">{flowStep(1)}</h2>
               {/* Select, then Continuar: choosing never advances by itself. */}
               <SpaceTypePicker value={pick} onPick={setPick} />
-              <div className="flex justify-end">
-                <Button type="button" variant={primary} disabled={!pick} onClick={() => { setProduct(pick); setDraftKey((k) => k + 1) }} className="touch:min-h-11">{t('markets.create.next')}</Button>
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                {/* A button that is off says what is missing. */}
+                {!pick && <p id="market-pick-hint" className="text-body-sm text-brand-text-secondary">{t('markets.create.pickHint')}</p>}
+                <Button type="button" variant={primary} disabled={!pick} aria-describedby={pick ? undefined : 'market-pick-hint'} onClick={() => { setProduct(pick); setDraftKey((k) => k + 1) }} className="touch:min-h-11">{t('markets.create.next')}</Button>
               </div>
             </div>
           ) : (
