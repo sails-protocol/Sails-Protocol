@@ -30,9 +30,7 @@ const FIRST_ROWS = 20
 
 /**
  * The Market's rows: a real <table> from lg, compact rows below it. Only the layout on screen is built, and it is
- * memoized: with hundreds of offers, building both on every tap froze a slow phone for over a second. Rows off screen
- * are in the page (find, screen reader, links) but the browser styles and lays them out only near the viewport;
- * 7.5rem is the usual row height, used until a row is first shown.
+ * memoized: with hundreds of offers, building both on every tap froze a slow phone for over a second.
  */
 export const OfferResults = memo(function OfferResults({ offers, ownOfferIds, userId }: {
   offers: Offer[]
@@ -52,7 +50,7 @@ export const OfferResults = memo(function OfferResults({ offers, ownOfferIds, us
       </div>
       <ul aria-label={t('market.results.list')}>
         {rows.map((offer) => (
-          <li key={offer.id} className="[content-visibility:auto] [contain-intrinsic-height:auto_7.5rem]"><Row offer={offer} own={isOwn(offer)} /></li>
+          <li key={offer.id}><Row offer={offer} own={isOwn(offer)} /></li>
         ))}
       </ul>
     </>
