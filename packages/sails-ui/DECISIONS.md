@@ -521,6 +521,11 @@ Metas, ainda não cumpridas em todas as telas:
 - **Área que rola por dentro nunca move a página.** O chat do trade ainda move.
 - **Texto ampliado é conferido também em 1280 px e em tamanhos intermediários**, sem rolagem horizontal, pelo tamanho de letra do navegador, como em `scripts/layout-audit.mjs`. Hoje esse script confere texto ampliado só a 200%, e só até 1024 px.
 
+## Ajustes de visual (PO, 2026-12-25)
+
+- **Kit, linha de Configurações:** no celular, o valor de uma linha com descrição fica abaixo do texto, para não espremer a descrição.
+- **Kit, faixas de opções** (abas, controle segmentado, seletor de período): quando não cabem, o lado que ainda esconde opções some aos poucos, e a opção atual fica à vista.
+
 ## Pendente de decisão (não tratar como fechado)
 
 - Itens do `DESIGN_SYSTEM.md` ainda marcados como provisórios e que não entraram no pacote de 21/11 seguem provisórios.

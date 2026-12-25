@@ -5,6 +5,7 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { SEGMENT_TRACK, segmentItemClass } from '../ui/SegmentedControl'
 import { cn } from '../../lib/utils'
+import { useScrollEdges } from '../../hooks/useScrollEdges'
 import { PERIOD_PRESETS, toDateInput, validateRange, type DateRange, type Period, type PeriodPreset, type RangeError } from '../../lib/periods'
 
 export interface PeriodPickerCopy {
@@ -45,6 +46,8 @@ export function PeriodPicker({ value, onChange, start, today, rangeText, range, 
   const fromRef = useRef<HTMLInputElement>(null)
   const toRef = useRef<HTMLInputElement>(null)
   const custom = value.kind === 'custom'
+  const presetsRef = useRef<HTMLDivElement>(null)
+  useScrollEdges(presetsRef, value.kind === 'preset' ? value.preset : value.kind)
 
   const openChange = (o: boolean) => {
     if (o) { setFrom(toDateInput(range.from)); setTo(toDateInput(range.to)); setError(null) }
@@ -64,7 +67,7 @@ export function PeriodPicker({ value, onChange, start, today, rangeText, range, 
 
   return (
     <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-2', className)}>
-      <div role="group" aria-label={copy.group} className={cn('inline-flex max-w-full gap-1 overflow-x-auto', SEGMENT_TRACK)}>
+      <div ref={presetsRef} role="group" aria-label={copy.group} className={cn('inline-flex max-w-full gap-1 overflow-x-auto scroll-edges', SEGMENT_TRACK)}>
         {PERIOD_PRESETS.map((p) => {
           const selected = value.kind === 'preset' && value.preset === p
           return (
