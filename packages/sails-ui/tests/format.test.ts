@@ -1,4 +1,4 @@
-import { formatAmount, formatDateTime, formatMonthYear, formatUsdExact } from '../src/lib/format'
+import { formatAmount, formatDateTime, formatMonthYear, formatNumber, formatUsdExact } from '../src/lib/format'
 
 describe('formatMonthYear (Membro desde)', () => {
   it('shows month and year in pt-BR', () => {
@@ -10,6 +10,7 @@ describe('formatMonthYear (Membro desde)', () => {
   })
 })
 import { formatPrice } from '../src/lib/currency'
+import { setLocalePreference } from '../src/lib/locale'
 
 // Intl puts a no-break space between the symbol and the number.
 const nb = (s: string) => s.replace(/ /g, ' ')
@@ -44,4 +45,18 @@ describe('one pt-BR number and date policy', () => {
     expect(formatDateTime(new Date(2026, 10, 20, 14, 32).toISOString(), now)).toBe('20/11, 14:32')
     expect(formatDateTime(new Date(2025, 8, 3, 9, 5).toISOString(), now)).toBe('03/09/2025, 09:05')
   })
+})
+
+it('formatNumber writes exactly what toLocaleString writes, in every language', () => {
+  const options: Intl.NumberFormatOptions[] = [
+    { maximumFractionDigits: 8 },
+    { style: 'currency', currency: 'USD', maximumFractionDigits: 8 },
+    { style: 'currency', currency: 'BRL' },
+    { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 },
+  ]
+  for (const locale of ['pt-BR', 'en', 'es', 'fr', 'de'] as const) {
+    setLocalePreference(locale)
+    for (const o of options) for (const n of [0, 0.0015, 1.002, 97104, 1234567.891, -3]) expect(formatNumber(n, o)).toBe(n.toLocaleString(locale, o))
+  }
+  setLocalePreference('pt-BR')
 })
