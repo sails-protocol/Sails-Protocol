@@ -91,6 +91,7 @@ export {
   type PolicyEscrowPartyRole,
   type PolicyEscrowSpendKind,
   type PolicyEscrowSignerRequest,
+  type PolicyConfirmationRequest,
   type KeyRound,
   type PossessionRequest,
   type DestinationRequest,

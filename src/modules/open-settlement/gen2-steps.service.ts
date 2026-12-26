@@ -9,7 +9,7 @@ import { config } from '../../config'
 import { prisma } from '../../common/database'
 import { AppError, EscrowError, ForbiddenError, ValidationError } from '../../common/errors'
 import { assertFundingOpen } from '../../common/funding-gate'
-import { assertActsFor, assertDepositViable, gen2DepositAddress, paysEscrowAmount, GEN2_ROLES, loadEscrow, loadPolicyEscrow } from './gen2-escrow.service'
+import { assertActsFor, assertDepositViable, gen2DepositAddress, paysEscrowAmount, GEN2_ROLES, loadEscrow, loadPolicyEscrow, tradeCancelled } from './gen2-escrow.service'
 import { gen2DepositOutpoint, gen2DepositRecordSigningRequest, gen2PolicyConfirmationSigningRequest, type Gen2Role } from './gen2-btc'
 import { gen2Network, GEN2_SPEND_CONFIRMATIONS, REFUNDABLE_STATUSES } from './gen2-gate'
 import { btcDecimalToSats } from './btc-amount'
@@ -133,7 +133,7 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   // sent: the floor applies, the same rule as the address route (paysEscrowAmount). While funding is closed the address is
   // not given either, unless the exact amount is already there (once or more).
   // A cancelled trade gives no address at all: a deposit already sent is recorded and refunded, a new one must not be.
-  const cancelled = escrow.trade.status === 'CANCELLED'
+  const cancelled = tradeCancelled(escrow)
   const depositRefusal = cancelled && !funded ? { code: 'TRADE_CANCELLED', details: null } : ready !== null && !funded
     ? await depositHold(escrow, paysEscrowAmount((outputs ?? []).map((o) => o.value), expectedSats), depositObserved !== null)
     : null
@@ -258,11 +258,13 @@ async function depositHold(escrow: { txLockId?: string | null; lockedAmount: unk
  * The escrow's public policy for a participant: what its signer imports and its recovery file keeps, with no account
  * key of anyone (@5 is nobody's key). The participant checks it on its own (verifyGen2PublicPolicy) before importing,
  * signing or confirming. Refused to a non-participant; a conflict until all five keys are registered.
+ * `tradeCancelled`: no deposit must be sent. The policy is still answered: a deposit sent before the cancel is recorded and refunded with it.
  */
 export async function gen2PublicPolicyFor(escrowId: string, participantId: string) {
-  await rolesOf(await loadEscrow(escrowId), participantId)
+  const escrow = await loadEscrow(escrowId)
+  await rolesOf(escrow, participantId)
   const { publicPolicy } = await loadPolicyEscrow(escrowId)
-  return { escrowId, ...publicPolicy }
+  return { escrowId, ...publicPolicy, tradeCancelled: tradeCancelled(escrow) }
 }
 
 /** The caller's party role (buyer or seller); an arbiter or a stranger is refused. */
@@ -307,13 +309,13 @@ async function leafKeyPolicy(escrowId: string) {
 /**
  * The request a party's signer answers to confirm the escrow address built from its own keys (the answer is the public
  * checksum, sent to POST …/descriptor-confirmation). Only the public policy travels, no key and no return address:
- * the Market adds its own page. Read-only.
+ * the Market adds its own page. Read-only. `tradeCancelled` as in the public policy.
  */
 export async function gen2PolicyConfirmationRequestFor(escrowId: string, participantId: string) {
   const escrow = await loadEscrow(escrowId)
   const role = await partyRoleOf(escrow, participantId, 'confirms the escrow address')
   const request = gen2PolicyConfirmationSigningRequest(escrowId, await leafKeyPolicy(escrowId), gen2Network(), role, setupOptions())
-  return { escrowId, role, request }
+  return { escrowId, role, request, tradeCancelled: tradeCancelled(escrow) }
 }
 
 /**
