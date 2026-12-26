@@ -126,3 +126,15 @@ describe('Market side filter', () => {
     expect(page).toContain('o.side !== offerSideFor(side)')
   })
 })
+
+describe('the list on the page', () => {
+  const src = (p: string) => readFileSync(join(__dirname, '../src', p), 'utf8')
+  it('builds one layout, the one on screen, and only when the offers change', () => {
+    const results = src('components/marketplace/OfferResults.tsx')
+    expect(results).toMatch(/export const OfferResults = memo\(/)
+    expect(results).toContain('if (table) return <OfferTable')
+    expect(results).toContain('const Row = memo(OfferCard)')
+    expect(results).toContain('useDeferredValue(offers, offers.slice(0, FIRST_ROWS))')
+    expect(src('pages/Marketplace.tsx')).not.toMatch(/<OfferTable|<OfferCard/)
+  })
+})

@@ -1,14 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
-import { FaqTextLink } from '../components/faq/FaqLink'
 import { PAYMENT_METHODS_FILTERABLE } from '../data/mock'
 import { fetchOffers } from '../lib/realOffers'
 import { demoOfferMarket } from '../lib/demoMarkers'
 import { countActiveFilters } from '../lib/filters'
 import { isTradableCurrency } from '../lib/currency'
-import { OfferCard } from '../components/marketplace/OfferCard'
-import { OfferTable } from '../components/marketplace/OfferTable'
-import { compareOffers, isOwnOffer, offerAcceptsUsdAmount, offerSideFor } from '../components/marketplace/offerList'
+import { OfferResults } from '../components/marketplace/OfferResults'
+import { compareOffers, offerAcceptsUsdAmount, offerSideFor } from '../components/marketplace/offerList'
 import { CountBadge, MobileField, MobileFiltersSheet } from '../components/marketplace/MobileFiltersSheet'
 import { AssetPicker } from '../components/marketplace/AssetPicker'
 import { CurrencyPicker } from '../components/marketplace/CurrencyPicker'
@@ -31,8 +29,6 @@ import { useAuth } from '../context/AuthContext'
 import { sailsClient } from '../lib/sailsClient'
 import type { AssetType, FiatCurrency, MarketplaceFilters, TradeSide } from '../types'
 import { DEFAULT_FILTERS } from '../types'
-import { REPUTATION_EXPLANATION } from '../lib/reputation'
-import { ExplanationPopover } from '../components/ui/ExplanationPopover'
 import { acceptsAnyMethod, offerPaymentMethods } from '../lib/paymentMethods'
 import { MarketPortalButton, MarketsCallToAction, MarketsDiscoveryCard } from './markets/MarketsEntry'
 import { readDefaultMarketChoice, useVisibleMarkets } from './markets/shared'
@@ -151,9 +147,7 @@ export function Marketplace() {
   useEffect(() => {
     if (focusResultsRef.current !== 'now' || loadingOffers) return
     focusResultsRef.current = null
-    // Table (lg+) and compact list (<lg) are both in the DOM; focus the first link that is actually shown.
-    const firstVisible = [...document.querySelectorAll<HTMLElement>('#marketplace-offer-grid a')].find((a) => a.offsetParent !== null)
-    ;(firstVisible ?? document.getElementById('marketplace-offer-grid'))?.focus()
+    ;(document.querySelector<HTMLElement>('#marketplace-offer-grid a') ?? document.getElementById('marketplace-offer-grid'))?.focus()
   })
 
   // The viewer's own offer ids (getMyOffers()): the public list carries no owner id, and an own offer
@@ -172,7 +166,6 @@ export function Marketplace() {
       .catch(() => {})
     return () => { cancelled = true }
   }, [user])
-  const isOwn = (o: import('../types').Offer) => isOwnOffer(o, ownOfferIds, user?.id)
 
   const offers = useMemo(() => {
     let result = allOffers.filter((o) => {
@@ -422,26 +415,13 @@ export function Marketplace() {
       )}
 
       {/* One surface; rows carry at most one hairline. lg+ is a real <table> (OfferTable); below lg the
-          same cells fold into compact rows (OfferCard). */}
+          same cells fold into compact rows (OfferCard). OfferResults builds only the one on screen. */}
       <div id="marketplace-offer-grid" tabIndex={-1} aria-label={t('market.results.label')} className="mt-3 rounded-lg border border-brand-border-subtle overflow-hidden bg-brand-surface [&_li:last-child>a]:border-b-0">
         {loadingOffers ? (
           <ListSkeleton label={t('market.results.loading')} rows={5} rowClassName="h-[5.75rem] lg:h-[4.25rem] lg:px-5" />
         ) : (
           <>
-            {offers.length > 0 && (
-              <>
-                <div className="hidden lg:block"><OfferTable offers={offers} isOwn={isOwn} /></div>
-                {/* Compact rows are whole-row links, so the reputation explanation sits above them, not inside one. */}
-                <div className="lg:hidden flex justify-end border-b border-brand-border-subtle px-4">
-                  <ExplanationPopover variant="text" explanation={REPUTATION_EXPLANATION} label={REPUTATION_EXPLANATION.trigger} more={<FaqTextLink slug="reputacao">{t('faq.reputationLink')}</FaqTextLink>} />
-                </div>
-                <ul aria-label={t('market.results.list')} className="lg:hidden">
-                  {offers.map((offer) => (
-                    <li key={offer.id}><OfferCard offer={offer} own={isOwn(offer)} /></li>
-                  ))}
-                </ul>
-              </>
-            )}
+            {offers.length > 0 && <OfferResults offers={offers} ownOfferIds={ownOfferIds} userId={user?.id} />}
             {/* UI-FOUNDATION-1-VISUAL-CORRECTION §4.6 — was a single flat
                 line of muted text; a market with zero results deserves the
                 same intentional-empty-state treatment as any real product
