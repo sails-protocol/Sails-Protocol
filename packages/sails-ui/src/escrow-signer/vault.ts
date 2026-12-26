@@ -46,8 +46,13 @@ export function entropyFromPhrase(text: string): Uint8Array | null {
 export const seedOf = (entropy: Uint8Array): Uint8Array => mnemonicToSeedSync(phraseOf(entropy).join(' '))
 export const fingerprintOf = (entropy: Uint8Array): string => HDKey.fromMasterSeed(seedOf(entropy)).fingerprint.toString(16).padStart(8, '0')
 
-/** Positions (0-based) the person must type back to show the phrase was written down. */
-export function phraseCheckPositions(random: (n: number) => number = (n) => crypto.getRandomValues(new Uint32Array(1))[0]! % n, wordCount: 12 | 24 = 24): number[] {
+/** Positions (0-based) the person must type back to show the phrase was written down. A value past the last word is drawn again, never adjusted, so every word is equally likely. */
+export function phraseCheckPositions(random: (n: number) => number = (n) => {
+  let position: number
+  do position = crypto.getRandomValues(new Uint8Array(1))[0]! & 31
+  while (position >= n)
+  return position
+}, wordCount: 12 | 24 = 24): number[] {
   const set = new Set<number>()
   while (set.size < 3) set.add(random(wordCount))
   return [...set].sort((a, b) => a - b)

@@ -42,6 +42,34 @@ describe("escrow signer: 12 or 24 words", () => {
     expect(new Set(seen)).toEqual(new Set([12]))
   })
 
+  it.each([12, 24] as const)("the draw for %i words gives three different valid positions and reaches every word", (count) => {
+    const reached = new Set<number>()
+    for (let i = 0; i < 2000; i++) {
+      const drawn = phraseCheckPositions(undefined, count)
+      expect(new Set(drawn).size).toBe(3)
+      for (const p of drawn) { expect(Number.isInteger(p) && p >= 0 && p < count).toBe(true); reached.add(p) }
+    }
+    expect(reached.size).toBe(count)
+  })
+
+  it.each([
+    [12, [12, 31, 0, 0x20, 11, 0xec, 5], [0, 5, 11]],
+    [24, [24, 31, 0, 0x40, 23, 0xf8, 9], [0, 9, 23]],
+  ] as const)("the draw for %i words discards a value out of range, and a repeated one does not count twice", (count, bytes, expected) => {
+    const queue: number[] = [...bytes]
+    const spy = jest.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((array) => {
+      if (queue.length === 0) throw new Error('more draws than expected')
+      ;(array as unknown as Uint8Array)[0] = queue.shift()!
+      return array
+    })
+    try {
+      expect(phraseCheckPositions(undefined, count)).toEqual(expected)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(queue).toEqual([])
+  })
+
   it("backup: both sizes seal and open, the file is 64 or 96 hex, and a wrong size is refused", async () => {
     const e12 = new Uint8Array(16).fill(5), e24 = new Uint8Array(32).fill(6)
     const s12 = await seal(e12, 'correct horse battery'), s24 = await seal(e24, 'correct horse battery')
