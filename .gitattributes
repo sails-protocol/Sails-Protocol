@@ -10,3 +10,5 @@ deploy/self-host/* text eol=lf
 # Applied migrations are immutable and the server compares their SHA-256 with what Prisma stored: a CRLF checkout
 # would change the bytes (Prisma does not normalise line endings). Pin the SQL to LF on every OS.
 prisma/migrations/**/migration.sql text eol=lf
+# The escrow signer package is checked against its SHA256SUMS, byte by byte: a CRLF checkout would fail the check.
+packages/sails-ui/dist-escrow-signer/** text eol=lf
