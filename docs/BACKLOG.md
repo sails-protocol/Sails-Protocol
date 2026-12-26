@@ -1041,6 +1041,16 @@ because the property immediately above it is the one place that
 distinction most needs to be unambiguous. No federation/P2P mechanism
 is selected here — property first, mechanism second (§10).
 
+**Future obligation (registered 2026-12-26), not a Day-0 requirement:**
+economic behavior and portable reputation across several integrators
+(for example Satsails Wallet, Sails Market and an independent wallet)
+must be verified, with their own scope and evidence, before that
+capability is described as available. Under ADR-008, reputation does not
+move to a recovered key in the first release. The Day-0 requirement
+above is unchanged. Separately, the planned external SDK proof must show
+an independent integrator running the approved flows with an existing
+Sails Node or its own, without depending on Satsails' API or database.
+
 ### Shared Market Universe (strengthened 2026-09-08)
 
 > **Node choice must not partition the economic market.**
