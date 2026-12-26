@@ -45,8 +45,10 @@ for a real, working singleton pattern.
 **Providers/hooks:**
 - `SailsProvider`, `useSailsContext` — the context above.
 - `useSailsClient()` — the real `SailsClient` a `<SailsProvider>` was given.
-- `useSailsTrade(tradeId)` — wraps `openp2p.getTrade(tradeId)`. No auth
-  required. `tradeId` may be `undefined`; the query just stays disabled.
+- `useSailsTrade(tradeId)` — wraps `openp2p.getTrade(tradeId)`. Requires an
+  authenticated session of the trade's buyer or seller. `tradeId` may be
+  `undefined`; the query just stays disabled. It is not read again when the
+  escrow changes: call `refetch()` when the escrow's status does.
 - `useSailsTrades({ limit? })` — wraps `openp2p.getTrades()`, an
   infinite/paginated query over the caller's own trade history (requires
   an authenticated session).

@@ -88,7 +88,7 @@ none of the examples in this starter use it directly.
 ## `@satsails/sdk-react` — `packages/sdk-react/src/index.ts`
 
 - `SailsProvider({client, children})`, `useSailsContext()`, `useSailsClient()`
-- `useSailsTrade(tradeId)` — no auth required
+- `useSailsTrade(tradeId)` — auth required (the trade's buyer or seller)
 - `useSailsTrades({limit?})` — auth required, infinite query
 - `useSailsEscrow(escrowId)` — one query + `lock`/`markPaymentSent`/`release`/`refund`/`dispute` mutations, auto-invalidating
 - `TradeCard`, `TradeStatusBadge`, `EscrowStatusBadge`, `ReputationBadge`, `ToastProvider`/`useToast`/`Toast`, `Skeleton`
