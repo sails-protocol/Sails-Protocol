@@ -135,7 +135,7 @@ export async function storeSealed(kv: KeyValue, sealed: SealedSecret): Promise<v
   throw new Error('the stored signer keeps changing in another tab; try again')
 }
 
-/** A registered escrow as kept here: the SDK's registration plus when its recovery file was last downloaded. */
+/** A registered escrow as kept here: the SDK's registration plus when the person confirmed keeping its recovery file (or restored it from that file). */
 export interface EscrowRecord { registration: Gen2Registration; recoverySavedAt?: string; recoveryRestored?: boolean }
 
 /**
@@ -175,7 +175,7 @@ export async function encryptedRegistry(kv: KeyValue, entropy: Uint8Array): Prom
   const records = async () => Promise.all((await kv.keys('escrow:')).map((k) => read(k.slice(7)))).then((l) => l.filter((x): x is EscrowRecord => !!x))
   return {
     get: async (id) => (await read(id))?.registration,
-    // Keeps the download mark across updates (deposit, operator decisions).
+    // Keeps the recovery-file mark across updates (deposit, operator decisions).
     update: async (id, f) => (await rmw(id, (old) => {
       const registration = f(old?.registration)
       return { rec: { registration, recoverySavedAt: old?.recoverySavedAt, recoveryRestored: old?.recoveryRestored }, out: registration }

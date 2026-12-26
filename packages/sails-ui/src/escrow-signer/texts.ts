@@ -60,6 +60,10 @@ export const T = {
   unlockTitle: 'Desbloquear o assinador',
   unlock: 'Desbloquear',
   wrongPassword: 'Senha errada.',
+  forgotPassword: 'Esqueci a senha: usar as palavras',
+  forgotTitle: 'Recuperar com as palavras',
+  forgotText: 'Digite as palavras deste mesmo assinador e escolha uma senha nova. Os escrows guardados aqui continuam. Um arquivo de backup baixado antes continua com a senha antiga.',
+  phraseOfAnother: 'Estas palavras são de outro assinador. Nada foi alterado aqui. Confira se você pegou o papel certo.',
   fingerprint: 'Impressão das chaves',
 
   // Home
@@ -74,10 +78,10 @@ export const T = {
   combine: 'Juntar assinaturas e gerar a transação',
   lock: 'Bloquear',
   noDeposit: 'Aguardando depósito. Quando ele for feito, registre-o aqui: o arquivo de recuperação é gerado nessa hora.',
-  notCovered: 'Arquivo de recuperação não salvo. Sem ele, as palavras não recuperam este escrow.',
-  savedAt: (d: string) => `Arquivo de recuperação baixado em ${d}.`,
+  notCovered: 'Você ainda não confirmou que guardou o arquivo de recuperação. Sem ele, as palavras não recuperam este escrow.',
+  savedAt: (d: string) => `Você confirmou em ${d} que guardou o arquivo de recuperação.`,
   restoredAt: (d: string) => `Restaurado do arquivo de recuperação em ${d}.`,
-  uncoveredBanner: (n: number) => (n === 1 ? '1 escrow ainda não está coberto por um arquivo de recuperação salvo.' : `${n} escrows ainda não estão cobertos por um arquivo de recuperação salvo.`),
+  uncoveredBanner: (n: number) => (n === 1 ? 'Falta confirmar que você guardou o arquivo de recuperação de 1 escrow.' : `Falta confirmar que você guardou o arquivo de recuperação de ${n} escrows.`),
   escrow: 'Escrow',
   role: 'Papel',
   address: 'Endereço do escrow',
@@ -132,8 +136,16 @@ export const T = {
   checksum: 'Código do escrow',
   depositRecordText: 'Conferido aqui: esta transação paga o endereço deste escrow uma única vez. Isto não mostra se o depósito já foi confirmado. Confirmar baixa o arquivo de recuperação: guarde-o junto com as palavras.',
   confirm: 'Confirmar',
-  recoverySaved: 'Arquivo de recuperação baixado. Guarde-o antes de voltar.',
-  returnToTrade: 'Voltar para a negociação',
+
+  // The recovery file, after the download was asked for: only the person knows whether it was kept
+  recoveryKeepTitle: 'Guarde o arquivo de recuperação',
+  recoveryKeepText: (file: string) => `Pedimos ao navegador para baixar ${file}. Esta página não consegue ver se ele foi salvo: abra a pasta de downloads e confira. Sem esse arquivo, as palavras não recuperam este escrow.`,
+  recoveryKeepReturn: 'Ao confirmar, você volta para a negociação.',
+  recoveryKept: 'Conferi e guardei o arquivo',
+  recoveryKeptFailed: 'Não deu para registrar a sua confirmação neste navegador. Tente de novo.',
+  recoveryAgain: 'Baixar de novo',
+  continueUnconfirmed: 'Continuar sem confirmar',
+  returnUnconfirmed: 'Voltar para a negociação sem confirmar',
 
   // Review / confirm
   confirmTitle: 'Confira antes de assinar',

@@ -169,14 +169,14 @@ export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pending
   if (window.top !== window.self) { root.replaceChildren(h('p', {}, T.framed)); return }
 
   // ---------------------------------------------------------------- setup: phrase first, file as the alternative
-  const choosePassword = (entropy: Uint8Array, afterSeal: (s: SealedSecret) => void) => {
+  const choosePassword = (entropy: Uint8Array, afterSeal: (s: SealedSecret) => void, back?: () => void) => {
     const p1 = input('password', { autocomplete: 'new-password' }), p2 = input('password', { autocomplete: 'new-password' }), err = errorLine()
     show(h('h1', { tabindex: '-1' }, T.passwordTitle), h('p', {}, T.passwordText), field(T.password, p1), field(T.passwordAgain, p2), err,
       button(T.continue, async () => {
         if (Array.from(p1.value.normalize('NFC')).length < MIN_PASSWORD_LENGTH) { err.textContent = T.passwordShort; return }
         if (p1.value !== p2.value) { err.textContent = T.passwordMismatch; return }
         try { const s = await seal(entropy, p1.value); await storeSealed(kv, s); afterSeal(s) } catch (e) { fail(err, e) }
-      }))
+      }), back && button(T.back, back, 'secondary'))
   }
 
   // The phrase the person is writing down. 'Voltar' from the check shows the SAME phrase; only choosing another size makes a new one.
@@ -235,7 +235,20 @@ export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pending
     const pw = input('password', { autocomplete: 'current-password' }), err = errorLine()
     const go = async () => { try { unlocked(await open(sealed, pw.value)) } catch { err.textContent = T.wrongPassword } }
     pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') void go() })
-    show(h('h1', { tabindex: '-1' }, T.unlockTitle), pending ? h('p', { class: 'warning' }, T.pendingRequest) : null, h('p', {}, T.unlockNote), h('p', {}, `${T.fingerprint}: ${sealed.fingerprint}`), field(T.password, pw), err, button(T.unlock, go))
+    show(h('h1', { tabindex: '-1' }, T.unlockTitle), pending ? h('p', { class: 'warning' }, T.pendingRequest) : null, h('p', {}, T.unlockNote), h('p', {}, `${T.fingerprint}: ${sealed.fingerprint}`), field(T.password, pw), err, button(T.unlock, go), button(T.forgotPassword, () => recoverLocked(sealed), 'secondary'))
+  }
+  // The signer kept here, opened by its own words when the password is lost. Another signer's words stop at this screen; until
+  // the new password is stored, the old one still opens. Nothing kept here is erased, and nothing is signed.
+  const recoverLocked = (sealed: SealedSecret) => {
+    const text = area(4), err = errorLine(), back = () => locked(sealed)
+    show(h('h1', { tabindex: '-1' }, T.forgotTitle), h('p', {}, T.forgotText), h('p', {}, `${T.fingerprint}: ${sealed.fingerprint}`), field(T.phraseInput, text), err,
+      button(T.continue, () => {
+        const entropy = entropyFromPhrase(text.value)
+        if (!entropy) { err.textContent = T.phraseInvalid; return }
+        if (fingerprintOf(entropy) !== sealed.fingerprint) { err.textContent = T.phraseOfAnother; return }
+        text.value = ''
+        choosePassword(entropy, () => unlocked(entropy), back)
+      }), button(T.back, back, 'secondary'))
   }
 
   // ---------------------------------------------------------------- unlocked
@@ -314,15 +327,28 @@ export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pending
         }), step2, button(T.back, home, 'secondary'))
     }
 
+    // The page asks the browser for the download and cannot see whether a file was kept, so only the person's confirmation marks it.
+    const keepRecovery = (escrowId: string, file: string, next: () => void, toMarket = false) => {
+      const name = `${escrowId}-recovery.json`, err = errorLine()
+      const save = () => download(name, file, 'application/json')
+      const kept = button(T.recoveryKept, async () => {
+        kept.disabled = true
+        try { await registry.markSaved(escrowId, nowText()) } catch { err.textContent = T.recoveryKeptFailed; kept.disabled = false; return }
+        next()
+      })
+      armAfterDelay(kept)
+      show(h('h1', { tabindex: '-1' }, T.recoveryKeepTitle), h('p', {}, T.recoveryKeepText(name)), toMarket ? h('p', { class: 'note' }, T.recoveryKeepReturn) : null, err,
+        kept, button(T.recoveryAgain, save, 'secondary'), button(toMarket ? T.returnUnconfirmed : T.continueUnconfirmed, next, 'secondary'))
+      save()
+    }
+
     const recordDeposit = (escrowId: string) => {
       const hex = area(5), err = errorLine()
       show(h('h1', { tabindex: '-1' }, T.depositTitle), h('p', {}, T.depositText), field(T.depositInput, hex), err,
         button(T.recordAndDownload, async () => {
           try {
             const { recoveryFile } = await signer.recordDeposit(escrowId, hex.value)
-            download(`${escrowId}-recovery.json`, recoveryFile, 'application/json')
-            await registry.markSaved(escrowId, nowText())
-            home()
+            keepRecovery(escrowId, recoveryFile, () => void home())
           } catch (e) { fail(err, e) }
         }), button(T.back, home, 'secondary'))
     }
@@ -332,9 +358,7 @@ export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pending
       if (!r?.funded) return
       const funded = { txid: r.funded.txid, vout: r.funded.vout, amountSats: BigInt(r.funded.amountSats) }
       const text = 'policyVersion' in r.policy ? gen2RecoveryFileV3(r.policy, r.network, r.role, funded, escrowId) : gen2RecoveryFile(r.policy, r.network, r.role, funded, escrowId)
-      download(`${escrowId}-recovery.json`, text, 'application/json')
-      await registry.markSaved(escrowId, nowText())
-      home()
+      keepRecovery(escrowId, text, () => void home())
     }
 
     const restoreEscrow = () => {
@@ -441,25 +465,24 @@ export async function boot(root: HTMLElement, kv: KeyValue = idbStore(), pending
         return
       }
       try {
-        let answer: EscrowSigningResponse
+        let answer: EscrowSigningResponse, recovery: string | undefined
         if (req.operation === 'KEY_POSSESSION') answer = await signer.signKeyRound(req as EscrowSigningRequest<Gen2KeyRoundPayloadV3>)
         else if (req.operation === 'POLICY_CONFIRMATION') answer = await signer.signPolicyConfirmation(req as EscrowSigningRequest<Gen2PolicyConfirmationPayloadV1>)
         else {
           const { response, recoveryFile } = await signer.signDepositRecord(req as EscrowSigningRequest<Gen2DepositRecordPayloadV1>)
-          download(`${req.escrowId}-recovery.json`, recoveryFile, 'application/json')
-          await registry.markSaved(req.escrowId, nowText())
           answer = response
+          recovery = recoveryFile
         }
         const res = JSON.stringify(answer)
         const name = `${req.escrowId}-${role.toLowerCase()}-resposta.json`
-        // The recovery file is saved before leaving: the return waits for the person's click.
-        if (req.operation !== 'DEPOSIT_RECORD' && returnToMarket(req.returnTo, answer)) return
-        if (req.operation === 'DEPOSIT_RECORD' && back) {
-          show(h('h1', { tabindex: '-1' }, T.recoverySaved), button(T.returnToTrade, () => { if (!returnToMarket(req.returnTo, answer)) home() }))
-          return
+        const answerFile = () => {
+          download(name, res, 'application/json')
+          show(h('h1', { tabindex: '-1' }, T.signedRequest), button(T.downloadResponse, () => download(name, res, 'application/json')), button(T.back, home, 'secondary'))
         }
-        download(name, res, 'application/json')
-        show(h('h1', { tabindex: '-1' }, T.signedRequest), button(T.downloadResponse, () => download(name, res, 'application/json')), button(T.back, home, 'secondary'))
+        // The recovery file comes first: the return waits for the person's click. Closing here loses no answer, the same request gives it again.
+        if (recovery !== undefined) { keepRecovery(req.escrowId, recovery, () => { if (!returnToMarket(req.returnTo, answer)) answerFile() }, back); return }
+        if (returnToMarket(req.returnTo, answer)) return
+        answerFile()
       } catch (e) {
         const line = errorLine()
         fail(line, e)
