@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'fs'
 import { join, relative } from 'path'
 import {
   ASSET_CATALOG, ASSET_GROUPS, DEV_TEST_PAIR, ENUM_ASSET_TYPES, referenceNote, signingHoldNote, soonNote,
-  pairForAssetType, pickerPairs, selectablePairs,
+  pairForAssetType, pickerPairs, selectablePairs, tradeNetwork,
 } from '../src/lib/assetCatalog'
 import { ASSET_LABELS } from '../src/lib/labels'
 import { moveActiveEnabled } from '../src/lib/combobox'
@@ -112,5 +112,28 @@ describe('Market offer fan-out (CTO 28, #734)', () => {
   it('reads only the catalog backend assets, never legacy rails', () => {
     const { catalogAssetTypes } = require('../src/lib/assetCatalog')
     expect(catalogAssetTypes()).toEqual(['BTC', 'LIQUID_BTC', 'USDT_ERC20', 'USDT_TRC20'])
+  })
+})
+
+describe('tradeNetwork: the network a trade shows', () => {
+  it('shows the recorded network and keeps the logo when it is the one the asset type names', () => {
+    expect(tradeNetwork({ asset: 'USDT_TRC20', network: 'tron' })).toEqual({ label: 'Tron', matches: true })
+    expect(tradeNetwork({ asset: 'USDT_LIQUID', network: 'liquid' })).toEqual({ label: 'Liquid', matches: true })
+  })
+
+  it('a recorded network that disagrees with the asset type still wins, without the network logo', () => {
+    expect(tradeNetwork({ asset: 'USDT_TRC20', network: 'ethereum' })).toEqual({ label: 'Ethereum', matches: false })
+    expect(tradeNetwork({ asset: 'BTC', network: 'regtest' })).toEqual({ label: 'regtest', matches: false })
+    expect(tradeNetwork({ asset: 'BTC', network: 'constructor' }).matches).toBe(false)
+  })
+
+  it('with nothing recorded, the asset type gives only the chain name, never mainnet or testnet', () => {
+    for (const network of [null, undefined, '', '  ']) expect(tradeNetwork({ asset: 'USDT_TRC20', network })).toEqual({ label: 'Tron', matches: true })
+    expect(tradeNetwork({ asset: 'BTC', network: null })).toEqual({ label: 'On-chain', matches: true })
+    for (const asset of ENUM_ASSET_TYPES) expect(tradeNetwork({ asset, network: null }).label ?? '').not.toMatch(/main|test|teste/i)
+  })
+
+  it('a type that names no network stays unknown', () => {
+    for (const asset of ['LN_BTC', 'RSK_BTC', 'USDC_ERC20'] as const) expect(tradeNetwork({ asset, network: null })).toEqual({ label: null, matches: false })
   })
 })

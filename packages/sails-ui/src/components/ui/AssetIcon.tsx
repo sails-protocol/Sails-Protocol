@@ -95,11 +95,10 @@ export function AssetPairIcon({ pair, size = 'md', className }: { pair: AssetPai
   return <AssetLogo assetSrc={ASSET_LOGO[pair.asset]} networkSrc={networkChipLogo(pair.asset, pair.network)} size={size} className={className} />
 }
 
-export function AssetIcon({ asset, size = 'md', className }: { asset: AssetType; size?: AssetIconSize; className?: string }) {
-  const pair = pairForAssetType(asset)
-  if (pair) return <AssetPairIcon pair={pair} size={size} className={className} />
-  const legacy = LEGACY_LOGOS[asset]
-  if (legacy) return <AssetLogo assetSrc={ASSET_LOGO[legacy.asset]} networkSrc={networkChipLogo(legacy.asset, legacy.network)} size={size} className={className} />
+/** `network={false}` hides the network chip: the trade's recorded network is not the one the type implies. */
+export function AssetIcon({ asset, size = 'md', network = true, className }: { asset: AssetType; size?: AssetIconSize; network?: boolean; className?: string }) {
+  const mark = pairForAssetType(asset) ?? LEGACY_LOGOS[asset]
+  if (mark) return <AssetLogo assetSrc={ASSET_LOGO[mark.asset]} networkSrc={network ? networkChipLogo(mark.asset, mark.network) : null} size={size} className={className} />
   const accent = ASSET_ACCENTS[asset]
   const glyph = accent?.glyph ?? ASSET_SHORT_LABELS[asset]?.[0] ?? '?'
   return (

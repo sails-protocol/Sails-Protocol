@@ -2,6 +2,10 @@
  * A trade's record (#885, #746): summary, then payment, escrow deposit and release or refund as separate steps, with
  * the dispute decision apart from its execution. Read-only. The receipt repeats exactly what the screen shows.
  */
+import { ArrowLeft } from 'lucide-react'
+import { AssetIcon } from '../components/ui/AssetIcon'
+import { ASSET_SHORT_LABELS } from '../lib/labels'
+import { tradeNetwork } from '../lib/assetCatalog'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import type { Escrow, Trade } from '@satsails/p2p-trading-sdk'
@@ -24,6 +28,7 @@ interface Section { title: string; rows: [label: string, value: string][]; note?
 function sections(trade: Trade, escrow: Escrow | null, deposits: EscrowDepositsRead | null, viewerId: string): Section[] {
   const none = t('record.none')
   const unavailable = t('record.unavailable')
+  const network = tradeNetwork(trade)
   const chain = chainEvents(escrow)
   const dispute = escrow?.disputes?.[0]
   const date = (iso: string | null) => (iso ? formatDateTime(iso) : none)
@@ -42,10 +47,10 @@ function sections(trade: Trade, escrow: Escrow | null, deposits: EscrowDepositsR
         [t('record.id'), trade.id],
         [t('record.date'), formatDateTime(trade.createdAt)],
         [t('record.side'), t(trade.buyerId === viewerId ? 'trades.role.buyer' : 'trades.role.seller')],
-        [t('record.crypto'), `${trade.amount} ${trade.asset}`],
+        [t('record.crypto'), `${trade.amount} ${network.matches ? ASSET_SHORT_LABELS[trade.asset] : trade.asset}`],
         [t('record.price'), formatUsdExact(trade.priceUsd)],
         [t('record.total'), formatUsdExact(trade.totalUsd)],
-        [t('record.network'), trade.network ?? unavailable],
+        [t('record.network'), network.label ?? unavailable],
         // Only a frozen rate above zero is a determined fee; anything else is unknown, never zero.
         [t('trade.record.protocolFee'), (escrow && protocolFeeRateLabel(escrow.snapshotProtocolFeeRate, getLocale())) || unavailable],
         [t('record.status'), escrow ? ESCROW_STATE_LABEL[escrow.status] : t(`labels.tradeStatus.${trade.status.toLowerCase() as Lowercase<Trade['status']>}`)],
@@ -91,7 +96,7 @@ export function TradeRecord() {
 
   useEffect(() => { if (user) load() }, [user, load])
 
-  const back = <Link to={`/trade/${id}`} className="inline-flex min-h-11 items-center text-sm text-brand-text-secondary underline">{t('record.back')}</Link>
+  const back = <Link to={`/trade/${id}`} className="inline-flex min-h-11 items-center gap-1.5 text-sm text-brand-text-secondary underline"><ArrowLeft aria-hidden="true" className="size-icon-sm" />{t('record.back')}</Link>
 
   if (!authLoading && !user) return <Page><StateBlock kind="signedOut" title={t('trades.connectTitle')} /></Page>
   if (failed) return <Page>{back}<StateBlock kind="error" title={t('record.loadFailed')} action={<Button variant="outline" onClick={load}>{t('trades.retry')}</Button>} /></Page>
@@ -113,11 +118,13 @@ export function TradeRecord() {
         {all.map((s) => (
           <Card key={s.title} className="p-4">
             <h2 className="text-headline">{s.title}</h2>
-            <dl className="mt-2 grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-1 sm:grid-cols-[12rem_minmax(0,1fr)]">
+            <dl className="mt-2 grid grid-cols-[min(8rem,40%)_minmax(0,1fr)] gap-x-4 gap-y-1 sm:grid-cols-[12rem_minmax(0,1fr)]">
               {s.rows.map(([label, value]) => (
                 <div key={label} className="contents">
                   <dt className="text-body-sm text-brand-text-secondary">{label}</dt>
-                  <dd className="text-body-sm [overflow-wrap:anywhere]">{value}</dd>
+                  <dd className="text-body-sm [overflow-wrap:anywhere]">
+                    {label === t('record.crypto') ? <span className="inline-flex max-w-full items-center gap-2"><AssetIcon asset={data.trade.asset} size="sm" network={tradeNetwork(data.trade).matches} /><span className="min-w-0">{value}</span></span> : value}
+                  </dd>
                 </div>
               ))}
             </dl>

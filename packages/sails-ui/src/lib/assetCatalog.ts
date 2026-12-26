@@ -147,3 +147,16 @@ export const LEGACY_LOGOS: Partial<Record<AssetType, { asset: CatalogAsset; netw
   USDT_LIQUID: { asset: 'USDT', network: 'liquid' },
   RSK_BTC: { asset: 'BTC', network: null },
 }
+
+/**
+ * Network of a trade. The recorded one always wins; the asset type fills it in only when nothing was recorded, and
+ * then says just the chain, never mainnet or testnet. `matches` is false when the two disagree or the type names no
+ * network: callers then hide the network logo, which follows the type.
+ */
+export function tradeNetwork(trade: { network?: string | null; asset: AssetType }): { label: string | null; matches: boolean } {
+  const typed = (ASSET_CATALOG.find((p) => p.assetType === trade.asset) ?? LEGACY_LOGOS[trade.asset])?.network ?? null
+  const recorded = trade.network?.trim()
+  if (!recorded) return { label: typed && NETWORK_LABEL[typed], matches: typed !== null }
+  const key = recorded.toLowerCase()
+  return { label: (NETWORK_LABEL as Partial<Record<string, string>>)[key] ?? recorded, matches: key === typed }
+}
