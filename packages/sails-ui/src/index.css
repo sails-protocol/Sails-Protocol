@@ -600,6 +600,13 @@ body {
   background: linear-gradient(rgb(var(--color-on-inverse) / var(--state-pressed-a)), rgb(var(--color-on-inverse) / var(--state-pressed-a)));
 }
 
+/* Opening a dialog or sheet changes two inherited values on <body>: this size (react-remove-scroll) and `pointer-events`
+   (Radix). Each one made the browser restyle every element of the page, seen as a frozen tap on a long Market list.
+   Nothing here reads the size, so it stops at <body>. The list keeps its own `pointer-events` only while the scrim is
+   there: the scrim covers the whole screen and takes every tap, so the list stays out of reach as before. */
+@property --removed-body-scroll-bar-size { syntax: "*"; inherits: false; }
+body:has(> .bg-scrim) #marketplace-offer-grid { pointer-events: auto; }
+
 @layer base {
   /* Native controls and scrollbars follow the theme (Windows dark mode). */
   :root { color-scheme: light; }
