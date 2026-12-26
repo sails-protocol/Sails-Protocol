@@ -1303,7 +1303,14 @@ auto-scaling, or any other setup) is safe for the primary HTTP + WebSocket
 trading experience as of this mission, provided every instance shares the
 same real Postgres and Redis — real, tested via genuinely separate Node
 processes sharing one dockerized Postgres/Redis, not simulated in one
-process. What makes this true, and what still doesn't:
+process. That test covers delivery, not the conditions below.
+
+> **Conditions before a second instance (2026-12-26).** The supported setup is one server per node, with Redis reachable
+> only inside that node. Before a second instance, or a Redis that is shared or outside the node, the cross-instance
+> channel needs its own evidence of message origin, replay protection, least-privilege access, idempotency and recovery.
+> PostgreSQL stays the durable record in every setup.
+
+What makes delivery work across instances, and what still doesn't:
 
 - **Durable state (source of truth) — Postgres, always instance-independent.**
   Every Trade/Message/Escrow/Dispute write, and the full `durable_events`
