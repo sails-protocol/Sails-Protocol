@@ -119,7 +119,7 @@ letting a non-technical project owner or a brand-new contributor get a
 real, working instance up without installing a JS toolchain first):
 
 ```bash
-git clone https://github.com/alan-schramm/Sails-Protocol.git
+git clone https://github.com/sails-protocol/Sails-Protocol.git
 cd Sails-Protocol
 docker compose up -d --build      # Postgres + Redis + the server itself — http://localhost:3000
 ```
@@ -703,6 +703,34 @@ Restore only backups you took and kept yourself.
 6. Spot-check row counts against whatever monitoring/last-known-good
    numbers exist for the source (exact match is the expected outcome —
    `pg_dump`/`pg_restore` do not silently drop rows).
+
+   Then, before step 7, run both checks as `sails_migrator`.
+
+   The sequence behind `fee_collection_evidence.seq` will not repeat a number
+   already in the rows:
+
+   ```sql
+   SELECT s.last_value, s.is_called, m.max_seq,
+          (m.max_seq IS NULL OR s.last_value > m.max_seq OR (s.last_value = m.max_seq AND s.is_called)) AS sequence_ok
+     FROM public.fee_collection_evidence_seq_seq s
+    CROSS JOIN (SELECT max(e."seq") AS max_seq FROM public.fee_collection_evidence e) m;
+   ```
+
+   Expected: one row, with `sequence_ok` = true (`max_seq` is empty if the table
+   has no rows).
+
+   No trigger is off:
+
+   ```sql
+   SELECT t.tgrelid::regclass, t.tgname FROM pg_catalog.pg_trigger t
+     JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND NOT t.tgisinternal AND t.tgenabled <> 'O';
+   ```
+
+   Expected: no rows.
+
+   Any other result, or an error, in either check is a STOP: do not go on to
+   step 7 and do not start the server on this database.
 7. Give the requester's and the reviewer's logins their permissions again: the
    `GRANT` statements of §6.3 (`CONNECT` is not in the backup). A login that does
    not exist yet is created by the administrator, connected to another database.
@@ -1275,7 +1303,14 @@ auto-scaling, or any other setup) is safe for the primary HTTP + WebSocket
 trading experience as of this mission, provided every instance shares the
 same real Postgres and Redis — real, tested via genuinely separate Node
 processes sharing one dockerized Postgres/Redis, not simulated in one
-process. What makes this true, and what still doesn't:
+process. That test covers delivery, not the conditions below.
+
+> **Conditions before a second instance (2026-12-26).** The supported setup is one server per node, with Redis reachable
+> only inside that node. Before a second instance, or a Redis that is shared or outside the node, the cross-instance
+> channel needs its own evidence of message origin, replay protection, least-privilege access, idempotency and recovery.
+> PostgreSQL stays the durable record in every setup.
+
+What makes delivery work across instances, and what still doesn't:
 
 - **Durable state (source of truth) — Postgres, always instance-independent.**
   Every Trade/Message/Escrow/Dispute write, and the full `durable_events`
