@@ -1,6 +1,7 @@
 import type { MarketplaceSort, Offer, TradeSide } from '../../types'
 import { trustItems } from '../../lib/reputation'
 import type { TrustLineItem } from '../ui/trustTypes'
+import { t } from '../../i18n'
 
 /**
  * Seller cell for the Market list: name plus one compact trust line.
@@ -37,10 +38,19 @@ export function offerAcceptsUsdAmount(offer: Offer, usd: number): boolean {
 /**
  * The viewer's own offer: matched by id against the viewer's own list (getMyOffers()), since the public
  * list route returns no owner id; offers built from a full User (mock data) also match by owner id.
+ * Undefined while that list is not known (null: still being read, or the read failed).
  */
-export function isOwnOffer(offer: Offer, ownOfferIds: ReadonlySet<string>, userId?: string | null): boolean {
-  if (ownOfferIds.has(offer.id)) return true
-  return !!userId && offer.userId !== 'unknown' && offer.userId === userId
+export function isOwnOffer(offer: Offer, ownOfferIds: ReadonlySet<string> | null, userId?: string | null): boolean | undefined {
+  if (ownOfferIds?.has(offer.id)) return true
+  if (userId && offer.userId !== 'unknown') return offer.userId === userId
+  return ownOfferIds ? false : undefined
+}
+
+/** The row's action. It never says "Comprar" on what may be the viewer's own offer: the offer's page knows whose it is. */
+export function offerAction(offer: Offer, own: boolean | undefined) {
+  if (own === undefined) return { text: t('market.offer.view'), variant: 'secondary' as const }
+  if (own) return { text: t('market.offer.yours'), variant: 'secondary' as const }
+  return offer.side === 'SELL' ? { text: t('labels.side.buy'), variant: 'buy-tonal' as const } : { text: t('labels.side.sell'), variant: 'sell-tonal' as const }
 }
 
 /**

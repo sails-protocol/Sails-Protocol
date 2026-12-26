@@ -87,7 +87,7 @@ export default defineArea(
     'market.filters.showAllMethods': 'Ver todos os métodos',
 
     'market.offer.seller': 'Anunciante',
-    'market.offer.yours': 'Sua oferta',
+    'market.offer.yours': 'Sua oferta', 'market.offer.view': 'Ver oferta',
     'market.offer.verified': 'Verificado',
     'market.offer.per': 'por',
     'market.offer.limitsPrefix': 'Limites:',
@@ -180,7 +180,7 @@ export default defineArea(
       'market.filters.showAllMethods': 'Show all methods',
 
       'market.offer.seller': 'Advertiser',
-      'market.offer.yours': 'Your offer',
+      'market.offer.yours': 'Your offer', 'market.offer.view': 'View offer',
       'market.offer.verified': 'Verified',
       'market.offer.per': 'per',
       'market.offer.limitsPrefix': 'Limits:',
@@ -272,7 +272,7 @@ export default defineArea(
       'market.filters.showAllMethods': 'Ver todos los métodos',
 
       'market.offer.seller': 'Anunciante',
-      'market.offer.yours': 'Tu oferta',
+      'market.offer.yours': 'Tu oferta', 'market.offer.view': 'Ver oferta',
       'market.offer.verified': 'Verificado',
       'market.offer.per': 'por',
       'market.offer.limitsPrefix': 'Límites:',
@@ -364,7 +364,7 @@ export default defineArea(
       'market.filters.showAllMethods': 'Voir tous les moyens',
 
       'market.offer.seller': 'Annonceur',
-      'market.offer.yours': 'Votre offre',
+      'market.offer.yours': 'Votre offre', 'market.offer.view': 'Voir l’offre',
       'market.offer.verified': 'Vérifié',
       'market.offer.per': 'par',
       'market.offer.limitsPrefix': 'Limites :',
@@ -456,7 +456,7 @@ export default defineArea(
       'market.filters.showAllMethods': 'Alle Methoden anzeigen',
 
       'market.offer.seller': 'Anbieter',
-      'market.offer.yours': 'Dein Angebot',
+      'market.offer.yours': 'Dein Angebot', 'market.offer.view': 'Ansehen',
       'market.offer.verified': 'Verifiziert',
       'market.offer.per': 'pro',
       'market.offer.limitsPrefix': 'Limits:',

@@ -32,14 +32,20 @@ export function holdOffers(asset: Asset, side: Side, offers: Offer[], now = Date
 
 let own: { userId: string; ids: ReadonlySet<string> } | null = null
 
-/** This person's own offer ids as last read, so an own offer never comes back with a trade action; empty for anyone else. */
-export function heldOwnOffers(userId: string | undefined): ReadonlySet<string> {
-  return own && userId === own.userId ? own.ids : new Set()
+/** This person's own offer ids as last read, so an own offer never comes back with a trade action; null until read. */
+export function heldOwnOffers(userId: string | undefined): ReadonlySet<string> | null {
+  if (!userId) return new Set()
+  return own?.userId === userId ? own.ids : null
 }
 
 export function holdOwnOffers(userId: string, ids: Iterable<string>): ReadonlySet<string> {
   own = { userId, ids: new Set(ids) }
   return own.ids
+}
+
+/** After publishing: the ids read before do not have the new offer, so nothing is known until they are read again. */
+export function forgetHeldOwnOffers(): void {
+  own = null
 }
 
 export function forgetHeldOffers(): void {

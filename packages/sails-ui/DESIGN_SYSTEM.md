@@ -131,6 +131,8 @@ Regras de aplicação (2026-11-21; consolidam as regras acima e o `DECISIONS.md`
   2.76 (venda) sobre fundo, superfície e elevado: ali o texto usa um tom mais
   claro do lado, `--segment-buy` / `--segment-sell` (≥ 4.5:1 nos três; trava em
   `tests/contrast.test.ts`). "Sua oferta" fica neutra.
+  Enquanto não se sabe quais ofertas são da pessoa (leitura em curso ou que falhou), a ação é
+  "Ver oferta", neutra: nunca "Comprar" ou "Vender" no que pode ser a própria oferta.
 - **Status numa lista = ponto + rótulo** (`StatusDot`, usado por `TradeStatusBadge`
   e `OfferStatusBadge`; Product Owner, 2026-12-26): ponto de 8 px na cor do sentido
   (info em andamento, warning aguardando, danger em disputa, neutral encerrado ou

@@ -132,16 +132,19 @@ export function Marketplace() {
   // per asset/side and can't map a partial failure to a single reject),
   // so this reads its own hadError flag instead of a .catch().
   const [offersError, setOffersError] = useState(false)
+  const { user } = useAuth()
+  const [ownOfferIds, setOwnOfferIds] = useState<ReadonlySet<string> | null>(() => heldOwnOffers(user?.id))
 
-  // The node answers again after an outage: a list that failed is read again in place, so filters, search and scroll stay.
+  // The node answers again after an outage: a list that failed, the viewer's own included, is read again in place, so
+  // filters, search and scroll stay.
   const quietReadRef = useRef(false)
   useEffect(() => {
-    if (!offersError) return
+    if (!offersError && ownOfferIds) return
     return subscribeNodeReturn(() => {
       quietReadRef.current = true
       setReloadKey((k) => k + 1)
     })
-  }, [offersError])
+  }, [offersError, ownOfferIds])
 
   useEffect(() => {
     let cancelled = false
@@ -184,9 +187,8 @@ export function Marketplace() {
   })
 
   // The viewer's own offer ids (getMyOffers()): the public list carries no owner id, and an own offer
-  // shows "Sua oferta" instead of a trade action. A failed read leaves every row with its normal action.
-  const { user } = useAuth()
-  const [ownOfferIds, setOwnOfferIds] = useState<ReadonlySet<string>>(() => heldOwnOffers(user?.id))
+  // shows "Sua oferta" instead of a trade action. Until that is known, and when the read fails, the rows only say
+  // "Ver oferta"; it is read again with the list.
   useEffect(() => {
     setOwnOfferIds(heldOwnOffers(user?.id))
     if (!user) return
@@ -196,7 +198,7 @@ export function Marketplace() {
       .then((mine) => { if (!cancelled) setOwnOfferIds(holdOwnOffers(user.id, mine.map((o) => o.id))) })
       .catch(() => {})
     return () => { cancelled = true }
-  }, [user])
+  }, [user, reloadKey])
 
   const offers = useMemo(() => {
     let result = allOffers.filter((o) => {

@@ -7,7 +7,7 @@ import { formatAmount } from '../../lib/format'
 import { formatPrice } from '../../lib/currency'
 import { ASSET_LABELS, ASSET_SHORT_LABELS, PAYMENT_METHOD_LABELS } from '../../lib/labels'
 import { AssetNetworkLabel } from '../ui/AssetIcon'
-import { sellerTrust } from './offerList'
+import { offerAction, sellerTrust } from './offerList'
 import { TrustLine } from '../ui/TrustLine'
 import { offerRatings, ratingCompactItem } from '../../lib/ratings'
 import { buttonVariants } from '../ui/button'
@@ -22,8 +22,8 @@ import { t } from '../../i18n'
  * the link; the action is a visual affordance only (no nested interactive element). With enlarged text the
  * action moves below the text once the text would get under 6rem: side by side, 200% left it a few pixels.
  */
-export function OfferCard({ offer, own = false }: { offer: Offer; own?: boolean }) {
-  const action = own ? t('market.offer.yours') : offer.side === 'SELL' ? t('labels.side.buy') : t('labels.side.sell')
+export function OfferCard({ offer, own }: { offer: Offer; own: boolean | undefined }) {
+  const { text: action, variant } = offerAction(offer, own)
   const { name, items } = sellerTrust(offer)
   const seller = name ?? t('market.offer.seller')
   const price = formatPrice(offer.priceFiat, offer.fiatCurrency)
@@ -66,7 +66,7 @@ export function OfferCard({ offer, own = false }: { offer: Offer; own?: boolean 
       {own ? (
         <span className="ml-auto shrink-0 self-center text-xs font-medium text-brand-text-secondary">{action}</span>
       ) : (
-        <span aria-hidden="true" className={cn(buttonVariants({ variant: offer.side === 'SELL' ? 'buy-tonal' : 'sell-tonal', size: 'sm' }), 'ml-auto shrink-0 self-center min-w-[5.5rem]')}>
+        <span aria-hidden="true" className={cn(buttonVariants({ variant, size: 'sm' }), 'ml-auto shrink-0 self-center min-w-[5.5rem]')}>
           {action}
         </span>
       )}

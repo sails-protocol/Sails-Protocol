@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { compareOffers, isOwnOffer, offerAcceptsUsdAmount, offerSideFor, sellerTrust } from '../src/components/marketplace/offerList'
+import { compareOffers, isOwnOffer, offerAction, offerAcceptsUsdAmount, offerSideFor, sellerTrust } from '../src/components/marketplace/offerList'
 import { DEFAULT_FILTERS } from '../src/types'
 import type { Offer, User } from '../src/types'
 
@@ -101,6 +101,14 @@ describe('Market amount filter (USD)', () => {
 })
 
 describe('isOwnOffer', () => {
+  it('offers no trade while it is not known which offers are the viewer\'s', () => {
+    expect(isOwnOffer(offer('a'), null, 'me')).toBeUndefined()
+    expect(isOwnOffer(offer('a', { userId: 'me' }), null, 'me')).toBe(true)
+    expect(isOwnOffer(offer('a', { userId: 'other' }), null, 'me')).toBe(false)
+    const said = [undefined, true, false].map((own) => offerAction(offer('a', { side: 'SELL' }), own))
+    expect(said.map((a) => a.text)).toEqual(['Ver oferta', 'Sua oferta', 'Comprar'])
+    expect(said[0].variant).toBe('secondary')
+  })
   it('matches by id from the viewer own offer list (the public list has no owner id)', () => {
     expect(isOwnOffer(offer('mine'), new Set(['mine']), 'me')).toBe(true)
     expect(isOwnOffer(offer('theirs'), new Set(['mine']), 'me')).toBe(false)

@@ -285,7 +285,7 @@ function MarketPageView({ id }: { id: string }) {
                 <ul className="divide-y divide-brand-border-subtle">
                   {offers.map((o) => (
                     <li key={o.id}>
-                      <OfferCard offer={o} />
+                      <OfferCard offer={o} own={false} />
                       <div className="flex justify-end pb-2">
                         <Button type="button" size="sm" variant="ghost" onClick={() => talk(o)} aria-label={t('spaces.chat.privateWith', { name: sellerTrust(o).name ?? t('market.offer.seller') })} className="touch:min-h-11"><MessageCircle aria-hidden="true" />{t('spaces.offers.talk')}</Button>
                       </div>

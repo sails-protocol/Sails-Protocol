@@ -56,6 +56,7 @@ import { PaymentMethods } from '../components/ui/PaymentMethods'
 import { ArrowLeft, Check } from 'lucide-react'
 import { SideArrow } from '../components/ui/StatusBadges'
 import { fetchOffers } from '../lib/realOffers'
+import { forgetHeldOwnOffers } from '../lib/heldOffers'
 import { ASSETS, PUBLISH_PAYMENT_METHODS, COUNTRIES, countryLabel } from '../data/mock'
 import { formatByCurrency } from '../lib/currency'
 import { publicationPriceUsd } from '../lib/publicationPrice'
@@ -232,6 +233,7 @@ export function PublishOffer() {
         idempotencyKey: offerIdempotencyKeyRef.current,
       })
       offerIdempotencyKeyRef.current = crypto.randomUUID() // this attempt is now settled — a new key for whatever comes next
+      forgetHeldOwnOffers() // back on the Market, the new offer must not come with a trade action
       if (marketId) tagDemoOfferMarket(published.id, marketId)
       // The owner signs the offer's terms on this device and the node stores that signed version (#860). Demo has no node
       // to store it. A failure here leaves the offer published but unacceptable, so say so instead of "published".

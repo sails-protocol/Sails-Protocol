@@ -1,4 +1,5 @@
-import { HELD_OFFERS_MS, forgetHeldOffers, heldOffers, heldOwnOffers, holdOffers, holdOwnOffers } from '../src/lib/heldOffers'
+import { isOwnOffer, offerAction } from '../src/components/marketplace/offerList'
+import { HELD_OFFERS_MS, forgetHeldOffers, forgetHeldOwnOffers, heldOffers, heldOwnOffers, holdOffers, holdOwnOffers } from '../src/lib/heldOffers'
 import type { Offer } from '../src/types'
 
 const offer = (id: string, asset: string, side: string) => ({ id, asset, side }) as Offer
@@ -33,9 +34,18 @@ it('expires, and a narrower read does not renew the offers it did not read', () 
 
 it('own offers are kept for the person who read them, never for another account or for nobody', () => {
   holdOwnOffers('ana', ['a', 'b'])
-  expect([...heldOwnOffers('ana')]).toEqual(['a', 'b'])
-  expect(heldOwnOffers('beto').size).toBe(0)
-  expect(heldOwnOffers(undefined).size).toBe(0)
+  expect([...heldOwnOffers('ana')!]).toEqual(['a', 'b'])
+  expect(heldOwnOffers('beto')).toBeNull()
+  expect(heldOwnOffers(undefined)?.size).toBe(0)
   holdOwnOffers('beto', ['c'])
-  expect(heldOwnOffers('ana').size).toBe(0)
+  expect(heldOwnOffers('ana')).toBeNull()
+})
+
+it('an offer just published never comes back with a trade action, even when the own offers cannot be read again', () => {
+  holdOwnOffers('ana', ['a'])
+  forgetHeldOwnOffers()
+  const fresh = { id: 'new', side: 'SELL', userId: 'unknown' } as Offer
+  const known = heldOwnOffers('ana')
+  expect(known).toBeNull()
+  expect(offerAction(fresh, isOwnOffer(fresh, known, 'ana')).variant).toBe('secondary')
 })
