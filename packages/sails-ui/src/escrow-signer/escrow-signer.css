@@ -1,0 +1,34 @@
+/* Sails design system values (src/index.css): light and dark. Strict page CSP: one local stylesheet, system font stack (Inter when installed). */
+:root { color-scheme: light dark; --fg: #0a0a0a; --bg: #fafafa; --surface: #ffffff; --muted: #525252; --line: #878787; --accent-hover: #9a3412; --line-hover: #6e6e6e; --accent: #c2410c; --on-accent: #ffffff; --warn: #92400e; --err: #b91c1c; --blue: #2563eb; --orange: #c2410c; }
+@media (prefers-color-scheme: dark) { :root { --fg: #f5f7fa; --bg: #111318; --surface: #1c2028; --muted: #a9b0bc; --line: #6b7385; --accent-hover: #fb923c; --line-hover: #8a92a0; --accent: #f97316; --on-accent: #111318; --warn: #fbbf24; --err: #f87171; --blue: #60a5fa; --orange: #f97316; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+#escrow-signer { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+header { border-bottom: 1px solid var(--line); padding-bottom: .75rem; margin-bottom: 1.25rem; }
+header p { margin: .25rem 0 0; color: var(--muted); font-size: .875rem; } strong { font-weight: 600; }
+header p.brand { display: flex; align-items: center; gap: .5rem; color: var(--fg); font-size: 1.125rem; margin: 0 0 .25rem; }
+.mark { width: 2rem; height: 2rem; flex: none; } .sail-a, .sail-wave { fill: var(--orange); stroke: var(--orange); } .sail-wave { fill: none; } .sail-b { fill: var(--blue); }
+h1 { font-size: 1.375rem; font-weight: 600; margin: 0 0 .75rem; } h1:focus { outline: none; }
+h2 { font-size: 1rem; font-weight: 600; margin: 0 0 .5rem; overflow-wrap: anywhere; }
+label { display: block; margin: .75rem 0; } label > span { display: block; font-weight: 500; margin-bottom: .25rem; }
+input, select, textarea { width: 100%; font: inherit; min-height: 44px; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; }
+textarea { font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace; font-size: .875rem; }
+button { font: inherit; font-weight: 500; padding: .6rem 1rem; border-radius: .375rem; border: 1px solid var(--accent); margin: .5rem .5rem 0 0; cursor: pointer; min-height: 44px; min-width: 44px; }
+button.primary { background: var(--accent); color: var(--on-accent); } button.secondary { background: transparent; color: var(--fg); border-color: var(--line); }
+button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); } button.secondary:hover:not(:disabled) { border-color: var(--line-hover); }
+button:disabled { opacity: .5; cursor: not-allowed; } button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; border-color: var(--fg); box-shadow: inset 0 0 0 1px var(--fg); }
+[aria-invalid="true"], [aria-invalid="true"]:focus-visible { border-color: var(--err); }
+[aria-invalid="true"]:focus-visible { box-shadow: inset 0 0 0 1px var(--err); }
+@media (forced-colors: active) { input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid CanvasText; } }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; margin: .75rem 0; } dt { color: var(--muted); } dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 30rem) { dl { grid-template-columns: 1fr; gap: 0; } dd { margin-bottom: .5rem; } }
+dd.long .blk { margin-right: .35ch; }
+dd .sub { display: block; color: var(--muted); font-size: .8125rem; }
+dd.long { font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace; font-size: .875rem; overflow-wrap: anywhere; }
+.warning { color: var(--warn); font-weight: 500; } .error { color: var(--err); min-height: 1.5em; } .note { color: var(--muted); font-size: .875rem; }
+ol.phrase { columns: 3; font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace; padding-left: 2.2rem; } @media (max-width: 30rem) { ol.phrase { columns: 2; } }
+ul.escrows { list-style: none; padding: 0; } ul.escrows > li { border: 1px solid var(--line); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; background: var(--surface); }
+details.tech { margin: .25rem 0 0; } details.tech > summary { color: var(--muted); font-size: .875rem; cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+section { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
