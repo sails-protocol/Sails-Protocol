@@ -10,6 +10,17 @@ jest.mock('../src/modules/open-settlement/multisig-round-input-binding', () => (
   ...jest.requireActual('../src/modules/open-settlement/multisig-round-input-binding'),
   assertRoundInputBinding: jest.fn(),
 }))
+// Same for the check of a ruling's round against its recorded outcome: proven with real PSBTs in
+// tests/dispatchTranslationGuard.test.ts and on PostgreSQL in the integration suites.
+jest.mock('../src/modules/open-settlement/dispute-outcome', () => ({
+  ...jest.requireActual('../src/modules/open-settlement/dispute-outcome'),
+  loadDisputeRulingRecord: jest.fn(async () => ({ outcomeContent: {} })),
+  fromDisputeRulingRow: jest.fn(() => ({ outcome: { content: {} } })),
+}))
+jest.mock('../src/modules/open-settlement/dispatch-translation-guard', () => ({
+  ...jest.requireActual('../src/modules/open-settlement/dispatch-translation-guard'),
+  assertTranslationMatchesOutcome: jest.fn(),
+}))
 
 /**
  * escrow.service.ts's provider wiring — things found/fixed while building
@@ -46,7 +57,7 @@ jest.mock('../src/config', () => ({
     return {
       isProduction: isProductionFlag,
       features: { fundingOpen: true, mockEscrow: mockEscrowFeatureFlag, enforceCapabilities: false, requireDualApprovalForRelease: false, gen2TaprootEscrow: gen2Flag, multisigReleaseReorgSweeper: releaseSweeperFlag },
-      ...(gen2Network ? { multisig: { network: gen2Network } } : {}),
+      multisig: { network: gen2Network },
       trade: { defaultTimelockHours: 24 },
       settlement: { trustedArbitrators: ['arb-1'] },
       // Empty on purpose — lightning-hodl.provider.ts (real since the
@@ -111,6 +122,7 @@ jest.mock('../src/modules/open-settlement/gen2-floor', () => ({ assertGen2Amount
 const mockBuildUnsignedSplit = jest.fn()
 const mockFinalizeSplit = jest.fn()
 jest.mock('../src/modules/open-settlement/multisig.provider', () => ({
+  networkFor: () => 'testnet',
   multisigProvider: {
     name: 'MULTISIG',
     // Missão 11 Fase 9.1 §10 — matches the real provider's own real,
@@ -152,6 +164,7 @@ const mockPendingTxFindUnique = jest.fn()
 // trustworthy/no-op case every test in this file needs (none of them
 // are testing funding-uncertainty behavior itself).
 const mockEscrowFundingEvidenceFindMany = jest.fn().mockResolvedValue([])
+const mockEscrowFundingEvidenceCreate = jest.fn().mockResolvedValue({})
 const mockPendingTxCreate = jest.fn()
 const mockPendingTxDelete = jest.fn()
 const mockTxSignatureUpsert = jest.fn()
@@ -185,7 +198,10 @@ const mockGen2SpendSignatureFindUnique = jest.fn().mockResolvedValue(null)
 const mockTransaction = jest.fn(async (callback: (tx: any) => Promise<unknown>) =>
   callback({
     dispute: { findUnique: (...args: unknown[]) => mockLiveDisputeFindUnique(...args) },
-    gen2DestinationAuthorization: { findMany: (...args: unknown[]) => mockGen2DestinationFindMany(...args) },
+    gen2DestinationAuthorization: {
+      findMany: (...args: unknown[]) => mockGen2DestinationFindMany(...args),
+      findFirst: async (...args: unknown[]) => (await mockGen2DestinationFindMany(...args))[0] ?? null,
+    },
     gen2SpendBroadcast: { findUnique: async () => null },
     gen2SpendPlan: { findUnique: (...args: unknown[]) => mockGen2SpendPlanFindUnique(...args) },
     gen2SpendSignature: { findUnique: (...args: unknown[]) => mockGen2SpendSignatureFindUnique(...args) },
@@ -218,8 +234,10 @@ const mockTransaction = jest.fn(async (callback: (tx: any) => Promise<unknown>) 
         upsert: async (arg: any) => (await mockParticipantKeyUpsert(arg)) ?? arg.create,
         create: (arg: unknown) => mockParticipantKeyCreate(arg),
       },
+    trade: { findUnique: (...args: unknown[]) => mockTradeFindUnique(...args) },
     escrowFundingEvidence: {
       findMany: (...args: unknown[]) => mockEscrowFundingEvidenceFindMany(...args),
+      create: (...args: unknown[]) => mockEscrowFundingEvidenceCreate(...args),
     },
     // Missão 11 Fase 9.7 — emitEscrowTransition() now does its own
     // escrowEvent existence-check-then-create INSIDE withEscrowFundingLock()
@@ -294,6 +312,8 @@ jest.mock('../src/common/database', () => ({
 import { escrowService, recommendedEscrowType, resolveEscrowType } from '../src/modules/open-settlement/escrow.service'
 import { MULTISIG_CAPABILITY_PROFILE_V1, ESCROW_TYPE_VALUES } from '@satsails/p2p-schemas'
 import { EscrowError } from '../src/common/errors'
+import { eventBus } from '../src/common/events/event-bus'
+import { recordObservedDeposit } from '../src/modules/open-settlement/escrow-lifecycle'
 import { getSettlementProvider, assertDeploymentEligible, getSignatureCollectionProvider, NON_CUSTODIAL_PROVIDERS, assertRailCanActivateFeeCollection } from '../src/modules/open-settlement/escrow-providers'
 import * as fs from 'fs'
 import * as path from 'path'
@@ -645,10 +665,6 @@ describe('getSettlementProvider() / escrow.service.ts economic methods — persi
     mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-ms-1', tradeId: 'trade-ms-1', type: 'MULTISIG', status: 'CREATED', timelockHours: 24, multisigAddr: 'tb1qaddr' })
     mockTradeFindUnique.mockResolvedValue({ id: 'trade-ms-1', buyerId: 'buyer-1', sellerId: 'seller-1' })
     mockParticipantKeyFindMany.mockResolvedValue([])
-    // vout deliberately omitted — a defined vout triggers the separate
-    // funding-evidence-recording path (escrowFundingEvidenceRepository),
-    // which this file doesn't mock at the top-level (non-$transaction)
-    // prisma client and isn't what this test is about.
     multisigProvider.lockFunds.mockResolvedValueOnce({ txId: 'real-lock-txid', address: 'tb1qaddr' })
     mockEscrowUpdate.mockResolvedValueOnce({ id: 'escrow-ms-1', txLockId: 'real-lock-txid' })
 
@@ -683,7 +699,7 @@ describe('getSettlementProvider() / escrow.service.ts economic methods — persi
     expect(multisigProvider.refundFunds).toHaveBeenCalled()
   })
 
-  it("a lock that reports another deposit address than the recorded one records nothing and reverts the claim", async () => {
+  it("a lock that reports another deposit address than the recorded one records nothing", async () => {
     const { multisigProvider } = jest.requireMock('../src/modules/open-settlement/multisig.provider') as any
     mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-ms-4', tradeId: 'trade-ms-4', type: 'MULTISIG', status: 'CREATED', timelockHours: 24, multisigAddr: 'tb1qrecorded' })
     mockTradeFindUnique.mockResolvedValue({ id: 'trade-ms-4', buyerId: 'buyer-1', sellerId: 'seller-1' })
@@ -693,8 +709,119 @@ describe('getSettlementProvider() / escrow.service.ts economic methods — persi
 
     await expect(escrowService.lockFunds('escrow-ms-4', 'seller-1')).rejects.toMatchObject({ code: 'ESCROW_ADDRESS_MISMATCH', statusCode: 409 })
     expect(mockEscrowUpdate).not.toHaveBeenCalled()
-    // The claim (CREATED -> FUNDS_LOCKED) and its revert (FUNDS_LOCKED -> CREATED).
-    expect(mockEscrowUpdateMany.mock.calls.map((c: any[]) => [c[0].where.status, c[0].data.status])).toEqual([['CREATED', 'FUNDS_LOCKED'], ['FUNDS_LOCKED', 'CREATED']])
+    expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
+  })
+
+  it.each(['WDK_USDT_EVM', 'LIGHTNING_HODL', 'SAFE_GUARD_EVM', 'MOCK'])("a %s lock is refused once the trade is cancelled, read under the lock, before the provider is asked; an open trade locks", async (type) => {
+    isProductionFlag = false
+    mockEscrowFeatureFlag = true
+    const read = jest.spyOn(getSettlementProvider(type as never), 'lockFunds').mockResolvedValue({ txId: 'lock-tx', address: 'addr' } as never)
+    try {
+      const open = { id: 'trade-cl', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'ACTIVE' }
+      jest.clearAllMocks()
+      mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-cl', tradeId: 'trade-cl', type, status: 'CREATED', timelockHours: 24, multisigAddr: 'addr' })
+      mockParticipantKeyFindMany.mockResolvedValue([])
+      mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
+      mockEscrowUpdate.mockResolvedValue({ id: 'escrow-cl', txLockId: 'lock-tx' })
+      mockTradeFindUnique.mockReset().mockResolvedValueOnce(open).mockResolvedValue({ ...open, status: 'CANCELLED' })
+      await expect(escrowService.lockFunds('escrow-cl', 'seller-1')).rejects.toMatchObject({ statusCode: 409, code: 'TRADE_CANCELLED' })
+      expect(read).not.toHaveBeenCalled()
+      expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
+      expect(mockEscrowUpdate).not.toHaveBeenCalled()
+      mockTradeFindUnique.mockResolvedValue(open)
+      await expect(escrowService.lockFunds('escrow-cl', 'seller-1')).resolves.toMatchObject({ txLockId: 'lock-tx' })
+      expect(read).toHaveBeenCalledTimes(1)
+    } finally {
+      read.mockRestore()
+      mockEscrowFeatureFlag = false
+    }
+  })
+
+  describe.each(['MULTISIG', 'MULTISIG_TAPROOT'])("recording a %s deposit", (type) => {
+    const seen = { txId: 'a'.repeat(64), vout: 1, address: 'tb1qrec', fundedAmount: 100_000, confirmedAtHeight: 90, tipHeightAtObservation: 95 }
+    let read: jest.SpyInstance
+    beforeEach(() => {
+      jest.clearAllMocks()
+      mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
+      mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-rec', tradeId: 'trade-rec', type, status: 'CREATED', timelockHours: 24, multisigAddr: 'tb1qrec' })
+      mockTradeFindUnique.mockResolvedValue({ id: 'trade-rec', buyerId: 'buyer-1', sellerId: 'seller-1' })
+      mockParticipantKeyFindMany.mockResolvedValue([])
+      mockEscrowUpdate.mockImplementation(async ({ data }: any) => ({ id: 'escrow-rec', tradeId: 'trade-rec', ...data }))
+      read = jest.spyOn(getSettlementProvider(type as never), 'lockFunds').mockResolvedValue(seen)
+    })
+    afterEach(() => {
+      read.mockRestore()
+      mockEscrowUpdate.mockReset()
+      mockEscrowFundingEvidenceFindMany.mockResolvedValue([])
+      mockGen2DestinationFindMany.mockResolvedValue([])
+    })
+    const lock = () => escrowService.lockFunds('escrow-rec', 'seller-1')
+
+    it("claims nothing before the chain is read", async () => {
+      read.mockImplementation(async () => {
+        expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
+        throw new EscrowError('explorer unavailable')
+      })
+      await expect(lock()).rejects.toThrow('explorer unavailable')
+      expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
+      expect(mockEscrowUpdate).not.toHaveBeenCalled()
+    })
+
+    it("writes status, output, evidence and transition in one transaction", async () => {
+      mockTransaction.mockImplementationOnce(async (callback) => {
+        const inside = await mockTransaction.getMockImplementation()!(callback)
+        expect([mockEscrowUpdateMany, mockEscrowUpdate, mockEscrowFundingEvidenceCreate, mockEscrowEventCreate].map((m) => m.mock.calls.length)).toEqual([1, 1, 1, 1])
+        return inside
+      })
+      await expect(lock()).resolves.toMatchObject({ txLockId: seen.txId, txLockVout: 1 })
+      expect(mockEscrowFundingEvidenceCreate.mock.calls[0][0].data).toMatchObject({ kind: 'OBSERVED_CONFIRMED', txid: seen.txId, vout: 1, amountSats: 100_000n, observedAtHeight: 90 })
+    })
+
+    it("keeps the dates and the trusted evidence an interrupted lock already wrote", async () => {
+      const lockedAt = new Date('2026-01-01T00:00:00Z'), expiresAt = new Date('2026-01-02T00:00:00Z')
+      mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-rec', tradeId: 'trade-rec', type, status: 'CREATED', timelockHours: 24, multisigAddr: 'tb1qrec', txLockId: seen.txId, txLockVout: 1, lockedAt, expiresAt })
+      mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED', txid: seen.txId, vout: 1 }])
+      await expect(lock()).resolves.toMatchObject({ lockedAt, expiresAt })
+      expect(mockEscrowFundingEvidenceCreate).not.toHaveBeenCalled()
+    })
+
+    it.each(['evidence', 'a payout address'])("never replaces a recorded output that %s already names", async (what) => {
+      mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-rec', tradeId: 'trade-rec', type, status: 'CREATED', timelockHours: 24, multisigAddr: 'tb1qrec', txLockId: seen.txId, txLockVout: 0 })
+      if (what === 'evidence') mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED', txid: seen.txId, vout: 0 }])
+      else mockGen2DestinationFindMany.mockResolvedValue([{ id: 'destination-1' }])
+      await expect(lock()).rejects.toMatchObject({ code: 'FUNDING_OUTPOINT_CHANGED', statusCode: 409 })
+      expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
+      expect(mockEscrowUpdate).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      // what is stored                                        → [deposit written, evidence, transition]
+      ['FUNDS_LOCKED', {}, [1, 1, 1]],
+      ['FUNDS_LOCKED', { txLockId: 'a'.repeat(64), txLockVout: 1 }, [0, 1, 1]],
+      ['PAYMENT_PENDING', {}, [1, 1, 0]],
+      ['DISPUTED', { txLockId: 'a'.repeat(64), txLockVout: 1 }, [0, 1, 0]],
+      ['EXPIRED', { txLockId: 'a'.repeat(64), txLockVout: 1 }, [0, 1, 0]],
+    ])("completes a %s escrow with only what is missing", async (status, stored, writes) => {
+      mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-rec', tradeId: 'trade-rec', type, status, timelockHours: 24, multisigAddr: 'tb1qrec', ...(stored as object) })
+      await recordObservedDeposit('escrow-rec', seen, 'system:test', status as string, 'read again')
+      expect([mockEscrowUpdate, mockEscrowFundingEvidenceCreate, mockEscrowEventCreate].map((m) => m.mock.calls.length)).toEqual(writes)
+      expect(mockEscrowUpdateMany).not.toHaveBeenCalled() // the status is never claimed again
+      expect(mockEscrowFundingEvidenceCreate.mock.calls[0][0].data.note).toBe('read again')
+    })
+
+    it("completes nothing when the escrow moved on since the chain was read", async () => {
+      mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-rec', tradeId: 'trade-rec', type, status: 'REFUNDED', timelockHours: 24, multisigAddr: 'tb1qrec' })
+      await expect(recordObservedDeposit('escrow-rec', seen, 'system:test', 'DISPUTED')).rejects.toThrow(/concurrent request/)
+      expect(mockEscrowFundingEvidenceCreate).not.toHaveBeenCalled()
+    })
+
+    it("stays recorded, and says so, when its event cannot be published", async () => {
+      const emit = jest.spyOn(eventBus, 'emit').mockRejectedValueOnce(new Error('event store unavailable'))
+      await expect(lock()).resolves.toMatchObject({ txLockId: seen.txId })
+      expect(emit).toHaveBeenCalledTimes(1)
+      expect(mockEscrowUpdateMany).toHaveBeenCalledTimes(1) // the claim only, never reverted
+      emit.mockRestore()
+    })
   })
 
   it('the protocol/schema still represents MOCK as a valid escrow type — this mission never removed it from the wire enum', () => {
@@ -1409,7 +1536,7 @@ describe('initiateRelease()/initiateRefund() — Phase 2 signature-collection ro
       { escrowId: 'escrow-1', role: 'seller', participantId: 'seller-1', pubkey: SELLER_PUBKEY },
     ])
     mockPendingTxFindUnique.mockResolvedValue(null)
-    mockEscrowFundingEvidenceFindMany.mockResolvedValue([])
+    mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED' }]) // the deposit a release needs
   })
 
   it('initiateRelease builds an unsigned PSBT via the provider and persists it, without transitioning the escrow', async () => {
@@ -1428,6 +1555,17 @@ describe('initiateRelease()/initiateRefund() — Phase 2 signature-collection ro
     })
     expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
     expect(result.id).toBe('ptx-1')
+  })
+
+  it("initiateRelease refuses with no deposit evidence at all, and when it is gone under the lock", async () => {
+    mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'MULTISIG', status: 'PAYMENT_PENDING' })
+    mockBuildUnsignedRelease.mockResolvedValue({ psbtBase64: 'unsigned-psbt', requiredSigners: ['buyer-1', 'seller-1'] })
+    mockEscrowFundingEvidenceFindMany.mockReset().mockResolvedValue([])
+    await expect(escrowService.initiateRelease('escrow-1', 'tb1qexample', 'seller-1')).rejects.toThrow(/currently uncertain/)
+    expect(mockBuildUnsignedRelease).not.toHaveBeenCalled()
+    mockEscrowFundingEvidenceFindMany.mockResolvedValueOnce([{ kind: 'OBSERVED_CONFIRMED' }])
+    await expect(escrowService.initiateRelease('escrow-1', 'tb1qexample', 'seller-1')).rejects.toThrow(/in flight/)
+    expect(mockPendingTxCreate).not.toHaveBeenCalled()
   })
 
   it('initiateRelease rejects a caller who is neither the seller nor the assigned arbiter', async () => {
@@ -1509,7 +1647,19 @@ describe('initiateSplit() — Phase 2 signature-collection round setup for SPLIT
       { escrowId: 'escrow-1', role: 'seller', participantId: 'seller-1', pubkey: SELLER_PUBKEY },
     ])
     mockPendingTxFindUnique.mockResolvedValue(null)
-    mockEscrowFundingEvidenceFindMany.mockResolvedValue([])
+    mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED' }]) // the deposit a release needs
+  })
+
+  it("refuses with no deposit evidence at all, and when it is gone under the lock", async () => {
+    mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'MULTISIG', status: 'DISPUTED' })
+    mockBuildUnsignedSplit.mockResolvedValue({ psbtBase64: 'unsigned-split-psbt', requiredSigners: ['buyer-1'] })
+    mockEscrowFundingEvidenceFindMany.mockReset().mockResolvedValue([])
+    const split = () => escrowService.initiateSplit('escrow-1', 'tb1qbuyer', 'tb1qseller', 6000, 'arbiter-1')
+    await expect(split()).rejects.toThrow(/currently uncertain/)
+    expect(mockBuildUnsignedSplit).not.toHaveBeenCalled()
+    mockEscrowFundingEvidenceFindMany.mockResolvedValueOnce([{ kind: 'OBSERVED_CONFIRMED' }])
+    await expect(split()).rejects.toThrow(/in flight/)
+    expect(mockPendingTxCreate).not.toHaveBeenCalled()
   })
 
   it('builds an unsigned split PSBT via the provider and persists both payout addresses', async () => {
@@ -1778,7 +1928,7 @@ describe('getSignatureCollectionProvider() — production deployment-eligibility
         { escrowId: 'escrow-ms-1', role: 'seller', participantId: 'seller-1', pubkey: SELLER_PUBKEY },
       ])
       mockPendingTxFindUnique.mockResolvedValue(null)
-      mockEscrowFundingEvidenceFindMany.mockResolvedValue([])
+      mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED' }]) // the deposit a release needs
       mockBuildUnsignedRelease.mockResolvedValueOnce({ psbtBase64: 'unsigned-psbt', requiredSigners: ['buyer-1', 'seller-1'] })
       mockPendingTxCreate.mockResolvedValueOnce({ id: 'ptx-ms-1', escrowId: 'escrow-ms-1', kind: 'release', requiredSigners: ['buyer-1', 'seller-1'] })
 
@@ -2167,11 +2317,12 @@ describe("markPaymentSent() — a buyer who signed the refund of the funded depo
     mockEscrowFindUnique.mockResolvedValueOnce(locked).mockResolvedValue({ ...locked, status: 'PAYMENT_PENDING' })
     mockTradeFindUnique.mockResolvedValue({ id: 'trade-g2-pay', buyerId: 'buyer-1', sellerId: 'seller-1' })
     mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
+    mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED', txid: DEPOSIT, vout: 1 }])
     mockGen2DestinationFindMany.mockResolvedValue([{ role: 'BUYER' }, { role: 'SELLER' }])
     // Only the BUYER's signature exists on the plan's txid.
     mockGen2SpendSignatureFindUnique.mockImplementation(async ({ where }: any) => (where.escrowId_txid_path_role.role === 'BUYER' && where.escrowId_txid_path_role.path === 'BILATERAL' && where.escrowId_txid_path_role.txid === 'ef'.repeat(32) ? { id: 'sig-buyer' } : null))
   })
-  afterAll(() => { mockGen2DestinationFindMany.mockResolvedValue([]); mockGen2SpendPlanFindUnique.mockResolvedValue(null); mockGen2SpendSignatureFindUnique.mockResolvedValue(null) })
+  afterAll(() => { mockEscrowFundingEvidenceFindMany.mockResolvedValue([]); mockGen2DestinationFindMany.mockResolvedValue([]); mockGen2SpendPlanFindUnique.mockResolvedValue(null); mockGen2SpendSignatureFindUnique.mockResolvedValue(null) })
 
   it("the buyer's refund signature on this deposit's plan: 409 GEN2_REFUND_SIGNED_BY_BUYER, no transition, no event", async () => {
     mockGen2SpendPlanFindUnique.mockResolvedValue(planOn(DEPOSIT, 1))
@@ -2202,5 +2353,42 @@ describe("markPaymentSent() — a buyer who signed the refund of the funded depo
     mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
     mockGen2SpendPlanFindUnique.mockResolvedValue(null)
     await expect(escrowService.markPaymentSent('escrow-g2-pay', 'buyer-1')).resolves.toMatchObject({ status: 'PAYMENT_PENDING' })
+  })
+})
+
+describe("markPaymentSent() — what the buyer's mark needs first", () => {
+  const start = (type: string, tradeStatus = 'ACTIVE') => {
+    const locked = { id: 'escrow-mark', tradeId: 'trade-mark', type, asset: 'BTC', status: 'FUNDS_LOCKED', txLockId: 'cd'.repeat(32), txLockVout: 1 }
+    mockEscrowFindUnique.mockReset().mockResolvedValueOnce(locked).mockResolvedValue({ ...locked, status: 'PAYMENT_PENDING' })
+    mockTradeFindUnique.mockResolvedValue({ id: 'trade-mark', buyerId: 'buyer-1', sellerId: 'seller-1', status: tradeStatus })
+    mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
+    mockGen2DestinationFindMany.mockResolvedValue([{ role: 'BUYER' }, { role: 'SELLER' }])
+    mockGen2SpendPlanFindUnique.mockResolvedValue(null)
+    return escrowService.markPaymentSent('escrow-mark', 'buyer-1')
+  }
+  const confirmed = [{ kind: 'OBSERVED_CONFIRMED', txid: 'cd'.repeat(32), vout: 1 }]
+  beforeEach(() => { jest.clearAllMocks(); isProductionFlag = false; mockEscrowFundingEvidenceFindMany.mockReset().mockResolvedValue([]) })
+  afterAll(() => { mockEscrowFundingEvidenceFindMany.mockReset().mockResolvedValue([]); mockGen2DestinationFindMany.mockResolvedValue([]) })
+
+  it.each(['MULTISIG', 'MULTISIG_TAPROOT'])("a %s deposit with no evidence, or evidence taken back, refuses; with it, passes", async (type) => {
+    await expect(start(type)).rejects.toThrow(/uncertain/)
+    mockEscrowFundingEvidenceFindMany.mockResolvedValue([...confirmed, { kind: 'REORGED_INVALIDATED' }])
+    await expect(start(type)).rejects.toThrow(/uncertain/)
+    // Taken back between the first check and the lock: the check under the lock refuses.
+    mockEscrowFundingEvidenceFindMany.mockResolvedValue([]).mockResolvedValueOnce(confirmed)
+    await expect(start(type)).rejects.toThrow(/in flight/)
+    expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
+    mockEscrowFundingEvidenceFindMany.mockReset().mockResolvedValue(confirmed)
+    await expect(start(type)).resolves.toMatchObject({ status: 'PAYMENT_PENDING' })
+  })
+
+  it.each(['WDK_USDT_EVM', 'LIGHTNING_HODL', 'SAFE_GUARD_EVM', 'MOCK'])("a %s escrow keeps no such evidence and is not held by its absence", async (type) => {
+    await expect(start(type)).resolves.toMatchObject({ status: 'PAYMENT_PENDING' })
+  })
+
+  it.each(['MULTISIG', 'MULTISIG_TAPROOT', 'WDK_USDT_EVM'])("a cancelled trade's %s payment cannot be marked, and the answer points to a dispute", async (type) => {
+    mockEscrowFundingEvidenceFindMany.mockResolvedValue(confirmed)
+    await expect(start(type, 'CANCELLED')).rejects.toMatchObject({ statusCode: 409, code: 'TRADE_CANCELLED', message: expect.stringMatching(/Open a dispute if you already paid\.$/) })
+    expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
   })
 })

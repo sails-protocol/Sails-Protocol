@@ -27,6 +27,7 @@ const ruler = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9))
 const RULING_KEY = Buffer.from(ruler.publicKey).toString('hex')
 
 let mockConfig: any
+jest.mock('../src/common/logger', () => ({ childLogger: () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }) }))
 jest.mock('../src/config', () => ({ get config() { return mockConfig } }))
 jest.mock('../src/common/redis', () => ({ redis: {} }))
 jest.mock('../src/common/redis/atomic-consume', () => ({ atomicConsume: async () => null }))
@@ -170,7 +171,7 @@ function ruling(outcome: 'RELEASE' | 'REFUND', outpoint = `${FUNDED}:1`) {
 beforeEach(() => {
   mockBeforeLock = () => undefined
   mockConfig = { features: { gen2TaprootEscrow: true, fundingOpen: true }, multisig: { network: 'regtest', requiredConfirmations: 2 }, settlement: { trustedArbitrators: [] } }
-  escrowRow = { id: ESCROW_ID, type: 'MULTISIG_TAPROOT', status: 'PAYMENT_PENDING', commitmentPairId: 'pair-1', txLockId: FUNDED, txLockVout: 1, fundedAmount: new Prisma.Decimal('0.001'), trade: { buyerId: 'buyer-1', sellerId: 'seller-1' } }
+  escrowRow = { id: ESCROW_ID, type: 'MULTISIG_TAPROOT', status: 'PAYMENT_PENDING', commitmentPairId: 'pair-1', txLockId: FUNDED, txLockVout: 1, lockedAmount: new Prisma.Decimal('0.001'), fundedAmount: new Prisma.Decimal('0.001'), trade: { buyerId: 'buyer-1', sellerId: 'seller-1' } }
   disputeRow = null
   destinations = [
     { role: 'BUYER', fundingTxid: FUNDED, fundingVout: 1, address: BUYER_ADDR, signature: destinationSignature('BUYER', BUYER_ADDR) },
@@ -304,18 +305,33 @@ describe("gen-2 pilot fee rule: the estimate proposes, within the smaller of 25 
   })
 
   it("5% of a small escrow limits before 25 sat/vB does; an output below dust is refused", async () => {
-    escrowRow.fundedAmount = new Prisma.Decimal('0.00010000') // 10,000 sats: 5% = 500 sats, under 10 sat/vB x the leaf size
+    escrowRow.fundedAmount = escrowRow.lockedAmount = new Prisma.Decimal('0.00010000') // 10,000 sats: 5% = 500 sats, under 10 sat/vB x the leaf size
     await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')).rejects.toThrow(/above 5% of the escrow amount/)
-    escrowRow.fundedAmount = new Prisma.Decimal('0.00000300')
+    escrowRow.fundedAmount = escrowRow.lockedAmount = new Prisma.Decimal('0.00000300')
     feeEstimate = 1
     await expect(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE')).rejects.toThrow(/dust|above 5%/)
     expect(plans).toHaveLength(0)
   })
 })
 
+describe("gen-2 deposit of another amount: it goes back to the seller only", () => {
+  const outcome = (p: Promise<unknown>) => p.then(() => 'spend built', (e) => e.code) // never the spend itself: printing one takes gigabytes
+  it.each([['more', '0.01'], ['less', '0.0005']])("%s than agreed: no release, asked for or ruled; a refund spends the whole output", async (_label, funded) => {
+    escrowRow.fundedAmount = new Prisma.Decimal(funded)
+    expect(await outcome(gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE'))).toBe('DEPOSIT_REFUND_ONLY')
+    escrowRow.status = 'DISPUTED'
+    disputeRow = ruling('RELEASE')
+    expect(await outcome(gen2SpendRequestFor(ESCROW_ID, 'arb-1'))).toBe('DEPOSIT_REFUND_ONLY')
+    expect(plans).toHaveLength(0)
+    disputeRow = ruling('REFUND')
+    const r = await gen2SpendRequestFor(ESCROW_ID, 'arb-1')
+    expect(BigInt(r.destination.amountSats) + BigInt(r.feeSats)).toBe(BigInt(escrowRow.fundedAmount.mul(1e8).toFixed(0)))
+  })
+})
+
 describe("gen-2 fee refusals: the node's own code, the figures, and nothingSent only when the node confirms it", () => {
   it("5,000 sats at 2 sat/vB is GEN2_FEE_TOO_HIGH_FOR_AMOUNT (409) with no plan; at its break-even rate the plan is recorded", async () => {
-    escrowRow.fundedAmount = new Prisma.Decimal('0.00005000')
+    escrowRow.fundedAmount = escrowRow.lockedAmount = new Prisma.Decimal('0.00005000')
     feeEstimate = 2
     const err = await gen2SpendRequestFor(ESCROW_ID, 'seller-1', 'RELEASE').catch((e) => e)
     expect(err).toMatchObject({ statusCode: 409, code: 'GEN2_FEE_TOO_HIGH_FOR_AMOUNT', message: expect.stringMatching(/^Gen-2 spend refused: miner fee \d+ is above 5% of the escrow amount$/) })
@@ -332,7 +348,7 @@ describe("gen-2 fee refusals: the node's own code, the figures, and nothingSent 
   it("the same caps on every path: a ruling's spend is refused with the same code and caps", async () => {
     escrowRow.status = 'DISPUTED'
     disputeRow = ruling('REFUND')
-    escrowRow.fundedAmount = new Prisma.Decimal('0.00005000')
+    escrowRow.fundedAmount = escrowRow.lockedAmount = new Prisma.Decimal('0.00005000')
     feeEstimate = 2
     const err = await gen2SpendRequestFor(ESCROW_ID, 'arb-1').catch((e) => e)
     expect(err).toMatchObject({ statusCode: 409, code: 'GEN2_FEE_TOO_HIGH_FOR_AMOUNT', details: [expect.objectContaining({ maxFeeRateSatPerVb: 25, maxFeeProportionBps: 500, nothingSent: true })] })
@@ -368,7 +384,7 @@ describe("gen-2 spend fee for the steps (before the plan)", () => {
   })
 
   it("a fee that does not fit is reported by its code, with nothingSent", async () => {
-    escrowRow.fundedAmount = new Prisma.Decimal('0.00005000')
+    escrowRow.fundedAmount = escrowRow.lockedAmount = new Prisma.Decimal('0.00005000')
     feeEstimate = 2
     expect(await gen2SpendFeeView(ESCROW_ID)).toMatchObject({ kind: 'RELEASE', state: 'GEN2_FEE_TOO_HIGH_FOR_AMOUNT', nothingSent: true, chain: { amountSats: '5000' } })
     expect(plans).toHaveLength(0)

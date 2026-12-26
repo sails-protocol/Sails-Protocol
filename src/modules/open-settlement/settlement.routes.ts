@@ -109,6 +109,9 @@ const releaseSchema = z.object({
 // rejected earlier, at submission time (assertKnownCapabilityProfile()).
 // "Known profile"/"required for this escrow type" are protocol-vocabulary
 // questions, not request-shape ones, hence neither lives in this schema.
+// The deposit output the seller points at, when the address holds more than one, or one of another amount to be refunded.
+const lockSchema = z.object({ outpoint: z.string().regex(/^[0-9a-f]{64}:\d{1,9}$/, 'must be txid:vout').optional() })
+
 const submitKeySchema = z.object({
   pubkey: z.string().regex(/^0[23][0-9a-fA-F]{64}$/, 'must be a 33-byte compressed secp256k1 public key, hex-encoded'),
   capabilityProfile: z.string().min(1).optional(),
@@ -352,10 +355,11 @@ export async function settlementRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/v1/settlement/escrow/:id/lock', {
     preHandler: requireAuth,
-    ...docsOnlySchema({ tags: ['open-settlement'], params: idParam }),
+    ...docsOnlySchema({ tags: ['open-settlement'], params: idParam, body: lockSchema }),
   }, async (request, reply) => {
     const { id } = idParam.parse(request.params)
-    const escrow = await escrowService.lockFunds(id, participantId(request))
+    const [txid, vout] = lockSchema.parse(request.body ?? {}).outpoint?.split(':') ?? []
+    const escrow = await (txid ? escrowService.lockFunds(id, participantId(request), { txid, vout: Number(vout) }) : escrowService.lockFunds(id, participantId(request)))
     return reply.code(200).send(success(escrow))
   })
 

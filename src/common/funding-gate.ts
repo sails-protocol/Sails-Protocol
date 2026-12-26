@@ -4,10 +4,11 @@
  * While closed, no NEW funding can start:
  *   - createEscrow() refuses, so no new escrow is born;
  *   - submitParticipantKey() refuses, so no deposit address is derived or recorded;
- *   - lockFunds() refuses for custodial types, whose lock itself moves funds.
+ *   - lockFunds() refuses for custodial types, whose lock itself moves funds;
+ *   - a Gen-2 escrow's steps hold its deposit address back until the escrow amount is seen there.
  *
  * Still available while closed: reading an escrow and the deposits at an address already recorded, recording a deposit
- * already sent to that address (non-custodial lock, rescan, reconciliation), and the existing exits (release, refund,
+ * already sent to that address (non-custodial and Gen-2 lock, rescan, reconciliation), and the existing exits (release, refund,
  * dispute).
  */
 import { AppError } from './errors'

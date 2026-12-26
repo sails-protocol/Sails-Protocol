@@ -9,8 +9,9 @@
 // Interleavings are forced with the real escrow advisory lock (the test holds it and queues contenders, observed in
 // pg_locks). Only the explorer is simulated (pendingRoundLifecycleHarness.ts). T12 (two OS processes) lives in
 // pendingRoundLifecycleProcesses.test.ts.
-import { PrismaClient } from '@prisma/client'
+import { Prisma, PrismaClient } from '@prisma/client'
 import { forceEscrowTypeForRailGateTest } from './helpers/legacyEscrowSeed'
+import { rulingUndoneByAnEarlierVersion } from './helpers/priorVersionState'
 import { randomUUID } from 'crypto'
 import nacl from 'tweetnacl'
 import { MULTISIG_CAPABILITY_PROFILE_V1 } from '@satsails/p2p-schemas'
@@ -421,61 +422,275 @@ describe('Issue #239 - cooperative signing-round lifecycle (real PostgreSQL, rea
     }
   })
 
-  // CTO 24 item 6 (Claude F-1): the translation guard runs after the dispatch committed, and its failure path deletes
-  // the escrow's pending row (pre-existing `deleteMany({ escrowId })`, not changed here). Reproduced, not fixed.
-  it('F-1 evidence (live ruling): guard failure after supersession - the retirement stays, the superseding round is deleted, a later ruling dispatches a new id', async () => {
-    pg.requirePostgres('F-1 live')
+  const ruled = (escrowId: string) => prisma.dispute.findFirstOrThrow({ where: { escrowId } })
+  const outcomes = (escrowId: string) => prisma.semanticTransitionRecord.count({ where: { interactionId: escrowId, outcomeContent: { not: Prisma.DbNull } } })
+  const resolvedEvents = (c: Coop) => prisma.durableEventRecord.count({ where: { correlationId: c.trade.id, eventName: 'dispute.resolved' } })
+  /** An escrow in dispute with no signing round, so the arbiter's direct call can create one. */
+  async function disputedWithoutRound(label: string) {
+    const c = await cooperative(label)
+    await escrowService.cancelPendingSignatureRound(c.escrow.id, c.round.id, asTrustedActor(c.seller.id))
+    return { c, dispute: await raiseDispute(c) }
+  }
+  /** The step that creates the round, with the test's own code before or after the real one. */
+  const dispatchStep = (step: (real: () => Promise<unknown>) => Promise<unknown>) => {
+    const real = escrowService.initiateRelease.bind(escrowService)
+    return jest.spyOn(escrowService, 'initiateRelease').mockImplementationOnce(((...args: Parameters<typeof real>) => step(() => real(...args))) as never)
+  }
+  /** One scheduled reconciler tick, six minutes from now: past the sweep's safety margin. */
+  async function scheduledSweep() {
+    const { runSettlementReconcilerTick } = require('../../src/app')
+    const later = Date.now() + 6 * 60_000
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(later)
+    const log = { warn: jest.fn(), error: jest.fn() }
+    await runSettlementReconcilerTick(log).finally(() => clock.mockRestore())
+    expect(log.error.mock.calls.map((x: any[]) => x[0].msg)).not.toContain('Dispute round reconciliation failed')
+    const entry = log.warn.mock.calls.map((x: any[]) => x[0]).find((e: any) => e.msg === 'Dispute rounds: removed, manual review or failed')
+    return (escrowId: string) => ({ removed: !!entry?.removed.includes(escrowId), review: entry?.requiresManualReview.find((r: any) => r.escrowId === escrowId)?.code })
+  }
+
+  it("a round that does not match the ruling is never stored: the cooperative round stays, the ruling and its outcome are undone, and the arbiter can rule again", async () => {
+    pg.requirePostgres('mismatch, live ruling')
     const guard = require('../../src/modules/open-settlement/dispatch-translation-guard')
-    const c = await cooperative('f1-live')
+    const c = await cooperative('mismatch-live')
     await sign(c, c.buyer.id)
     const dispute = await raiseDispute(c)
-    const statusBefore = (await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).status
-    const spy = jest.spyOn(guard, 'assertTranslationMatchesOutcome').mockImplementationOnce(() => { throw new Error('i239 F-1: forced translation mismatch') })
-    await expect(resolve(c, dispute.id, 'RELEASE')).rejects.toThrow(/forced translation mismatch/)
-    expect(spy).toHaveBeenCalledTimes(1)
-    const [r] = await retirements(c.escrow.id)
-    expect(r).toMatchObject({ pendingOperationId: c.round.id, reason: 'SUPERSEDED_BY_RULING', disputeId: dispute.id, signedBy: [c.buyer.id] })
-    const superseding = r.supersedingPendingOperationId!
-    expect(await prisma.escrowPendingTransaction.findUnique({ where: { id: superseding } })).toBeNull()
-    expect(await liveRound(c.escrow.id)).toBeNull()
-    expect(await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).toMatchObject({ status: statusBefore, ruling: null })
-    expect(await retirementModule.verifyRetirementChain(prisma, c.escrow.id)).toMatchObject({ ok: true })
-    // Funds did not move and the escrow is still DISPUTED; the next valid ruling dispatches normally, under a new id.
-    expect(await prisma.escrow.findUniqueOrThrow({ where: { id: c.escrow.id } })).toMatchObject({ status: 'DISPUTED', txReleaseId: null })
+    jest.spyOn(guard, 'assertTranslationMatchesOutcome').mockImplementationOnce(() => { throw new guard.TranslationGuardError(['forced']) })
+    await expect(resolve(c, dispute.id, 'RELEASE')).rejects.toMatchObject({ code: 'DISPUTE_ROUND_MISMATCH' })
+    const kept = (await liveRound(c.escrow.id))!
+    expect(kept.id).toBe(c.round.id)
+    expect(kept.signatures.map((x) => x.participantId)).toEqual([c.buyer.id])
+    expect(await retirements(c.escrow.id)).toHaveLength(0)
+    expect(await ruled(c.escrow.id)).toMatchObject({ status: dispute.status, ruling: null, authoritySignature: null })
+    expect(await outcomes(c.escrow.id)).toBe(0)
+    expect(await resolvedEvents(c)).toBe(0)
+
     await resolve(c, dispute.id, 'RELEASE')
-    const next = (await liveRound(c.escrow.id))!
-    expect(next.disputeId).toBe(dispute.id)
-    expect(next.id).not.toBe(superseding)
+    expect((await liveRound(c.escrow.id))!.disputeId).toBe(dispute.id)
     expect(await retirements(c.escrow.id)).toHaveLength(1)
     expect(chain.broadcasts).toEqual([])
   })
 
-  it('F-1 evidence (C4): guard failure after supersession in recovery - guardFailed, superseding round deleted, the next C4 pass re-dispatches', async () => {
-    pg.requirePostgres('F-1 C4')
+  it("the same refusal while a committed ruling is resumed: reported, nothing retired, the ruling stands and the next pass dispatches", async () => {
+    pg.requirePostgres('mismatch, resumed')
     const guard = require('../../src/modules/open-settlement/dispatch-translation-guard')
-    const c = await cooperative('f1-c4')
+    const c = await cooperative('mismatch-resumed')
     await sign(c, c.buyer.id)
     const dispute = await raiseDispute(c)
     await payoutAddressService.setPayoutAddress(c.buyer.id, 'BTC', testnetAddress(`${c.escrow.id}-f1b`))
     const r = ruling(dispute.id, c.escrow.id, 'RELEASE')
-    const row = await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })
     expect((await commitAuthoritativeDisputeRuling(
-      { id: dispute.id, escrowId: c.escrow.id, status: row.status, appealRound: 0 }, r.payload, r.signature,
+      { id: dispute.id, escrowId: c.escrow.id, status: dispute.status, appealRound: 0 }, r.payload, r.signature,
       Buffer.from(arbiterKeypair.publicKey).toString('hex'), '100000', 'BTC', c.buyer.id, c.seller.id,
     )).committed).toBe(true)
-    jest.spyOn(guard, 'assertTranslationMatchesOutcome').mockImplementationOnce(() => { throw new Error('i239 F-1: forced translation mismatch') })
-    const first = await reconcileMissingDispatch()
-    expect(first.guardFailed.find((x) => x.escrowId === c.escrow.id)).toBeDefined()
-    const [retired] = await retirements(c.escrow.id)
-    expect(retired).toMatchObject({ pendingOperationId: c.round.id, reason: 'SUPERSEDED_BY_RULING' })
-    expect(await prisma.escrowPendingTransaction.findUnique({ where: { id: retired.supersedingPendingOperationId! } })).toBeNull()
+    jest.spyOn(guard, 'assertTranslationMatchesOutcome').mockImplementationOnce(() => { throw new guard.TranslationGuardError(['forced']) })
+    expect((await reconcileMissingDispatch()).guardFailed).toContainEqual({ escrowId: c.escrow.id, mismatches: ['forced'] })
+    expect((await liveRound(c.escrow.id))!.id).toBe(c.round.id)
+    expect(await retirements(c.escrow.id)).toHaveLength(0)
+    expect(await ruled(c.escrow.id)).toMatchObject({ status: 'RESOLVED', ruling: 'RELEASE' })
+    expect((await reconcileMissingDispatch()).resumed.find((x) => x.escrowId === c.escrow.id)).toBeDefined()
+    expect((await liveRound(c.escrow.id))!.disputeId).toBe(dispute.id)
+  })
+
+  it("the arbiter's direct call stores no round that pays another address, declares another fee, or has no recorded outcome", async () => {
+    pg.requirePostgres('direct call')
+    const { multisigProvider } = require('../../src/modules/open-settlement/multisig.provider')
+    const { c, dispute } = await disputedWithoutRound('direct-call')
+    dispatchStep(async () => { throw new Error('process stopped before the dispatch') })
+    // Stopped for good: the undo does not run either.
+    jest.spyOn(getDisputeService() as any, 'undoRulingWithoutRound').mockRejectedValueOnce(new Error('process stopped'))
+    await expect(resolve(c, dispute.id, 'RELEASE')).rejects.toThrow(/process stopped/)
+    expect(await ruled(c.escrow.id)).toMatchObject({ status: 'RESOLVED', ruling: 'RELEASE' })
+
+    const direct = (address?: string) => escrowService.initiateRelease(c.escrow.id, address, ARBITER_ID)
+    await expect(direct(testnetAddress('somebody-else'))).rejects.toMatchObject({ code: 'DISPUTE_ROUND_MISMATCH' })
+    const build = multisigProvider.buildUnsignedRelease.bind(multisigProvider)
+    jest.spyOn(multisigProvider, 'buildUnsignedRelease').mockImplementationOnce((async (...args: any[]) => {
+      const built = await build(...args)
+      return { ...built, minerFeeSats: built.minerFeeSats + 1 }
+    }) as never)
+    await expect(direct()).rejects.toMatchObject({ code: 'DISPUTE_ROUND_MISMATCH' })
     expect(await liveRound(c.escrow.id)).toBeNull()
-    const second = await reconcileMissingDispatch()
-    expect(second.resumed.find((x) => x.escrowId === c.escrow.id)).toBeDefined()
-    const next = (await liveRound(c.escrow.id))!
-    expect(next.id).not.toBe(retired.supersedingPendingOperationId)
-    expect(await retirements(c.escrow.id)).toHaveLength(1)
-    expect(await prisma.escrow.findUniqueOrThrow({ where: { id: c.escrow.id } })).toMatchObject({ status: 'DISPUTED', txReleaseId: null })
+    await expect(direct()).resolves.toMatchObject({ disputeId: dispute.id })
+
+    const other = await disputedWithoutRound('direct-no-outcome')
+    await prisma.dispute.update({ where: { id: other.dispute.id }, data: { status: 'RESOLVED', ruling: 'RELEASE', resolvedAt: new Date() } })
+    await expect(escrowService.initiateRelease(other.c.escrow.id, undefined, ARBITER_ID)).rejects.toThrow(/no recorded outcome/)
+    expect(await liveRound(other.c.escrow.id)).toBeNull()
+  })
+
+  it("a ruling whose round the arbiter had already created is kept: one round, one event, and the party's signature completes it", async () => {
+    pg.requirePostgres('round first')
+    const { c, dispute } = await disputedWithoutRound('round-first')
+    dispatchStep(async (real) => {
+      await escrowService.initiateRelease(c.escrow.id, undefined, ARBITER_ID)
+      return real() // refused: a round is already pending
+    })
+    await expect(resolve(c, dispute.id, 'RELEASE')).resolves.toMatchObject({ status: 'RESOLVED', ruling: 'RELEASE' })
+    expect(await outcomes(c.escrow.id)).toBe(1)
+    await expect(resolve(c, dispute.id, 'RELEASE')).rejects.toThrow(/already resolved/)
+    expect(await resolvedEvents(c)).toBe(1)
+    // Not sign(): this signature completes the round, and a completed round is deleted with its signatures.
+    await escrowService.submitTransactionSignature(c.escrow.id, c.buyer.id, signRound((await liveRound(c.escrow.id))!.unsignedPsbtBase64, c.buyerKey))
+    expect(await prisma.escrow.findUniqueOrThrow({ where: { id: c.escrow.id } })).toMatchObject({ status: 'COMPLETED' })
+    expect(chain.broadcasts).toHaveLength(1)
+  })
+
+  it.each([
+    ["before", true], ["after", false],
+  ])("an error after the round is stored, with the party's signature arriving %s the undo: ruling, outcome, round and signature all stay", async (_when, signerFirst) => {
+    pg.requirePostgres('error after the round')
+    const { c, dispute } = await disputedWithoutRound(`error-after-${signerFirst}`)
+    // Two signers keep the round open after the first signature.
+    let signing!: Promise<unknown>
+    let release!: () => Promise<void>
+    const signNow = () => { signing = track(sign(c, c.buyer.id)).then(() => 'signed', (e: Error) => e.message) }
+    const { multisigProvider } = require('../../src/modules/open-settlement/multisig.provider')
+    const build = multisigProvider.buildUnsignedRelease.bind(multisigProvider)
+    jest.spyOn(multisigProvider, 'buildUnsignedRelease').mockImplementationOnce((async (...args: any[]) => ({ ...(await build(...args)), requiredSigners: [c.buyer.id, c.seller.id] })) as never)
+    dispatchStep(async (real) => {
+      await real()
+      release = await holdEscrowLock(c.escrow.id)
+      if (signerFirst) { signNow(); await untilWaiting(1) }
+      throw new Error('stopped after the round was stored')
+    })
+    const deciding = track(resolve(c, dispute.id, 'RELEASE'))
+    await untilWaiting(signerFirst ? 2 : 1)
+    if (!signerFirst) { signNow(); await untilWaiting(2) }
+    await release()
+    await expect(deciding).resolves.toMatchObject({ status: 'RESOLVED', ruling: 'RELEASE' })
+    expect(await signing).toBe('signed')
+    expect((await liveRound(c.escrow.id))!.signatures.map((x) => x.participantId)).toEqual([c.buyer.id])
+    expect(await outcomes(c.escrow.id)).toBe(1)
+    expect(await resolvedEvents(c)).toBe(1)
+  })
+
+  it("a round being created while the ruling is undone is refused, and nothing is left behind", async () => {
+    pg.requirePostgres('late round')
+    const { c, dispute } = await disputedWithoutRound('late-round')
+    let release!: () => Promise<void>
+    dispatchStep(async () => {
+      release = await holdEscrowLock(c.escrow.id)
+      throw new Error('stopped before the round')
+    })
+    const deciding = track(resolve(c, dispute.id, 'RELEASE')).then(() => 'resolved', (e: Error) => e.message)
+    await untilWaiting(1) // the undo is queued first
+    const late = track(escrowService.initiateRelease(c.escrow.id, undefined, ARBITER_ID)).then(() => 'stored', (e: { code?: string }) => e.code)
+    await untilWaiting(2) // it read the ruling before the undo, and is queued second
+    await release()
+    expect(await deciding).toMatch(/stopped before the round/)
+    expect(await late).toBe('DISPUTE_RULING_REQUIRED')
+    expect(await liveRound(c.escrow.id)).toBeNull()
+    expect(await ruled(c.escrow.id)).toMatchObject({ ruling: null })
+    expect(await outcomes(c.escrow.id)).toBe(0)
+  })
+
+  it("the ruling and its outcome are undone together or not at all", async () => {
+    pg.requirePostgres('undo stops half way')
+    const outcomeModule = require('../../src/modules/open-settlement/dispute-outcome')
+    const { c, dispute } = await disputedWithoutRound('undo-half')
+    dispatchStep(async () => { throw new Error('stopped before the round') })
+    jest.spyOn(outcomeModule, 'revertDisputeRulingRecord').mockRejectedValueOnce(new Error('stopped during the undo'))
+    await expect(resolve(c, dispute.id, 'RELEASE')).rejects.toThrow(/stopped during the undo/)
+    expect(await ruled(c.escrow.id)).toMatchObject({ status: 'RESOLVED', ruling: 'RELEASE' })
+    expect(await outcomes(c.escrow.id)).toBe(1)
+  })
+
+  it("a ruling whose execution was already authorized is not undone", async () => {
+    pg.requirePostgres('execution authorized')
+    const { c, dispute } = await disputedWithoutRound('execution-authorized')
+    dispatchStep(async () => {
+      await prisma.economicDispositionAuthorization.create({ data: { pendingOperationId: randomUUID(), escrowId: c.escrow.id, disputeId: dispute.id, appealRound: 0, arbiterId: ARBITER_ID, ruling: 'RELEASE', operationDigest: 'test' } })
+      throw new Error('stopped after the authorization')
+    })
+    await expect(resolve(c, dispute.id, 'RELEASE')).rejects.toThrow(/stopped after the authorization/)
+    expect(await ruled(c.escrow.id)).toMatchObject({ status: 'RESOLVED', ruling: 'RELEASE' })
+    expect(await outcomes(c.escrow.id)).toBe(1)
+  })
+
+  it("a request that fails late does not complete, nor undo, the ruling that took the place of its own", async () => {
+    pg.requirePostgres('late failure after a newer ruling')
+    const { c, dispute } = await disputedWithoutRound('newer-ruling')
+    const r = ruling(dispute.id, c.escrow.id, 'RELEASE')
+    await payoutAddressService.setPayoutAddress(c.buyer.id, 'BTC', testnetAddress(`${c.escrow.id}-rb`))
+    dispatchStep(async () => {
+      // A second barrier, with no known path to it today: no request undoes the ruling of another one still running. The state is built with the service's own undo; the arbiter then decides the refund.
+      await (getDisputeService() as any).undoRulingWithoutRound({ id: dispute.id, escrowId: c.escrow.id, status: dispute.status, appealRound: 0 }, r.payload, r.signature)
+      expect(await ruled(c.escrow.id)).toMatchObject({ ruling: null })
+      await resolve(c, dispute.id, 'REFUND')
+      throw new Error('the first request stopped')
+    })
+    await expect(getDisputeService().resolveDispute(dispute.id, ARBITER_ID, 'RELEASE', undefined, undefined, undefined, r.signature, r.issuedAt)).rejects.toThrow(/the first request stopped/)
+    expect(await ruled(c.escrow.id)).toMatchObject({ status: 'RESOLVED', ruling: 'REFUND' })
+    expect(await liveRound(c.escrow.id)).toMatchObject({ disputeId: dispute.id, kind: 'refund' })
+    expect(await outcomes(c.escrow.id)).toBe(1)
+    expect(await resolvedEvents(c)).toBe(1)
+  })
+
+  it("a round left by an earlier version for a ruling it undid takes no signature; the scheduled sweep removes it and the arbiter can rule again", async () => {
+    pg.requirePostgres('orphan round')
+    const { c, dispute } = await disputedWithoutRound('orphan')
+    await resolve(c, dispute.id, 'RELEASE')
+    const orphan = (await liveRound(c.escrow.id))!
+    await rulingUndoneByAnEarlierVersion(prisma, c.escrow.id, dispute.status)
+    await expect(sign(c, c.buyer.id)).rejects.toThrow(/no longer in force/)
+    expect((await liveRound(c.escrow.id))!.signatures).toEqual([])
+    expect((await scheduledSweep())(c.escrow.id)).toEqual({ removed: true, review: undefined })
+    expect(await liveRound(c.escrow.id)).toBeNull()
+    expect((await scheduledSweep())(c.escrow.id)).toEqual({ removed: false, review: undefined })
+    await resolve(c, dispute.id, 'REFUND')
+    expect(await liveRound(c.escrow.id)).toMatchObject({ disputeId: dispute.id, kind: 'refund' })
+    expect((await liveRound(c.escrow.id))!.id).not.toBe(orphan.id)
+  })
+
+  it("the same round with a signature is never removed: manual review on every pass", async () => {
+    pg.requirePostgres('signed orphan round')
+    const { c, dispute } = await disputedWithoutRound('orphan-signed')
+    await resolve(c, dispute.id, 'RELEASE')
+    const orphan = (await liveRound(c.escrow.id))!
+    await prisma.escrowTransactionSignature.create({ data: { pendingTxId: orphan.id, participantId: c.buyer.id, signedPsbtBase64: signRound(orphan.unsignedPsbtBase64, c.buyerKey) } })
+    await rulingUndoneByAnEarlierVersion(prisma, c.escrow.id, dispute.status)
+    for (let pass = 0; pass < 2; pass++) {
+      expect((await scheduledSweep())(c.escrow.id)).toEqual({ removed: false, review: 'DISPUTE_ROUND_RULING_NOT_IN_FORCE' })
+      expect((await liveRound(c.escrow.id))!.signatures).toHaveLength(1)
+    }
+  })
+
+  it("the same ruling sent again over a round of an earlier version that does not match it does not complete, and undoes nothing", async () => {
+    pg.requirePostgres('orphan does not match')
+    const { c, dispute } = await disputedWithoutRound('orphan-mismatch')
+    await payoutAddressService.setPayoutAddress(c.buyer.id, 'BTC', testnetAddress(`${c.escrow.id}-rb`))
+    const r = ruling(dispute.id, c.escrow.id, 'RELEASE')
+    const send = () => getDisputeService().resolveDispute(dispute.id, ARBITER_ID, 'RELEASE', undefined, undefined, undefined, r.signature, r.issuedAt)
+    await send()
+    const orphan = (await liveRound(c.escrow.id))!
+    await rulingUndoneByAnEarlierVersion(prisma, c.escrow.id, dispute.status)
+    const before = await resolvedEvents(c)
+    const guard = require('../../src/modules/open-settlement/dispatch-translation-guard')
+    const check = jest.spyOn(guard, 'validateTranslatedOutputsAgainstOutcome').mockReturnValue({ ok: false, mismatches: ['forced'] })
+    await expect(send()).rejects.toThrow(/dispatch already occurred for this exact/)
+    expect((await liveRound(c.escrow.id))!.id).toBe(orphan.id)
+    expect(await ruled(c.escrow.id)).toMatchObject({ status: 'RESOLVED', ruling: 'RELEASE' })
+    expect(await outcomes(c.escrow.id)).toBe(1)
+    expect(await resolvedEvents(c)).toBe(before)
+    expect((await scheduledSweep())(c.escrow.id)).toEqual({ removed: false, review: 'DISPUTE_ROUND_MISMATCH' })
+    check.mockRestore()
+  })
+
+  it("lower cost limits never remove the round of a ruling in force: manual review, and it goes on once they are back", async () => {
+    pg.requirePostgres('lower cost limits')
+    const { config } = require('../../src/config')
+    const { c, dispute } = await disputedWithoutRound('lower-limits')
+    await resolve(c, dispute.id, 'RELEASE')
+    const round = (await liveRound(c.escrow.id))!
+    const limits = { ...config.multisig }
+    Object.assign(config.multisig, { maxFeeRateSatsPerVByte: 0.001, minFeeFloorSats: 1 })
+    try {
+      expect((await scheduledSweep())(c.escrow.id)).toEqual({ removed: false, review: 'DISPUTE_ROUND_MISMATCH' })
+    } finally {
+      Object.assign(config.multisig, limits)
+    }
+    expect((await liveRound(c.escrow.id))!.id).toBe(round.id)
+    expect((await scheduledSweep())(c.escrow.id)).toEqual({ removed: false, review: undefined })
   })
 
   it('T9 (C4): recovery of a committed ruling whose dispatch never persisted supersedes the cooperative round', async () => {
@@ -658,6 +873,19 @@ describe('Issue #239 - cooperative signing-round lifecycle (real PostgreSQL, rea
       expect(again.externallyCompleted.find((x) => x.escrowId === c.escrow.id)).toBeUndefined()
       expect(await prisma.escrowEvent.count({ where: { escrowId: c.escrow.id, toStatus: escrow.status } })).toBe(1)
     }
+  })
+
+  it("a confirmed external refund of an escrow without funding evidence still converges", async () => {
+    pg.requirePostgres('B without evidence')
+    const { escrowFundingEvidenceRepository } = require('../../src/modules/open-settlement/escrow-funding-evidence-repository')
+    const record = jest.spyOn(escrowFundingEvidenceRepository, 'record').mockImplementationOnce(async () => undefined) // a lock from before the evidence existed
+    const { c, spend } = await completedOutside('b-no-evidence', 'refund')
+    record.mockRestore()
+    expect(await prisma.escrowFundingEvidence.count({ where: { escrowId: c.escrow.id } })).toBe(0)
+    chain.confirmed.add(spend.txid)
+    const report = await tick()
+    expect(report.externallyCompleted).toContainEqual({ escrowId: c.escrow.id, txId: spend.txid })
+    expect(await prisma.escrow.findUniqueOrThrow({ where: { id: c.escrow.id } })).toMatchObject({ status: 'REFUNDED', txReleaseId: spend.txid })
   })
 
   it('C-2: the mempool never authorizes a claim; a spend that vanishes before confirming leaves nothing behind', async () => {

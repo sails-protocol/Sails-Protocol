@@ -109,6 +109,14 @@ describe("funding closed: an address already recorded stays observable", () => {
     expect(mockTradeFindUnique).toHaveBeenCalled()
   })
 
+  it("lockFunds on a MULTISIG_TAPROOT escrow is not refused by the gate either (it only records a deposit already sent)", async () => {
+    mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-4', tradeId: 'trade-4', type: 'MULTISIG_TAPROOT', status: 'CREATED', lockedAmount: '0.001' })
+    mockTradeFindUnique.mockResolvedValue(null)
+    const err = await escrowService.lockFunds('escrow-4', 'seller-1').catch((e) => e)
+    expect(err.code).not.toBe('FUNDING_CLOSED')
+    expect(mockTradeFindUnique).toHaveBeenCalled()
+  })
+
   it("getDeposits still reads the deposits at the recorded address", async () => {
     const view = { source: { available: true, checkedAt: 'now' }, expectedSats: 100000, requiredConfirmations: 1, deposits: [] }
     mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-3', tradeId: 'trade-3', type: 'MULTISIG', status: 'CREATED', lockedAmount: '0.001', multisigAddr: 'tb1qrecorded' })

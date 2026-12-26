@@ -1,8 +1,8 @@
 import { prisma } from '../../common/database'
 import { Prisma } from '@prisma/client'
 import { config } from '../../config'
-import { EscrowError, SettlementResultConflictError } from '../../common/errors'
-import { withEscrowFundingLock, loadParticipantPubkeys, emitEscrowTransition, claimEscrowTransition, EVENT_NAME_BY_TARGET_STATUS, resolvePayoutAddress } from './escrow-lifecycle'
+import { AppError, EscrowError, SettlementResultConflictError } from '../../common/errors'
+import { withEscrowFundingLock, loadParticipantPubkeys, recordObservedDeposit, emitEscrowTransition, claimEscrowTransition, EVENT_NAME_BY_TARGET_STATUS, resolvePayoutAddress } from './escrow-lifecycle'
 import { eventBus } from '../../common/events/event-bus'
 import { listHeldSettlementProvenance, TRANSITION_CLAIMED_KEY, TRANSITION_PROJECTED_KEY } from '../../common/events/event-projection'
 import { escrowRepository } from './escrow-repository'
@@ -22,11 +22,12 @@ import type { DeferredRulingFinalization } from './dispute.service' // type only
 const log = childLogger('escrow-settlement-reconciliation')
 
 // Issue #239 - external funding-spend watch dependencies (kept apart from the import block above).
-import { fetchOutpointSpendStatus, fetchTransactionConfirmationStatus, fetchTransactionHex } from './multisig.provider'
+import { fetchAddressUtxos, fetchOutpointSpendStatus, fetchTransactionConfirmationStatus, fetchTransactionHex } from './multisig.provider'
 import { roundUnsignedTxid, proveExternalCompletion } from './multisig-round-proofs'
 import { isFullySigned } from './pending-round-retirement'
 import { VALID_TRANSITIONS } from './escrow-lifecycle'
-import { escrowFundingEvidenceService } from './escrow-funding-evidence.service'
+import { committedAddress, gen2OutputsAt } from './unilateral-revocation'
+import { DEPOSIT_RECORDING_TYPES, escrowFundingEvidenceService } from './escrow-funding-evidence.service'
 import { capabilityOperationDigest } from './capability-execution-authorization'
 import { assertCooperativeOriginProvable, CooperativeOriginNotProvable } from './economic-disposition-authority'
 
@@ -86,6 +87,8 @@ export interface ReconciliationReport {
   recovered: Array<{ escrowId: string; txId: string; outcome: 'ALREADY_BROADCAST' | 'NEWLY_BROADCAST' | 'ALREADY_CONFIRMED' }>
   completionEffectsRecovered: Array<{ escrowId: string; obligationSkipped: boolean }>
   requiresManualReview: Array<{ escrowId: string; reason: string }>
+  // Deposits an interrupted lock left out, read again on the chain and recorded (reconcileInterruptedLocks()).
+  depositsRecovered: string[]
   failed: Array<{ escrowId: string; error: string }>
   // Gen-2 (MULTISIG_TAPROOT): escrows the node closed on its own because their recorded spend is buried (closeRecordedGen2Spends).
   gen2Closed: Array<{ escrowId: string; txid: string; status: string }>
@@ -1152,6 +1155,75 @@ async function redriveClaimedPage(claimed: Array<{ id: string; eventId: string; 
 // byte-identical and signed by exactly its required signers, through the same primitives every other pass uses
 // (claim + write-once result in one locked transaction, then applyDownstreamCompletionEffects()). Everything else
 // is reported, never claimed and never classified FAILED. Fully signed rounds stay PASS 0's.
+// Interrupted deposit records. Explorer I/O, so bounded like the watch below: one page per tick, a time budget, and a
+// cursor that also moves past the escrows that cannot be completed, so they never keep the others waiting.
+const INTERRUPTED_LOCK_BATCH = 50
+const INTERRUPTED_LOCK_TICK_BUDGET_MS = 15_000
+const DEPOSIT_RECOVERY_ACTOR = 'system:funding-recovery'
+let interruptedLockCursor: string | null = null
+
+/** Test-only: restart the sweep from the first escrow. */
+export function resetInterruptedLockCursor(): void {
+  interruptedLockCursor = null
+}
+
+/**
+ * Completes, from what the chain shows now, the deposits whose record is missing or half written: an older lock wrote its
+ * status, output, evidence and transition one by one. Also records a deposit found at a cancelled trade's address, so it
+ * can be refunded. Anything not positively read stays as it is and is reported: "not found" never means "does not exist".
+ */
+export async function reconcileInterruptedLocks(report: ReconciliationReport, graceMs: number): Promise<void> {
+  const started = Date.now()
+  const noEvidence = { fundingEvidence: { none: {} } }
+  const page = await prisma.escrow.findMany({
+    where: {
+      type: { in: [...DEPOSIT_RECORDING_TYPES] as any },
+      updatedAt: { lt: new Date(started - graceMs) },
+      OR: [
+        { status: 'FUNDS_LOCKED', OR: [{ txLockId: null }, noEvidence, { events: { none: { toStatus: 'FUNDS_LOCKED' } } }] },
+        { status: 'CREATED', txLockId: { not: null } },
+        { status: 'CREATED', trade: { status: 'CANCELLED' } },
+        { status: { in: ['PAYMENT_PENDING', 'DISPUTED'] }, txLockId: null },
+        { status: { in: ['PAYMENT_PENDING', 'DISPUTED', 'EXPIRED'] }, txLockId: { not: null }, ...noEvidence },
+      ],
+      ...(interruptedLockCursor ? { id: { gt: interruptedLockCursor } } : {}),
+    },
+    orderBy: { id: 'asc' },
+    take: INTERRUPTED_LOCK_BATCH,
+  })
+  interruptedLockCursor = page.length === INTERRUPTED_LOCK_BATCH ? page[page.length - 1].id : null
+  let lastChecked: string | null = null
+  for (const escrow of page) {
+    if (lastChecked && Date.now() - started > INTERRUPTED_LOCK_TICK_BUDGET_MS) {
+      interruptedLockCursor = lastChecked
+      break
+    }
+    lastChecked = escrow.id
+    try {
+      if (!escrow.txLockId && escrow.status === 'CREATED' && !(await cancelledTradeAddressHoldsFunds(escrow))) continue
+      const only = escrow.txLockId ? { txid: escrow.txLockId, vout: escrow.txLockVout } : undefined
+      const seen = escrow.type === 'MULTISIG'
+        ? await multisigProvider.lockFunds({ ...escrow, ...(await loadParticipantPubkeys(escrow.id)) } as unknown as MultisigEscrowInput, only)
+        : await (await import('./gen2-escrow.service')).gen2LockFunds(escrow, only)
+      await recordObservedDeposit(escrow.id, seen, DEPOSIT_RECOVERY_ACTOR, escrow.status, 'Read again on the chain after an interrupted record.')
+      report.depositsRecovered.push(escrow.id)
+    } catch (err) {
+      if (isLostEscrowClaim(err)) report.alreadyClaimedConcurrently.push(escrow.id)
+      else {
+        const code = err instanceof AppError && !(err instanceof EscrowError) ? err.code : 'DEPOSIT_RECORD_INCOMPLETE'
+        report.requiresManualReview.push({ escrowId: escrow.id, reason: `${code}: ${escrow.status} escrow, ${err instanceof Error ? err.message : String(err)}` })
+      }
+    }
+  }
+}
+
+/** Most cancelled trades never had a deposit: an empty address is their normal end, not something to report. */
+async function cancelledTradeAddressHoldsFunds(escrow: { id: string; type: string; multisigAddr: string | null }): Promise<boolean> {
+  // The committed address, as the cancel reads it: a Gen-2 address can be paid before every proof for showing it exists.
+  const address = await committedAddress(prisma, escrow)
+  return address !== null && (await (escrow.type === 'MULTISIG' ? fetchAddressUtxos(address) : gen2OutputsAt(address))).length > 0
+}
+
 const EXTERNAL_SPEND_BATCH = 50
 // The watch is explorer I/O (one to three reads per candidate, each up to the explorer timeout), so it never holds
 // up the recovery passes: it runs last, at most once per EXTERNAL_SPEND_MIN_INTERVAL_MS (the default reconcile
@@ -1332,7 +1404,7 @@ async function convergeExternallyCompletedRound(
 
 export async function reconcilePendingSettlements(options: { projectionGraceMs?: number; externalSpendMinIntervalMs?: number } = {}): Promise<ReconciliationReport> {
   const report: ReconciliationReport = {
-    recovered: [], completionEffectsRecovered: [], requiresManualReview: [], failed: [],
+    recovered: [], completionEffectsRecovered: [], requiresManualReview: [], depositsRecovered: [], failed: [],
     resumedUnclaimed: [], alreadyClaimedConcurrently: [], projectionsRecovered: [], rulingFinalizationsRecovered: [], rulingFinalizationsDeferred: [], disputeArbitersRecovered: [],
     heldIncompatibleRounds: [], externallyCompleted: [], externalSpendUnreadable: [], externalSpendPendingConfirmation: [], externalSpendFundingUncertain: [],
     gen2Closed: [],
@@ -1390,6 +1462,12 @@ export async function reconcilePendingSettlements(options: { projectionGraceMs?:
     }
   } catch (err) {
     report.failed.push({ escrowId: 'settlement-provenance:*', error: err instanceof Error ? err.message : String(err) })
+  }
+
+  try {
+    await reconcileInterruptedLocks(report, options.projectionGraceMs ?? PROJECTION_RECOVERY_GRACE_MS)
+  } catch (err) {
+    report.failed.push({ escrowId: 'interrupted-lock:*', error: err instanceof Error ? err.message : String(err) })
   }
 
   // Issue #239 - the external funding-spend watch runs last (PASS 0 above owns fully signed rounds), throttled and

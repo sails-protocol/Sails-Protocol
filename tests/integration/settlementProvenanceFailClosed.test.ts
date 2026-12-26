@@ -124,6 +124,44 @@ describe('settlement provenance fails closed on an event with no immutable evide
     expect(await prisma.eventProjectionClaim.count({ where: { eventId: transitionId, projectionKey: HELD_KEY } })).toBe(1)
   })
 
+  it.each([
+    ["another amount, after the cancellation", '0.0025', 1, [0, 0], [0, 0], false],
+    ["the exact amount, after the cancellation", '0.001', 1, [0, 0], [0, 0], false],
+    ["the exact amount, before any cancellation", '0.001', null, [-5, 2], [1, 1], true],
+  ] as const)("a disputed refund of a deposit of %s: outcomes, dispute counts and vouches, also on replay", async (_label, fundedAmount, minutesAfter, scores, counts, burned) => {
+    pg.requirePostgres('refund after the cancellation')
+    const [buyer, seller, arbiter, voucher] = await Promise.all([makeUser(), makeUser(), makeUser(), makeUser()])
+    const vouch = await prisma.vouch.create({ data: { voucherId: voucher.id, voucheeId: buyer.id } })
+    const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: '0.001', maxAmount: '0.001', paymentMethod: 'OTHER' })
+    const trade = await tradeService.createTrade({ offerId: offer.id, counterpartyId: buyer.id, amount: '0.001' })
+    const lockedAt = new Date()
+    const escrow = await legacyEscrowRow(prisma, { tradeId: trade.id, type: 'MULTISIG', lockedAmount: '0.001', asset: 'BTC', columns: { status: 'DISPUTED', lockedAt: lockedAt.toISOString(), fundedAmount, txLockId: randomBytes(32).toString('hex'), txLockVout: 0 } })
+    await prisma.trade.update({ where: { id: trade.id }, data: { escrowId: escrow.id, ...(minutesAfter ? { status: 'CANCELLED', cancelledAt: new Date(lockedAt.getTime() - minutesAfter * 60_000) } : {}) } })
+    const dispute = await prisma.dispute.create({ data: { tradeId: trade.id, escrowId: escrow.id, openedBy: seller.id, reason: 'refund', arbiterId: arbiter.id, status: 'RESOLVED', ruling: 'REFUND', resolvedAt: new Date() } })
+    const projected = async (toStatus: 'DISPUTED' | 'REFUNDED') => {
+      const { id } = await prisma.escrowEvent.findFirstOrThrow({ where: { escrowId: escrow.id, toStatus } })
+      await waitFor(async () => (await prisma.eventProjectionClaim.count({ where: { projectionKey: 'transition.projected', subjectId: id } })) > 0)
+    }
+    await emitEscrowTransition(escrow.id, trade.id, 'FUNDS_LOCKED', 'DISPUTED', seller.id, 'settlement.escrow.disputed')
+    await projected('DISPUTED')
+    await prisma.escrow.update({ where: { id: escrow.id }, data: { status: 'REFUNDED', txReleaseId: randomBytes(32).toString('hex') } })
+    await emitEscrowTransition(escrow.id, trade.id, 'DISPUTED', 'REFUNDED', arbiter.id, 'settlement.escrow.refunded', { disputeId: dispute.id })
+    await projected('REFUNDED')
+
+    const effects = async () => {
+      const [b, s, v] = await Promise.all([userOf(buyer.id), userOf(seller.id), prisma.vouch.findUniqueOrThrow({ where: { id: vouch.id } })])
+      return { scores: [b.reputationScore, s.reputationScore], counts: [b.disputeCount, s.disputeCount], burned: v.burnedAt !== null }
+    }
+    const expected = { scores: [...scores], counts: [...counts], burned }
+    expect(await effects()).toEqual(expected)
+    // Every projection wrote CANCELLED by now, with its own date in the third case: a replay reads the same answer.
+    expect((await prisma.trade.findUniqueOrThrow({ where: { id: trade.id } })).status).toBe('CANCELLED')
+    for (const e of await prisma.durableEventRecord.findMany({ where: { correlationId: trade.id, eventName: { in: ['settlement.escrow.disputed', 'settlement.escrow.refunded'] } } })) await eventBus.redeliver(e.id)
+    await sleep(500)
+    expect(await effects()).toEqual(expected)
+    expect(await prisma.dispute.count({ where: { id: dispute.id } })).toBe(1)
+  })
+
   describe('a held case stays visible and has one way out', () => {
     let resolve: typeof import('../../src/common/events/settlement-provenance').resolveHeldSettlementProvenance
     let reconcilePendingSettlements: typeof import('../../src/modules/open-settlement/escrow-settlement-reconciliation.service').reconcilePendingSettlements

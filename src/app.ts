@@ -41,6 +41,7 @@ import { consoleWalletRoutes } from './modules/open-console/console.wallet.route
 import { consoleFeeStatementRoutes } from './modules/open-console/fee-statement.routes'
 import { escrowService } from './modules/open-settlement/escrow.service'
 import { reconcilePendingSettlements } from './modules/open-settlement/escrow-settlement-reconciliation.service'
+import { reconcileStalePendingDisputeTranslations } from './modules/open-settlement/dispute-pending-reconciliation'
 import { recoverUnpublishedIntentEvents } from './core/intent-publication-recovery'
 import { assertArbitrationModeCompatibleWithAvailableRails } from './modules/open-settlement/escrow-providers'
 import { assertMarketArbitrationCollateralProductionEligible } from './modules/open-settlement/arbitration-policy'
@@ -451,8 +452,8 @@ export async function runSettlementReconcilerTick(log: Pick<FastifyBaseLogger, '
     .catch((err) => log.error({ msg: 'Intent publication recovery failed', module: 'settlement-reconciler', err: err instanceof Error ? err.message : err }))
   try {
     const report = await reconcilePendingSettlements()
-    if (report.failed.length || report.requiresManualReview.length || report.projectionsRecovered.length) {
-      log.warn({ msg: 'Settlement reconciliation completed with findings', module: 'settlement-reconciler', failed: report.failed.length, failedEscrowIds: [...new Set(report.failed.map((f) => f.escrowId))], requiresManualReview: report.requiresManualReview.length, projectionsRecovered: report.projectionsRecovered })
+    if (report.failed.length || report.requiresManualReview.length || report.projectionsRecovered.length || report.depositsRecovered.length) {
+      log.warn({ msg: 'Settlement reconciliation completed with findings', module: 'settlement-reconciler', failed: report.failed.length, failedEscrowIds: [...new Set(report.failed.map((f) => f.escrowId))], requiresManualReview: report.requiresManualReview.length, depositsRecovered: report.depositsRecovered, projectionsRecovered: report.projectionsRecovered })
     }
     if (report.rulingFinalizationsDeferred.length) {
       log.warn({ msg: 'Ruling finalizations deferred: not finalized while they can still be rolled back, retried every tick', module: 'settlement-reconciler', rulingFinalizationsDeferred: report.rulingFinalizationsDeferred })
@@ -472,6 +473,16 @@ export async function runSettlementReconcilerTick(log: Pick<FastifyBaseLogger, '
     }
   } catch (err) {
     log.error({ msg: 'Settlement reconciliation failed', module: 'settlement-reconciler', err: err instanceof Error ? err.message : err })
+  }
+  // Rounds an earlier version left behind for a ruling that is no longer in force. Ids and codes only, as above.
+  try {
+    const rounds = await reconcileStalePendingDisputeTranslations()
+    const removed = rounds.reconciled.filter((r) => r.verdict === 'DELETED_RULING_NOT_IN_FORCE').map((r) => r.escrowId)
+    if (removed.length || rounds.requiresManualReview.length || rounds.failed.length) {
+      log.warn({ msg: 'Dispute rounds: removed, manual review or failed', module: 'settlement-reconciler', removed, requiresManualReview: rounds.requiresManualReview, failedEscrowIds: rounds.failed.map((f) => f.escrowId) })
+    }
+  } catch (err) {
+    log.error({ msg: 'Dispute round reconciliation failed', module: 'settlement-reconciler', err: err instanceof Error ? err.message : err })
   }
 }
 

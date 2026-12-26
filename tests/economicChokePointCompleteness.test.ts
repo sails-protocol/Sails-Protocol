@@ -30,6 +30,8 @@ function realTree(): Record<string, string> {
 
 const SERVICE = 'src/modules/open-settlement/escrow.service.ts'
 const REPO = 'src/modules/open-settlement/escrow-repository.ts'
+const LIFECYCLE = 'src/modules/open-settlement/escrow-lifecycle.ts'
+const RECONCILIATION = 'src/modules/open-settlement/escrow-settlement-reconciliation.service.ts'
 const ROUTES = 'src/modules/open-settlement/settlement.routes.ts'
 const ORCH = 'src/modules/open-settlement/settlement-orchestrator.ts'
 
@@ -59,6 +61,8 @@ describe('economic choke-points: the guard itself is mutation-tested (synthetic 
     return {
       [REPO]: 'export class R {\n  async create(d) {\n    return prisma.escrow.create({ data: d })\n  }\n  async updateMultisigAddr(id, a) {\n    return prisma.escrow.update({ where: { id }, data: { multisigAddr: a } })\n  }\n  async updateLockResult(id, data: { multisigAddr: string; lockedAt: Date }) {\n    return prisma.escrow.update({ where: { id }, data })\n  }\n}\n',
       [SERVICE]: 'export class S {\n  async createEscrow(i) {\n    await lockPairForEffect(tx, i)\n    return this.repo.create(i)\n  }\n  async submitParticipantKey(id) {\n    const x = await provider.getDepositAddress(id)\n    return this.repo.updateMultisigAddr(id, x)\n  }\n  async lockFunds(id) {\n    const r = await provider.lockFunds(id)\n    return this.repo.updateLockResult(id, { multisigAddr: r.address, lockedAt: new Date() })\n  }\n}\n',
+      [LIFECYCLE]: 'export async function recordObservedDeposit(id, seen) {\n  return escrowRepository.updateLockResult(id, seen, tx)\n}\n',
+      [RECONCILIATION]: 'export async function reconcileInterruptedLocks(report) {\n  await multisigProvider.lockFunds(escrow, only)\n}\n',
       [ROUTES]: "export async function settlementRoutes(app) {\n  app.post('/x', async () => { await escrowService.createEscrow(b) })\n  app.post('/y', async () => { await escrowService.lockFunds(i) })\n}\n",
       [ORCH]: 'export async function executeSettlement(i) {\n  await escrowService.createEscrow(i)\n  await escrowService.lockFunds(i)\n}\n',
     }

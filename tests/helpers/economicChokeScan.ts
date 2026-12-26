@@ -29,6 +29,8 @@ export interface ChokeRule {
 
 const ESCROW_REPOSITORY = 'src/modules/open-settlement/escrow-repository.ts'
 const ESCROW_SERVICE = 'src/modules/open-settlement/escrow.service.ts'
+const ESCROW_LIFECYCLE = 'src/modules/open-settlement/escrow-lifecycle.ts'
+const RECONCILIATION = 'src/modules/open-settlement/escrow-settlement-reconciliation.service.ts'
 const ROUTES = 'src/modules/open-settlement/settlement.routes.ts'
 const ORCHESTRATOR = 'src/modules/open-settlement/settlement-orchestrator.ts'
 
@@ -68,7 +70,7 @@ export const CHOKE_RULES: readonly ChokeRule[] = [
     id: 'DEPOSIT_ADDRESS_PERSIST_AT_LOCK',
     description: 'updateLockResult (the SECOND writer of multisigAddr: lockFunds stores the provider address with the funding)',
     pattern: /\.updateLockResult\s*\(/g,
-    allowed: [`${ESCROW_SERVICE}::lockFunds`],
+    allowed: [`${ESCROW_SERVICE}::lockFunds`, `${ESCROW_LIFECYCLE}::recordObservedDeposit`],
   },
   {
     id: 'MULTISIG_ADDR_UPDATE_MODEL',
@@ -98,9 +100,9 @@ export const CHOKE_RULES: readonly ChokeRule[] = [
   },
   {
     id: 'LOCK_FUNDS_CALL',
-    description: 'lockFunds: the service call (A4 route, A2 orchestrator) and the provider call (only from the service lockFunds)',
+    description: 'lockFunds: the service call (A4 route, A2 orchestrator) and the provider call (the service lockFunds, and the sweep that completes an interrupted one)',
     pattern: /\.lockFunds\s*\(/g,
-    allowed: [ROUTES, `${ORCHESTRATOR}::executeSettlement`, `${ESCROW_SERVICE}::lockFunds`],
+    allowed: [ROUTES, `${ORCHESTRATOR}::executeSettlement`, `${ESCROW_SERVICE}::lockFunds`, `${RECONCILIATION}::reconcileInterruptedLocks`],
   },
 ]
 

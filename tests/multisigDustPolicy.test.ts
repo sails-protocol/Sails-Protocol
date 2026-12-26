@@ -37,6 +37,7 @@ beforeEach(() => {
 })
 
 function mockExplorerThenFee(utxoValue: number, feeRateSatsPerVByte = 1, txid = 'd'.repeat(64)) {
+  baseEscrow.lockedAmount = (utxoValue / 1e8).toFixed(8) // the deposit is the agreed amount: any other one can only be refunded
   fetchMock.mockResolvedValueOnce({ ok: true, json: async () => [{ txid, vout: 0, value: utxoValue, status: { confirmed: true } }] })
   fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ '3': feeRateSatsPerVByte }) })
 }

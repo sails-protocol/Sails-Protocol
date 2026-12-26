@@ -21,6 +21,7 @@ const FIVE = [
 const ADDRESS = 'bcrt1p25x7ljygs76jf4cktln885gpxmnn0mhxhr6duln7ukervgz92xzq9lm7ul'
 
 let mockConfig: any
+jest.mock('../src/common/logger', () => ({ childLogger: () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }) }))
 jest.mock('../src/config', () => ({ get config() { return mockConfig } }))
 
 const kv = new Map<string, string>()
@@ -61,7 +62,8 @@ const mockDb: any = {
   gen2DestinationAuthorization: table('destinations', [['escrowId', 'role']]),
 }
 const lockCalls: string[] = []
-mockDb.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => { lockCalls.push(strings.join('?') + ' ' + values.join(',')); return [] }
+mockDb.trade = { findUnique: async () => escrowRow?.trade ?? null }
+mockDb.$executeRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => { lockCalls.push(strings.join('?') + ' ' + values.join(',')); return [] }
 mockDb.$transaction = async (fn: (tx: any) => Promise<unknown>) => {
   const snapshot = JSON.stringify(tables)
   try { return await fn(mockDb) } catch (e) { Object.assign(tables, JSON.parse(snapshot)); throw e }
@@ -221,10 +223,21 @@ describe("gen-2 key registration and policy", () => {
     expect(tables.policies[0].keys).toHaveLength(6)
   })
 
-  it("locks the escrow row before each registration, so concurrent last keys cannot both miss the policy", async () => {
+  it("takes the escrow lock before each registration, so concurrent last keys cannot both miss the policy and a cancel is seen", async () => {
     lockCalls.length = 0
     await registerGen2AccountKey(ESCROW_ID, 'BUYER', 'buyer-1', FIVE[0])
-    expect(lockCalls).toEqual([`SELECT "id" FROM "escrows" WHERE "id" = ? FOR UPDATE ${ESCROW_ID}`])
+    expect(lockCalls).toEqual([`SELECT pg_advisory_xact_lock(hashtext(?)::bigint) ${ESCROW_ID}`])
+  })
+
+  it("a cancelled trade takes no key, so its last key never creates an address, and gives no address already created", async () => {
+    for (const [i, role] of ROLES.slice(0, 4).entries()) await registerGen2AccountKey(ESCROW_ID, role, ROLE_IDS[role], FIVE[i])
+    escrowRow!.trade.status = 'CANCELLED'
+    await expect(registerGen2AccountKey(ESCROW_ID, 'ARBITER_3', ROLE_IDS.ARBITER_3, FIVE[4])).rejects.toMatchObject({ statusCode: 409, code: 'TRADE_CANCELLED' })
+    expect(tables.policies).toHaveLength(0)
+    escrowRow!.trade.status = 'ACTIVE'
+    await registerGen2AccountKey(ESCROW_ID, 'ARBITER_3', ROLE_IDS.ARBITER_3, FIVE[4])
+    escrowRow!.trade.status = 'CANCELLED'
+    await expect(gen2DepositOffer(ESCROW_ID, 'seller-1', ADDRESS)).rejects.toMatchObject({ code: 'TRADE_CANCELLED' })
   })
 
   it("refuses the wrong party, a second key for a role, and the same key material for another role or escrow", async () => {
@@ -415,6 +428,21 @@ describe("gen-2 deposit binds one exact outpoint (D1)", () => {
     expect(await gen2LockFunds(ESCROW)).toEqual({ txId: T('a'), vout: 1, address: ADDRESS, fundedAmount: 100000, confirmedAtHeight: 100, tipHeightAtObservation: 101 })
   })
 
+  it("reads an output of another amount only when it is pointed at for a cancelled trade, and never beside an exact one", async () => {
+    await ready()
+    const wrong = { txid: T('a'), vout: 1 }
+    mockChain.utxos = [utxo(T('a'), 250000), utxo(T('b'), 546)] // the seller's deposit and a stranger's dust
+    mockChain.outputs[`${T('a')}:1`] = { scriptpubkey: SCRIPT, value: 250000 }
+    await expect(gen2LockFunds(ESCROW, wrong)).rejects.toMatchObject({ code: 'FUNDING_AMOUNT_MISMATCH' })
+    expect(await gen2LockFunds(ESCROW, wrong, true)).toMatchObject({ txId: T('a'), vout: 1, fundedAmount: 250000, refundOnly: true })
+    await expect(gen2LockFunds(ESCROW, { txid: T('c'), vout: 1 }, true)).rejects.toMatchObject({ code: 'FUNDING_OUTPUT_NOT_FOUND' })
+    mockChain.claimed = [`${T('a')}:1`]
+    await expect(gen2LockFunds(ESCROW, wrong, true)).rejects.toMatchObject({ code: 'FUNDING_OUTPUT_NOT_FOUND' })
+    mockChain.claimed = []
+    mockChain.utxos.push(utxo(T('b'), 100000, false)) // the agreed amount, not confirmed yet
+    await expect(gen2LockFunds(ESCROW, wrong, true)).rejects.toMatchObject({ code: 'FUNDING_EXACT_DEPOSIT_PRESENT' })
+  })
+
   it("binding a deposit never asks the floor: with the fee above it, or no fee reading, money already sent is bound", async () => {
     await ready()
     mockViable.mockRejectedValue(new AppError('below the floor', 409, 'GEN2_FEE_TOO_HIGH_FOR_AMOUNT'))
@@ -431,6 +459,8 @@ describe("gen-2 deposit binds one exact outpoint (D1)", () => {
     await expect(gen2LockFunds({ ...ESCROW, snapshotProtocolFeeRate: '0.01' })).rejects.toThrow(/zero fee/)
     mockChain.utxos = [utxo(T('a')), utxo(T('b'))]
     await expect(gen2LockFunds(ESCROW)).rejects.toMatchObject({ code: 'FUNDING_AMBIGUOUS' })
+    await expect(gen2LockFunds(ESCROW, { txid: T('a'), vout: 1 })).resolves.toMatchObject({ txId: T('a') }) // the one already recorded
+    await expect(gen2LockFunds(ESCROW, { txid: T('a'), vout: 0 })).rejects.toThrow(/No funding UTXO/) // never another one
     mockChain.claimed = [`${T('b')}:1`] // another escrow's funding is not a candidate
     await expect(gen2LockFunds(ESCROW)).resolves.toMatchObject({ txId: T('a') })
     mockChain.claimed = []

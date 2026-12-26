@@ -29,7 +29,7 @@ import { marketArbitrationProvider } from './market-arbitration.provider'
 import { createArbitrationProviderResolver } from './arbitration-provider-resolver'
 import { escrowRepository, type EscrowRepository } from './escrow-repository'
 import { tradeRepository } from '../open-p2p/trade-repository'
-import { isPartyOrAgent, asTrustedActor, resolvePayoutAddress } from './escrow-lifecycle'
+import { isPartyOrAgent, asTrustedActor, resolvePayoutAddress, withEscrowFundingLock } from './escrow-lifecycle'
 import { withIdempotency } from '../../common/idempotency'
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../../common/pagination'
 import { MAX_INITIAL_DISPUTE_EVIDENCE } from './dispute-limits'
@@ -43,17 +43,21 @@ import {
 } from './arbitration-authority'
 import { payoutRecordsApply } from './payout-destination-records'
 import { GEN2_RAIL } from './gen2-gate'
+import { depositIsRefundOnly, refundOnlyRefusal } from './deposit-amount'
 import { isTradeCommitmentV2, type TradeCommitmentV1 } from '../open-p2p/trade-commitment'
 import type { ArbitrationCommitmentV1 } from '../open-p2p/arbitration-commitment'
 import { Prisma } from '@prisma/client'
-import { commitAuthoritativeDisputeRuling, revertDisputeRulingRecord } from './dispute-outcome'
-import { economicDispositionLockKey } from './economic-disposition-authority'
+import { commitAuthoritativeDisputeRuling, fromDisputeRulingRow, loadDisputeRulingRecord, revertDisputeRulingRecord } from './dispute-outcome'
+import { economicDispositionLockKey, rulingInForce } from './economic-disposition-authority'
 import { OUTBOUND_OPERATION_TYPES, POTENTIALLY_SENT_STATUSES, wdkTransferAttemptRepository } from './wdk-transfer-attempt-repository'
 import { splitLegAmounts } from './wdk-settlement.provider'
 import { assertDisputeDispatchEligible, issueRulingSupersessionGrant } from './dispute-dispatch'
-import { assertTranslationMatchesOutcome } from './dispatch-translation-guard'
+import { validateTranslatedOutputsAgainstOutcome } from './dispatch-translation-guard'
 import { networkFor } from './multisig.provider'
+import { childLogger } from '../../common/logger'
 import { publishPendingDisputeTransitions, transitionKeyFor, type DisputeTransitionKind } from './dispute-transition-outbox'
+
+const log = childLogger('dispute-service')
 
 // RFC-021 D6 — appeal fee, PROTOCOL_ECONOMY.md §4.4's own arbitration-fee
 // baseline (1-2% of the disputed amount, charged as Escrow.feeCharged by
@@ -854,9 +858,7 @@ export class DisputeService {
     }
 
     try {
-      const record = await assertDisputeDispatchEligible(dispute.escrowId, dispute.appealRound)
-      const outcome = record.outcome!
-      const network = networkFor(config.multisig.network)
+      await assertDisputeDispatchEligible(dispute.escrowId, dispute.appealRound)
       const buyerDestination = commitResult.destinations.find((d) => d.beneficiary === buyerId)?.destination
       const sellerDestination = commitResult.destinations.find((d) => d.beneficiary === sellerId)?.destination
 
@@ -867,9 +869,9 @@ export class DisputeService {
         id: dispute.id, appealRound: dispute.appealRound, arbiterId: payload.authorityId, ruling: payload.outcome,
         authoritySignature, authorityIssuedAt: new Date(payload.issuedAt), status: 'RESOLVED',
       })
-      let pending: { unsignedPsbtBase64: string; minerFeeSats: number | null }
+      // The round is checked against this ruling's recorded outcome before it is stored (initiateSignatureCollectionCore()).
       if (payload.outcome === 'RELEASE') {
-        pending = await escrowService.initiateRelease(dispute.escrowId, buyerDestination, payload.authorityId, supersession)
+        await escrowService.initiateRelease(dispute.escrowId, buyerDestination, payload.authorityId, supersession)
       } else if (payload.outcome === 'REFUND') {
         // M8-RF (Destination Consistency) — sellerDestination is the
         // seller's OWN historical DestinationBinding, already resolved
@@ -879,60 +881,14 @@ export class DisputeService {
         // the real Bitcoin translation match what the Outcome already
         // authorized — never re-derived from the seller's multisig
         // signing key, never re-read from current PayoutAddress state.
-        pending = await escrowService.initiateRefund(dispute.escrowId, payload.authorityId, sellerDestination, supersession)
+        await escrowService.initiateRefund(dispute.escrowId, payload.authorityId, sellerDestination, supersession)
       } else {
-        pending = await escrowService.initiateSplit(dispute.escrowId, buyerDestination, sellerDestination, payload.buyerBps!, payload.authorityId, supersession)
-      }
-
-      try {
-        assertTranslationMatchesOutcome(pending.unsignedPsbtBase64, outcome, network, pending.minerFeeSats ?? undefined)
-      } catch (guardErr) {
-        // The translator produced something that does not correspond to
-        // the authoritative Outcome — never let it sit collectable for
-        // signature. Deleting the just-created pending row is what
-        // actually blocks dispatch (mission §19: "blocked before
-        // broadcast if translated intent is inspectable" — it was, and
-        // this is the block).
-        await prisma.escrowPendingTransaction.deleteMany({ where: { escrowId: dispute.escrowId } })
-        throw guardErr
+        await escrowService.initiateSplit(dispute.escrowId, buyerDestination, sellerDestination, payload.buyerBps!, payload.authorityId, supersession)
       }
     } catch (err) {
-      // Same revert discipline as applyRuling()'s own catch above,
-      // extended to also delete the durable Core record this method
-      // additionally created — a reverted ruling must never leave a
-      // dangling Core authorization behind (dispute-outcome.ts's own
-      // header comment).
-      //
-      // CTO Gate R2 (#222) finding R2-1 — same fix as applyRuling()'s own
-      // catch block above: this used to be an unconditional update by id
-      // alone, running after commitAuthoritativeDisputeRuling()'s own lock
-      // already released and after real provider/dispatch I/O — a
-      // concurrent appeal() could win the same `economic-disposition:
-      // <disputeId>` lock in between and advance the generation before
-      // this revert runs. Re-acquiring the lock and conditionally
-      // claiming the exact generation this call committed (status/ruling/
-      // arbiter/appealRound/authoritySignature) means a newer generation
-      // is never overwritten; if one already won, this revert is a no-op
-      // and the newer generation's state stands untouched.
-      // revertDisputeRulingRecord() below is already appealRound-scoped
-      // by its own unique key and needs no such guard.
-      await prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${economicDispositionLockKey(dispute.id)})::bigint)`
-
-        await tx.dispute.updateMany({
-          where: {
-            id: dispute.id,
-            status: 'RESOLVED',
-            ruling: payload.outcome,
-            arbiterId: payload.authorityId,
-            appealRound: dispute.appealRound,
-            authoritySignature,
-          },
-          data: { status: dispute.status as DisputeStatus, ruling: null, resolvedAt: null, resolution: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
-        })
-      })
-      await revertDisputeRulingRecord(dispute.escrowId, dispute.appealRound)
-      throw err
+      // Logged here: it is not rethrown when the ruling turns out complete, nor when the undo itself fails.
+      log.error({ msg: 'a step after the ruling was committed failed', escrowId: dispute.escrowId, disputeId: dispute.id, error: err instanceof Error ? err.name : typeof err, code: (err as { code?: unknown } | null)?.code })
+      if (!(await this.undoRulingWithoutRound(dispute, payload, authoritySignature))) throw err
     }
 
     await eventBus.emit('dispute.resolved', {
@@ -944,6 +900,40 @@ export class DisputeService {
     }, dispute.tradeId)
 
     return prisma.dispute.findUnique({ where: { id: dispute.id } })
+  }
+
+  /**
+   * A step after the ruling was committed failed. The ruling and its recorded outcome are undone together, and only while
+   * nothing depends on them. True: the round of this very ruling exists and matches its outcome, so the ruling is complete.
+   * Locks: the escrow's, then the dispute's, as the round's own write takes them. (escrow.service.ts takes them the other
+   * way round, on the rails that move funds directly; MULTISIG never goes through there.)
+   */
+  private async undoRulingWithoutRound(dispute: { id: string; escrowId: string; status: string; appealRound: number }, payload: AuthorityDecisionPayload, authoritySignature: string): Promise<boolean> {
+    return withEscrowFundingLock(dispute.escrowId, async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${economicDispositionLockKey(dispute.id)})::bigint)`
+      const committed = { disputeId: dispute.id, rulingAppealRound: dispute.appealRound, rulingArbiterId: payload.authorityId, rulingOutcome: payload.outcome, rulingAuthoritySignature: authoritySignature }
+      const live = await tx.dispute.findUnique({ where: { id: dispute.id } })
+      if (!rulingInForce(live, committed)) return false // a newer generation already won: its state stands
+
+      const round = await tx.escrowPendingTransaction.findUnique({ where: { escrowId: dispute.escrowId } })
+      if (round && rulingInForce(live, round)) {
+        const row = await loadDisputeRulingRecord(dispute.escrowId, dispute.appealRound, tx)
+        const outcome = row?.outcomeContent ? fromDisputeRulingRow(row).outcome : undefined
+        const check = outcome && validateTranslatedOutputsAgainstOutcome(round.unsignedPsbtBase64, outcome, networkFor(config.multisig.network), round.minerFeeSats ?? undefined)
+        if (check?.ok) return true
+        log.error({ msg: 'DISPUTE_ROUND_MISMATCH: the stored round does not match the ruling - ruling and round kept, manual review', escrowId: dispute.escrowId, disputeId: dispute.id, pendingTransactionId: round.id, mismatches: check?.mismatches.length })
+        return false
+      }
+      const escrow = await tx.escrow.findUnique({ where: { id: dispute.escrowId }, select: { status: true } })
+      if (escrow?.status !== 'DISPUTED' || (await tx.economicDispositionAuthorization.count({ where: { disputeId: dispute.id } }))) return false // its execution started
+
+      await tx.dispute.update({
+        where: { id: dispute.id },
+        data: { status: dispute.status as DisputeStatus, ruling: null, resolvedAt: null, resolution: null, authoritySignature: null, authorityIssuedAt: null, authorityBuyerBps: null, authorityDecisionVersion: null },
+      })
+      await revertDisputeRulingRecord(dispute.escrowId, dispute.appealRound, tx)
+      return false
+    })
   }
 
   async resolveDispute(
@@ -1043,6 +1033,8 @@ export class DisputeService {
     const gen2 = escrowForBranch.type === GEN2_RAIL
     const v2 = payoutRecordsApply(escrowForBranch) || gen2
     if (gen2 && ruling === 'SPLIT') throw new ValidationError(`Escrow ${dispute.escrowId} is a Gen-2 escrow: its script has no split path, so only RELEASE or REFUND can be decided`)
+    // Refused before the decision is recorded, and again when the spend is built.
+    if (ruling !== 'REFUND' && depositIsRefundOnly(escrowForBranch)) throw refundOnlyRefusal(`Escrow ${dispute.escrowId}`)
     if (v2 !== (authorityDecisionVersion === 2)) {
       throw new ValidationError(v2
         ? `Escrow ${dispute.escrowId} requires an authority decision v2 bound to its funding outpoint`
@@ -1113,7 +1105,8 @@ export class DisputeService {
         authority.publicKey,
         trade.buyerId,
         trade.sellerId,
-        new Prisma.Decimal(escrowForBranch.lockedAmount),
+        // A refund-only deposit goes back at its recorded value, not at the amount the parties agreed on.
+        new Prisma.Decimal(depositIsRefundOnly(escrowForBranch) ? escrowForBranch.fundedAmount! : escrowForBranch.lockedAmount),
         escrowForBranch.asset as AssetType,
       )
     } else {

@@ -4,6 +4,7 @@ import { assertGen1CreationOpen } from './gen1-creation'
 import { assertRailOpen } from '../../common/day0-closed-rails'
 import { assertGen2CreationOpen, GEN2_RAIL } from './gen2-gate'
 import { assertFundingOpen } from '../../common/funding-gate'
+import { assertTradeNotCancelled, hideCancelledAddress } from './unilateral-revocation'
 import { EscrowType } from '../../common/types/trade'
 import type { AssetType } from '../../common/types'
 import type { CreateEscrowInput } from '@satsails/p2p-schemas'
@@ -34,6 +35,7 @@ import {
   assertEscrowTransition,
   emitEscrowTransition,
   recordEscrowTransition,
+  recordObservedDeposit,
   publishEscrowTransition,
   resolvePayoutAddress,
   checkFundMovementCapability,
@@ -45,7 +47,7 @@ import { wdkTransferAttemptRepository } from './wdk-transfer-attempt-repository'
 import { Prisma } from '@prisma/client'
 import type { WdkTransferOperationType } from '@prisma/client'
 import { assertCircuitClosed, recordEscrowConflict } from './escrow-circuit-breaker'
-import { escrowFundingEvidenceService } from './escrow-funding-evidence.service'
+import { DEPOSIT_RECORDING_TYPES, escrowFundingEvidenceService } from './escrow-funding-evidence.service'
 import * as dualApproval from './escrow-dual-approval'
 import * as pendingTx from './escrow-pending-tx'
 import { childLogger } from '../../common/logger'
@@ -75,7 +77,6 @@ import { feeObligationService } from './fee-obligation.service'
 import { escrowFeeSnapshotService } from './escrow-fee-snapshot.service'
 import { parseBreakEven, assertPayoutTypeAllowed } from './fee-break-even'
 import { networkFor, multisigProvider, type DepositsView } from './multisig.provider'
-import { escrowFundingEvidenceRepository } from './escrow-funding-evidence-repository'
 import { assertKnownCapabilityProfile, findCapabilityCommitBlocker } from './capability-profile'
 import { payoutRecordsApply, payoutRecordsFor, payoutRecordsOptional, recordPayoutDestination, type SubmittedPayoutDestination } from './payout-destination-records'
 
@@ -584,6 +585,7 @@ export class EscrowService {
     // writes them runs under the escrow lock; the derivation runs outside it, because a provider may need the network.
     const submitted = { participantId, pubkey, capabilityProfile: capabilityProfile ?? null }
     const first = await withEscrowFundingLock(escrowId, async (tx) => {
+      await assertTradeNotCancelled(tx, escrow.tradeId)
       const { multisigAddr } = await tx.escrow.findUniqueOrThrow({ where: { id: escrowId }, select: { multisigAddr: true } })
       const keys = await tx.escrowParticipantKey.findMany({ where: { escrowId } })
       const own = keys.find((k) => k.role === role)
@@ -640,6 +642,7 @@ export class EscrowService {
       const committed = await withEscrowFundingLock(escrowId, async (tx) => {
         const { multisigAddr } = await tx.escrow.findUniqueOrThrow({ where: { id: escrowId }, select: { multisigAddr: true } })
         if (multisigAddr) return null
+        await assertTradeNotCancelled(tx, escrow.tradeId) // a cancel takes this same lock: the address is never created after it
         const current = await tx.escrowParticipantKey.findMany({ where: { escrowId } })
         // A key replaced while the address was being derived: this address is stale. The call that replaced it derives its own.
         const unchanged = [buyerKey, sellerKey].every((used) => current.some((k) =>
@@ -687,11 +690,12 @@ export class EscrowService {
     return { escrow: updatedEscrow, buyerKeySubmitted: !!buyerKey, sellerKeySubmitted: !!sellerKey }
   }
 
-  async lockFunds(escrowId: string, triggeredBy: string) {
+  /** `outpoint`: the output the seller chooses. Of the exact amount, it funds the escrow; of another amount, only once the trade is cancelled, to be refunded. */
+  async lockFunds(escrowId: string, triggeredBy: string, outpoint?: { txid: string; vout: number }) {
     const escrow = await this.repo.findById(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
-    // A custodial lock moves the funds itself; a non-custodial lock only records a deposit already sent.
-    if (!NON_CUSTODIAL_PROVIDERS[escrow.type]) assertFundingOpen('custodial lock')
+    // A custodial lock moves the funds itself; a non-custodial or deposit-recording lock only records a deposit already sent.
+    if (!NON_CUSTODIAL_PROVIDERS[escrow.type] && !DEPOSIT_RECORDING_TYPES.has(escrow.type)) assertFundingOpen('custodial lock')
     assertEscrowTransition(escrow.status, 'FUNDS_LOCKED')
 
     // Locking collateral is the seller's own action — see isPartyOrAgent()'s
@@ -701,6 +705,25 @@ export class EscrowService {
     if (!isPartyOrAgent(asTrustedActor(triggeredBy), trade.sellerId)) {
       throw new ForbiddenError(`${triggeredBy} is not the seller of trade ${trade.id} — only the seller may lock escrow funds`)
     }
+
+    if (outpoint && !DEPOSIT_RECORDING_TYPES.has(escrow.type)) throw new ValidationError(`Escrow type '${escrow.type}' takes no deposit output (txid:vout)`)
+
+    // MULTISIG/LIGHTNING_HODL need the client-submitted pubkeys
+    // (EscrowParticipantKey) to re-derive the same script lockFunds()
+    // verifies against — every other provider ignores these extra
+    // fields, same "optional, only two providers care" shape as
+    // buyerId/sellerId below.
+    const lockAtProvider = async () => {
+      const { buyerPubkey, sellerPubkey, arbiterPubkey } = NON_CUSTODIAL_PROVIDERS[escrow.type]
+        ? await loadParticipantPubkeys(escrowId)
+        : { buyerPubkey: undefined, sellerPubkey: undefined, arbiterPubkey: undefined }
+      const record = { ...escrow, buyerId: trade.buyerId, sellerId: trade.sellerId, buyerPubkey, sellerPubkey, arbiterPubkey } as unknown as EscrowRecord
+      const provider = getSettlementProvider(escrow.type)
+      return outpoint ? provider.lockFunds(record, outpoint, trade.status === 'CANCELLED') : provider.lockFunds(record)
+    }
+
+    // Reading the chain moves nothing, so nothing is claimed before it: an interrupted read leaves the escrow as it was.
+    if (DEPOSIT_RECORDING_TYPES.has(escrow.type)) return recordObservedDeposit(escrowId, await lockAtProvider(), triggeredBy)
 
     // ─── Robustness-audit fix (2026-07-20): claim the transition
     // atomically BEFORE calling the external provider, not after. The
@@ -715,21 +738,14 @@ export class EscrowService {
     // WHERE still matches the row's *current* status affects a row —
     // the loser gets `count: 0` and is rejected before ever touching the
     // provider, not after. ────────────────────────────────────────────
-    await claimEscrowTransition(escrowId, escrow.status, 'FUNDS_LOCKED')
+    // The cancelled-trade check and the claim share the lock a cancel takes: one of the two happens, never both.
+    await withEscrowFundingLock(escrowId, async (tx) => {
+      await assertTradeNotCancelled(tx, escrow.tradeId)
+      await claimEscrowTransition(escrowId, escrow.status, 'FUNDS_LOCKED', tx)
+    })
 
     try {
-      const provider = getSettlementProvider(escrow.type)
-      // MULTISIG/LIGHTNING_HODL need the client-submitted pubkeys
-      // (EscrowParticipantKey) to re-derive the same script lockFunds()
-      // verifies against — every other provider ignores these extra
-      // fields, same "optional, only two providers care" shape as
-      // buyerId/sellerId below.
-      const { buyerPubkey, sellerPubkey, arbiterPubkey } = NON_CUSTODIAL_PROVIDERS[escrow.type]
-        ? await loadParticipantPubkeys(escrowId)
-        : { buyerPubkey: undefined, sellerPubkey: undefined, arbiterPubkey: undefined }
-      const result = await provider.lockFunds({
-        ...escrow, buyerId: trade.buyerId, sellerId: trade.sellerId, buyerPubkey, sellerPubkey, arbiterPubkey,
-      } as unknown as EscrowRecord)
+      const result = await lockAtProvider()
 
       // A client-key escrow's address is written once: a lock that reports another address records nothing (the claim
       // is reverted below). A MULTISIG lock with no recorded address is already refused by the provider; for the other
@@ -758,23 +774,6 @@ export class EscrowService {
         // The provider reports sats; the column (and the SDK/UI reading it) is BTC.
         ...(result.fundedAmount !== undefined ? { fundedAmount: new Prisma.Decimal(result.fundedAmount).div(1e8) } : {}),
       })
-
-      // Missão 11 Fase 9.1 §1 — the durable historical record of "funding
-      // was accepted under evidence X at time T," so a later reorg
-      // sweep (multisig-funding-reorg-sweep.ts) has something concrete to
-      // invalidate/reconfirm against, and so this fact is never lost even
-      // though Escrow.status/txLockId themselves are never retroactively
-      // rewritten. Only meaningful for a provider with a real Bitcoin-style
-      // outpoint (result.vout !== undefined — MULTISIG today); every other
-      // provider has no funding-reorg concept to record.
-      if (result.vout !== undefined) {
-        await escrowFundingEvidenceRepository.record({
-          escrowId, kind: 'OBSERVED_CONFIRMED', txid: result.txId, vout: result.vout,
-          ...(result.fundedAmount !== undefined ? { amountSats: BigInt(Math.round(result.fundedAmount)) } : {}),
-          ...(result.confirmedAtHeight !== undefined ? { observedAtHeight: result.confirmedAtHeight } : {}),
-          ...(result.tipHeightAtObservation !== undefined ? { tipHeightAtObservation: result.tipHeightAtObservation } : {}),
-        })
-      }
 
       // NOTE: previously this method also called prisma.trade.update(...) to set
       // Trade.status = 'ACTIVE'. That write belonged to OpenP2P, not here. The
@@ -831,7 +830,11 @@ export class EscrowService {
     // header comment on withEscrowFundingLock() for why this specific
     // mechanism closes the race.
     const claimedCount = await withEscrowFundingLock(escrowId, async (tx) => {
-      const uncertain = await escrowFundingEvidenceService.isFundingUncertain(escrowId, tx)
+      const now = await tx.trade.findUnique({ where: { id: escrow.tradeId }, select: { status: true } })
+      if (now?.status === 'CANCELLED') {
+        throw new AppError(`Trade ${escrow.tradeId} is cancelled: do not pay outside the escrow, and the payment cannot be marked as sent. Open a dispute if you already paid.`, 409, 'TRADE_CANCELLED')
+      }
+      const uncertain = await escrowFundingEvidenceService.isFundingUnproven(escrow, tx)
       if (uncertain) {
         throw new EscrowError(
           `Escrow ${escrowId}'s funding evidence became uncertain (reorg or replacement detected) while this request was in flight — refusing to record payment confirmation. Refunding, raising a dispute, or waiting for reconfirmation remain available.`
@@ -1221,10 +1224,15 @@ export class EscrowService {
   // just includes it, so the same public GET a trade party already polls
   // for escrow status now also answers "is there a dispute, and what's its
   // id" — no schema change, no new route needed.
+  private async withoutCancelledAddress<E extends { tradeId: string; status: string; multisigAddr: string | null; txLockId: string | null }>(escrow: E): Promise<E> {
+    if (escrow.status !== 'CREATED' || !escrow.multisigAddr) return escrow
+    return hideCancelledAddress((await tradeRepository.findById(escrow.tradeId))?.status, escrow)
+  }
+
   async getEscrow(escrowId: string) {
     const escrow = await this.repo.findByIdWithDetails(escrowId)
     if (!escrow) throw new NotFoundError('Escrow', escrowId)
-    return mapCustodyModelShape(mapParticipantKeysShape(mapDistributionPolicyFreezesShape(escrow)))
+    return mapCustodyModelShape(mapParticipantKeysShape(mapDistributionPolicyFreezesShape(await this.withoutCancelledAddress(escrow))))
   }
 
   /** Read-only deposits view of a MULTISIG escrow (changes nothing). The caller authorizes the read first. */
@@ -1241,7 +1249,7 @@ export class EscrowService {
   async getEscrowByTrade(tradeId: string) {
     const escrow = await this.repo.findByTradeIdWithDetails(tradeId)
     if (!escrow) throw new NotFoundError('Escrow for this trade', tradeId)
-    return mapCustodyModelShape(mapParticipantKeysShape(mapDistributionPolicyFreezesShape(escrow)))
+    return mapCustodyModelShape(mapParticipantKeysShape(mapDistributionPolicyFreezesShape(await this.withoutCancelledAddress(escrow))))
   }
 
   // Real gap found (BACKLOG.md P0, "Escrow timelock proactive sweeper"):

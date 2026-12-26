@@ -3,7 +3,7 @@ import { childLogger } from '../../common/logger'
 import { Prisma } from '@prisma/client'
 import { createHash } from 'crypto'
 import { prisma } from '../../common/database'
-import { NotFoundError, EscrowError, ForbiddenError, SettlementExecutedError, SettlementResultConflictError } from '../../common/errors'
+import { AppError, NotFoundError, EscrowError, ForbiddenError, SettlementExecutedError, SettlementResultConflictError } from '../../common/errors'
 import { AssetType } from '../../common/types'
 import { config } from '../../config'
 import { eventBus } from '../../common/events/event-bus'
@@ -12,7 +12,8 @@ import { escrowRepository } from './escrow-repository'
 import { tradeRepository } from '../open-p2p/trade-repository'
 import { assertCircuitClosed, recordEscrowConflict } from './escrow-circuit-breaker'
 import { capabilityRegistry, CAPABILITY_IMPLEMENTATIONS } from '../../core/capability-registry'
-import { escrowFundingEvidenceService } from './escrow-funding-evidence.service'
+import { escrowFundingEvidenceService, TRUSTWORTHY_KINDS } from './escrow-funding-evidence.service'
+import { escrowFundingEvidenceRepository } from './escrow-funding-evidence-repository'
 
 /**
  * Sails OpenSettlement — Escrow lifecycle shared helpers
@@ -216,17 +217,13 @@ export async function checkFundMovementCapability(
 // should be able to respond to a funding problem, not something that
 // problem should block.
 //
-// Only meaningful for MULTISIG (the only rail with a real funding-reorg
-// concept today) — a no-op for every other escrow type, matching the
-// same "MULTISIG today" scoping multisig-funding-reorg-sweep.ts itself
-// already uses.
+// Only for the rails that record a Bitcoin deposit (DEPOSIT_RECORDING_TYPES):
+// a no-op for every other escrow type.
 export async function assertFundingNotUncertain(escrowId: string, escrowType: string): Promise<void> {
-  if (escrowType !== 'MULTISIG') return
-  const uncertain = await escrowFundingEvidenceService.isFundingUncertain(escrowId)
-  if (uncertain) {
+  if (await escrowFundingEvidenceService.isFundingUnproven({ id: escrowId, type: escrowType })) {
     throw new EscrowError(
-      `Escrow ${escrowId}'s funding evidence is currently uncertain — a background reorg check found the previously-accepted funding transaction ` +
-      'no longer confirmed on the best chain, and it has not yet been reconfirmed or replaced by a re-verified transaction. Refusing to proceed ' +
+      `Escrow ${escrowId}'s funding evidence is currently uncertain — either its deposit record is not complete yet (it is read again automatically), ` +
+      'or the recorded funding transaction is no longer confirmed on the best chain. Refusing to proceed ' +
       'rather than manufacture certainty the chain does not currently support. Refunding, raising a dispute, or waiting for reconfirmation remain available.'
     )
   }
@@ -557,6 +554,79 @@ export async function publishEscrowTransition(
     ...eventExtra,
     transitionId,
   }, tradeId)
+}
+
+/** What a deposit-recording rail read on the chain: the exact output that funds the escrow. */
+export interface ObservedDeposit {
+  txId: string; address: string; vout?: number; fundedAmount?: number; confirmedAtHeight?: number; tipHeightAtObservation?: number
+  /** Another amount than the escrow requires, read for the seller of a cancelled trade: recorded only to be refunded. */
+  refundOnly?: true
+}
+
+/**
+ * Records a deposit already read on the chain, all or nothing: status, outpoint, evidence and transition commit in one
+ * transaction under this escrow's lock, and nothing here reads the chain. Publishing comes after the commit; a failure
+ * there undoes nothing, the reconciler publishes the recorded transition again.
+ *
+ * `status` is the escrow's status when the chain was read. From CREATED this is the normal lock. From any later status it
+ * only fills what an interrupted lock left out: a PAYMENT_PENDING, DISPUTED or EXPIRED escrow gets its deposit and
+ * evidence, never the old transition, which would break the order of its history.
+ */
+export async function recordObservedDeposit(escrowId: string, seen: ObservedDeposit, triggeredBy: string, status = 'CREATED', note?: string) {
+  const { updated, transitionId } = await withEscrowFundingLock(escrowId, async (tx) => {
+    const current = await tx.escrow.findUnique({ where: { id: escrowId } })
+    if (!current) throw new NotFoundError('Escrow', escrowId)
+    if (current.multisigAddr && seen.address !== current.multisigAddr) {
+      lifecycleLog.error({ msg: 'lock reported a deposit address different from the recorded one - nothing recorded', escrowId, type: current.type })
+      throw new AppError(`Escrow ${escrowId}: the lock reported a deposit address different from the recorded one - nothing recorded`, 409, 'ESCROW_ADDRESS_MISMATCH')
+    }
+    const last = seen.vout === undefined ? undefined : (await escrowFundingEvidenceRepository.listForEscrow(escrowId, tx)).slice(-1)[0]
+    // An output that evidence or a signed payout address already names is never replaced by another one.
+    if (current.txLockId && (current.txLockId !== seen.txId || (current.txLockVout ?? seen.vout) !== seen.vout)
+      && (last || await tx.gen2DestinationAuthorization.findFirst({ where: { escrowId }, select: { id: true } }))) {
+      throw new AppError(`Escrow ${escrowId}: another funding output is already recorded; it is not replaced.`, 409, 'FUNDING_OUTPOINT_CHANGED',
+        { recorded: { txid: current.txLockId, vout: current.txLockVout }, seen: { txid: seen.txId, vout: seen.vout } })
+    }
+    if (seen.refundOnly) {
+      const trade = await tx.trade.findUnique({ where: { id: current.tradeId }, select: { status: true } })
+      if (status !== 'CREATED' || current.txLockId || trade?.status !== 'CANCELLED') {
+        throw new AppError(`Escrow ${escrowId}: a deposit of another amount is recorded only for a cancelled trade with no deposit recorded yet.`, 409, 'FUNDING_AMOUNT_MISMATCH')
+      }
+    }
+    if (status === 'CREATED') await claimEscrowTransition(escrowId, 'CREATED', 'FUNDS_LOCKED', tx)
+    else if (current.status !== status) throw new EscrowError(`Escrow ${escrowId} was already transitioned by a concurrent request`)
+
+    const now = new Date()
+    const row = status !== 'CREATED' && current.txLockId ? current : await escrowRepository.updateLockResult(escrowId, {
+      txLockId: seen.txId, txLockVout: seen.vout ?? null, multisigAddr: seen.address,
+      // Dates an interrupted lock already wrote are kept.
+      lockedAt: current.lockedAt ?? now,
+      expiresAt: current.expiresAt ?? new Date(now.getTime() + current.timelockHours * 3600 * 1000),
+      // The provider reports sats; the column (and the SDK/UI reading it) is BTC.
+      ...(seen.fundedAmount !== undefined ? { fundedAmount: new Prisma.Decimal(seen.fundedAmount).div(1e8) } : {}),
+    }, tx)
+    // The history a later reorg sweep invalidates or reconfirms; append-only, so the same trusted output is not repeated.
+    if (seen.vout !== undefined && !(last && TRUSTWORTHY_KINDS.has(last.kind) && last.txid === seen.txId && last.vout === seen.vout)) {
+      await escrowFundingEvidenceRepository.record({
+        escrowId, kind: 'OBSERVED_CONFIRMED', txid: seen.txId, vout: seen.vout,
+        ...(seen.fundedAmount !== undefined ? { amountSats: BigInt(Math.round(seen.fundedAmount)) } : {}),
+        ...(seen.confirmedAtHeight !== undefined ? { observedAtHeight: seen.confirmedAtHeight } : {}),
+        ...(seen.tipHeightAtObservation !== undefined ? { tipHeightAtObservation: seen.tipHeightAtObservation } : {}),
+        ...(note ? { note } : {}),
+      }, tx)
+    }
+    const transitionId = (status === 'CREATED' || status === 'FUNDS_LOCKED')
+      && await recordEscrowTransition(tx, escrowId, 'CREATED', 'FUNDS_LOCKED', triggeredBy, 'settlement.escrow.locked', {}, note)
+    return { updated: row, transitionId }
+  })
+  if (transitionId) {
+    try {
+      await publishEscrowTransition(escrowId, updated.tradeId, 'CREATED', 'FUNDS_LOCKED', triggeredBy, 'settlement.escrow.locked', { txId: seen.txId }, transitionId)
+    } catch (err) {
+      lifecycleLog.error({ msg: 'deposit recorded, but its event was not published - the reconciler publishes it', escrowId, transitionId, err })
+    }
+  }
+  return updated
 }
 
 // RFC-008 D2 amendment — Fase 5's own verification primitive. Same shape

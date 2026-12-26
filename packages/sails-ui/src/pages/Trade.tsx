@@ -1111,7 +1111,7 @@ function TradeScreen() {
     { title: t('trade.record.groupPayout'), rows: isBuyer && payoutAddress && !signedRecords ? [{ label: t('trade.record.payoutAddress'), value: payoutAddress.address, mono: true, copy: payoutAddress.address }] : [] },
   ]
 
-  const fundingView = escrow ? deriveFundingInstruction({ escrow, isBuyer, isSeller, assetLabel: ASSET_SHORT_LABELS[escrow.asset] }) : null
+  const fundingView = escrow && trade?.status !== 'CANCELLED' ? deriveFundingInstruction({ escrow, isBuyer, isSeller, assetLabel: ASSET_SHORT_LABELS[escrow.asset] }) : null
 
   const payoutForm = (hasAddress: boolean) => (
     <PayoutAddressForm

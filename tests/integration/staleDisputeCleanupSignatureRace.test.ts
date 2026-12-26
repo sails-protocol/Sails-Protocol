@@ -1,7 +1,8 @@
 // tests/integration/staleDisputeCleanupSignatureRace.test.ts
 //
 // Issue #244 - stale dispute-pending cleanup (reconcileStalePendingDisputeTranslations()) must never delete a signing
-// round that accepted a signature after cleanup's zero-signature snapshot. Real PostgreSQL.
+// round that has a signature, nor the round of a ruling in force. Real PostgreSQL. What the whole ruling path leaves
+// behind, and the scheduled entry of this cleanup, are in pendingRoundLifecycle.test.ts.
 //
 // Interleavings are forced with the real escrow-scoped advisory lock (withEscrowFundingLock()'s key): the test holds
 // it, queues the contenders behind it in a known order (PostgreSQL grants a lock's waiters in queue order, observed in
@@ -74,8 +75,8 @@ describe('Issue #244 - stale dispute-pending cleanup vs a concurrent signature (
 
   const newUser = () => prisma.user.create({ data: { publicKey: randomBytes(32).toString('hex') } })
 
-  /** A MULTISIG escrow with a RESOLVED dispute (no durable Outcome) and a zero-signature round older than the margin. */
-  async function fixture(requiredSigners: 'both' | 'buyer' = 'both') {
+  /** A MULTISIG escrow with a RESOLVED dispute (no durable Outcome) and a zero-signature round older than the margin: of an earlier ruling, or of the one in force. */
+  async function fixture(requiredSigners: 'both' | 'buyer' = 'both', ofRuling: 'earlier' | 'inForce' = 'earlier') {
     // F4 deny-by-default: the trade is E21-admitted and its MULTISIG escrow is bound to a REAL COMMITTED pair signed by the real parties.
     const sellerKey = nacl.sign.keyPair(), buyerKey = nacl.sign.keyPair()
     const [buyer, seller, arbiter] = await Promise.all([
@@ -99,7 +100,7 @@ describe('Issue #244 - stale dispute-pending cleanup vs a concurrent signature (
     const pending = await prisma.escrowPendingTransaction.create({
       data: {
         // A ruling's round (disputeId): the stale cleanup's own subject; a cooperative round takes no signature once DISPUTED (#239).
-        disputeId: dispute.id,
+        disputeId: dispute.id, rulingAppealRound: 0, rulingArbiterId: arbiter.id, rulingOutcome: ofRuling === 'inForce' ? 'RELEASE' : 'REFUND',
         escrowId: escrow.id, kind: 'release', toAddress: 'bc1qtest', unsignedPsbtBase64: 'stub',
         requiredSigners: requiredSigners === 'both' ? [buyer.id, seller.id] : [buyer.id], triggeredBy: arbiter.id,
         createdAt: new Date(Date.now() - 10 * 60 * 1000),
@@ -109,6 +110,7 @@ describe('Issue #244 - stale dispute-pending cleanup vs a concurrent signature (
     return { escrow, pending, buyer, seller }
   }
 
+  const EMPTY = { reconciled: [], skippedTooYoung: [], requiresManualReview: [], failed: [] }
   const roundState = async (pendingId: string) => ({
     pending: (await prisma.escrowPendingTransaction.findUnique({ where: { id: pendingId }, select: { id: true } })) !== null,
     signatures: await prisma.escrowTransactionSignature.count({ where: { pendingTxId: pendingId } }),
@@ -142,19 +144,33 @@ describe('Issue #244 - stale dispute-pending cleanup vs a concurrent signature (
     return releaseOnce
   }
 
-  it('signer first: cleanup took its zero-signature snapshot, the signature commits, cleanup re-checks under the lock and keeps the round', async () => {
+  it('signer first: a round whose ruling is not in force takes no signature, so the cleanup queued behind it still removes it', async () => {
     pg.requirePostgres('signer first')
     const { escrow, pending, buyer } = await fixture()
     const release = await holdEscrowLock(escrow.id)
 
-    const signer = track(submitTransactionSignature(escrow.id, buyer.id, 'buyer-signed'))
+    const signer = track(submitTransactionSignature(escrow.id, buyer.id, 'buyer-signed')).then(() => 'accepted', (err: Error) => err.message)
     await untilWaiting(1) // the signer is queued first, before writing anything
     const cleaner = track(reconcileStalePendingDisputeTranslations())
-    await untilWaiting(2) // cleanup read zero signatures and is queued second
+    await untilWaiting(2)
     await release()
 
-    expect(await signer).toMatchObject({ complete: false, submittedCount: 1 })
-    expect(await cleaner).toEqual({ reconciled: [], skippedTooYoung: [], skippedHasSignatures: [escrow.id], failed: [] })
+    expect(await signer).toMatch(/no longer in force/)
+    expect((await cleaner).reconciled).toEqual([{ escrowId: escrow.id, pendingTransactionId: pending.id, verdict: 'DELETED_RULING_NOT_IN_FORCE' }])
+    expect(await roundState(pending.id)).toEqual({ pending: false, signatures: 0 })
+  })
+
+  it('a signature written after the cleanup read the round is seen under the lock: the round stays, for manual review', async () => {
+    pg.requirePostgres('signature under the lock')
+    const { escrow, pending, buyer } = await fixture()
+    const release = await holdEscrowLock(escrow.id)
+    const cleaner = track(reconcileStalePendingDisputeTranslations())
+    await untilWaiting(1)
+    await release((tx: any) => tx.escrowTransactionSignature.create({ data: { pendingTxId: pending.id, participantId: buyer.id, signedPsbtBase64: 'buyer-signed' } }))
+
+    const kept = { ...EMPTY, requiresManualReview: [{ escrowId: escrow.id, pendingTransactionId: pending.id, code: 'DISPUTE_ROUND_RULING_NOT_IN_FORCE' }] }
+    expect(await cleaner).toEqual(kept)
+    expect(await reconcileStalePendingDisputeTranslations()).toEqual(kept)
     expect(await roundState(pending.id)).toEqual({ pending: true, signatures: 1 })
   })
 
@@ -169,7 +185,7 @@ describe('Issue #244 - stale dispute-pending cleanup vs a concurrent signature (
     await untilWaiting(2)
     await release()
 
-    expect((await cleaner).reconciled).toEqual([{ escrowId: escrow.id, pendingTransactionId: pending.id, verdict: 'DELETED_NO_OUTCOME' }])
+    expect((await cleaner).reconciled).toEqual([{ escrowId: escrow.id, pendingTransactionId: pending.id, verdict: 'DELETED_RULING_NOT_IN_FORCE' }])
     expect(await signer).toMatch(/has no pending transaction awaiting signatures/)
     expect(await roundState(pending.id)).toEqual({ pending: false, signatures: 0 })
   })
@@ -189,32 +205,36 @@ describe('Issue #244 - stale dispute-pending cleanup vs a concurrent signature (
       })).id
     })
 
-    expect(await cleaner).toEqual({ reconciled: [], skippedTooYoung: [], skippedHasSignatures: [], failed: [] })
+    expect(await cleaner).toEqual(EMPTY)
     expect(await roundState(replacement)).toEqual({ pending: true, signatures: 0 })
   })
 
-  it('a genuinely stale unsigned round is still deleted, on both delete paths (no Outcome; guard failed), exactly once', async () => {
+  it('an unsigned round of an earlier ruling is removed exactly once; the round of a ruling in force is not, with no recorded outcome or not matching it', async () => {
     pg.requirePostgres('legitimate cleanup')
     const outsider = await fixture()
     mine.pop() // another suite's stale round: the narrowed scan must leave it alone
-    const noOutcome = await fixture()
-    const guardFailed = await fixture()
+    const earlier = await fixture()
+    const noOutcome = await fixture('both', 'inForce')
+    const mismatch = await fixture('both', 'inForce')
     const outcome = require('../../src/modules/open-settlement/dispute-outcome')
     const guard = require('../../src/modules/open-settlement/dispatch-translation-guard')
     const load = outcome.loadDisputeRulingRecord
     jest.spyOn(outcome, 'loadDisputeRulingRecord').mockImplementation(async (escrowId: unknown, round: unknown) =>
-      escrowId === guardFailed.escrow.id ? { outcomeContent: { ruling: 'RELEASE' } } : load(escrowId, round))
+      escrowId === mismatch.escrow.id ? { outcomeContent: { ruling: 'RELEASE' } } : load(escrowId, round))
     jest.spyOn(outcome, 'fromDisputeRulingRow').mockReturnValue({ outcome: { content: { ruling: 'RELEASE' } } })
     jest.spyOn(guard, 'validateTranslatedOutputsAgainstOutcome').mockReturnValue({ ok: false, mismatches: ['destination'] })
 
+    const review = [[noOutcome.escrow.id, 'DISPUTE_ROUND_NO_OUTCOME'], [mismatch.escrow.id, 'DISPUTE_ROUND_MISMATCH']].sort()
     const first = await reconcileStalePendingDisputeTranslations()
-    expect(first.reconciled.map((r) => [r.escrowId, r.verdict]).sort()).toEqual([
-      [noOutcome.escrow.id, 'DELETED_NO_OUTCOME'], [guardFailed.escrow.id, 'DELETED_GUARD_FAILED']].sort())
-    expect(first.failed).toEqual([])
-    expect(await reconcileStalePendingDisputeTranslations()).toEqual({ reconciled: [], skippedTooYoung: [], skippedHasSignatures: [], failed: [] })
-    expect(await roundState(noOutcome.pending.id)).toEqual({ pending: false, signatures: 0 })
-    expect(await roundState(guardFailed.pending.id)).toEqual({ pending: false, signatures: 0 })
-    expect(await roundState(outsider.pending.id)).toEqual({ pending: true, signatures: 0 })
+    expect(first.reconciled).toEqual([{ escrowId: earlier.escrow.id, pendingTransactionId: earlier.pending.id, verdict: 'DELETED_RULING_NOT_IN_FORCE' }])
+    const second = await reconcileStalePendingDisputeTranslations()
+    expect(second.reconciled).toEqual([])
+    for (const pass of [first, second]) {
+      expect(pass.requiresManualReview.map((r) => [r.escrowId, r.code]).sort()).toEqual(review)
+      expect(pass.failed).toEqual([])
+    }
+    expect(await roundState(earlier.pending.id)).toEqual({ pending: false, signatures: 0 })
+    for (const kept of [noOutcome, mismatch, outsider]) expect(await roundState(kept.pending.id)).toEqual({ pending: true, signatures: 0 })
     await prisma.escrowPendingTransaction.delete({ where: { id: outsider.pending.id } })
   })
 
@@ -229,30 +249,29 @@ describe('Issue #244 - stale dispute-pending cleanup vs a concurrent signature (
     await release()
 
     const reports = await Promise.all([a, b])
-    expect(reports.flatMap((r) => r.reconciled)).toEqual([{ escrowId: escrow.id, pendingTransactionId: pending.id, verdict: 'DELETED_NO_OUTCOME' }])
-    expect(reports.flatMap((r) => [...r.failed, ...r.skippedHasSignatures])).toEqual([])
+    expect(reports.flatMap((r) => r.reconciled)).toEqual([{ escrowId: escrow.id, pendingTransactionId: pending.id, verdict: 'DELETED_RULING_NOT_IN_FORCE' }])
+    expect(reports.flatMap((r) => [...r.failed, ...r.requiresManualReview])).toEqual([])
     expect(await roundState(pending.id)).toEqual({ pending: false, signatures: 0 })
   })
 
-  it('restart: a cleanup that dies after its delete and before commit leaves the round intact, signable, and the next run decides from durable state', async () => {
+  it('restart: a cleanup that dies after its delete and before commit leaves the round intact, and the next run removes it', async () => {
     pg.requirePostgres('restart')
-    const { escrow, pending, buyer } = await fixture()
+    const { escrow, pending } = await fixture()
     const lifecycle = require('../../src/modules/open-settlement/escrow-lifecycle')
     const realLock = lifecycle.withEscrowFundingLock
     jest.spyOn(lifecycle, 'withEscrowFundingLock').mockImplementationOnce(((id: string, fn: (tx: unknown) => Promise<unknown>) =>
       realLock(id, async (tx: unknown) => { await fn(tx); throw new Error('process died before commit') })) as never)
 
-    expect((await reconcileStalePendingDisputeTranslations()).failed).toEqual([{ escrowId: escrow.id, error: 'process died before commit' }])
+    expect(await reconcileStalePendingDisputeTranslations()).toEqual({ reconciled: [], skippedTooYoung: [], requiresManualReview: [], failed: [{ escrowId: escrow.id, error: 'process died before commit' }] })
     expect(await roundState(pending.id)).toEqual({ pending: true, signatures: 0 }) // the delete rolled back with it
 
-    await submitTransactionSignature(escrow.id, buyer.id, 'buyer-signed')
-    expect(await reconcileStalePendingDisputeTranslations()).toEqual({ reconciled: [], skippedTooYoung: [], skippedHasSignatures: [escrow.id], failed: [] })
-    expect(await roundState(pending.id)).toEqual({ pending: true, signatures: 1 })
+    expect((await reconcileStalePendingDisputeTranslations()).reconciled).toHaveLength(1)
+    expect(await roundState(pending.id)).toEqual({ pending: false, signatures: 0 })
   })
 
   it('the signer holds the escrow lock only to write its signature: it is free again before the first economic gate', async () => {
     pg.requirePostgres('lock scope')
-    const { escrow, buyer } = await fixture('buyer') // the buyer's signature completes the round
+    const { escrow, buyer } = await fixture('buyer', 'inForce') // the buyer's signature completes the round
     const authority = require('../../src/modules/open-settlement/economic-disposition-authority')
     let lockFree: boolean | undefined
     jest.spyOn(authority, 'authorizeDisputedPendingExecution').mockImplementation(async () => {

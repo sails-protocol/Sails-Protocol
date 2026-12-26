@@ -3,7 +3,7 @@ import { applyEventProjectionOnce, effectIdentity, TRANSITION_PROJECTED_KEY, typ
 import { tradeRepository } from '../../modules/open-p2p/trade-repository'
 import type { Prisma } from '@prisma/client'
 import { eventBus } from './event-bus'
-import { projectSettlementOutcomes } from './settlement-provenance'
+import { depositFollowedCancellation, projectSettlementOutcomes } from './settlement-provenance'
 import { reconciliationService } from '../../modules/open-p2p/reconciliation.service'
 import { reputationService } from '../../modules/open-reputation/reputation.service'
 import { broadcastToTrade } from '../../modules/open-p2p/chat-room-registry'
@@ -339,7 +339,8 @@ export function registerEventHandlers(): void {
     await projectTrade(event, payload.tradeId, payload.escrowId)
     const trade = await prisma.trade.findUnique({ where: { id: payload.tradeId } })
 
-    if (trade) {
+    // A deposit that followed the cancellation has no other way back than a dispute: opening it counts against no one.
+    if (trade && !(await depositFollowedCancellation(payload.escrowId))) {
       // Issue #253 - atomic claim+effect, recovered by PASS 3 (reconcileIncompleteProjections()) alongside
       // every other projection of this same transition — see recordDisputeCount()'s own comment for why
       // this moved off the old openp2p.trade.disputed consumer.

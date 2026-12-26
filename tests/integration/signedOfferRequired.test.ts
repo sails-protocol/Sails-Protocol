@@ -145,6 +145,8 @@ describe('signed Offer required for BTC trades (real PostgreSQL)', () => {
     it("an Offer of another asset is listed without a revision", async () => {
       pg.requirePostgres('non-BTC listed')
       const m = await maker('USDT_ERC20')
+      // Cheapest first, 50 a page: other files leave cheaper offers of this asset in the shared database.
+      await prisma.offer.update({ where: { id: m.offer.id }, data: { priceUsd: '0.01' } })
       const page = await liquidityRouter.getAggregatedOffers('USDT_ERC20', 'SELL', { limit: 50, offset: 0 })
       expect(page.offers.map((o: any) => o.id)).toContain(m.offer.id)
     })

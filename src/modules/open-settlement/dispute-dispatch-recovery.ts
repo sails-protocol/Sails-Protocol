@@ -36,7 +36,7 @@
  *
  * WHAT THIS MODULE DOES: reuses the EXACT same real entry points a live
  * ruling already uses (`escrowService.initiateRelease/Refund/Split`,
- * `assertDisputeDispatchEligible`, `assertTranslationMatchesOutcome`) —
+ * `assertDisputeDispatchEligible`) —
  * this is "recovery is derived from facts," not a parallel dispatch
  * mechanism. The verb is RESUME_AUTHORIZED_DISPATCH: build the
  * previously-never-built PSBT from an authorization that was already,
@@ -55,14 +55,12 @@
  * no new locking primitive was invented; the existing one is reused.
  */
 import { prisma } from '../../common/database'
-import { config } from '../../config'
 import { EscrowError, NotFoundError } from '../../common/errors'
 import { escrowService } from './escrow.service'
 import { tradeRepository } from '../open-p2p/trade-repository'
 import { loadDisputeRulingRecord, fromDisputeRulingRow } from './dispute-outcome'
 import { evaluateDisputeDispatchEligibility, isSupersedableCooperativeRound, issueRulingSupersessionGrant } from './dispute-dispatch'
-import { assertTranslationMatchesOutcome, TranslationGuardError } from './dispatch-translation-guard'
-import { networkFor } from './multisig.provider'
+import { TranslationGuardError } from './dispatch-translation-guard'
 import { childLogger } from '../../common/logger'
 
 const log = childLogger('dispute-dispatch-recovery')
@@ -157,10 +155,9 @@ export async function reconcileMissingDispatch(): Promise<DispatchRecoveryReport
 
       // Issue #239 (A-1) - only when a cooperative round is in the way; re-validated under the escrow lock.
       const supersession = existingPending ? issueRulingSupersessionGrant(dispute) : undefined
-      let pending: { unsignedPsbtBase64: string; minerFeeSats: number | null }
       try {
         if (ruling === 'RELEASE') {
-          pending = await escrowService.initiateRelease(dispute.escrowId, buyerDestination, triggeredBy, supersession)
+          await escrowService.initiateRelease(dispute.escrowId, buyerDestination, triggeredBy, supersession)
         } else if (ruling === 'REFUND') {
           // M8-RF (Destination Consistency) — the SAME historical
           // sellerDestination (already extracted above from the durable
@@ -168,36 +165,27 @@ export async function reconcileMissingDispatch(): Promise<DispatchRecoveryReport
           // dispatch exactly as it governs a live one — never re-derived
           // from the seller's multisig key, never re-read from current
           // PayoutAddress state.
-          pending = await escrowService.initiateRefund(dispute.escrowId, triggeredBy, sellerDestination, supersession)
+          await escrowService.initiateRefund(dispute.escrowId, triggeredBy, sellerDestination, supersession)
         } else {
           const buyerBps = outcome.content.allocations.find((a) => a.beneficiary === trade.buyerId)?.basisPoints
           if (buyerBps === undefined) {
             report.failed.push({ escrowId: dispute.escrowId, error: 'SPLIT outcome has no buyer allocation — cannot resume dispatch' })
             continue
           }
-          pending = await escrowService.initiateSplit(dispute.escrowId, buyerDestination, sellerDestination, buyerBps, triggeredBy, supersession)
+          await escrowService.initiateSplit(dispute.escrowId, buyerDestination, sellerDestination, buyerBps, triggeredBy, supersession)
         }
       } catch (err) {
         if (isConcurrentPendingConflict(err)) {
           report.alreadyResumedConcurrently.push(dispute.escrowId)
           continue
         }
+        // The round is checked against its outcome before it is stored: refused, no round exists and the ruling stands.
+        if (err instanceof TranslationGuardError) {
+          report.guardFailed.push({ escrowId: dispute.escrowId, mismatches: err.mismatches })
+          log.error({ msg: 'M9-R: the resumed dispatch does not match its own durable Outcome — no round was stored', escrowId: dispute.escrowId, disputeId: dispute.id, code: err.code, mismatches: err.mismatches.length })
+          continue
+        }
         throw err
-      }
-
-      // Same guard `applyRulingCoreAuthoritative()` itself runs before
-      // ever letting a dispatch become collectible — proves the
-      // just-resumed translation still corresponds to the same
-      // historical Outcome, using the SAME real check, not a new one.
-      const network = networkFor(config.multisig.network)
-      try {
-        assertTranslationMatchesOutcome(pending.unsignedPsbtBase64, outcome, network, pending.minerFeeSats ?? undefined)
-      } catch (guardErr) {
-        await prisma.escrowPendingTransaction.deleteMany({ where: { escrowId: dispute.escrowId } })
-        const mismatches = guardErr instanceof TranslationGuardError ? guardErr.mismatches : [guardErr instanceof Error ? guardErr.message : String(guardErr)]
-        report.guardFailed.push({ escrowId: dispute.escrowId, mismatches })
-        log.error({ msg: 'M9-R: resumed dispatch failed re-validation against its own durable Outcome — deleted, zero signatures collected yet, no fund-movement risk', escrowId: dispute.escrowId, mismatches })
-        continue
       }
 
       log.info({ msg: 'M9-R: resumed authorized dispatch for a dispute ruling whose original dispatch never persisted (C4 recovery)', escrowId: dispute.escrowId, disputeId: dispute.id, ruling })

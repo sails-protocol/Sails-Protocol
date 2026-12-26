@@ -77,6 +77,16 @@ type DisputedPendingFacts = {
   rulingAuthorityIssuedAt: Date | null
 }
 
+/** The decision recorded on a dispute round is the one the dispute has now: same appeal round, arbiter, ruling and signature. */
+export function rulingInForce(
+  dispute: { id: string; status: string; appealRound: number; arbiterId: string | null; ruling: string | null; authoritySignature: string | null } | null,
+  round: { disputeId: string | null; rulingAppealRound: number | null; rulingArbiterId: string | null; rulingOutcome: string | null; rulingAuthoritySignature: string | null },
+): boolean {
+  return !!dispute && dispute.id === round.disputeId && dispute.status === 'RESOLVED' &&
+    dispute.appealRound === round.rulingAppealRound && dispute.arbiterId === round.rulingArbiterId &&
+    dispute.ruling === round.rulingOutcome && dispute.authoritySignature === round.rulingAuthoritySignature
+}
+
 export function economicDispositionLockKey(disputeId: string): string {
   return `economic-disposition:${disputeId}`
 }
@@ -208,14 +218,7 @@ export async function authorizeDisputedPendingExecution(pending: DisputedPending
     // one, and RESOLVED (not e.g. APPEALED, which nulls `ruling`) must
     // still hold. A stale pending operation is not "failed execution" — it
     // is no longer economically authorized.
-    const stillCurrent =
-      currentDispute.status === 'RESOLVED' &&
-      currentDispute.appealRound === pending.rulingAppealRound &&
-      currentDispute.arbiterId === pending.rulingArbiterId &&
-      currentDispute.ruling === pending.rulingOutcome &&
-      currentDispute.authoritySignature === pending.rulingAuthoritySignature
-
-    if (!stillCurrent) {
+    if (!rulingInForce(currentDispute, pending)) {
       throw new EscrowError(
         `Pending operation ${pending.id} was authorized under dispute ${disputeId}'s appeal round ${pending.rulingAppealRound}, ` +
         `but that ruling generation is no longer current (dispute is now status=${currentDispute.status}, ` +

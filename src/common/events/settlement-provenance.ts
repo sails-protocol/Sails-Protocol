@@ -83,11 +83,22 @@ async function provesUndisputedChain(effectId: string, escrowId: string): Promis
   return found && walked === rows.length
 }
 
+/**
+ * True when the deposit was recorded after the trade had been cancelled: a dispute is then only the way to give the money
+ * back, not a conflict over the trade. Read from the two dates, each written once: the trade's status says nothing here, as
+ * the projection of the refund itself writes CANCELLED (and dates it, always after the deposit) before the outcomes.
+ */
+export async function depositFollowedCancellation(escrowId: string): Promise<boolean> {
+  const row = await prisma.escrow.findUnique({ where: { id: escrowId }, select: { lockedAt: true, trade: { select: { cancelledAt: true } } } })
+  return !!row?.lockedAt && !!row.trade?.cancelledAt && row.trade.cancelledAt < row.lockedAt
+}
+
 /** Outcome Engine (RFC-007 D8/D9): a ruling makes one party win and one lose, and RFC-021 D7 burns the loser's
  *  active vouches. With no dispute a release completed cleanly (both Positive) and a refund was a mutual
- *  cancellation (both Neutral). Every write is claimed per effectId, so a repeat applies nothing. */
-async function applySettlementOutcomes(effectId: string, kind: SettlementKind, tradeId: string, buyerId: string, sellerId: string, disputed: boolean): Promise<void> {
-  if (disputed) {
+ *  cancellation (both Neutral). So is the ruled refund of a deposit that followed the cancellation.
+ *  Every write is claimed per effectId, so a repeat applies nothing. */
+async function applySettlementOutcomes(effectId: string, kind: SettlementKind, tradeId: string, buyerId: string, sellerId: string, escrowId: string, disputed: boolean): Promise<void> {
+  if (disputed && !(kind === 'REFUND' && await depositFollowedCancellation(escrowId))) {
     const [winner, loser] = kind === 'RELEASE' ? [buyerId, sellerId] : [sellerId, buyerId]
     await reputationService.recordOutcomeOnce(effectId, tradeId, winner, 'POSITIVE')
     await reputationService.recordOutcomeOnce(effectId, tradeId, loser, 'NEGATIVE')
@@ -112,7 +123,7 @@ export async function projectSettlementOutcomes(effectId: string, kind: Settleme
     if (held) log.error({ msg: 'Settlement has a Dispute but no immutable provenance: reputation outcomes held for review', escrowId, effectId })
     return false
   }
-  await applySettlementOutcomes(effectId, kind, tradeId, buyerId, sellerId, provenance === 'DISPUTED')
+  await applySettlementOutcomes(effectId, kind, tradeId, buyerId, sellerId, escrowId, provenance === 'DISPUTED')
   return provenance === 'DISPUTED'
 }
 
@@ -157,6 +168,6 @@ export async function resolveHeldSettlementProvenance({ effectId, decision, deci
     await eventBus.emit('settlement.provenance.resolved', { escrowId, transitionId: effectId, decision, decidedBy, evidence }, escrow.tradeId)
   })
 
-  await applySettlementOutcomes(effectId, kind, trade.id, trade.buyerId, trade.sellerId, decision === 'DISPUTED')
+  await applySettlementOutcomes(effectId, kind, trade.id, trade.buyerId, trade.sellerId, escrowId, decision === 'DISPUTED')
   await applyEventProjectionOnce(effectId, SETTLEMENT_PROVENANCE_RESOLVED_KEY, escrowId, async () => {})
 }

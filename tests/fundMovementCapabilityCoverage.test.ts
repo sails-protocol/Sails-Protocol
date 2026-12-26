@@ -177,7 +177,7 @@ describe('Fund-movement capability coverage — release/refund/split (Missão 06
     mockEscrowEventFindFirst.mockResolvedValue(null)
     mockPendingTxFindUnique.mockResolvedValue(null)
     mockParticipantKeyFindMany.mockResolvedValue([])
-    mockEscrowFundingEvidenceFindMany.mockResolvedValue([])
+    mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED' }])
   })
 
   it('1. release without capability — DENY', async () => {

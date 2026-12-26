@@ -274,7 +274,7 @@ export interface EscrowStepsView {
   deposit: { address: string; amount: string; asset: string } | null;
   /**
    * Why the node holds the deposit address back now (then `deposit` is null), before anyone is asked to send: its
-   * code (GEN2_FEE_TOO_HIGH_FOR_AMOUNT, GEN2_FEE_RATE_ABOVE_CAP, GEN2_FEE_ESTIMATE_UNAVAILABLE, GEN2_FEE_ESTIMATE_STALE)
+   * code (FUNDING_CLOSED, TRADE_CANCELLED, GEN2_FEE_TOO_HIGH_FOR_AMOUNT, GEN2_FEE_RATE_ABOVE_CAP, GEN2_FEE_ESTIMATE_UNAVAILABLE, GEN2_FEE_ESTIMATE_STALE)
    * and the node's figures. Null when the address may be shown, or once a deposit is bound or seen.
    */
   depositRefusal?: { code: string; details: unknown } | null;
@@ -678,11 +678,18 @@ export class SailsSettlementModule {
     );
   }
 
-  /** Requires an active session. CREATED -> FUNDS_LOCKED. */
-  async lock(escrowId: string): Promise<Escrow> {
+  /**
+   * Requires an active session. CREATED -> FUNDS_LOCKED.
+   *
+   * `outpoint` ("txid:vout", Bitcoin escrows only) names the deposit to record. Use it when the node answered
+   * `FUNDING_AMBIGUOUS` (several outputs of the exact amount: the seller chooses which one funds the escrow), or, after
+   * the trade was cancelled, `FUNDING_AMOUNT_MISMATCH`: that output is recorded at its real value and can only be
+   * refunded. Both errors list the outputs with their values. The choice cannot be undone: show both to the seller first.
+   */
+  async lock(escrowId: string, outpoint?: string): Promise<Escrow> {
     return this.transport.post<Escrow>(
       `/v1/settlement/escrow/${escrowId}/lock`,
-      undefined,
+      outpoint ? { outpoint } : undefined,
       true,
     );
   }

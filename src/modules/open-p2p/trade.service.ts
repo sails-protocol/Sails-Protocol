@@ -13,6 +13,7 @@ import { prisma } from '../../common/database'
 import { AppError, NotFoundError, ValidationError, ForbiddenError } from '../../common/errors'
 import { assertRailOpen } from '../../common/day0-closed-rails'
 import { signedOfferRequired } from '../open-liquidity/signed-offer-policy'
+import { hideCancelledAddress, readBeforeCancel } from '../open-settlement/unilateral-revocation'
 import { releaseOfferCapacityAfterCancel } from '../open-liquidity/offer-capacity-release'
 import { eventBus } from '../../common/events/event-bus'
 import type { DurableEvent } from '../../common/events/event-store'
@@ -83,6 +84,8 @@ const MANUAL_TRADE_TRANSITIONS: Record<string, Array<'ACTIVE' | 'CANCELLED'>> = 
   ACTIVE: ['CANCELLED'],
 }
 
+const withoutCancelledAddress = <T extends { status: string; escrow: Parameters<typeof hideCancelledAddress>[1] }>(trade: T): T =>
+  ({ ...trade, escrow: hideCancelledAddress(trade.status, trade.escrow) })
 
 export class TradeService {
   constructor(private readonly repo: TradeRepository = tradeRepository) {}
@@ -294,10 +297,10 @@ export class TradeService {
     const owner = await this.repo.findByTradeIntentId(intentId)
     if (owner) {
       if (participantId !== owner.buyerId && participantId !== owner.sellerId) throw notFound()
-      return owner
+      return withoutCancelledAddress(owner)
     }
     const mine = await this.repo.findByIntentIdForParticipant(intentId, participantId)
-    if (mine.length === 1) return mine[0]
+    if (mine.length === 1) return withoutCancelledAddress(mine[0])
     if (mine.length > 1) {
       throw new AppError(`Intent ${intentId} resolves to ${mine.length} of your trades`, 409, 'AMBIGUOUS_INTENT', { tradeIds: mine.map((t) => t.id) })
     }
@@ -315,7 +318,7 @@ export class TradeService {
   async getTrade(tradeId: string) {
     const trade = await this.repo.findByIdWithDetails(tradeId)
     if (!trade) throw new NotFoundError('Trade', tradeId)
-    return trade
+    return withoutCancelledAddress(trade)
   }
 
   // trade.routes.ts's own /reconcile handler and chat.routes.ts's 3 call
@@ -353,7 +356,7 @@ export class TradeService {
       this.repo.countByParticipant(participantId),
     ])
 
-    return { trades, total, hasMore: offset + trades.length < total }
+    return { trades: trades.map(withoutCancelledAddress), total, hasMore: offset + trades.length < total }
   }
 
   // Only the subset of transitions a participant can trigger directly —
@@ -378,11 +381,15 @@ export class TradeService {
     // Issue #294 - CAS on the status just validated, serialized under the escrow lock, and refused
     // once the Escrow already governs the economic outcome. Escrow stays authoritative; a manual
     // request can never race an Escrow-derived projection into a contradictory Trade state.
-    const transition = await this.repo.transitionManually(tradeId, trade.status as TradeStatus, status, status === 'CANCELLED' ? new Date() : undefined)
+    const escrow = status === 'CANCELLED' ? (await this.repo.findByIdWithEscrow(tradeId))?.escrow : null
+    const readAddress = escrow ? await readBeforeCancel(escrow) : null
+    const transition = await this.repo.transitionManually(tradeId, trade.status as TradeStatus, status, status === 'CANCELLED' ? new Date() : undefined, readAddress)
     if (!transition.ok) {
       throw new ValidationError(
         transition.reason === 'ESCROW_GOVERNED'
           ? `Trade ${tradeId} can no longer be changed manually: its escrow is ${transition.escrowStatus} and governs the outcome`
+          : transition.reason === 'ECONOMIC_COMMITMENT'
+          ? `Trade ${tradeId} can no longer be cancelled this way: ${transition.detail}`
           : `Trade ${tradeId} changed concurrently (it is no longer ${trade.status}) - reload and retry`
       )
     }

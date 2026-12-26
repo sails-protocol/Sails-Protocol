@@ -10,6 +10,17 @@ jest.mock('../src/modules/open-settlement/multisig-round-input-binding', () => (
   ...jest.requireActual('../src/modules/open-settlement/multisig-round-input-binding'),
   assertRoundInputBinding: jest.fn(),
 }))
+// Same for the check of a ruling's round against its recorded outcome: proven with real PSBTs in
+// tests/dispatchTranslationGuard.test.ts and on PostgreSQL in the integration suites.
+jest.mock('../src/modules/open-settlement/dispute-outcome', () => ({
+  ...jest.requireActual('../src/modules/open-settlement/dispute-outcome'),
+  loadDisputeRulingRecord: jest.fn(async () => ({ outcomeContent: {} })),
+  fromDisputeRulingRow: jest.fn(() => ({ outcome: { content: {} } })),
+}))
+jest.mock('../src/modules/open-settlement/dispatch-translation-guard', () => ({
+  ...jest.requireActual('../src/modules/open-settlement/dispatch-translation-guard'),
+  assertTranslationMatchesOutcome: jest.fn(),
+}))
 
 /**
  * Sails Core Implementation Program M8-R2 (Destination Authority
@@ -45,6 +56,7 @@ jest.mock('../src/config', () => ({
       trade: { defaultTimelockHours: 24 },
       settlement: { trustedArbitrators: [] },
       arkade: { seed: '' },
+      multisig: { network: 'testnet' },
       escrowCircuitBreaker: { failureThreshold: 1000, windowMs: 60_000, cooldownMs: 60_000 },
     }
   },
@@ -217,7 +229,7 @@ describe('escrow-pending-tx.ts — disputed disposition authority', () => {
     mockTradeFindUnique.mockResolvedValue(TRADE_ROW)
     mockDisputeFindFirst.mockResolvedValue(null)
     mockEscrowFindUnique.mockResolvedValue(escrowRow({ status: 'DISPUTED' }))
-    mockEscrowFundingEvidenceFindMany.mockResolvedValue([])
+    mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED' }]) // the deposit a release needs
     mockPendingTxFindUnique.mockResolvedValue(null)
     mockBuildUnsignedRelease.mockResolvedValue({ psbtBase64: 'psbt-stub', requiredSigners: [BUYER_ID] })
     mockPayoutAddressFindUnique.mockResolvedValue({ address: 'address-A', participantId: BUYER_ID, asset: 'BTC' })
@@ -339,7 +351,7 @@ describe('escrow-pending-tx.ts submitTransactionSignature() — Economic Disposi
     pendingTxStore = null
     signatureStore = []
     mockTradeFindUnique.mockResolvedValue(TRADE_ROW)
-    mockEscrowFundingEvidenceFindMany.mockResolvedValue([])
+    mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED' }]) // the deposit a release needs
     mockPendingTxFindUnique.mockImplementation(() => Promise.resolve(pendingTxStore))
     mockPayoutAddressFindUnique.mockResolvedValue({ address: 'address-A', participantId: BUYER_ID, asset: 'BTC' })
     mockBuildUnsignedRelease.mockResolvedValue({ psbtBase64: 'psbt-stub', requiredSigners: [BUYER_ID] })
@@ -385,14 +397,39 @@ describe('escrow-pending-tx.ts submitTransactionSignature() — Economic Disposi
 
     await expect(
       escrowService.submitTransactionSignature(ESCROW_ID, BUYER_ID, 'signed-psbt-buyer')
-    ).rejects.toThrow(/no longer current/)
+    ).rejects.toThrow(/no longer in force/)
 
+    expect(signatureStore).toEqual([]) // refused before it is kept, so it can never complete the round later
     expect(mockFinalizeRelease).not.toHaveBeenCalled()
     expect(mockEdaCreate).not.toHaveBeenCalled()
     // The atomic status claim must never have been reached — the pending
     // row and its signatures survive, exactly as a failed Gate should
     // leave them (retryable, not silently discarded).
     expect(mockEscrowUpdateMany).not.toHaveBeenCalled()
+  })
+
+  it("a round whose execution was already authorized still takes its signature after an appeal", async () => {
+    await createDisputedPending({ appealRound: 0, arbiterId: 'arbiter-1', ruling: 'RELEASE', authoritySignature: 'sig-0' })
+    mockFinalizeRelease.mockRejectedValueOnce(new Error('explorer unreachable')) // authorized, then the broadcast failed
+    await expect(escrowService.submitTransactionSignature(ESCROW_ID, BUYER_ID, 'signed-psbt-buyer')).rejects.toThrow()
+    const authorized = await mockEdaCreate.mock.results[0].value
+    mockEdaFindUnique.mockResolvedValue(authorized)
+    mockDisputeFindUniqueLive.mockResolvedValue({ id: 'dispute-1', status: 'APPEALED', appealRound: 1, arbiterId: 'arbiter-2', ruling: null, authoritySignature: null })
+
+    expect((await escrowService.submitTransactionSignature(ESCROW_ID, BUYER_ID, 'signed-psbt-buyer')).complete).toBe(true)
+    expect(mockEdaCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it("stores no round when it does not match the ruling's recorded outcome, or when the ruling has none", async () => {
+    const ruling = { appealRound: 0, arbiterId: 'arbiter-1', ruling: 'RELEASE', authoritySignature: 'sig-0' }
+    const guard = require('../src/modules/open-settlement/dispatch-translation-guard')
+    guard.assertTranslationMatchesOutcome.mockImplementationOnce(() => { throw new guard.TranslationGuardError(['other destination']) })
+    await expect(createDisputedPending(ruling)).rejects.toThrow(guard.TranslationGuardError)
+    expect(guard.assertTranslationMatchesOutcome.mock.calls[0][0]).toBe('psbt-stub')
+
+    require('../src/modules/open-settlement/dispute-outcome').loadDisputeRulingRecord.mockResolvedValueOnce(null)
+    await expect(createDisputedPending(ruling)).rejects.toThrow(/no recorded outcome/)
+    expect(mockPendingTxCreate).not.toHaveBeenCalled()
   })
 
   // CTO Gate R1 (#222) finding 1, required test 3/3 — an ambiguous legacy
@@ -432,7 +469,7 @@ describe('escrow-pending-tx.ts initiateRelease() — cooperative destination res
     mockEscrowUpdateMany.mockResolvedValue({ count: 1 })
     mockEscrowUpdate.mockResolvedValue(escrowRow({ status: 'COMPLETED' }))
     mockParticipantKeyFindMany.mockResolvedValue([])
-    mockEscrowFundingEvidenceFindMany.mockResolvedValue([])
+    mockEscrowFundingEvidenceFindMany.mockResolvedValue([{ kind: 'OBSERVED_CONFIRMED' }]) // the deposit a release needs
     mockPendingTxFindUnique.mockImplementation(() => Promise.resolve(pendingTxStore))
     mockBuildUnsignedRelease.mockResolvedValue({ psbtBase64: 'psbt-stub', requiredSigners: [BUYER_ID] })
   })

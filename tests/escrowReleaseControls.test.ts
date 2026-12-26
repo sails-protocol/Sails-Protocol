@@ -129,6 +129,7 @@ const mockTransaction = jest.fn(async (callback: (tx: unknown) => Promise<unknow
       findUnique: (...args: unknown[]) => mockEscrowFindUnique(...args),
       update: (...args: unknown[]) => mockEscrowUpdate(...args),
     },
+    trade: { findUnique: (...args: unknown[]) => mockTradeFindUnique(...args) },
     escrowFundingEvidence: { findMany: (...args: unknown[]) => mockEscrowFundingEvidenceFindMany(...args) },
     // Missão 11 Fase 9.7 — emitEscrowTransition() now does its own
     // escrowEvent existence-check-then-create INSIDE withEscrowFundingLock(),
@@ -580,6 +581,7 @@ describe('escrowService — ownership/IDOR checks (gap audit)', () => {
 
     it("Gen-2 with a complete spend recorded: refused by its own code GEN2_SPEND_RECORDED, never claimed (prazos v6 §2.4 item 4)", async () => {
       mockEscrowFindUnique.mockResolvedValue({ ...baseEscrow, type: 'MULTISIG_TAPROOT', status: 'FUNDS_LOCKED' })
+      mockEscrowFundingEvidenceFindMany.mockResolvedValueOnce([{ kind: 'OBSERVED_CONFIRMED' }]).mockResolvedValueOnce([{ kind: 'OBSERVED_CONFIRMED' }]) // before and under the lock
       mockGen2BroadcastFindUnique.mockReset().mockResolvedValue({ id: 'b-1' })
       await expect(escrowService.markPaymentSent('escrow-1', 'buyer-1')).rejects.toMatchObject({ statusCode: 409, code: 'GEN2_SPEND_RECORDED', message: expect.stringMatching(/already has a complete spend recorded/) })
       expect(mockEscrowUpdateMany).not.toHaveBeenCalled()

@@ -30,7 +30,10 @@
 import type { Prisma } from '@prisma/client'
 import { escrowFundingEvidenceRepository, type EscrowFundingEvidenceRepository } from './escrow-funding-evidence-repository'
 
-const TRUSTWORTHY_KINDS = new Set(['OBSERVED_CONFIRMED', 'RECONFIRMED'])
+/** Rails whose lock moves nothing: it reads a Bitcoin deposit already sent and records it. */
+export const DEPOSIT_RECORDING_TYPES: ReadonlySet<string> = new Set(['MULTISIG', 'MULTISIG_TAPROOT'])
+
+export const TRUSTWORTHY_KINDS = new Set(['OBSERVED_CONFIRMED', 'RECONFIRMED'])
 
 export class EscrowFundingEvidenceService {
   constructor(private readonly repo: EscrowFundingEvidenceRepository = escrowFundingEvidenceRepository) {}
@@ -57,6 +60,17 @@ export class EscrowFundingEvidenceService {
     if (evidence.length === 0) return false
     const last = evidence[evidence.length - 1]
     return !TRUSTWORTHY_KINDS.has(last.kind)
+  }
+
+  /**
+   * Whether a step that relies on the deposit (pay, mark as paid, release, split) must wait: a Bitcoin escrow with no
+   * evidence at all, or with evidence a reorg took back. Refund, dispute and what the chain already shows keep using
+   * isFundingUncertain: missing evidence never holds a deposit.
+   */
+  async isFundingUnproven(escrow: { id: string; type: string }, tx?: Prisma.TransactionClient): Promise<boolean> {
+    if (!DEPOSIT_RECORDING_TYPES.has(escrow.type)) return false
+    const last = (await this.repo.listForEscrow(escrow.id, tx)).slice(-1)[0]
+    return !last || !TRUSTWORTHY_KINDS.has(last.kind)
   }
 }
 

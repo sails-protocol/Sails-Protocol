@@ -47,10 +47,10 @@ describe("gen-2 Taproot escrow type sentinel", () => {
       'modules/open-settlement/dispute-dispatch.ts': 2,
       'modules/open-settlement/dispute-pending-reconciliation.ts': 1,
       'modules/open-settlement/dispute.service.ts': 1,
-      'modules/open-settlement/escrow-lifecycle.ts': 1,
-      'modules/open-settlement/escrow-pending-tx.ts': 10,
+      'modules/open-settlement/escrow-pending-tx.ts': 12,
+      'modules/open-settlement/escrow-funding-evidence.service.ts': 1, // DEPOSIT_RECORDING_TYPES, Gen-1 and Gen-2 alike
       'modules/open-settlement/escrow-providers.ts': 7,
-      'modules/open-settlement/escrow-settlement-reconciliation.service.ts': 4,
+      'modules/open-settlement/escrow-settlement-reconciliation.service.ts': 6, // +2: the interrupted-lock sweep reads Gen-1 here and Gen-2 through its own reader
       'modules/open-settlement/escrow.service.ts': 2,
       'modules/open-settlement/fee-activation-readiness.ts': 2,
       'modules/open-settlement/gen1-creation.ts': 1, // new Gen-1 creation closed by code
@@ -63,6 +63,7 @@ describe("gen-2 Taproot escrow type sentinel", () => {
       'modules/open-settlement/party-absence-signals.service.ts': 1,
       'modules/open-settlement/payout-destination-records.ts': 1,
       'modules/open-settlement/settlement-confirmations.ts': 1,
+      'modules/open-settlement/unilateral-revocation.ts': 2, // when one party may cancel: Gen-1 reads its deposit address here, Gen-2 its policy's
     })
   })
 
@@ -84,8 +85,10 @@ describe("gen-2 Taproot escrow type sentinel", () => {
       'modules/open-settlement/arbitration-policy.ts': 1, // fixed operator set (in its policy version)
       'modules/open-settlement/escrow.service.ts': 7, // +1 prazos v6: openDispute reads gen2SpendSeen only for a Gen-2 escrow // the create request type; created only when asked for by name and open; payment not confirmable once its spend is recorded; marked only after both payout addresses; skipped on purpose by the legacy expiry sweep
       'modules/open-settlement/settlement.routes.ts': 1, // the create route accepts the name; escrow.service.ts decides whether it may be created
+      'modules/open-settlement/escrow-funding-evidence.service.ts': 1, // DEPOSIT_RECORDING_TYPES: its lock only records a deposit
       'modules/open-settlement/escrow-providers.ts': 5, // REAL_ESCROW_TYPES, PRODUCTION_INELIGIBLE_TYPES, the provider that moves nothing, its zero-fee policy
       'modules/open-settlement/settlement-orchestrator.ts': 1, // excluded from auto-settlement
+      'modules/open-settlement/unilateral-revocation.ts': 2, // when one party may cancel: its deposit address is the policy's, read before the cancel
       // modules/open-liquidity/offer-capacity-release.ts: no longer named (L5 release disabled pending design: the cancel path reads no deposit address)
       'modules/open-settlement/multisig-release-reorg-sweep.ts': 3, // closed Gen-2 payouts are watched for reorgs; back-in-mempool is flagged for Gen-2, and for a Gen-1 refund (evidence and review); the depth a refund needs before its reserved capacity is asked back (3 for Gen-2, the fee policy's for Gen-1): it only records append-only evidence or declines the give-back, and neither moves funds nor decides a spend
     })

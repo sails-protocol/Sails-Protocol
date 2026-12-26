@@ -6,7 +6,7 @@ import { config } from '../../config'
 import { assertArbitrationPolicyCompatible, resolveArbitrationModeForImplementation, type ArbitrationMode } from './arbitration-policy'
 import { randomUUID as uuidv4 } from 'crypto'
 import { wdkSettlementProvider } from './wdk-settlement.provider'
-import { multisigProvider } from './multisig.provider'
+import { multisigProvider, type RecordedOutpoint } from './multisig.provider'
 import { lightningHodlProvider } from './lightning-hodl.provider'
 import { safeGuardEvmProvider } from './safe-guard-evm.provider'
 
@@ -138,8 +138,9 @@ export interface SettlementProvider {
   // EscrowFundingEvidence.OBSERVED_CONFIRMED row with real height data
   // when available, and simply omit it (still valid — see that model's
   // nullable columns) for every other provider.
-  lockFunds(escrow: EscrowRecord): Promise<{
-    txId: string; address: string; vout?: number; fundedAmount?: number
+  // `only`/`anyAmount`: the deposit-recording rails alone (multisig.provider.ts, gen2-escrow.service.ts).
+  lockFunds(escrow: EscrowRecord, only?: RecordedOutpoint, anyAmount?: boolean): Promise<{
+    txId: string; address: string; vout?: number; fundedAmount?: number; refundOnly?: true
     confirmedAtHeight?: number; tipHeightAtObservation?: number
   }>
   releaseFunds(escrow: EscrowRecord, toAddress: string): Promise<{ txId: string }>
@@ -185,7 +186,7 @@ const refuseGen2Movement = async (): Promise<never> => {
 const gen2TaprootProvider: SettlementProvider = {
   name: 'MULTISIG_TAPROOT',
   // D1: binds the exact funding outpoint. Loaded on use, so the many modules importing this file never load the Bitcoin code.
-  lockFunds: async (escrow) => (await import('./gen2-escrow.service')).gen2LockFunds(escrow as never),
+  lockFunds: async (escrow, only, anyAmount) => (await import('./gen2-escrow.service')).gen2LockFunds(escrow as never, only, anyAmount),
   releaseFunds: refuseGen2Movement, refundFunds: refuseGen2Movement, splitFunds: refuseGen2Movement,
 }
 
