@@ -2,16 +2,16 @@
  * Shell banner while the configured nó Sails cannot be reached (lib/nodeConnection.ts: a request got no response
  * at all; an HTTP error never shows it). "Tentar de novo" repeats one light read the Market already makes
  * (liquidity.discover, one offer) and, once the node answers, asks the shell to reload the page's data.
- * While shown, the same read also repeats quietly (lib/nodeRecovery.ts); the Market then reads its list again.
- * It hides on its own as soon as any request gets a response. Never in demo mode (no network there).
+ * After an outage the same read also repeats quietly until it answers (lib/nodeRecovery.ts); the Market then reads its
+ * list again. The banner hides on its own as soon as any request gets a response. Never in demo mode (no network there).
  */
 import { useEffect, useRef, useState } from 'react'
 import { WifiOff } from 'lucide-react'
 import { Alert } from '../ui/alert'
 import { Button } from '../ui/button'
 import { useNodeConnection } from '../../hooks/useNodeConnection'
-import { getNodeConnectionStatus } from '../../lib/nodeConnection'
-import { startQuietChecks } from '../../lib/nodeRecovery'
+import { getNodeConnectionStatus, subscribeNodeConnection } from '../../lib/nodeConnection'
+import { watchNodeReturn } from '../../lib/nodeRecovery'
 import { sailsClient } from '../../lib/sailsClient'
 import { isDemoMode } from '../../lib/demoMarkers'
 import { t } from '../../i18n'
@@ -23,6 +23,7 @@ export function NodeUnreachableBanner({ onReconnected }: { onReconnected: () => 
   const status = useNodeConnection()
   const [retrying, setRetrying] = useState(false)
   const asked = useRef(false)
+  const recovery = useRef<ReturnType<typeof watchNodeReturn> | null>(null)
   const shown = status === 'unreachable' && !isDemoMode()
 
   const retry = async () => {
@@ -32,17 +33,21 @@ export function NodeUnreachableBanner({ onReconnected }: { onReconnected: () => 
     await read()
     asked.current = false
     setRetrying(false)
-    if (getNodeConnectionStatus() === 'online') onReconnected()
+    if (getNodeConnectionStatus() !== 'online') return
+    recovery.current?.cancel()
+    onReconnected()
   }
 
   useEffect(() => {
-    if (!shown) return
-    return startQuietChecks({
+    if (isDemoMode()) return
+    const watch = watchNodeReturn({
       read,
       answered: () => getNodeConnectionStatus() === 'online',
       skip: () => document.hidden || !navigator.onLine || asked.current,
-    })
-  }, [shown])
+    }, () => getNodeConnectionStatus() === 'unreachable', subscribeNodeConnection)
+    recovery.current = watch
+    return watch.stop
+  }, [])
 
   return (
     // Polite and always mounted, so the message is announced when it appears without interrupting.

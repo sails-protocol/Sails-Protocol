@@ -89,6 +89,32 @@ describe('watchYourTurn', () => {
     expect(getTrades).toHaveBeenCalledTimes(1)
   })
 
+  it.each([['opens a form', { pathname: '/trades/offers/new' }], ['opens a dialog or types', { busy: true }]])('asks nothing more when the person %s during a reading, and keeps the last number', async (_, where) => {
+    await settle()
+    const list = { trades: [trade(), trade()], total: 2, hasMore: true }
+    let answer: (v: unknown) => void = () => {}
+    getTrades.mockReturnValue(new Promise((r) => { answer = r }))
+    await jest.advanceTimersByTimeAsync(EVERY_MS)
+    getTrades.mockClear(); getEscrow.mockClear()
+    Object.assign(at, where)
+    answer(list)
+    await settle()
+    expect([getTrades.mock.calls.length, getEscrow.mock.calls.length]).toEqual([0, 0])
+    expect(getYourTurn()).toEqual(exact(1))
+  })
+
+  it('reads no escrow when a form opens while the last page is on its way', async () => {
+    await settle()
+    let answer: (v: unknown) => void = () => {}
+    getTrades.mockReturnValue(new Promise((r) => { answer = r }))
+    await jest.advanceTimersByTimeAsync(EVERY_MS)
+    getEscrow.mockClear()
+    at.pathname = '/trades/offers/new'
+    answer({ trades: [trade()], total: 1, hasMore: false })
+    await settle()
+    expect(getEscrow).not.toHaveBeenCalled()
+  })
+
   it('reads on the Trades list, and again once the person leaves the field', async () => {
     await settle()
     Object.assign(at, { pathname: '/trades', busy: true })

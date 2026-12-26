@@ -41,12 +41,13 @@ export function startQuietChecks({ read, answered, skip }: QuietChecks): () => v
     reading = true
     await read()
     reading = false
-    // The answer itself hides the banner, which stops these checks before this line: announce it anyway.
+    // Stopped while this read was on its way: the return was already handled, so it is not announced twice.
+    if (stopped) return
     if (answered()) {
       lastReturnAt = Date.now()
       stopped = true
       listeners.forEach((l) => l())
-    } else if (!stopped) schedule()
+    } else schedule()
   }
 
   schedule()
@@ -54,6 +55,24 @@ export function startQuietChecks({ read, answered, skip }: QuietChecks): () => v
     stopped = true
     clearTimeout(timer)
   }
+}
+
+/**
+ * Checks from the moment the node is away until its own read answers. Another request that succeeds first hides the
+ * banner but does not end the checks, or a list that failed would stay failed. `cancel` is for a return already handled.
+ */
+export function watchNodeReturn(checks: QuietChecks, away: () => boolean, subscribe: (listener: () => void) => () => void): { cancel: () => void; stop: () => void } {
+  let end: (() => void) | null = null
+  const cancel = () => {
+    end?.()
+    end = null
+  }
+  const look = () => { if (!end && away()) end = startQuietChecks(checks) }
+  // Announced: these checks are over. If the node dropped again meanwhile, the next ones start at once.
+  const unhear = subscribeNodeReturn(() => { end = null; look() })
+  const unwatch = subscribe(look)
+  look()
+  return { cancel, stop: () => { unwatch(); unhear(); cancel() } }
 }
 
 /** Called when the node answers again after an outage, without the person asking. */

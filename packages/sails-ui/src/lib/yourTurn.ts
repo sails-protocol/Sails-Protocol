@@ -27,11 +27,15 @@ const MAX_ESCROWS = 10
 export const EVERY_MS = 60_000
 export const MIN_GAP_MS = 30_000
 
-/** Null when an escrow that decides the number could not be read; rejects when the trades themselves could not. */
-export async function countYourTurn(userId: string): Promise<YourTurn | null> {
+/**
+ * Null when an escrow that decides the number could not be read; rejects when the trades themselves could not.
+ * `goOn` is asked before each further request; undefined when it said no and the reading was left unfinished.
+ */
+export async function countYourTurn(userId: string, goOn: () => boolean = () => true): Promise<YourTurn | null | undefined> {
   const active: Trade[] = []
   let more = false
   for (let page = 0; page < MAX_PAGES; page++) {
+    if (page > 0 && !goOn()) return undefined
     const { trades, hasMore } = await sailsClient.openp2p.getTrades({ limit: PAGE, offset: page * PAGE })
     active.push(...trades.filter((trade) => WAITING.includes(trade.status)))
     more = hasMore && trades.length > 0
@@ -39,6 +43,7 @@ export async function countYourTurn(userId: string): Promise<YourTurn | null> {
   }
   const withEscrow = active.filter((trade) => trade.escrowId)
   if (withEscrow.length > MAX_ESCROWS) more = true
+  if (withEscrow.length > 0 && !goOn()) return undefined
   const statuses = new Map<string, EscrowStatus>()
   try {
     await Promise.all(withEscrow.slice(0, MAX_ESCROWS).map(async (trade) => {
@@ -82,13 +87,17 @@ export function watchYourTurn(userId: string, where: () => { pathname: string; v
   let stopped = false
   let running = false
   let last = -Infinity
+  const free = () => {
+    const { pathname, busy } = where()
+    return !stopped && !busy && !isForm(pathname)
+  }
   const read = () => {
-    const { pathname, visible, busy } = where()
-    if (stopped || running || !visible || busy || isForm(pathname) || Date.now() - last < MIN_GAP_MS) return
+    if (running || !free() || !where().visible || Date.now() - last < MIN_GAP_MS) return
     running = true
     last = Date.now()
-    countYourTurn(userId)
-      .then((turn) => { if (!stopped) setYourTurn(turn) }, () => { if (!stopped) setYourTurn(null) })
+    // Left unfinished because the person started something: the last number stays.
+    countYourTurn(userId, free)
+      .then((turn) => { if (!stopped && turn !== undefined) setYourTurn(turn) }, () => { if (!stopped) setYourTurn(null) })
       .finally(() => { running = false })
   }
   read()
