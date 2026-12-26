@@ -361,6 +361,13 @@ function reputationOf(p: Participant): ReputationScore {
   }
 }
 const tradeWithOffer = (t: Trade): Trade => ({ ...t, offer: state.offers.find((o) => o.id === t.offerId) })
+// Same rule as trade.service.ts tradeAsReadBy(): the offer's owner always reads its payment details, the other party from the lock until the end.
+const tradeAsReadBy = (t: Trade, viewerId: string): Trade => {
+  const escrow = state.escrows.find((e) => e.id === t.escrowId) ?? null
+  const read = { ...tradeWithOffer(t), escrow }
+  const open = ['PENDING', 'ACTIVE', 'DISPUTED'].includes(t.status) && ['FUNDS_LOCKED', 'PAYMENT_PENDING', 'DISPUTED', 'EXPIRED'].includes(escrow?.status ?? '')
+  return !read.offer || read.offer.userId === viewerId || open ? read : { ...read, offer: { ...read.offer, paymentDetails: null } }
+}
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T
 
 // Any key logs in as the same demo participant, so history survives a login with another passphrase.
@@ -843,7 +850,7 @@ export function installDemoBackend() {
       const t = findTrade(id)
       // Same as the real route: trade parties only (an assigned arbiter reads the escrow/dispute, not the trade).
       if (!isParty(t, needMe())) throw notFound('Trade')
-      return clone(tradeWithOffer(t))
+      return clone(tradeAsReadBy(t, needMe()))
     },
     // Same rules as trade.service.ts updateStatus: parties only, from PENDING/ACTIVE, refused once an escrow governs the trade.
     async updateTradeStatus(id, status) {
@@ -853,7 +860,7 @@ export function installDemoBackend() {
       if (!allowed.includes(status) || t.escrowId) throw new Error('Esta negociação não pode mais ser alterada manualmente (exemplo).')
       Object.assign(t, { status, updatedAt: now() }, status === 'CANCELLED' ? { cancelledAt: now() } : {})
       save()
-      return clone(tradeWithOffer(t))
+      return clone(tradeAsReadBy(t, needMe()))
     },
     async getMessages(tradeId) {
       const items = clone(state.messages.filter((m) => m.tradeId === tradeId))

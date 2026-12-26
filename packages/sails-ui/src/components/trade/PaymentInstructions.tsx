@@ -2,9 +2,9 @@
  * Layer A: where the fiat payment goes. The host passes the method label,
  * the offer's free-text details and the visibility from deriveTradeState():
  * hidden until the escrow status records the funds as locked (buyer), muted
- * and collapsed once it is no longer an instruction to act on. This only
- * defers presentation on the recorded status (the API returns the details
- * from trade start); it is not access control nor a funding guarantee.
+ * and collapsed once it is no longer an instruction to act on. The access
+ * rule is the node's: the other party reads the offer's details only from
+ * the recorded lock until the trade ends. Not a funding guarantee.
  */
 import { CopyButton } from '../ui/CopyButton'
 import { SafetyNote } from '../ui/SafetyNote'
@@ -18,11 +18,14 @@ interface Props {
   visibility: InstructionsVisibility
   methodLabel: string
   details: string | null
+  /** The details are being read again: no answer yet, so nothing is said about them missing. */
+  loading?: boolean
   /** Inside the current-stage card: a divided section, not a box in a box. */
   embedded?: boolean
 }
 
-function Details({ viewer, details }: { viewer: Props['viewer']; details: string | null }) {
+function Details({ viewer, details, loading }: Pick<Props, 'viewer' | 'details' | 'loading'>) {
+  if (loading) return <p role="status" className="text-sm text-brand-text-secondary">{t('trade.payment.loadingDetails')}</p>
   if (!details) {
     // A safety warning (no details means no paying), not plain body text.
     return (
@@ -39,7 +42,7 @@ function Details({ viewer, details }: { viewer: Props['viewer']; details: string
   )
 }
 
-export function PaymentInstructions({ viewer, visibility, methodLabel, details, embedded = false }: Props) {
+export function PaymentInstructions({ viewer, visibility, methodLabel, details, loading, embedded = false }: Props) {
   const title = t(viewer === 'buyer' ? 'trade.payment.titleBuyer' : 'trade.payment.titleSeller', { method: methodLabel })
 
   if (visibility === 'inactive') {
@@ -48,7 +51,7 @@ export function PaymentInstructions({ viewer, visibility, methodLabel, details, 
         <summary className="min-h-11 cursor-pointer text-sm text-brand-text-secondary flex items-center">
           {title} <span className="ml-1">{t('trade.payment.noPendingAction')}</span>
         </summary>
-        <div className="mt-2"><Details viewer={viewer} details={details} /></div>
+        <div className="mt-2"><Details viewer={viewer} details={details} loading={loading} /></div>
       </details>
     )
   }
@@ -63,7 +66,7 @@ export function PaymentInstructions({ viewer, visibility, methodLabel, details, 
           </p>
         ) : (
           <>
-            <Details viewer={viewer} details={details} />
+            <Details viewer={viewer} details={details} loading={loading} />
             {viewer === 'buyer' && details && (
               <SafetyNote className="mt-3">
                 {t('trade.payment.safety')}{' '}
