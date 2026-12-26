@@ -87,6 +87,17 @@ const MANUAL_TRADE_TRANSITIONS: Record<string, Array<'ACTIVE' | 'CANCELLED'>> = 
 const withoutCancelledAddress = <T extends { status: string; escrow: Parameters<typeof hideCancelledAddress>[1] }>(trade: T): T =>
   ({ ...trade, escrow: hideCancelledAddress(trade.status, trade.escrow) })
 
+// The states in which the other party reads the Offer's payment details. Lists of what allows: anything else, new states included, reads null.
+const PAYMENT_DETAILS_TRADE = new Set(['PENDING', 'ACTIVE', 'DISPUTED'])
+const PAYMENT_DETAILS_ESCROW = new Set(['FUNDS_LOCKED', 'PAYMENT_PENDING', 'DISPUTED', 'EXPIRED'])
+
+/** One trade as `viewerId` reads it: the Offer's owner always sees its payment details; anyone else only in the states above. */
+const tradeAsReadBy = <T extends Parameters<typeof withoutCancelledAddress>[0] & { escrow: { status: string } | null; offer: { userId: string; paymentDetails: string | null } }>(trade: T, viewerId?: string): T => {
+  const read = withoutCancelledAddress(trade)
+  if (viewerId === trade.offer.userId || (PAYMENT_DETAILS_TRADE.has(trade.status) && PAYMENT_DETAILS_ESCROW.has(trade.escrow?.status ?? ''))) return read
+  return { ...read, offer: { ...trade.offer, paymentDetails: null } }
+}
+
 export class TradeService {
   constructor(private readonly repo: TradeRepository = tradeRepository) {}
 
@@ -297,10 +308,10 @@ export class TradeService {
     const owner = await this.repo.findByTradeIntentId(intentId)
     if (owner) {
       if (participantId !== owner.buyerId && participantId !== owner.sellerId) throw notFound()
-      return withoutCancelledAddress(owner)
+      return tradeAsReadBy(owner, participantId)
     }
     const mine = await this.repo.findByIntentIdForParticipant(intentId, participantId)
-    if (mine.length === 1) return withoutCancelledAddress(mine[0])
+    if (mine.length === 1) return tradeAsReadBy(mine[0], participantId)
     if (mine.length > 1) {
       throw new AppError(`Intent ${intentId} resolves to ${mine.length} of your trades`, 409, 'AMBIGUOUS_INTENT', { tradeIds: mine.map((t) => t.id) })
     }
@@ -315,10 +326,12 @@ export class TradeService {
   // rest of Offer comes along for free via the relation, same low-risk
   // tradeoff every other `include` this shape makes (see
   // trade-repository.ts's findByIdWithDetails()).
-  async getTrade(tradeId: string) {
+  // The details are null for the other party until the escrow is locked, and again once the trade is finished
+  // (tradeAsReadBy() above). Without `viewerId` (callers that only check who the parties are) they are null too.
+  async getTrade(tradeId: string, viewerId?: string) {
     const trade = await this.repo.findByIdWithDetails(tradeId)
     if (!trade) throw new NotFoundError('Trade', tradeId)
-    return withoutCancelledAddress(trade)
+    return tradeAsReadBy(trade, viewerId)
   }
 
   // trade.routes.ts's own /reconcile handler and chat.routes.ts's 3 call

@@ -653,11 +653,11 @@ export class LiquidityRouter {
   // and `User.createdAt` are dropped entirely — neither canonical view
   // exposes them, and no separate product decision has expanded them.
   //
-  // `paymentDetails` remains reachable exactly once a trade actually
-  // forms, via the already-authorized path (tradeService.getTrade(),
+  // `paymentDetails` is read through a trade (tradeService.getTrade(),
   // gated by requireAuth + an explicit buyer/seller ownership check —
-  // trade.routes.ts's own GET /v1/openp2p/trades/:id, SECURITY_AUDIT_REPORT.md
-  // §2) — unchanged by this remediation.
+  // trade.routes.ts's own GET /v1/openp2p/trades/:id): by the Offer's owner
+  // always, by the other party only while the escrow is locked and the
+  // trade is not finished (trade.service.ts's tradeAsReadBy()).
   async getOffer(offerId: string): Promise<PublicOfferDetail> {
     const offer = await prisma.offer.findUnique({
       where: { id: offerId },

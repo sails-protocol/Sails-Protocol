@@ -2866,6 +2866,8 @@ esta rota específica:**
 real a um comprador/vendedor autenticado e real, e continua rejeitando
 um não-participante autenticado (403) e um chamador não-autenticado
 (401) — nenhuma mudança de comportamento nesse caminho.
+*Atualizado em 2026-12-25:* a leitura por esse caminho acompanha o estado do
+escrow; a regra atual está em `docs/API_REFERENCE.md`, `GET /v1/openp2p/trades/:id`.
 
 **Evidência real, testes adversariais novos
 (`tests/publicOfferDetailDisclosure.test.ts`, 11 testes):**

@@ -111,6 +111,9 @@ export interface Trade {
   // the Offer this Trade was accepted from, so a caller mid-trade can
   // still see paymentMethod/paymentDetails (where to actually send fiat)
   // without having to have kept the OfferDetail page's own fetch around.
+  // paymentDetails is null for the party that does not own the Offer until
+  // the escrow is locked, and again once the trade is finished: read the
+  // trade again when the escrow's status changes.
   // Optional because trade()'s create response doesn't include it.
   offer?: Offer
   // Only populated by openp2p.getTrades(): the release/refund transaction, which also carries the Protocol Fee output.

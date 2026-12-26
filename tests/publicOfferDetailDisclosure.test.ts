@@ -9,10 +9,9 @@
  * wallet instructions) — to any caller who could guess or enumerate an
  * offer id, with no trade ever having formed. This file is the
  * adversarial regression suite for the fix: an explicit
- * PublicOfferDetail projection (liquidity.service.ts), and confirms the
- * already-authorized path (GET /v1/openp2p/trades/:id, gated by
- * requireAuth + an explicit buyer/seller ownership check,
- * SECURITY_AUDIT_REPORT.md §2) is unaffected.
+ * PublicOfferDetail projection (liquidity.service.ts), and the table of
+ * who reads the details through a trade (trade.service.ts's
+ * tradeAsReadBy()), on every read of one trade.
  */
 export {} // forces this file to be a module (no top-level import/export
 // otherwise) so its top-level consts don't leak into the shared global
@@ -52,6 +51,7 @@ jest.mock('@scure/btc-signer', () => ({ Transaction: { fromPSBT: jest.fn() } }))
 const mockOfferFindUnique = jest.fn()
 const mockOfferFindMany = jest.fn()
 const mockTradeFindUnique = jest.fn()
+const mockTradeFindMany = jest.fn()
 jest.mock('../src/common/database', () => ({
   prisma: {
     offer: {
@@ -60,6 +60,7 @@ jest.mock('../src/common/database', () => ({
     },
     trade: {
       findUnique: (...args: unknown[]) => mockTradeFindUnique(...args),
+      findMany: (...args: unknown[]) => mockTradeFindMany(...args),
     },
   },
 }))
@@ -81,6 +82,8 @@ jest.mock('../src/common/redis', () => ({
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { buildApp } = require('../src/app')
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { tradeService } = require('../src/modules/open-p2p/trade.service')
 
 async function authedSession(participantId: string): Promise<string> {
   const token = `session-${participantId}`
@@ -224,59 +227,74 @@ describe('Public OfferDetail disclosure boundary (Technical Debt #61)', () => {
     })
   })
 
-  describe('GET /v1/openp2p/trades/:id — the authorized paymentDetails path, unaffected', () => {
-    const tradeRow = {
-      id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'ACTIVE',
-      escrow: null, messages: [],
-      offer: fullOfferRow({ paymentDetails: 'PIX key: seller@example.com' }),
+  // One address per request: the node limits requests per address and minute, and the table below is larger than that.
+  let requests = 0
+  const get = (url: string, headers: Record<string, string> = {}) =>
+    app.inject({ method: 'GET', url, headers, remoteAddress: `10.0.${requests >> 8}.${requests++ & 255}` })
+
+  // The three reads of one trade: by id, by the trade's own Intent, and by the Offer's Intent.
+  const READS: Array<[string, string, (row: unknown) => void]> = [
+    ['by id', '/v1/openp2p/trades/trade-1', (row) => mockTradeFindUnique.mockResolvedValueOnce(row)],
+    ["by the trade's own Intent", '/v1/openp2p/trades/by-intent/intent-t', (row) => mockTradeFindUnique.mockResolvedValueOnce(row)],
+    ["by the Offer's Intent", '/v1/openp2p/trades/by-intent/intent-o', (row) => { mockTradeFindUnique.mockResolvedValueOnce(null); mockTradeFindMany.mockResolvedValueOnce([row]) }],
+  ]
+
+  describe.each(READS)("who reads an Offer's paymentDetails in a trade, %s", (_name, url, serve) => {
+    const DETAILS = 'PIX key: owner@example.com'
+    const tradeRow = (side: string, escrow: string | null, status: string) => ({
+      id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', status, messages: [],
+      escrow: escrow && { id: 'escrow-1', type: 'MULTISIG', status: escrow, multisigAddr: null, txLockId: null },
+      offer: fullOfferRow({ side, userId: side === 'SELL' ? 'seller-1' : 'buyer-1', paymentDetails: DETAILS }),
+    })
+    const read = async (who: string, row: unknown) => {
+      serve(row)
+      return get(url, { authorization: `Bearer ${await authedSession(who)}` })
     }
+    // [escrow, trade, what the party that does not own the Offer reads]
+    const STATES: Array<[string | null, string, string | null]> = [
+      [null, 'PENDING', null], [null, 'ACTIVE', null], ['CREATED', 'ACTIVE', null],
+      ['FUNDS_LOCKED', 'PENDING', DETAILS], ['FUNDS_LOCKED', 'ACTIVE', DETAILS], ['PAYMENT_PENDING', 'ACTIVE', DETAILS],
+      ['DISPUTED', 'DISPUTED', DETAILS], ['EXPIRED', 'ACTIVE', DETAILS],
+      ['COMPLETED', 'COMPLETED', null], ['COMPLETED', 'ACTIVE', null], ['REFUNDED', 'CANCELLED', null], ['REFUNDED', 'ACTIVE', null], ['SPLIT', 'COMPLETED', null], ['SPLIT', 'DISPUTED', null],
+      [null, 'CANCELLED', null], ['FUNDS_LOCKED', 'CANCELLED', null], ['DISPUTED', 'CANCELLED', null],
+      ['SOME_NEW_STATE', 'ACTIVE', null], ['FUNDS_LOCKED', 'SOME_NEW_STATE', null],
+    ]
 
-    it('a real participant (buyer) still receives the real paymentDetails', async () => {
-      const token = await authedSession('buyer-1')
-      mockTradeFindUnique.mockResolvedValueOnce(tradeRow)
-
-      const res = await app.inject({
-        method: 'GET', url: '/v1/openp2p/trades/trade-1',
-        headers: { authorization: `Bearer ${token}` },
+    describe.each([['SELL', 'seller-1', 'buyer-1'], ['BUY', 'buyer-1', 'seller-1']])('%s Offer', (side, owner, other) => {
+      it.each(STATES)('escrow %s, trade %s: the other party reads %s', async (escrow, status, expected) => {
+        const res = await read(other, tradeRow(side, escrow, status))
+        expect(res.statusCode).toBe(200)
+        const offer = JSON.parse(res.body).data.offer
+        expect(offer.paymentDetails).toBe(expected)
+        expect(offer.paymentMethod).toBe('PIX')
+        if (expected === null) expect(res.body).not.toContain('owner@example.com')
       })
 
-      expect(res.statusCode).toBe(200)
-      expect(JSON.parse(res.body).data.offer.paymentDetails).toBe('PIX key: seller@example.com')
-    })
-
-    it('a real participant (seller) still receives the real paymentDetails', async () => {
-      const token = await authedSession('seller-1')
-      mockTradeFindUnique.mockResolvedValueOnce(tradeRow)
-
-      const res = await app.inject({
-        method: 'GET', url: '/v1/openp2p/trades/trade-1',
-        headers: { authorization: `Bearer ${token}` },
+      it.each(STATES)('escrow %s, trade %s: the owner always reads them', async (escrow, status) => {
+        const res = await read(owner, tradeRow(side, escrow, status))
+        expect(res.statusCode).toBe(200)
+        expect(JSON.parse(res.body).data.offer.paymentDetails).toBe(DETAILS)
       })
-
-      expect(res.statusCode).toBe(200)
-      expect(JSON.parse(res.body).data.offer.paymentDetails).toBe('PIX key: seller@example.com')
     })
 
-    it('an authenticated non-participant is rejected with 403 and never receives paymentDetails', async () => {
-      const token = await authedSession('stranger-1')
-      mockTradeFindUnique.mockResolvedValueOnce(tradeRow)
-
-      const res = await app.inject({
-        method: 'GET', url: '/v1/openp2p/trades/trade-1',
-        headers: { authorization: `Bearer ${token}` },
-      })
-
-      expect(res.statusCode).toBe(403)
-      expect(res.body).not.toContain('seller@example.com')
+    it('refuses a non-participant and an unauthenticated caller, without the details', async () => {
+      // The Offer's Intent query is scoped to the caller, so a stranger's own list is empty.
+      const row = tradeRow('SELL', 'FUNDS_LOCKED', 'ACTIVE')
+      if (url.endsWith('intent-o')) { mockTradeFindUnique.mockResolvedValueOnce(null); mockTradeFindMany.mockResolvedValueOnce([]) } else serve(row)
+      const stranger = await get(url, { authorization: `Bearer ${await authedSession('stranger-1')}` })
+      expect(stranger.statusCode).toBe(url.includes('by-intent') ? 404 : 403)
+      expect(stranger.body).not.toContain('owner@example.com')
+      const nobody = await get(url)
+      expect(nobody.statusCode).toBe(401)
+      expect(nobody.body).not.toContain('owner@example.com')
     })
+  })
 
-    it('an unauthenticated caller is rejected with 401 and never receives paymentDetails', async () => {
-      mockTradeFindUnique.mockResolvedValueOnce(tradeRow)
-
-      const res = await app.inject({ method: 'GET', url: '/v1/openp2p/trades/trade-1' })
-
-      expect(res.statusCode).toBe(401)
-      expect(res.body).not.toContain('seller@example.com')
+  it('a read of a trade without saying who reads it carries no details', async () => {
+    mockTradeFindUnique.mockResolvedValueOnce({
+      id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'ACTIVE', escrow: null, messages: [],
+      offer: fullOfferRow({ userId: 'seller-1', paymentDetails: 'PIX key: owner@example.com' }),
     })
+    expect((await tradeService.getTrade('trade-1')).offer.paymentDetails).toBeNull()
   })
 })

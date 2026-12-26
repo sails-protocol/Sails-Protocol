@@ -490,6 +490,29 @@ describe('E21 slice 1 — transactional, idempotent trade admission (real Postgr
     expect((await http('GET', url, stranger.id)).status).toBe(404)
   })
 
+  it("the Offer's payment details: read by its owner, by the other party only once the escrow is locked, and in no other output of the trade", async () => {
+    pg.requirePostgres('payment details')
+    const [seller, buyer] = [await user(), await user()]
+    const details = `account ${randomUUID()}`
+    const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: '0.001', maxAmount: '1', paymentMethod: 'OTHER', paymentDetails: details })
+    const created = await http('POST', '/v1/openp2p/trades', buyer.id, { offerId: offer.id, amount: '0.001' })
+    expect(created.status).toBe(201)
+    const trade = created.body.data
+    const reads = [`/v1/openp2p/trades/${trade.id}`, `/v1/openp2p/trades/by-intent/${trade.tradeIntentId}`, `/v1/openp2p/trades/by-intent/${offer.intentId}`]
+    const readBy = async (who: string) => Promise.all(reads.map(async (url) => (await http('GET', url, who)).body.data.offer.paymentDetails))
+
+    expect(await readBy(seller.id)).toEqual([details, details, details])
+    expect(await readBy(buyer.id)).toEqual([null, null, null])
+    await lockEscrow(trade)
+    expect(await readBy(buyer.id)).toEqual([details, details, details])
+
+    const list = await http('GET', '/v1/openp2p/trades', buyer.id)
+    expect(list.body.data.trades.map((x: any) => x.id)).toContain(trade.id)
+    const events = await prisma.durableEventRecord.findMany({ where: { correlationId: { in: [trade.id, offer.id, offer.intentId, trade.tradeIntentId] } } })
+    expect(events.length).toBeGreaterThan(0)
+    for (const output of [created.raw, list.raw, JSON.stringify(events)]) expect(output).not.toContain(details)
+  })
+
   // ─── F-1: DELETE /v1/intents/:id — 403 before 409 INTENT_BOUND, 404 unknown, 200 free ───────────────────────
   it('F-1 — non-owner 403 (never learns the binding), owner of a bound Intent 409 INTENT_BOUND, unknown 404, free Intent 200', async () => {
     pg.requirePostgres('F-1')
