@@ -158,5 +158,7 @@ export function tradeNetwork(trade: { network?: string | null; asset: AssetType 
   const recorded = trade.network?.trim()
   if (!recorded) return { label: typed && NETWORK_LABEL[typed], matches: typed !== null }
   const key = recorded.toLowerCase()
-  return { label: (NETWORK_LABEL as Partial<Record<string, string>>)[key] ?? recorded, matches: key === typed }
+  // Own keys only: the recorded value is free text, and an unknown name is shown as it was recorded.
+  const known = Object.prototype.hasOwnProperty.call(NETWORK_LABEL, key)
+  return { label: known ? NETWORK_LABEL[key as CatalogNetwork] : recorded, matches: key === typed }
 }

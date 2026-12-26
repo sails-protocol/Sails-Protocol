@@ -124,7 +124,7 @@ describe('tradeNetwork: the network a trade shows', () => {
   it('a recorded network that disagrees with the asset type still wins, without the network logo', () => {
     expect(tradeNetwork({ asset: 'USDT_TRC20', network: 'ethereum' })).toEqual({ label: 'Ethereum', matches: false })
     expect(tradeNetwork({ asset: 'BTC', network: 'regtest' })).toEqual({ label: 'regtest', matches: false })
-    expect(tradeNetwork({ asset: 'BTC', network: 'constructor' }).matches).toBe(false)
+    for (const network of ['__proto__', 'constructor']) expect(tradeNetwork({ asset: 'BTC', network })).toEqual({ label: network, matches: false })
   })
 
   it('with nothing recorded, the asset type gives only the chain name, never mainnet or testnet', () => {
