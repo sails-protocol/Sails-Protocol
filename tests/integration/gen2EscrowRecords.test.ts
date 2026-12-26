@@ -8,6 +8,7 @@ import { HDKey } from '@scure/bip32'
 import { createPostgresIntegrationHarness } from './postgresTestHarness'
 import { registerTestParticipantWithKey, closeTestRedis } from './identityTestHelpers'
 import { commitTradePair, acceptedEnvelopeFor } from './helpers/committedPairFixture'
+import { sweepRound } from './helpers/sweepRound'
 
 // No explorer in this lane: the amount floor (tested in gen2Floor.test.ts and on regtest) passes every amount here.
 jest.mock('../../src/modules/open-settlement/gen2-floor', () => ({ ...jest.requireActual('../../src/modules/open-settlement/gen2-floor'), assertGen2AmountViable: async () => undefined }))
@@ -117,7 +118,7 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
 
   it("a cancelled trade whose address is paid before every proof exists is reported for review, and an empty address is not", async () => {
     pg.requirePostgres('paid before the proofs')
-    const { reconcileInterruptedLocks, resetInterruptedLockCursor } = require('../../src/modules/open-settlement/escrow-settlement-reconciliation.service')
+    const { reconcileInterruptedLocks } = require('../../src/modules/open-settlement/escrow-settlement-reconciliation.service')
     const e = await newEscrow()
     for (const role of ['BUYER', 'SELLER', 'ARBITER_1', 'ARBITER_2', 'ARBITER_3']) await e.register(role)
     const { address } = await prisma.gen2EscrowPolicy.findUniqueOrThrow({ where: { escrowId: e.escrow.id } })
@@ -130,8 +131,7 @@ describe("gen-2 Taproot escrow records (real PostgreSQL)", () => {
     }) as typeof fetch
     const reported = async () => {
       const report = { depositsRecovered: [], requiresManualReview: [] as Array<{ escrowId: string }>, alreadyClaimedConcurrently: [], failed: [] }
-      resetInterruptedLockCursor()
-      await reconcileInterruptedLocks(report, 0)
+      await sweepRound(prisma, () => false, () => reconcileInterruptedLocks(report, 0))
       return report.requiresManualReview.map((r) => r.escrowId)
     }
     try {

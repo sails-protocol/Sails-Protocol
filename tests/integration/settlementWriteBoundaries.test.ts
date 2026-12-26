@@ -10,6 +10,7 @@ import { closeTestRedis } from './identityTestHelpers'
 import { cancelledByAnEarlierVersion } from './helpers/priorVersionState'
 import { atTransitionWrite } from './helpers/heldTransition'
 import { legacyEscrowSeed } from './helpers/legacyEscrowSeed'
+import { sweepRound } from './helpers/sweepRound'
 import { newChain, explorer, buildCooperative, type Chain } from './pendingRoundLifecycleHarness'
 
 describe('Settlement write boundaries (real PostgreSQL)', () => {
@@ -192,7 +193,7 @@ describe('Settlement write boundaries (real PostgreSQL)', () => {
     expect(await tradeStatus(c.trade.id)).toBe('CANCELLED')
     expect(await recorded(c.escrow.id)).toEqual({ status: 'CREATED', deposit: null, evidence: 0, transitions: 0 })
 
-    await reconciler.reconcilePendingSettlements({ projectionGraceMs: 0 })
+    await sweepRound(prisma, async () => (await recorded(c.escrow.id)).deposit !== null)
     expect(await recorded(c.escrow.id)).toEqual({ status: 'FUNDS_LOCKED', deposit: c.funding, evidence: 1, transitions: 1 })
     expect(await tradeStatus(c.trade.id)).toBe('CANCELLED')
     expect(await capacity()).toEqual(['RESERVED'])
@@ -214,15 +215,14 @@ describe('Settlement write boundaries (real PostgreSQL)', () => {
     expect((await recorded(c.escrow.id)).status).toBe('CREATED')
   })
 
-  it("a deposit of another amount does not hold the cancellation, never funds the escrow and is reported on every pass", async () => {
+  it("a deposit of another amount does not hold the cancellation, never funds the escrow and is reported on every round of the sweep", async () => {
     pg.requirePostgres('other amount')
     const c = await unlocked('other-amount')
     depositsAre([{ txid: 'a4'.repeat(32), value: 546 }])
     await cancel(c)
     expect(await tradeStatus(c.trade.id)).toBe('CANCELLED')
-    for (let pass = 0; pass < 2; pass++) {
-      const report = await reconciler.reconcilePendingSettlements({ projectionGraceMs: 0 })
-      expect(report.requiresManualReview.map((r: { escrowId: string }) => r.escrowId)).toContain(c.escrow.id)
+    for (let round = 0; round < 2; round++) {
+      expect(await sweepRound(prisma, (report) => report.requiresManualReview.some((r) => r.escrowId === c.escrow.id))).toBe(true)
       expect(await recorded(c.escrow.id)).toEqual({ status: 'CREATED', deposit: null, evidence: 0, transitions: 0 })
     }
   })
@@ -411,7 +411,7 @@ describe('Settlement write boundaries (real PostgreSQL)', () => {
     const events = () => prisma.escrowEvent.findMany({ where: { escrowId: c.escrow.id }, orderBy: { createdAt: 'asc' }, select: { id: true } })
     const before = await events()
     expect(await recorded(c.escrow.id)).toEqual({ status, deposit: null, evidence: 0, transitions: 0 })
-    await reconciler.reconcilePendingSettlements({ projectionGraceMs: 0 })
+    await sweepRound(prisma, async () => (await recorded(c.escrow.id)).deposit !== null)
     expect(await recorded(c.escrow.id)).toEqual({ status, deposit: c.funding, evidence: 1, transitions: 0 })
     expect(await events()).toEqual(before)
   })
@@ -428,7 +428,7 @@ describe('Settlement write boundaries (real PostgreSQL)', () => {
     const events = () => prisma.escrowEvent.findMany({ where: { escrowId: c.escrow.id }, orderBy: { createdAt: 'asc' }, select: { id: true } })
     const before = await events()
     expect(await recorded(c.escrow.id)).toEqual({ status, deposit: c.funding, evidence: 0, transitions: 1 })
-    await reconciler.reconcilePendingSettlements({ projectionGraceMs: 0 })
+    await sweepRound(prisma, async () => (await recorded(c.escrow.id)).evidence > 0)
     expect(await recorded(c.escrow.id)).toEqual({ status, deposit: c.funding, evidence: 1, transitions: 1 })
     expect(await events()).toEqual(before)
   })

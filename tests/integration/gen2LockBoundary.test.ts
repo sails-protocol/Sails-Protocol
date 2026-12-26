@@ -10,6 +10,7 @@ import { registerTestParticipantWithKey, closeTestRedis } from './identityTestHe
 import { commitTradePair, acceptedEnvelopeFor } from './helpers/committedPairFixture'
 import { atTransitionWrite } from './helpers/heldTransition'
 import { cancelledByAnEarlierVersion } from './helpers/priorVersionState'
+import { sweepRound } from './helpers/sweepRound'
 
 // No fee estimate is read here: the amount floor has its own tests.
 jest.mock('../../src/modules/open-settlement/gen2-floor', () => ({ ...jest.requireActual('../../src/modules/open-settlement/gen2-floor'), assertGen2AmountViable: async () => undefined }))
@@ -161,7 +162,7 @@ describe('Gen-2 lock boundary (real PostgreSQL)', () => {
     await require('../../src/modules/open-settlement/dispute.service').getDisputeService().raiseDispute(e.trade.id, e.buyer.id, 'late deposit')
     expect(await e.recorded()).toEqual({ status: 'DISPUTED', deposit: null, evidence: 0, transitions: 0 })
     jest.spyOn(global, 'fetch').mockRejectedValue(new Error('no explorer in this file')) // escrows other files left
-    await require('../../src/modules/open-settlement/escrow-settlement-reconciliation.service').reconcilePendingSettlements({ projectionGraceMs: 0 })
+    await sweepRound(prisma, async () => (await e.recorded()).deposit !== null)
     expect(await e.recorded()).toEqual({ status: 'DISPUTED', deposit: e.txid, evidence: 1, transitions: 0 })
   })
 
