@@ -70,3 +70,46 @@ describe('formatMessageTime (chat)', () => {
     expect(formatMessageTime(at(24, 8), now)).toContain('24/12')
   })
 })
+
+describe('date and time with a kept formatter', () => {
+  const now = new Date(2026, 11, 25, 9, 0)
+  const day = { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' } as const
+  const dates = [new Date(2026, 11, 25, 8, 5), new Date(2026, 5, 1, 0, 0), new Date(2025, 8, 3, 23, 59)].map((d) => d.toISOString())
+
+  it('writes the same text as toLocaleString in the five languages, also the second time', () => {
+    for (const round of [1, 2]) for (const locale of ['pt-BR', 'en', 'es', 'fr', 'de'] as const) {
+      setLocalePreference(locale)
+      for (const iso of dates) {
+        const year = iso.startsWith('2025') ? 'numeric' : undefined
+        expect([round, formatDateTime(iso, now)]).toEqual([round, new Date(iso).toLocaleString(locale, { ...day, year })])
+        expect(formatTime(iso)).toBe(new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }))
+      }
+    }
+    setLocalePreference('pt-BR')
+  })
+
+  it('builds one formatter for a whole chat', () => {
+    const build = jest.spyOn(Intl, 'DateTimeFormat')
+    setLocalePreference('es')
+    formatTime(dates[0]!)
+    build.mockClear()
+    for (let i = 0; i < 50; i++) formatTime(new Date(2026, 11, 25, 8, i).toISOString())
+    expect(build).not.toHaveBeenCalled()
+    build.mockRestore()
+    setLocalePreference('pt-BR')
+  })
+
+  it('follows a time zone change with the page open', () => {
+    const offset = jest.spyOn(Date.prototype, 'getTimezoneOffset')
+    offset.mockReturnValue(180)
+    expect(formatTime('2026-12-25T08:05:00Z')).toBe('05:05')
+    offset.mockReturnValue(-60)
+    expect(formatTime('2026-12-25T08:05:00Z')).toBe('09:05')
+    offset.mockRestore()
+  })
+
+  it('does not throw on an unparseable date', () => {
+    expect(formatTime('not-a-date')).toBe('Invalid Date')
+    expect(formatDateTime('not-a-date', now)).toBe('Invalid Date')
+  })
+})
