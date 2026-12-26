@@ -10,10 +10,10 @@ import { ASSET_LABELS, PAYMENT_METHOD_LABELS } from '../../lib/labels'
 import { ESCROW_STATE_LABEL } from '../../lib/tradeState'
 import { badgeVariants } from './badge'
 import { cn } from '../../lib/utils'
-import { TONE_CLASS } from '../../lib/tone'
+import { TONE_CLASS, type Tone } from '../../lib/tone'
 import { t } from '../../i18n'
 import {
-  Clock, CheckCircle2, AlertTriangle, XCircle, Circle, Lock, RotateCcw, PauseCircle, Scissors, ArrowDownLeft, ArrowUpRight, type LucideIcon,
+  Clock, CheckCircle2, AlertTriangle, XCircle, Circle, Lock, RotateCcw, Scissors, ArrowDownLeft, ArrowUpRight, type LucideIcon,
 } from 'lucide-react'
 
 // Routes through badgeVariants' own base shape (shared with the generic
@@ -37,13 +37,29 @@ function Pill({ children, className = '', title, icon: Icon }: { children: React
   )
 }
 
+type StatusTone = Extract<Tone, 'neutral' | 'info' | 'warning' | 'danger'>
+const STATUS_DOT: Record<StatusTone, string> = {
+  neutral: 'bg-brand-text-muted', info: 'bg-brand-info', warning: 'bg-brand-warning', danger: 'bg-brand-danger',
+}
+
+/** Lifecycle status in a list: colored dot + label, no box, so the row's next action leads. The label carries
+ * the meaning; `hyphens-auto` breaks a long one (de "Abgeschlossen" at 200% text) inside its card. */
+export function StatusDot({ tone, children }: { tone: StatusTone; children: React.ReactNode }) {
+  return (
+    <span className={cn('inline-flex max-w-full items-center gap-2 text-left text-caption font-medium hyphens-auto', tone === 'neutral' ? 'text-brand-text-secondary' : 'text-brand-text')}>
+      <span className={cn('size-2 shrink-0 rounded-full', STATUS_DOT[tone])} aria-hidden="true" />
+      {children}
+    </span>
+  )
+}
+
 export function AssetBadge({ asset }: { asset: AssetType }) {
   return <Pill className={TONE_CLASS.neutral} title={asset}>{ASSET_LABELS[asset]}</Pill>
 }
 
 /**
  * Trade side is a different shape from status (DESIGN_SYSTEM.md 2, provisório — ratificação
- * pendente): colored text + direction arrow, never a tinted pill. Status = tinted pill + icon.
+ * pendente): colored text + direction arrow, never a dot or a pill. Status = dot + label (escrow: tinted pill + icon).
  * Buy = asset comes in (arrow down-left), sell = asset goes out (arrow up-right).
  * `label` replaces the default "Compra"/"Venda" text (e.g. the viewer's role "Comprador"/"Vendedor").
  */
@@ -91,20 +107,17 @@ const TRADE_STATUS_LABEL: Record<TradeStatus, string> = {
   get DISPUTED() { return t('labels.tradeStatus.disputed') },
   get CANCELLED() { return t('labels.tradeStatus.cancelled') },
 }
-const TRADE_STATUS_COLOR: Record<TradeStatus, string> = {
-  PENDING: TONE_CLASS.warning,
-  ACTIVE: TONE_CLASS.info,
+const TRADE_STATUS_TONE: Record<TradeStatus, StatusTone> = {
+  PENDING: 'warning',
+  ACTIVE: 'info',
   // Neutral like escrow COMPLETED (CTO 437, provisório): "Concluído" is the record's state, not a
-  // settlement-finality claim, so it gets no success green. The check icon and label carry it.
-  COMPLETED: TONE_CLASS.neutral,
-  DISPUTED: TONE_CLASS.danger,
-  CANCELLED: TONE_CLASS.neutral,
-}
-const TRADE_STATUS_ICON: Record<TradeStatus, LucideIcon> = {
-  PENDING: Clock, ACTIVE: Circle, COMPLETED: CheckCircle2, DISPUTED: AlertTriangle, CANCELLED: XCircle,
+  // settlement-finality claim, so it gets no success green. The label carries it.
+  COMPLETED: 'neutral',
+  DISPUTED: 'danger',
+  CANCELLED: 'neutral',
 }
 export function TradeStatusBadge({ status }: { status: TradeStatus }) {
-  return <Pill className={TRADE_STATUS_COLOR[status]} icon={TRADE_STATUS_ICON[status]}>{TRADE_STATUS_LABEL[status]}</Pill>
+  return <StatusDot tone={TRADE_STATUS_TONE[status]}>{TRADE_STATUS_LABEL[status]}</StatusDot>
 }
 
 // Missão 11 Fase 7.3 (cumulative audit) — EXPIRED added: a real
@@ -148,10 +161,6 @@ export const OFFER_STATUS_LABEL: Record<OfferStatus, string> = {
   get COMPLETED() { return t('labels.offerStatus.completed') },
   get CANCELLED() { return t('labels.offerStatus.cancelled') },
 }
-const OFFER_STATUS_ICON: Record<OfferStatus, LucideIcon> = {
-  ACTIVE: Circle, PAUSED: PauseCircle, COMPLETED: CheckCircle2, CANCELLED: XCircle,
-}
 export function OfferStatusBadge({ status }: { status: OfferStatus }) {
-  const color = status === 'ACTIVE' ? TONE_CLASS.info : TONE_CLASS.neutral
-  return <Pill className={color} icon={OFFER_STATUS_ICON[status]}>{OFFER_STATUS_LABEL[status]}</Pill>
+  return <StatusDot tone={status === 'ACTIVE' ? 'info' : 'neutral'}>{OFFER_STATUS_LABEL[status]}</StatusDot>
 }

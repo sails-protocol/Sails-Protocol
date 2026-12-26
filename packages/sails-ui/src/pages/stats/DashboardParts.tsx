@@ -12,6 +12,8 @@ import { bucketSizeFor, formatBucket, formatRange, loadPeriod, previousRange, re
 import { orderUnits, usdSeries, type TradeRecord } from '../../lib/tradeStats'
 import { formatAmount, formatUsd, formatUsdCompact } from '../../lib/format'
 import { getLocale } from '../../lib/locale'
+import { ASSET_LOGO, type CatalogAsset } from '../../lib/assetCatalog'
+import { AssetLogo } from '../../components/ui/AssetIcon'
 import { t } from '../../i18n'
 
 export const DASHBOARD_SECTION = 'rounded-lg bg-brand-surface p-4'
@@ -83,7 +85,7 @@ export function countDelta(now: number, before: number) {
 export function VolumeValue({ amounts }: { amounts: Map<string, number> }) {
   const units = orderUnits(amounts.keys())
   if (units.length === 0) return <span className="text-body-sm font-normal text-brand-text-muted">{t('stats.kpi.volumeNone')}</span>
-  return <>{units.map((u) => <span key={u} className="block text-subheading">{formatUnitAmount(u, amounts.get(u) ?? 0)}</span>)}</>
+  return <>{units.map((u) => <span key={u} className="flex items-center gap-1.5 text-subheading">{ASSET_LOGO[u as CatalogAsset] && <AssetLogo assetSrc={ASSET_LOGO[u as CatalogAsset]} size="sm" />}{formatUnitAmount(u, amounts.get(u) ?? 0)}</span>)}</>
 }
 
 export function SoonValue() {

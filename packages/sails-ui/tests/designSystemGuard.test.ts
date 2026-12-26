@@ -161,6 +161,12 @@ describe('design system guard', () => {
     }
   })
 
+  it('keeps a long status label inside its card at large text (StatusDot hyphenates and is capped)', () => {
+    const text = readFileSync(join(SRC, 'components/ui/StatusBadges.tsx'), 'utf8')
+    const dot = text.slice(text.indexOf('export function StatusDot'), text.indexOf('export function AssetBadge'))
+    expect(dot).toMatch(/max-w-full[^']*hyphens-auto/)
+  })
+
   it('catches the patterns it is meant to catch', () => {
     const bad = [
       'className="text-green-500"', 'className="dark:hover:bg-amber-400/10"', "'border-red-700/70'",
