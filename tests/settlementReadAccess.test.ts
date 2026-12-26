@@ -48,7 +48,7 @@ const TRADE_ID = 'trade-1'
 const ESCROW_ID = 'escrow-1'
 const DISPUTE_ID = 'dispute-1'
 
-const TRADE_ROW = { id: TRADE_ID, buyerId: BUYER_ID, sellerId: SELLER_ID, status: 'ACTIVE', escrowId: ESCROW_ID }
+const TRADE_ROW = { id: TRADE_ID, buyerId: BUYER_ID, sellerId: SELLER_ID, status: 'ACTIVE', escrowId: ESCROW_ID, offer: { userId: SELLER_ID, paymentDetails: null } }
 const DISPUTE_ROW = {
   id: DISPUTE_ID, tradeId: TRADE_ID, escrowId: ESCROW_ID, openedBy: BUYER_ID,
   reason: 'Seller never sent PIX confirmation', evidence: [], arbiterId: ARBITER_ID,

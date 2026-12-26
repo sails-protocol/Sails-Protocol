@@ -2079,6 +2079,7 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
         buyerId: 'buyer-1',
         sellerId: 'seller-1',
         escrowId: 'escrow-1',
+        offer: { userId: 'seller-1', paymentDetails: null },
       })
 
       const res = await app.inject({
@@ -2102,6 +2103,7 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
         buyerId: 'buyer-1',
         sellerId: 'seller-1',
         escrowId: 'escrow-1',
+        offer: { userId: 'seller-1', paymentDetails: null },
       })
 
       const res = await app.inject({
