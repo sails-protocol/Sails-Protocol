@@ -70,7 +70,10 @@ export class SailsPaymentAccountModule {
   /**
    * Requires an active session. RFC-021 D1's narrow attestation framing:
    * the caller is attesting a specific completed trade, not vouching for
-   * the account owner generally.
+   * the account owner generally. Only the counterparty of a completed,
+   * undisputed trade with the owner can sign (paid by the account's
+   * method, completed after the account was registered); anyone else
+   * gets 403.
    */
   async sign(accountHash: string): Promise<PaymentAccount> {
     return this.transport.post<PaymentAccount>(`/v1/settlement/payment-accounts/${accountHash}/sign`, undefined, true)

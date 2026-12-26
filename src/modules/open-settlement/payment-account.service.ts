@@ -16,6 +16,7 @@
  * framing (the same reasoning `market-arbitration.provider.ts`'s header
  * comment states for arbiters): the signer is attesting "this specific
  * trade completed without dispute," never "this person is trustworthy."
+ * Only the counterparty of such a trade can make it.
  */
 import { createHash } from 'node:crypto'
 import { prisma } from '../../common/database'
@@ -125,16 +126,36 @@ export class PaymentAccountService {
    * account's first clean trade (`signed` is a one-way flag); calling
    * this again on an already-signed account is a no-op, not an error —
    * a second attestation adds nothing signing didn't already establish.
+   * The refusal never says which condition is missing.
    */
   async signPaymentAccount(accountHash: string, signedBy: string) {
     const account = await this.getByHash(accountHash)
     // An attestation is someone else's: an owner never signs their own account.
     if (account.ownerId === signedBy) throw new ForbiddenError('A payment account cannot be signed by its owner')
     if (account.signed) return account
-    return prisma.paymentAccount.update({
-      where: { accountHash },
+    const trade = await prisma.trade.findFirst({
+      where: {
+        OR: [
+          { buyerId: account.ownerId, sellerId: signedBy },
+          { buyerId: signedBy, sellerId: account.ownerId },
+        ],
+        status: 'COMPLETED',
+        // A trade that ended before the account was registered says nothing about it.
+        completedAt: { gte: account.firstUsedAt },
+        // A split also leaves the trade COMPLETED: only the escrow tells them apart.
+        escrow: { status: 'COMPLETED' },
+        disputes: { none: {} },
+        offer: { paymentMethod: account.paymentMethod },
+      },
+      select: { id: true },
+    })
+    if (!trade) throw new ForbiddenError('Only the counterparty of a completed, undisputed trade can sign this payment account')
+    // Conditional: of two signatures at once, the first one stays.
+    await prisma.paymentAccount.updateMany({
+      where: { accountHash, signed: false },
       data: { signed: true, signedBy, signedAt: new Date() },
     })
+    return this.getByHash(accountHash)
   }
 
   /** Called on a real completed (non-disputed, non-chargeback) trade using this account. */

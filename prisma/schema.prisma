@@ -1767,7 +1767,7 @@ model PaymentAccount {
   accountHash     String        @unique
   paymentMethod   PaymentMethod
   signed          Boolean       @default(false)
-  signedBy        String? // the counterparty/arbiter who attested the first clean trade (RFC-021 D1's narrow factual-claim framing)
+  signedBy        String? // the counterparty who attested the first clean trade (RFC-021 D1's narrow factual-claim framing)
   signedAt        DateTime?
   firstUsedAt     DateTime      @default(now())
   completedTrades Int           @default(0)

@@ -897,8 +897,8 @@ export async function settlementRoutes(app: FastifyInstance): Promise<void> {
     const account = await paymentAccountService.signPaymentAccount(accountHash, caller)
     // Missão 11 Fase 9.6 — same INV-OP-10 gap as the POST .../payment-accounts
     // route above, found in the same sweep: the signer attesting an
-    // account is very often NOT its owner (RFC-021 D1 — an arbiter or
-    // peer attests someone ELSE's account), so this response was sending
+    // account is never its owner (RFC-021 D5 — the counterparty
+    // attests someone ELSE's account), so this response was sending
     // ownerId/signedBy/id/moduleId/protocolVersion to exactly the caller
     // this projection exists to keep that from.
     const view = account.ownerId === caller ? account : paymentAccountService.toPublicView(account)
