@@ -10,7 +10,7 @@
 //   A3 one signature alone (buyer or arbiter) cannot finalize: the outpoint stays unspent.
 //   A4 a valid decision reused on another escrow is refused (OUTPOINT_NOT_DECIDED); a round the node builds to
 //      another destination is refused (DESTINATION_MISMATCH); both outpoints stay unspent.
-//   A5 protocol fee committed (1%, seller-funded reserve, break-even capped at 10 sat/vB): the node's rounds that drop
+//   A5 protocol fee committed (1%, seller-funded reserve, break-even capped at 10 sat/vB): rounds that drop
 //      the fee or pay it elsewhere are refused; its RELEASE and SPLIT collecting exactly the committed fee are signed and
 //      confirmed with the collection output on chain.
 //   A6 no collection: a REFUND of a reserved escrow returns the whole reserve to the seller (a round adding a collection
@@ -247,9 +247,13 @@ describe('BTC regtest: external arbiter signer', () => {
     market.feeRate = 25 // above the committed cap: the node builds at 10 sat/vB
     try {
       const e = await disputedRelease('a5-release', undefined, FEE)
-      // The node's own rounds for the same escrow without the fee, and with the fee to another address: refused.
-      const { psbtBase64: dropped } = await e.multisigProvider.buildUnsignedRelease({ ...e.escrow, feePolicyVersionId: null, snapshotProtocolFeeRate: null }, e.buyerDestination)
-      await expect(ask(e.request(dropped))).rejects.toMatchObject({ message: expect.stringContaining('FEE_OUTPUT_MISSING') })
+      // The same round without the fee output (by hand: the node only builds a release of the agreed amount), and the
+      // node's round with the fee to another address: refused.
+      const own = bitcoin.Psbt.fromBase64(e.psbtBase64, { network })
+      const dropped = new bitcoin.Psbt({ network })
+      dropped.addInput({ hash: e.escrow.txLockId, index: e.escrow.txLockVout, witnessUtxo: own.data.inputs[0].witnessUtxo!, witnessScript: own.data.inputs[0].witnessScript! })
+      dropped.addOutput({ address: e.buyerDestination, value: own.txOutputs[0].value + own.txOutputs[1].value })
+      await expect(ask(e.request(dropped.toBase64()))).rejects.toMatchObject({ message: expect.stringContaining('FEE_OUTPUT_MISSING') })
       const elsewhere = bitcoin.payments.p2wpkh({ pubkey: Buffer.from(ECPair.makeRandom({ network }).publicKey), network }).address!
       const { psbtBase64: redirected } = await e.multisigProvider.buildUnsignedRelease({ ...e.escrow, snapshotFeeCollectionAddress: elsewhere }, e.buyerDestination)
       await expect(ask(e.request(redirected))).rejects.toMatchObject({ message: expect.stringContaining('DESTINATION_MISMATCH') })
