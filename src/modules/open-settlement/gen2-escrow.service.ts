@@ -15,6 +15,7 @@ import { prisma } from '../../common/database'
 import { redis } from '../../common/redis'
 import { atomicConsume } from '../../common/redis/atomic-consume'
 import { GEN2_SIGNET, assertGen2Network, gen2Network, gen2OperatorsOfPair } from './gen2-gate'
+import { assertPairRolesClear } from './role-conflict'
 import { assertFundingOpen } from '../../common/funding-gate'
 import { assertTradeNotCancelled } from './unilateral-revocation'
 import { config } from '../../config'
@@ -69,10 +70,12 @@ export async function loadEscrow(escrowId: string) {
 export const tradeCancelled = (escrow: { trade: { status: string } }): boolean => escrow.trade.status === 'CANCELLED'
 
 /** Registering a key (the last one creates the address) and cancelling the trade take the same lock, so one always sees the other. */
-async function lockForKeys(tx: Prisma.TransactionClient, escrow: { id: string; tradeId: string }): Promise<void> {
+type KeyedEscrow = { id: string; tradeId: string; commitmentPairId: string | null; trade: { buyerId: string; sellerId: string } }
+async function lockForKeys(tx: Prisma.TransactionClient, escrow: KeyedEscrow): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${escrow.id})::bigint)`
   await assertTradeNotCancelled(tx, escrow.tradeId)
   if ((await tx.escrow.findUnique({ where: { id: escrow.id }, select: { status: true } }))?.status !== 'CREATED') throw new EscrowError(`Escrow ${escrow.id} no longer accepts keys.`)
+  await assertPairRolesClear(escrow.commitmentPairId, escrow.trade, tx) // the last key creates the address
 }
 
 /** Who may act for a role: the trade's buyer/seller, or the operator at that position in the escrow's signed pair. */
@@ -220,7 +223,7 @@ export async function submitGen2LeafKey(escrowId: string, roleInput: string, par
  * Records proved leaf keys of one role in one transaction; when the tenth arrives the node builds the version-2 policy
  * (the ten keys must differ) and records it.
  */
-async function recordLeafKeys(escrow: { id: string; tradeId: string }, role: Gen2Role, participantId: string, rows: { slot: 0 | 2; key: string; challenge: string; signature: string }[]) {
+async function recordLeafKeys(escrow: KeyedEscrow, role: Gen2Role, participantId: string, rows: { slot: 0 | 2; key: string; challenge: string; signature: string }[]) {
   const escrowId = escrow.id
   try {
     return await prisma.$transaction(async (tx) => {

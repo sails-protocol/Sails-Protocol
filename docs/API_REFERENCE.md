@@ -584,6 +584,7 @@ rather than a fabricated deep link.
 | `FORBIDDEN` | 403 | Authenticated, but not authorized for this specific action |
 | `ESCROW_ERROR` | 409 | An escrow/settlement action was attempted from an invalid state |
 | `TRADE_CANCELLED` | 409 | The trade is cancelled: its escrow takes no key, no deposit address and no payment mark |
+| `ROLE_CONFLICT` | 409 | The trade's buyer and seller, the holder of its ruling key and its escrow operators must be different participants; asked before a deposit address exists |
 | `TRADE_DEPOSIT_FOUND` | 409 | The trade cannot be cancelled: a deposit of the exact amount is already at its address |
 | `TRADE_DEPOSIT_UNREADABLE` | 503 | The trade was not cancelled: its deposit address could not be read; try again later |
 | `FUNDING_OUTPOINT_CHANGED` | 409 | Another funding output is already recorded for the escrow; it is not replaced |

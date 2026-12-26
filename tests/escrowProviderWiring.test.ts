@@ -235,6 +235,10 @@ const mockTransaction = jest.fn(async (callback: (tx: any) => Promise<unknown>) 
         create: (arg: unknown) => mockParticipantKeyCreate(arg),
       },
     trade: { findUnique: (...args: unknown[]) => mockTradeFindUnique(...args) },
+    // The role check (role-conflict.ts): the pair's roles, its recorded operators, and who holds the party and ruling keys.
+    commitmentPair: { findUnique: async () => mockRolePair },
+    gen2OperatorSet: { findUnique: async () => mockOperatorSet },
+    user: { findMany: async () => mockRoleUsers },
     escrowFundingEvidence: {
       findMany: (...args: unknown[]) => mockEscrowFundingEvidenceFindMany(...args),
       create: (...args: unknown[]) => mockEscrowFundingEvidenceCreate(...args),
@@ -251,6 +255,16 @@ const mockTransaction = jest.fn(async (callback: (tx: any) => Promise<unknown>) 
     $executeRaw: jest.fn().mockResolvedValue(0),
   })
 )
+
+const mockOperatorSet = (() => {
+  const operatorIds = ['op-1', 'op-2', 'op-3'], operatorPublicKeys = ['1', '2', '3'].map((c) => c.repeat(64))
+  return { digest: jest.requireActual('../src/modules/open-settlement/gen2-gate').gen2OperatorSetDigest(operatorIds, operatorPublicKeys) as string, operatorIds, operatorPublicKeys }
+})()
+const GEN2_ROLE_PAIR = { rail: 'MULTISIG_TAPROOT', policy: { policyVersion: `sails-arbitration-gen2-quorum-v1/${mockOperatorSet.digest}` }, trade: { commitmentVersion: 3 }, arbitration: { arbiterRef: '9'.repeat(64) } }
+const ROLE_USERS = [{ id: 'buyer-1', publicKey: 'b'.repeat(64) }, { id: 'seller-1', publicKey: 'c'.repeat(64) }, { id: 'arb-1', publicKey: '9'.repeat(64) }]
+let mockRolePair: Record<string, unknown> = GEN2_ROLE_PAIR
+let mockRoleUsers = ROLE_USERS
+afterEach(() => { mockRolePair = GEN2_ROLE_PAIR; mockRoleUsers = ROLE_USERS })
 
 // F4 A1: createEscrow() takes the pair lock; here the pair is always ready (the A1 behaviour itself is proven in tests/escrowCreateCommitmentPair.test.ts).
 // Its stored terms must equal the createEscrow() input (ESCROW_TERMS_MISMATCH otherwise): each test sets them via mockCommittedTrade().
@@ -1259,6 +1273,39 @@ describe('submitParticipantKey() — the client-held-keys write path', () => {
     })
     // The arbiter row exists before the address does.
     expect(mockParticipantKeyCreate.mock.invocationCallOrder[0]).toBeLessThan(mockEscrowUpdate.mock.invocationCallOrder[0])
+  })
+
+  describe("the script's arbiter is another participant, and the one the signed terms name", () => {
+    const pair = (commitmentVersion?: number) => ({ rail: 'MULTISIG', policy: {}, trade: { commitmentVersion }, arbitration: { arbiterRef: '9'.repeat(64) } })
+    const submit = (arbiterId: string, commitmentPairId: string | null) => {
+      mockEscrowFindUnique.mockResolvedValue({ id: 'escrow-1', tradeId: 'trade-1', type: 'MULTISIG', multisigAddr: null, commitmentPairId })
+      mockTradeFindUnique.mockResolvedValue({ id: 'trade-1', buyerId: 'buyer-1', sellerId: 'seller-1' })
+      mockParticipantKeyFindMany.mockResolvedValue([
+        { escrowId: 'escrow-1', role: 'buyer', participantId: 'buyer-1', pubkey: BUYER_PUBKEY, capabilityProfile: MULTISIG_CAPABILITY_PROFILE_V1 },
+        { escrowId: 'escrow-1', role: 'seller', participantId: 'seller-1', pubkey: SELLER_PUBKEY, capabilityProfile: MULTISIG_CAPABILITY_PROFILE_V1 },
+      ])
+      mockGetDepositAddress.mockResolvedValue({ address: 'tb1qexample', arbiterPubkeyHex: 'ARBITER_PUBKEY_HEX_FIXTURE', arbiterId })
+      mockEscrowUpdate.mockResolvedValue({ id: 'escrow-1', multisigAddr: 'tb1qexample' })
+      return escrowService.submitParticipantKey('escrow-1', 'seller-1', SELLER_PUBKEY, MULTISIG_CAPABILITY_PROFILE_V1)
+    }
+    const refused = async (p: Promise<unknown>) => {
+      await expect(p).rejects.toMatchObject({ statusCode: 409, code: 'ROLE_CONFLICT' })
+      expect(mockParticipantKeyCreate).not.toHaveBeenCalled()
+      expect(mockEscrowUpdate).not.toHaveBeenCalled()
+    }
+
+    it.each(['buyer-1', 'seller-1'])("no address when the arbiter is %s, by id or by the ruling key", async (party) => {
+      await refused(submit(party, null))
+      mockRolePair = pair()
+      mockRoleUsers = ROLE_USERS.filter((u) => u.id !== 'arb-1').map((u) => (u.id === party ? { id: party, publicKey: '9'.repeat(64) } : u))
+      await refused(submit('arb-1', 'pair-1'))
+    })
+
+    it("no address when today's arbiter is not the one the signed V2 terms name; the named one gets it", async () => {
+      mockRolePair = pair(2)
+      await refused(submit('arb-2', 'pair-1'))
+      expect((await submit('arb-1', 'pair-1')).escrow.multisigAddr).toBe('tb1qexample')
+    })
   })
 
   it('does NOT attempt to persist an arbiter commitment when the provider does not return one (LIGHTNING_HODL/SAFE_GUARD_EVM today)', async () => {

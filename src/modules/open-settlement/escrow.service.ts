@@ -3,6 +3,7 @@ import { NotFoundError, EscrowError, ForbiddenError, ValidationError, Settlement
 import { assertGen1CreationOpen } from './gen1-creation'
 import { assertRailOpen } from '../../common/day0-closed-rails'
 import { assertGen2CreationOpen, GEN2_RAIL } from './gen2-gate'
+import { assertPairRolesClear } from './role-conflict'
 import { assertFundingOpen } from '../../common/funding-gate'
 import { assertTradeNotCancelled, hideCancelledAddress } from './unilateral-revocation'
 import { EscrowType } from '../../common/types/trade'
@@ -516,6 +517,7 @@ export class EscrowService {
       } else if (type !== 'MOCK') {
         throw new EscrowError('escrow refused: the trade has no commitment anchor (E25_COMMITMENT_MISSING)')
       }
+      if (type === GEN2_RAIL) await assertPairRolesClear(commitmentPairId, trade, tx) // the pair may be older than this rule
       const feeSnapshot = await escrowFeeSnapshotService.computeCommittedSnapshotFields(type, input.lockedAmount, commitmentPairId ? pairFeePolicyId : null, tx)
       await assertCommittedPayoutTypes(tx, feeSnapshot?.feePolicyVersionId ?? null, [trade.buyerId, trade.sellerId], input.asset)
       return this.repo.create({
@@ -663,6 +665,8 @@ export class EscrowService {
         // transaction.
         if (arbiterPubkeyHex && arbiterId) {
           assertDistinctKey([buyerKey, sellerKey], arbiterPubkeyHex)
+          // The arbiter comes from today's configuration, which can change after the terms were signed.
+          await assertPairRolesClear(escrow.commitmentPairId, trade, tx, arbiterId)
           await tx.escrowParticipantKey.create({
             data: { escrowId, role: 'arbiter', participantId: arbiterId, pubkey: arbiterPubkeyHex },
           })

@@ -120,6 +120,13 @@ export class SettlementResultConflictError extends AppError {
   }
 }
 
+// Two roles of one trade would be the same participant (role-conflict.ts). The text never says which.
+export class RoleConflictError extends AppError {
+  constructor() {
+    super('This trade cannot use this escrow: its participants and the escrow roles must be different people.', 409, 'ROLE_CONFLICT')
+  }
+}
+
 export class AuthError extends AppError {
   constructor(message = 'Authentication required or invalid') {
     super(message, 401, 'AUTH_ERROR')
