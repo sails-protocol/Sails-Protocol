@@ -14,9 +14,11 @@ import { cn } from '../../lib/utils'
 import { hasSeenOnboarding, markOnboardingSeen } from '../../lib/onboarding'
 import { SailsLogo } from '../brand/SailsLogo'
 import { useNavPosition } from '../../lib/navPosition'
+import { rememberMarketView } from '../../lib/marketView'
 import { pageTitle } from '../../lib/pageTitle'
+import { titleWithTurn } from '../../lib/yourTurn'
+import { useYourTurn, useYourTurnWatch } from '../../hooks/useYourTurn'
 import { t } from '../../i18n'
-import { isDemoMode } from '../../lib/demoMarkers'
 import { SkipLink } from './SkipLink'
 import { PageBoundary } from './PageBoundary'
 
@@ -45,7 +47,9 @@ export function Layout() {
   // Settings → Aparência → "Posição do menu"; only changes the layout from 1024 px (lg).
   const [navPosition] = useNavPosition()
   const topNav = navPosition === 'top'
-  useEffect(() => { document.title = pageTitle(location.pathname) }, [location.pathname])
+  useYourTurnWatch(user?.id, location.pathname)
+  const waiting = useYourTurn()
+  useEffect(() => { document.title = titleWithTurn(pageTitle(location.pathname), waiting) }, [location.pathname, waiting])
 
   // First-time onboarding (2026-08-04) — owned here rather than inside
   // OnboardingTour itself, since Layout already knows `user` and wraps
@@ -68,6 +72,17 @@ export function Layout() {
     document.getElementById('main-content')?.focus()
   }
 
+  // The Market's filters and search belong to who was signed in: the next person on this tab starts clean.
+  const signedInAs = useRef(user?.id)
+  useEffect(() => {
+    if (signedInAs.current && signedInAs.current !== user?.id) {
+      rememberMarketView(null)
+      if (location.pathname === '/') setReloadKey((k) => k + 1)
+    }
+    signedInAs.current = user?.id
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the person changes
+  }, [user?.id])
+
   const closeTour = (open: boolean) => {
     setTourOpen(open)
     if (!open) markOnboardingSeen()
@@ -81,9 +96,8 @@ export function Layout() {
     // reserves its width. Mobile is completely untouched: same header +
     // BottomNav, `medium:hidden`-gated (bottom nav below 600 px, the rail from 600: PO 2026-11-27).
     <div className="min-h-screen bg-brand-bg medium:flex">
-      {/* First stop for keyboard users in both menu positions: jump past the navigation. In the demo the demo
-          root renders it before its banner (demo/install.tsx), so it stays first. */}
-      {!isDemoMode() && <SkipLink />}
+      {/* First stop for keyboard users in both menu positions: jump past the navigation. */}
+      <SkipLink />
       <Sidebar hideFromLg={topNav} />
       {/* From 600 px a column as tall as the screen, so the status bar sits at the bottom even on a short page. */}
       <div className="flex-1 min-w-0 medium:flex medium:flex-col medium:min-h-screen">

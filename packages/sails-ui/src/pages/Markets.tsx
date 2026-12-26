@@ -498,8 +498,10 @@ function CreateView() {
               <h2 className="text-section-title">{flowStep(1)}</h2>
               {/* Select, then Continuar: choosing never advances by itself. */}
               <SpaceTypePicker value={pick} onPick={setPick} />
-              <div className="flex justify-end">
-                <Button type="button" variant={primary} disabled={!pick} onClick={() => { setProduct(pick); setDraftKey((k) => k + 1) }} className="touch:min-h-11">{t('markets.create.next')}</Button>
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                {/* A button that is off says what is missing. */}
+                {!pick && <p id="market-pick-hint" className="text-body-sm text-brand-text-secondary">{t('markets.create.pickHint')}</p>}
+                <Button type="button" variant={primary} disabled={!pick} aria-describedby={pick ? undefined : 'market-pick-hint'} onClick={() => { setProduct(pick); setDraftKey((k) => k + 1) }} className="touch:min-h-11">{t('markets.create.next')}</Button>
               </div>
             </div>
           ) : (
@@ -581,8 +583,8 @@ export function Markets() {
           </Link>
         }
       >
-        {/* Phones: scrolls sideways with faded edges; TabLinks brings the current tab into view. */}
-        <TabLinks label={t('markets.title')} items={tabs()} className="overflow-x-auto overflow-y-hidden whitespace-nowrap [scrollbar-width:none] max-sm:[mask-image:linear-gradient(to_right,transparent,black_12px,black_calc(100%-12px),transparent)]" />
+        {/* Phones: scrolls sideways; TabLinks fades the side with more tabs and keeps the current one in view. */}
+        <TabLinks label={t('markets.title')} items={tabs()} className="overflow-x-auto overflow-y-hidden whitespace-nowrap [scrollbar-width:none]" />
       </PageHeader>
       {view === MARKETS_ROUTES.mine ? <MineView /> : view === MARKETS_ROUTES.create ? <CreateView /> : view === MARKETS_ROUTES.join ? <JoinView /> : <ExploreView />}
       {/* Owning a market lives here; the other two roles (CTO 36 note) are one link away. */}

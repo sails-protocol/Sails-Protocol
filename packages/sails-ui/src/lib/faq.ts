@@ -10,8 +10,8 @@ export const FAQ_ROUTE = '/settings/help/faq'
 export const FAQ_GROUPS = ['start', 'safety', 'fees', 'disputes', 'account', 'markets', 'merchant'] as const
 export type FaqGroup = (typeof FAQ_GROUPS)[number]
 
-/** Extra content under an answer: a table (T1, T2, T4) or a step diagram (D1, D2). */
-export type FaqExtra = 't1' | 't2' | 't4' | 'd1' | 'd2'
+/** Extra content under an answer: a table (T1, T2, T4, T5, T6) or a step diagram (D1, D2). */
+export type FaqExtra = 't1' | 't2' | 't4' | 't5' | 't6' | 'd1' | 'd2'
 
 export interface FaqItem {
   /** Anchor slug: the item's id is `faq-<slug>`. Never rename one (links point to it). */
@@ -31,14 +31,17 @@ export const FAQ_LINKS = { merchant: '/profile#merchant', myMarkets: '/markets/m
 export type FaqLink = keyof typeof FAQ_LINKS
 
 // Order on screen = the approved proposal (13 questions, plus "corrigir-pagamento", CTO D6), then the Merchant group (PO 2026-11-23).
+// "palavras" and "pagamento-diferente" came from the simulated-user run (PO 2026-12-24).
 export const FAQ_ITEMS: readonly FaqItem[] = [
   { slug: 'como-funciona', key: 'howItWorks', group: 'start', extras: ['d1'], more: ['safeDecision'] },
+  { slug: 'palavras', key: 'words', group: 'start', extras: ['t5'] },
   { slug: 'estados', key: 'states', group: 'start', extras: ['t1'] },
   { slug: 'escrow', key: 'escrow', group: 'safety', extras: ['t2'], more: ['escrowLimits'] },
   { slug: 'prazo', key: 'deadline', group: 'safety' },
   { slug: 'marquei-pago', key: 'markedPaid', group: 'safety' },
   { slug: 'terceiros', key: 'thirdParty', group: 'safety', more: ['thirdPartyPayments'] },
   { slug: 'corrigir-pagamento', key: 'fixPayment', group: 'safety' },
+  { slug: 'pagamento-diferente', key: 'wrongPayment', group: 'safety', extras: ['t6'], more: ['thirdPartyPayments'] },
   { slug: 'taxas', key: 'fees', group: 'fees', extras: ['t4'] },
   { slug: 'disputa', key: 'dispute', group: 'disputes', extras: ['d2'], more: ['evidence', 'incident'] },
   { slug: 'contestar', key: 'appeal', group: 'disputes' },
@@ -54,7 +57,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   { slug: 'merchant-space', key: 'merchantSpace', group: 'merchant', links: ['merchant', 'myMarkets'] },
 ]
 
-export type FaqSlug = 'como-funciona' | 'estados' | 'escrow' | 'prazo' | 'marquei-pago' | 'terceiros' | 'corrigir-pagamento' | 'taxas' | 'disputa' | 'contestar' | 'reputacao' | 'senha' | 'perder-tudo' | 'mercados' | 'kyc' | 'merchant-how' | 'merchant-criteria' | 'merchant-perks' | 'merchant-space'
+export type FaqSlug = 'como-funciona' | 'palavras' | 'estados' | 'escrow' | 'prazo' | 'marquei-pago' | 'terceiros' | 'corrigir-pagamento' | 'pagamento-diferente' | 'taxas' | 'disputa' | 'contestar' | 'reputacao' | 'senha' | 'perder-tudo' | 'mercados' | 'kyc' | 'merchant-how' | 'merchant-criteria' | 'merchant-perks' | 'merchant-space'
 
 export const faqAnchor = (slug: FaqSlug | string) => `faq-${slug}`
 export const faqPath = (slug: FaqSlug) => `${FAQ_ROUTE}#${faqAnchor(slug)}`

@@ -106,7 +106,7 @@ Regras:
 
 Regras de aplicação (2026-11-21; consolidam as regras acima e o `DECISIONS.md`):
 - **Ferramenta de demonstração nunca é laranja** (ratificado pelo Architect 2026-11-21, item 27): o "Simular"
-  do `DemoControls` é `secondary`, porque a ação da etapa do trade é o único sólido.
+  do `DemoPanel` é `secondary`, porque a ação da etapa do trade é o único sólido.
 - **Selo "Verificado" (escondido até existir critério, DECISIONS.md).** Receita
   para quando voltar (ratificado pelo Architect 2026-11-21, N1): pílula `TONE_CLASS.info` com `BadgeCheck`
   (`size-icon-xs`), rótulo visível "Verificado" e `ExplanationPopover` com o
@@ -622,6 +622,10 @@ Contraste: `ui-refs/ds-primitives-2026-11-20/contrast.cjs`.
   laranja 2 px (horizontal: sublinhado; vertical: barra à esquerda + tint 10 %);
   inativa = texto secundário; hairline `border-subtle` sob a faixa horizontal.
 - **Tamanhos:** 40 fino / 44 toque (vertical 36 / 44).
+- **Quando não cabem:** a faixa rola para o lado, sem mover a página. O lado que ainda esconde
+  opções some aos poucos (`scroll-edges`, 48 px, que não crescem com a letra) e a opção atual fica sempre à vista
+  (`useScrollEdges`). Vale também para o controle segmentado e para o seletor de período. Não
+  crie outra máscara na tela.
 - **Onde:** Configurações md+ = `Tabs` verticais (trocam a seção, a URL fica;
   abaixo de md a mesma navegação é uma lista que abre a seção). Trades
   (Ativos | Histórico | Minhas ofertas | Disputas) = `TabLinks` (cada aba é uma URL). **Não use** para
@@ -757,6 +761,8 @@ seções. Nenhuma linha foi removida. Itens planejados vêm de `LOOSE_WIRES`
 (`src/lib/looseWires.ts`, antes dentro de Settings.tsx), que também lista os
 fios de outras telas (avaliações, data de cadastro pública, vários métodos de
 pagamento).
+Linha (`SettingsRow`): o valor fica à direita. Abaixo de 640 px, quando a linha tem descrição, o
+valor vai para baixo do texto, como o selo "Em breve"; a seta continua na primeira linha.
 
 #### Aparência (`lib/themePreference.ts`, `ThemeContext`)
 Preferência `'system' | 'dark' | 'light'` em cartões de rádio (Padrão do

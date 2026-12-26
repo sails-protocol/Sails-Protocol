@@ -33,7 +33,7 @@ export default defineArea(
     'agent.intent.currency': 'Moeda',
     'agent.intent.method': 'Método',
     'agent.intent.range': 'Faixa de valor sugerida',
-    'agent.matches': '{count} ofertas correspondem a este filtro. Ver no Market',
+    'agent.matches': { one: '{count} oferta corresponde a este filtro. Ver no Market', other: '{count} ofertas correspondem a este filtro. Ver no Market' },
     'agent.noMatches': 'Nenhuma oferta encontrada com {currency} + {asset}',
     'agent.resetFilters': 'Redefinir filtros',
     'agent.mandate.title': 'Mandato para o Sails Agent',

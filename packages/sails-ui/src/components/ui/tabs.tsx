@@ -9,11 +9,12 @@
  * rest of navigation); inactive = secondary text. Height 40 fine / 44 touch.
  * Not for filters (use SegmentedControl).
  */
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router'
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { moveActive } from '../../lib/combobox'
+import { useScrollEdges } from '../../hooks/useScrollEdges'
 
 export interface TabItem<T extends string> {
   value: T
@@ -35,7 +36,7 @@ export function tabClass(active: boolean, orientation: Orientation = 'horizontal
       : 'border-transparent text-brand-text-secondary hover:text-brand-text'
   )
 }
-const LIST = { horizontal: 'flex gap-1 border-b border-brand-border-subtle', vertical: 'flex flex-col gap-1' } as const
+const LIST = { horizontal: 'flex gap-1 border-b border-brand-border-subtle scroll-edges', vertical: 'flex flex-col gap-1' } as const
 
 export function Tabs<T extends string>({ items, value, onChange, label, idBase, orientation = 'horizontal', className }: {
   items: ReadonlyArray<TabItem<T>>
@@ -49,6 +50,8 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
   className?: string
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([])
+  const listRef = useRef<HTMLDivElement>(null)
+  useScrollEdges(listRef, value)
   const onKeyDown = (e: KeyboardEvent, index: number) => {
     const [next_, prev] = orientation === 'horizontal' ? ['ArrowRight', 'ArrowLeft'] : ['ArrowDown', 'ArrowUp']
     const key = e.key === 'Home' || e.key === 'End' ? e.key : e.key === next_ ? 'ArrowDown' : e.key === prev ? 'ArrowUp' : null
@@ -59,7 +62,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
     onChange(items[next].value)
   }
   return (
-    <div role="tablist" aria-label={label} aria-orientation={orientation} className={cn(LIST[orientation], className)}>
+    <div ref={listRef} role="tablist" aria-label={label} aria-orientation={orientation} className={cn(LIST[orientation], className)}>
       {items.map((t, i) => {
         const active = t.value === value
         return (
@@ -91,7 +94,7 @@ export function tabPanelProps(idBase: string, value: string) {
 }
 
 /** Route tabs: links, not ARIA tabs (each one is a URL). When the strip scrolls sideways (caller's
- *  overflow-x-auto), the current tab is brought into view. */
+ *  overflow-x-auto), the current tab stays in view and the side with more tabs fades (useScrollEdges). */
 export function TabLinks({ items, label, className }: {
   items: ReadonlyArray<{ to: string; label: ReactNode }>
   label: string
@@ -99,11 +102,7 @@ export function TabLinks({ items, label, className }: {
 }) {
   const navRef = useRef<HTMLElement>(null)
   const { pathname } = useLocation()
-  useEffect(() => {
-    const nav = navRef.current
-    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]')
-    if (nav && active && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2
-  }, [pathname])
+  useScrollEdges(navRef, pathname)
   return (
     <nav ref={navRef} aria-label={label} className={cn(LIST.horizontal, 'relative', className)}>
       {items.map((t) => (

@@ -37,15 +37,34 @@ export function formatAmount(value: number, decimals = 8): string {
   return formatNumber(value, { maximumFractionDigits: decimals })
 }
 
+const dateFormats = new Map<string, Intl.DateTimeFormat>()
+/**
+ * Same text as `date.toLocaleString(locale, options)`, which builds a formatter on every call: too slow for a long chat.
+ * The local time is worked out from the date itself and written as UTC, so a kept formatter never holds an old time zone.
+ * Not for options that print the zone name.
+ */
+function formatDate(date: Date, options: Intl.DateTimeFormatOptions): string {
+  if (Number.isNaN(date.getTime())) return String(date) // "Invalid Date", as toLocaleString; format() would throw
+  const key = LOCALE() + JSON.stringify(options)
+  let format = dateFormats.get(key)
+  if (!format) dateFormats.set(key, (format = new Intl.DateTimeFormat(LOCALE(), { ...options, timeZone: 'UTC' })))
+  return format.format(date.getTime() - date.getTimezoneOffset() * 60_000)
+}
+
 /** 20/11 14:32 this year, 03/09/2025 14:32 otherwise. */
 export function formatDateTime(iso: string, now: Date = new Date()): string {
   const d = new Date(iso)
   const year = d.getFullYear() === now.getFullYear() ? undefined : 'numeric'
-  return d.toLocaleString(LOCALE(), { day: '2-digit', month: '2-digit', year, hour: '2-digit', minute: '2-digit' })
+  return formatDate(d, { day: '2-digit', month: '2-digit', year, hour: '2-digit', minute: '2-digit' })
 }
 
 export function formatTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString(LOCALE(), { hour: '2-digit', minute: '2-digit' })
+  return formatDate(new Date(iso), { hour: '2-digit', minute: '2-digit' })
+}
+
+/** Chat: only the time today, day and time otherwise, so an old message never reads as a recent one. */
+export function formatMessageTime(iso: string, now: Date = new Date()): string {
+  return new Date(iso).toDateString() === now.toDateString() ? formatTime(iso) : formatDateTime(iso, now)
 }
 
 /** Exact USD decimal string from the record (e.g. "1.002" -> US$ 1,002), never rounded to cents. Same style as formatPrice. */

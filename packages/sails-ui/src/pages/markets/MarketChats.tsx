@@ -241,7 +241,7 @@ export function MarketChats({ membersSlot, openWith, backTo, canPin = false, can
       {/* The page tab already says "Conversas": no second heading, just the honest note. */}
       <p className="flex flex-wrap items-center gap-2 text-caption text-brand-text-secondary"><SimulatedBadge label={t('spaces.simulated')} />{t('spaces.chat.note')}</p>
       <Tabs
-        className="mt-3"
+        className="mt-3 overflow-x-auto overflow-y-hidden whitespace-nowrap [scrollbar-width:none] [&>button]:shrink-0"
         idBase={idBase}
         label={t('spaces.chat.sectionTitle')}
         value={tab}

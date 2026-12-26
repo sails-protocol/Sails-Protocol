@@ -4,6 +4,7 @@ import { PAYMENT_METHODS_FILTERABLE } from '../data/mock'
 import { fetchOffers } from '../lib/realOffers'
 import { demoOfferMarket } from '../lib/demoMarkers'
 import { countActiveFilters } from '../lib/filters'
+import { lastMarketView, rememberMarketView } from '../lib/marketView'
 import { isTradableCurrency } from '../lib/currency'
 import { OfferResults } from '../components/marketplace/OfferResults'
 import { compareOffers, offerAcceptsUsdAmount, offerSideFor } from '../components/marketplace/offerList'
@@ -12,6 +13,7 @@ import { AssetPicker } from '../components/marketplace/AssetPicker'
 import { CurrencyPicker } from '../components/marketplace/CurrencyPicker'
 import { PaymentMethodPicker } from '../components/marketplace/PaymentMethodPicker'
 import { FilterPanel, SORT_OPTIONS } from '../components/marketplace/FilterPanel'
+import { FirstVisit } from '../components/marketplace/FirstVisit'
 import { AgentIntentionPanel } from '../components/agent/AgentIntentionPanel'
 import { Button, buttonVariants } from '../components/ui/button'
 import { ListSkeleton } from '../components/ui/skeleton'
@@ -27,10 +29,12 @@ import { SlidersHorizontal, AlertTriangle, SearchX, Plus, ArrowDownUp } from 'lu
 import { SideArrow } from '../components/ui/StatusBadges'
 import { useAuth } from '../context/AuthContext'
 import { sailsClient } from '../lib/sailsClient'
+import { subscribeNodeReturn } from '../lib/nodeRecovery'
 import type { AssetType, FiatCurrency, MarketplaceFilters, TradeSide } from '../types'
 import { DEFAULT_FILTERS } from '../types'
 import { acceptsAnyMethod, offerPaymentMethods } from '../lib/paymentMethods'
 import { MarketPortalButton, MarketsCallToAction, MarketsDiscoveryCard } from './markets/MarketsEntry'
+import { normalize } from '../lib/combobox'
 import { readDefaultMarketChoice, useVisibleMarkets } from './markets/shared'
 import { defaultMarketTarget } from '../lib/myMarkets'
 import { t } from '../i18n'
@@ -56,10 +60,10 @@ export function MarketHome() {
 }
 
 export function Marketplace() {
-  const [asset, setAsset] = useState<AssetType | 'Todos'>('Todos')
-  const [currency, setCurrency] = useState<FiatCurrency | 'Todas'>('Todas')
-  const [side, setSide] = useState<TradeSide | 'Todos'>('Todos')
-  const [search, setSearch] = useState('')
+  const [asset, setAsset] = useState<AssetType | 'Todos'>(() => lastMarketView()?.asset ?? 'Todos')
+  const [currency, setCurrency] = useState<FiatCurrency | 'Todas'>(() => lastMarketView()?.currency ?? 'Todas')
+  const [side, setSide] = useState<TradeSide | 'Todos'>(() => lastMarketView()?.side ?? 'Todos')
+  const [search, setSearch] = useState(() => lastMarketView()?.search ?? '')
   const [filterPanelOpen, setFilterPanelOpen] = useState(false)
   // Mobile (<md): side segment + one "Filtros" button opening this bottom sheet.
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
@@ -70,6 +74,8 @@ export function Marketplace() {
   // ('afterLoad' waits for the refetch that an asset/side reset triggers).
   const focusResultsRef = useRef<null | 'now' | 'afterLoad'>(null)
   const [filters, setFilters] = useState<MarketplaceFilters>(() => {
+    const left = lastMarketView()
+    if (left) return left.filters
     // Real bug found live: an unguarded JSON.parse in a useState
     // initializer throws synchronously during render — a corrupted or
     // pre-existing-incompatible-shape stored value would crash this whole
@@ -93,6 +99,7 @@ export function Marketplace() {
       // ignore — filters still work for this session, just won't survive a reload
     }
   }, [filters])
+  useEffect(() => rememberMarketView({ asset, currency, side, search, filters }), [asset, currency, side, search, filters])
 
   // NAVIGATION-FILTER-1 §4.5 — moved to lib/filters.ts so the toolbar
   // badge here and FilterPanel's own in-drawer summary count the exact
@@ -125,12 +132,26 @@ export function Marketplace() {
   // so this reads its own hadError flag instead of a .catch().
   const [offersError, setOffersError] = useState(false)
 
+  // The node answers again after an outage: a list that failed is read again in place, so filters, search and scroll stay.
+  const quietReadRef = useRef(false)
+  useEffect(() => {
+    if (!offersError) return
+    return subscribeNodeReturn(() => {
+      quietReadRef.current = true
+      setReloadKey((k) => k + 1)
+    })
+  }, [offersError])
+
   useEffect(() => {
     let cancelled = false
-    setLoadingOffers(true)
+    const quiet = quietReadRef.current
+    quietReadRef.current = false
+    if (!quiet) setLoadingOffers(true)
     fetchOffers(asset, offerSideFor(side))
       .then(({ offers, hadError }) => {
         if (cancelled) return
+        // The error and its button give way to the list: the focus goes to the results instead of getting lost.
+        if (quiet && !hadError && document.activeElement?.closest('#marketplace-offer-grid [role=alert]')) focusResultsRef.current = 'now'
         // Demo: offers published inside a market are listed only in that market.
         setAllOffers(offers.filter((o) => !demoOfferMarket(o.id)))
         setOffersError(hadError)
@@ -180,7 +201,7 @@ export function Marketplace() {
       if (asset !== 'Todos' && o.asset !== asset) return false
       if (currency !== 'Todas' && o.fiatCurrency !== currency) return false
       if (side !== 'Todos' && o.side !== offerSideFor(side)) return false
-      if (search && !o.user.displayName?.toLowerCase().includes(search.toLowerCase())) return false
+      if (normalize(search) && !normalize(o.user.displayName ?? '').includes(normalize(search))) return false
       if (filters.negotiableOnly && o.blockedRelationship) return false
       if (filters.previouslyTradedOnly && !o.tradedWithCurrentUser) return false
       if (filters.country !== 'Todos' && o.country !== filters.country) return false
@@ -260,6 +281,8 @@ export function Marketplace() {
       {/* Discovery at the right moment: dismissible, back after 30 days (lib/discoveryCard.ts). */}
       {/* Phones: after the list, so the first offer stays in the first viewport. */}
       <MarketsDiscoveryCard className="mb-4 hidden md:flex" />
+
+      {!user && <FirstVisit className="mb-3" />}
 
       <div>
         <AgentIntentionPanel

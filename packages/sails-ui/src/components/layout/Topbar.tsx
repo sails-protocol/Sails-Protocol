@@ -2,7 +2,7 @@ import { Link, NavLink, useLocation } from 'react-router'
 import { useAuth } from '../../context/AuthContext'
 import { AccountMenu } from './AccountMenu'
 import { isNavActive } from './navMatch'
-import { NAV_ITEMS, NavIcon, navItemTone } from './Sidebar'
+import { NAV_ITEMS, NavIcon, navItemTone, useNavNote } from './Sidebar'
 import { SailsLogo } from '../brand/SailsLogo'
 import { buttonVariants } from '../ui/button'
 import { cn } from '../../lib/utils'
@@ -23,6 +23,7 @@ import { t } from '../../i18n'
 export function Topbar({ withNav = false }: { withNav?: boolean }) {
   const { user } = useAuth()
   const location = useLocation()
+  const navNote = useNavNote()
   const items = NAV_ITEMS.filter((item) => !item.requiresAuth || user)
 
   return (
@@ -50,7 +51,7 @@ export function Topbar({ withNav = false }: { withNav?: boolean }) {
                 className={cn('flex h-9 touch:h-11 items-center gap-2 rounded-md px-3 text-sm whitespace-nowrap transition-colors', navItemTone(isActive))}
               >
                 <span className="flex w-6 shrink-0 justify-center"><NavIcon item={item} active={isActive} /></span>
-                {item.label}
+                <span>{item.label}<span className="sr-only">{navNote(item)}</span></span>
               </Link>
             )
           })}

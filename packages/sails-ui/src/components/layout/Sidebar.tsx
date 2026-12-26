@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
 import { ShoppingCart, ArrowLeftRight, User, Settings, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
+import { useYourTurn } from '../../hooks/useYourTurn'
+import { turnBadge, turnNote } from '../../lib/yourTurn'
 import { isNavActive, MARKETS_ROUTES, TRADES_ROUTES } from './navMatch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { IdentityAvatar } from '../ui/IdentityAvatar'
@@ -48,7 +50,26 @@ export function ProfileNavIcon({ active }: { active?: boolean }) {
 
 export function NavIcon({ item, active }: { item: NavItem; active: boolean }) {
   if (item.to === '/profile') return <ProfileNavIcon active={active} />
-  return <item.icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+  const icon = <item.icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+  if (item.to !== TRADES_ROUTES.active) return icon
+  return <span className="relative inline-flex">{icon}<TurnCount /></span>
+}
+
+/** The number of trades waiting for the person, on the Trades icon. Outline, not solid: the step's action stays the screen's one solid orange. */
+function TurnCount() {
+  const text = turnBadge(useYourTurn())
+  if (!text) return null
+  return (
+    <span aria-hidden="true" className="absolute left-2.5 -top-2 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-brand-orange-accent bg-brand-bg px-0.5 whitespace-nowrap text-xs leading-none font-semibold tabular-nums text-brand-orange-hover">
+      {text}
+    </span>
+  )
+}
+
+/** ", 2 aguardam você" for Trades, empty otherwise: said after the entry's own label, which stays the start of its name (voice control). */
+export function useNavNote(): (item: NavItem) => string {
+  const note = turnNote(useYourTurn())
+  return (item) => (item.to === TRADES_ROUTES.active && note ? `, ${note}` : '')
 }
 
 /** Active/rest tone of a nav row, shared by the Sidebar and the top bar (one active-state language). */
@@ -96,6 +117,7 @@ function useMedia(query: string): boolean {
 export function Sidebar({ hideFromLg = false }: { hideFromLg?: boolean }) {
   const { user } = useAuth()
   const { pathname } = useLocation()
+  const navNote = useNavNote()
   const items = NAV_ITEMS.filter((item) => !item.requiresAuth || user)
   const isXl = useMedia(XL_QUERY)
   const canHover = useMedia(HOVER_QUERY)
@@ -205,15 +227,15 @@ export function Sidebar({ hideFromLg = false }: { hideFromLg?: boolean }) {
             const isActive = isNavActive(pathname, item)
             return (
               <div key={item.to}>
-                {withTooltip(item.label, (
+                {withTooltip(item.label + navNote(item), (
                   <Link
                     to={item.to}
-                    aria-label={item.label}
+                    aria-label={expanded ? undefined : item.label + navNote(item)}
                     aria-current={isActive ? 'page' : undefined}
                     className={cn(rowClass, navItemTone(isActive))}
                   >
                     <span className="flex w-6 shrink-0 justify-center"><NavIcon item={item} active={isActive} /></span>
-                    {expanded && <span>{item.label}</span>}
+                    {expanded && <span>{item.label}<span className="sr-only">{navNote(item)}</span></span>}
                   </Link>
                 ))}
               </div>

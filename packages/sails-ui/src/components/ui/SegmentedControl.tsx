@@ -1,4 +1,6 @@
+import { useRef } from 'react'
 import { cn } from '../../lib/utils'
+import { useScrollEdges } from '../../hooks/useScrollEdges'
 import type { TradeSide } from '../../types'
 import { SIDE_SEGMENT_SELECTED } from './StatusBadges'
 
@@ -33,8 +35,10 @@ export function SegmentedControl<T extends string>({ options, value, onChange, l
   label: string
   className?: string
 }) {
+  const trackRef = useRef<HTMLDivElement>(null)
+  useScrollEdges(trackRef, value)
   return (
-    <div role="group" aria-label={label} className={cn('inline-flex max-w-full gap-1 overflow-x-auto', SEGMENT_TRACK, className)}>
+    <div ref={trackRef} role="group" aria-label={label} className={cn('inline-flex max-w-full gap-1 overflow-x-auto scroll-edges', SEGMENT_TRACK, className)}>
       {options.map((o) => (
         <button
           key={o.value}

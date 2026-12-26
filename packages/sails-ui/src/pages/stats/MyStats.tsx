@@ -16,6 +16,7 @@ import { LineAreaChart } from '../../components/charts/LineAreaChart'
 import { Skeleton } from '../../components/ui/skeleton'
 import { StateBlock } from '../../components/ui/StateBlock'
 import { Button } from '../../components/ui/button'
+import { PhoneFold } from '../../components/layout/PhoneFold'
 import { WirePlanned } from '../markets/shared'
 import { sailsClient } from '../../lib/sailsClient'
 import { errorMessage } from '../../lib/errors'
@@ -139,9 +140,15 @@ export function MyStatsSection({ user, className }: { user: User; className?: st
     return Number.isNaN(d.getTime()) ? now : d
   }, [user.createdAt, now])
   const start = accountStart
+  const [chartsOpen, setChartsOpen] = useState(false)
   const [period, setPeriod] = usePeriod('sails_dashboard_period_me')
   const resolved = useResolvedPeriod(period, start, now)
   const headingId = 'my-stats-title'
+  // The retry button leaves with the error: focus waits on the section's heading instead of falling to the top of the page.
+  const retryFromHeading = (again: () => void) => () => {
+    document.getElementById(headingId)?.focus({ preventScroll: true })
+    again()
+  }
   const { hash } = useLocation()
   // "/profile#my-stats" (Programa Merchant › Seu caminho) brings the section into view, as #merchant does.
   useEffect(() => {
@@ -166,7 +173,7 @@ export function MyStatsSection({ user, className }: { user: User; className?: st
       return (
         <span className="flex flex-wrap items-center gap-2">
           {muted(t('stats.kpi.releaseError'))}
-          <Button type="button" variant="secondary" size="sm" onClick={retryRelease} className="touch:min-h-11">{t('trades.retry')}</Button>
+          <Button type="button" variant="secondary" size="sm" onClick={retryFromHeading(retryRelease)} className="touch:min-h-11">{t('trades.retry')}</Button>
         </span>
       )
     }
@@ -182,7 +189,7 @@ export function MyStatsSection({ user, className }: { user: User; className?: st
       )
     }
     if (load.state === 'error') {
-      return <StateBlock bare kind="error" title={t('stats.me.error')} description={load.message} action={<Button type="button" variant="secondary" size="sm" onClick={retry} className="touch:min-h-11">{t('trades.retry')}</Button>} />
+      return <StateBlock bare kind="error" title={t('stats.me.error')} description={load.message} action={<Button type="button" variant="secondary" size="sm" onClick={retryFromHeading(retry)} className="touch:min-h-11">{t('trades.retry')}</Button>} />
     }
     const fig = periodFigures(trades, resolved.range)
     const prev = resolved.previous ? periodFigures(trades, resolved.previous) : null
@@ -214,6 +221,26 @@ export function MyStatsSection({ user, className }: { user: User; className?: st
   const starts = bucketStarts(resolved.range, size)
   const repValues = fixture ? reputationValues(fixture.reputation, resolved.range, starts) : []
   const locale = getLocale()
+  const reputation = (
+    <div className={DASHBOARD_SECTION}>
+      {fixture && fixture.reputation.some((p) => inRange(p.at, resolved.range) || p.at < resolved.range.from) ? (
+        <>
+          <h3 className="text-subheading text-brand-text">{t('stats.me.reputationTitle')}</h3>
+          <p className="mt-0.5 mb-3 text-caption text-brand-text-muted">{t('stats.me.reputationNote')}</p>
+          <LineAreaChart
+            labels={starts.map((d) => formatBucket(d, size, locale))}
+            series={[{ key: 'reputation', name: t('stats.me.reputationSeries'), slot: 1, values: repValues }]}
+            formatValue={(n) => n.toLocaleString(locale)}
+            formatTick={(n) => n.toLocaleString(locale)}
+            summary={t('stats.me.reputationSummary', { range: resolved.rangeText, first: (repValues[0] ?? 0).toLocaleString(locale), last: (repValues[repValues.length - 1] ?? 0).toLocaleString(locale) })}
+            copy={chartCopy(t('stats.chart.exploreReputation'))}
+          />
+        </>
+      ) : (
+        <WirePlanned id="personalStats" label={t('stats.me.reputationTitle')} description={t('stats.me.reputationNote')} />
+      )}
+    </div>
+  )
 
   return (
     <section id="my-stats" aria-labelledby={headingId} className={`scroll-mt-20 space-y-4 ${className ?? ''}`}>
@@ -227,29 +254,17 @@ export function MyStatsSection({ user, className }: { user: User; className?: st
         />
         {body()}
       </div>
-      {ready && (
-        <div className={DASHBOARD_SECTION}>
-          <VolumeChart trades={trades} range={resolved.range} rangeText={resolved.rangeText} />
-        </div>
+      {ready ? (
+        <PhoneFold open={chartsOpen} onOpenChange={setChartsOpen} show={t('stats.me.showCharts')} hide={t('stats.me.hideCharts')} contentClassName="space-y-4">
+          <div className={DASHBOARD_SECTION}>
+            <VolumeChart trades={trades} range={resolved.range} rangeText={resolved.rangeText} />
+          </div>
+          {reputation}
+        </PhoneFold>
+      ) : (
+        // Nothing to open yet on phones: the button comes with the figures.
+        <div className="max-md:hidden">{reputation}</div>
       )}
-      <div className={DASHBOARD_SECTION}>
-        {fixture && fixture.reputation.some((p) => inRange(p.at, resolved.range) || p.at < resolved.range.from) ? (
-          <>
-            <h3 className="text-subheading text-brand-text">{t('stats.me.reputationTitle')}</h3>
-            <p className="mt-0.5 mb-3 text-caption text-brand-text-muted">{t('stats.me.reputationNote')}</p>
-            <LineAreaChart
-              labels={starts.map((d) => formatBucket(d, size, locale))}
-              series={[{ key: 'reputation', name: t('stats.me.reputationSeries'), slot: 1, values: repValues }]}
-              formatValue={(n) => n.toLocaleString(locale)}
-              formatTick={(n) => n.toLocaleString(locale)}
-              summary={t('stats.me.reputationSummary', { range: resolved.rangeText, first: (repValues[0] ?? 0).toLocaleString(locale), last: (repValues[repValues.length - 1] ?? 0).toLocaleString(locale) })}
-              copy={chartCopy(t('stats.chart.exploreReputation'))}
-            />
-          </>
-        ) : (
-          <WirePlanned id="personalStats" label={t('stats.me.reputationTitle')} description={t('stats.me.reputationNote')} />
-        )}
-      </div>
     </section>
   )
 }

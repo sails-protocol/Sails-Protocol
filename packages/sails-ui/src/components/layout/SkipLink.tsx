@@ -1,6 +1,6 @@
 import { useT } from '../../i18n'
 
-/** "Pular para o conteúdo": the first tab stop of the page (the demo root renders it before its banner). */
+/** "Pular para o conteúdo": the first tab stop of the page. */
 export function SkipLink() {
   const t = useT()
   return (

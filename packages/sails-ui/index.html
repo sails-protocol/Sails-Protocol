@@ -6,10 +6,29 @@
     <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#111318" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icons/icon-180.png" />
     <title>Sails Market</title>
+    <meta name="description" content="Compre e venda cripto direto com outra pessoa, com escrow." />
+    <!-- Link preview. No og:image: it needs the absolute address of the deployment, which this build does not know. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Sails Market" />
+    <meta property="og:title" content="Sails Market" />
+    <meta property="og:description" content="Compre e venda cripto direto com outra pessoa, com escrow." />
+    <meta property="og:locale" content="pt_BR" />
+    <!-- Shown until the app draws over it, so a slow connection does not open on an empty page. No words: the language is not known yet. -->
+    <style>
+      .boot { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; background: #fafafa; }
+      @media (prefers-color-scheme: dark) { .boot { background: #111318; } }
+      @media (prefers-reduced-motion: no-preference) {
+        .boot svg { animation: boot 1.6s ease-in-out infinite alternate; }
+        @keyframes boot { from { opacity: 1; } to { opacity: 0.55; } }
+      }
+    </style>
+    <noscript><style>.boot { display: none; }</style></noscript>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="boot"><svg role="img" aria-label="Sails Market" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1C2028"/><g transform="translate(8 8) scale(0.75)"><path d="M33 6 L33 46 L56 46 Z" fill="#F97316"/><path d="M29 15 L29 46 L10 46 Z" fill="#3B82F6"/><path d="M6 53 Q19 49 32 53 T58 53" fill="none" stroke="#F97316" stroke-width="4" stroke-linecap="round"/></g></svg></div></div>
+    <noscript>O Sails Market precisa de JavaScript para funcionar. Sails Market needs JavaScript to run.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

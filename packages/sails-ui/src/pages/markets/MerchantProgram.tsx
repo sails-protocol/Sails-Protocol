@@ -6,7 +6,7 @@
  * person's real values where the account already has them (trades, reputation, member since) and "Ainda não medido"
  * elsewhere. No target, progress bar, ranking or streak. In the demo, the values come from demo data, marked "Simulado".
  */
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { CheckCircle2, Minus } from 'lucide-react'
 import { Alert } from '../../components/ui/alert'
@@ -16,8 +16,9 @@ import { LevelTrack } from '../../components/ui/LevelTrack'
 import { PlannedItem } from '../../components/ui/PlannedItem'
 import { SimulatedBadge } from '../../components/ui/SimulatedBadge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
-import { buttonVariants } from '../../components/ui/button'
+import { Button, buttonVariants } from '../../components/ui/button'
 import { MARKETS_ROUTES } from '../../components/layout/navMatch'
+import { PhoneFold } from '../../components/layout/PhoneFold'
 import { cn } from '../../lib/utils'
 import { demoRatingsOf, isDemoMode } from '../../lib/demoMarkers'
 import { formatMonthYear } from '../../lib/format'
@@ -112,10 +113,11 @@ function PerksMatrix() {
 
 /** "Seu caminho": the criteria under study, real values only, "Meta: a homologar" on every row. */
 function YourPath({ user, demo }: { user: User | null; demo: boolean }) {
-  const [load] = useOwnTrades(user?.publicKey)
+  const [load, retry] = useOwnTrades(user?.publicKey)
+  const title = useRef<HTMLHeadingElement>(null)
   const heading = (
     <div className="flex flex-wrap items-center gap-2">
-      <h3 className="text-sm font-semibold text-brand-text">{m('path.title')}</h3>
+      <h3 ref={title} tabIndex={-1} className="text-sm font-semibold text-brand-text">{m('path.title')}</h3>
       {user && demo && <SimulatedBadge label={t('spaces.simulated')} />}
     </div>
   )
@@ -133,14 +135,16 @@ function YourPath({ user, demo }: { user: User | null; demo: boolean }) {
   }
   const ratings = sellerRatings({ demoRatings: demoRatingsOf(user) }) // dev demo only; null for real data
   const since = formatMonthYear(user.createdAt)
-  // Same figures as "Minhas estatísticas" (all time, from the person's own trades); until they load, "Ainda não medido".
+  // Same figures as "Minhas estatísticas" (all time, from the person's own trades). "Ainda não medido" only once they loaded:
+  // while they load, or when the reading fails, the row says that instead.
   const fig = load.state === 'ready' ? periodFigures(load.trades, { from: new Date(0), to: new Date() }) : null
   const volume = fig && fig.amountByUnit.size ? orderUnits(fig.amountByUnit.keys()).map((u) => formatUnitAmount(u, fig.amountByUnit.get(u) ?? 0)).join(' · ') : null
   const completion = fig?.completionRate != null ? new Intl.NumberFormat(getLocale(), { style: 'percent', maximumFractionDigits: 0 }).format(fig.completionRate) : null
-  const rows: [label: string, value: string | null, hint?: string][] = [
+  const unread = load.state === 'loading' ? t('common.loading') : load.state === 'error' ? t('stats.kpi.releaseError') : undefined
+  const rows: [label: string, value: string | null, hint?: string, unread?: string][] = [
     [m('path.trades'), String(user.totalTrades)],
-    [m('path.volume'), volume],
-    [m('path.completion'), completion],
+    [m('path.volume'), volume, undefined, unread],
+    [m('path.completion'), completion, undefined, unread],
     // Ratings cannot be read back yet (LOOSE_WIRES.readRatings): the real value is the reputation score.
     [m('path.quality'), ratings ? ratingFullText(ratings) : formatReputation(user.reputationScore)],
     [m('path.tenure'), since ? m('path.tenureSince', { date: since }) : null],
@@ -156,19 +160,27 @@ function YourPath({ user, demo }: { user: User | null; demo: boolean }) {
         </p>
       )}
       <ul className="mt-3 divide-y divide-brand-border-subtle">
-        {rows.map(([label, value, hint]) => (
+        {rows.map(([label, value, hint, unread]) => (
           <li key={label} className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
             <div className="min-w-0">
               <p className="text-sm font-medium text-brand-text">{label}</p>
               {hint && <p className="text-caption text-brand-text-muted">{hint}</p>}
             </div>
             <div className="shrink-0 sm:text-right">
-              <p className={cn('text-body-sm tabular-nums', value ? 'text-brand-text' : 'text-brand-text-muted')}>{value ? m('path.today', { value }) : m('path.notMeasured')}</p>
+              <p className={cn('text-body-sm tabular-nums', value ? 'text-brand-text' : 'text-brand-text-muted')}>{value ? m('path.today', { value }) : unread ?? m('path.notMeasured')}</p>
               <p className="text-caption text-brand-text-muted">{m('path.target')}</p>
             </div>
           </li>
         ))}
       </ul>
+      {load.state === 'error' && (
+        <Alert tone="warning" size="sm" live className="mt-2">
+          <span className="flex flex-wrap items-center justify-between gap-2">
+            {t('stats.me.error')}
+            <Button type="button" variant="secondary" size="sm" onClick={() => { title.current?.focus({ preventScroll: true }); retry() }} className="touch:min-h-11">{t('trades.retry')}</Button>
+          </span>
+        </Alert>
+      )}
       <div className="mt-2 flex flex-wrap gap-x-4">
         <Link to="/profile#my-stats" className={LINK}>{t('stats.me.link')}</Link>
         <Link to={faqPath('merchant-how')} className={LINK}>{m('path.faq')}</Link>
@@ -180,9 +192,11 @@ function YourPath({ user, demo }: { user: User | null; demo: boolean }) {
 export function MerchantProgramSection({ user, className }: { user: User | null; className?: string }) {
   const demo = isDemoMode()
   const { hash } = useLocation()
-  // "/profile#merchant" (FAQ answers, the role links) brings the card into view.
+  const [detailOpen, setDetailOpen] = useState(hash === '#merchant')
+  // "/profile#merchant" (FAQ answers, the role links) brings the card into view, with its detail open.
   useEffect(() => {
     if (hash !== '#merchant') return
+    setDetailOpen(true)
     const timer = setTimeout(() => {
       const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
       document.getElementById('merchant')?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
@@ -223,33 +237,35 @@ export function MerchantProgramSection({ user, className }: { user: User | null;
         <LevelTrack levels={levels} label={t('profile.merchant.levels.label')} />
       </Card>
 
-      <h3 className="mb-2 mt-6 text-sm font-semibold text-brand-text">{t('profile.merchant.perks.title')}</h3>
-      <PerksMatrix />
+      <PhoneFold open={detailOpen} onOpenChange={setDetailOpen} show={m('detail.show')} hide={m('detail.hide')} className="mt-4 md:mt-6">
+        <h3 className="mb-2 text-sm font-semibold text-brand-text">{t('profile.merchant.perks.title')}</h3>
+        <PerksMatrix />
 
-      <div className="mt-6">
-        <YourPath user={user} demo={demo} />
-      </div>
+        <div className="mt-6">
+          <YourPath user={user} demo={demo} />
+        </div>
 
-      {/* CTO 38 complement 1: who gets what, as a proposal with no numbers; the protocol (never a node) sets base fee and benefits. */}
-      <h3 className="mt-6 text-sm font-semibold text-brand-text">{t('profile.merchant.incentives.title')}</h3>
-      <dl className="mt-1 divide-y divide-brand-border-subtle text-body-sm">
-        {INCENTIVES.map(([who, what, levelName]) => (
-          <div key={what} className="py-1.5 sm:grid sm:grid-cols-[14rem_minmax(0,1fr)] sm:gap-3">
-            <dt className="font-medium text-brand-text" translate={levelName ? 'no' : undefined}>{who}</dt>
-            <dd className="text-brand-text-secondary">{what}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="mt-1 text-caption text-brand-text-muted">{t('profile.merchant.incentives.note')}</p>
-      <p className="mt-3 max-w-[68ch] text-caption text-brand-text-secondary">{t('profile.merchant.globalPolicy')}</p>
-      <p className="mt-1 text-caption text-brand-text-muted">{t('profile.merchant.referenceFee')}</p>
-      <PlannedItem
-        className="mt-4"
-        icon={LOOSE_WIRES.merchantBadge.icon}
-        label={LOOSE_WIRES.merchantBadge.label}
-        soonLabel={t('common.soon')}
-        description={t('profile.merchant.badgeNote')}
-      />
+        {/* CTO 38 complement 1: who gets what, as a proposal with no numbers; the protocol (never a node) sets base fee and benefits. */}
+        <h3 className="mt-6 text-sm font-semibold text-brand-text">{t('profile.merchant.incentives.title')}</h3>
+        <dl className="mt-1 divide-y divide-brand-border-subtle text-body-sm">
+          {INCENTIVES.map(([who, what, levelName]) => (
+            <div key={what} className="py-1.5 sm:grid sm:grid-cols-[14rem_minmax(0,1fr)] sm:gap-3">
+              <dt className="font-medium text-brand-text" translate={levelName ? 'no' : undefined}>{who}</dt>
+              <dd className="text-brand-text-secondary">{what}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-1 text-caption text-brand-text-muted">{t('profile.merchant.incentives.note')}</p>
+        <p className="mt-3 max-w-[68ch] text-caption text-brand-text-secondary">{t('profile.merchant.globalPolicy')}</p>
+        <p className="mt-1 text-caption text-brand-text-muted">{t('profile.merchant.referenceFee')}</p>
+        <PlannedItem
+          className="mt-4"
+          icon={LOOSE_WIRES.merchantBadge.icon}
+          label={LOOSE_WIRES.merchantBadge.label}
+          soonLabel={t('common.soon')}
+          description={t('profile.merchant.badgeNote')}
+        />
+      </PhoneFold>
       <RoleLinks here="merchant" className="mt-3" />
     </section>
   )

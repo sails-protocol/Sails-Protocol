@@ -20,6 +20,8 @@ import { DEMO_FLAG_KEY, type DemoNoModelMarker } from '../lib/demoMarkers'
 import { setDemoHooks } from '../lib/demoHooks'
 import { MAX_PAYMENT_METHODS } from '../lib/paymentMethods'
 import type { DisputeAppealView } from '../lib/disputeAppeal'
+import { LOCALE_STORAGE_KEY } from '../lib/locale'
+import { THEME_STORAGE_KEY } from '../lib/themePreference'
 
 const FLAG_KEY = DEMO_FLAG_KEY
 const STATE_KEY = 'sails_demo_state_v7'
@@ -305,6 +307,11 @@ function shadowLocalStorage() {
   const proto = Storage.prototype
   const { getItem, setItem, removeItem } = proto
   const isLocal = (store: Storage) => store === window.localStorage
+  // The demo opens in the language and theme chosen in the app; a choice made in the demo stays in the demo.
+  for (const key of [LOCALE_STORAGE_KEY, THEME_STORAGE_KEY]) {
+    const chosen = window.localStorage.getItem(key)
+    if (chosen !== null && window.sessionStorage.getItem(SHADOW_PREFIX + key) === null) window.sessionStorage.setItem(SHADOW_PREFIX + key, chosen)
+  }
   proto.getItem = function (key: string) {
     if (!isLocal(this)) return getItem.call(this, key)
     return DISCARDED_KEYS.has(key) ? null : getItem.call(window.sessionStorage, SHADOW_PREFIX + key)
@@ -498,7 +505,7 @@ function applyRuling(d: Dispute, ruling: DisputeRuling) {
   return updated
 }
 
-// ---------- counterparty / arbiter simulation (DemoControls) ----------
+// ---------- counterparty / arbiter simulation (DemoPanel) ----------
 
 export interface DemoTradeView {
   role: 'buyer' | 'seller' | 'none' | 'signed-out'

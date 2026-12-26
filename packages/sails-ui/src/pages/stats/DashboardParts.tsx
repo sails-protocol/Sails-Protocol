@@ -96,7 +96,7 @@ export function DashboardHeader({ id, title, lead, simulated, picker }: { id: st
     <div className="space-y-3">
       <div>
         <div className="flex flex-wrap items-center gap-2">
-          <h2 id={id} className="text-section-title">{title}</h2>
+          <h2 id={id} tabIndex={-1} className="text-section-title">{title}</h2>
           {simulated && <SimulatedBadge label={t('spaces.simulated')} />}
         </div>
         <p className="mt-1 max-w-[68ch] text-body-sm text-brand-text-secondary">{lead}</p>

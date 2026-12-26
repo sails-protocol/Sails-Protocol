@@ -75,7 +75,8 @@ export function SettingsRow({ icon: Icon, label, description, value, control, on
         <span className="shrink-0 max-sm:basis-full max-sm:pl-12"><Badge variant="outline" className="border-transparent bg-brand-tonal font-medium text-brand-text-secondary">{plannedLabel}</Badge></span>
       ) : (
         <>
-          {value !== undefined && <span className="text-sm text-brand-text-secondary text-right shrink-0 max-w-[50%] break-words">{value}</span>}
+          {/* Below sm, beside a description, the value goes under the text (same reason as the badge above); the chevron stays on the first line. */}
+          {value !== undefined && <span className={cn('text-sm text-brand-text-secondary text-right shrink-0 max-w-[50%] break-words', description && 'max-sm:order-last max-sm:-mt-2 max-sm:basis-full max-sm:max-w-full max-sm:pl-12 max-sm:text-left')}>{value}</span>}
           {control}
           {href && <ExternalLink className="h-4 w-4 text-brand-text-muted shrink-0" aria-hidden="true" />}
           {(onClick || to) && !control && <ChevronRight className="h-4 w-4 text-brand-text-muted shrink-0" aria-hidden="true" />}

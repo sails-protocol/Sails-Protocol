@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router'
 import { useAuth } from '../../context/AuthContext'
 import { isNavActive } from './navMatch'
-import { NAV_ITEMS, NavIcon } from './Sidebar'
+import { NAV_ITEMS, NavIcon, useNavNote } from './Sidebar'
 import { cn } from '../../lib/utils'
 import { t } from '../../i18n'
 
@@ -14,6 +14,7 @@ import { t } from '../../i18n'
 export function BottomNav() {
   const { user } = useAuth()
   const { pathname } = useLocation()
+  const navNote = useNavNote()
   const items = NAV_ITEMS.filter((item) => !item.requiresAuth || user)
   const navRef = useRef<HTMLElement>(null)
 
@@ -56,7 +57,7 @@ export function BottomNav() {
           >
             {isActive && <span className="absolute top-0 inset-x-1/4 h-0.5 rounded-full bg-brand-orange-accent" aria-hidden="true" />}
             <span className="flex h-6 items-center"><NavIcon item={item} active={isActive} /></span>
-            {item.label}
+            <span>{item.label}<span className="sr-only">{navNote(item)}</span></span>
           </Link>
         )
       })}
