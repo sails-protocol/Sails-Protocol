@@ -16,7 +16,7 @@ Origem: `ui-backend-gaps-2026-11-20.md`, o Despacho 039, o Despacho 051 com o Co
   - **Solução proposta:** existe proposta técnica, ainda não aprovada.
   - **Implementado:** está na interface e/ou no backend.
 - **Responsável inicial:** "EPM (a distribuir)", até o EPM atribuir.
-- **Indicadores (recomendação do CTO):** 48 requisitos descobertos (UX-001 a UX-048), 0 homologados.
+- **Indicadores (recomendação do CTO):** 50 requisitos descobertos (UX-001 a UX-050), 0 homologados.
 
 ---
 
@@ -528,6 +528,37 @@ Origem: sessão de UI, branch `ui/design-system` (sem PR publicada), decisões d
   - Prioridade: P2.
   - Estado: decisão de arquitetura aprovada; HOLD da UI até o contrato do SDK ser aprovado.
   - Também para revisão de verdade (pacote do Design System Architect): o texto de onboarding "Escrow protege os dois lados", por ser afirmação de garantia.
+
+- [ ] **UX-049: Console simples, organizado pelo papel de quem entra**
+  - Origem: Product Owner, com a régua de simplicidade do CTO, 2026-12-08. Módulo: interface do Sails Console. Ligado a UX-032 (árbitro), UX-033 (wallet integradora) e UX-034 (operador de nó), que dizem o que cada visão mostra; Tesouraria e Administração ainda não têm item próprio. Este item diz como todas se comportam. Aplica o UX-050 ao Console.
+  - Requisito: cada papel vê logo o que precisa fazer, de quem ou do que está esperando e como retomar depois de uma falha.
+  - Contrato: o acesso por convite e papel já existe no servidor, com uma sessão por papel ([API_REFERENCE.md](../API_REFERENCE.md), seção 7E). De onde vem, para cada papel, a lista do que fazer e do que se espera: a levantar.
+  - Prioridade: a decidir pelo CTO.
+  - Estado:
+    - Pedido registrado; solução e contrato ainda não aprovados.
+    - Interface: só uma prévia de desenvolvimento por papel, com dados de exemplo, fora do build de produção.
+  - Issue: a criar.
+  - Aceite, para cada papel:
+    - a primeira tela mostra o que está pendente e a próxima ação;
+    - o que está parado diz de quem ou do que depende;
+    - depois de uma falha, a tela diz o que aconteceu e como retomar;
+    - quem usa pela primeira vez conclui e retoma a rotina sem manual, terminal ou ajuda da equipe.
+
+- [ ] **UX-050: Simplicidade como critério de aceite, no Market e no Console**
+  - Origem: Product Owner, com a régua de simplicidade do CTO, 2026-12-08. Módulo: interface, em todos os fluxos. Vale junto com o aceite próprio de cada requisito e não substitui nenhuma proteção de fundos, privacidade ou recuperação.
+  - Requisito: a proteção não pode deixar o produto cansativo. Cada tela, bloqueio ou confirmação a mais precisa evitar um risco concreto. Quando a verificação pode ser feita sem interromper e sem tirar uma decisão importante da pessoa, ela não vira passo.
+  - Contrato: nenhum novo.
+  - Prioridade: a decidir pelo CTO.
+  - Estado:
+    - Pedido registrado; ainda não verificado como critério em cada fluxo.
+  - Issue: a criar.
+  - Aceite:
+    - uma pessoa que nunca usou o Sails conclui e retoma o fluxo sem terminal, instrução por chat ou ajuda da equipe, observada na primeira vez;
+    - cada confirmação ou bloqueio novo registra o risco que evita e por que não pode ser verificado sem interromper;
+    - no Market, navegar não pede login; a mesma decisão não é confirmada duas vezes;
+    - ao assinar ou mover fundos, a tela mostra valor, destino e consequência em linguagem simples;
+    - nenhum alerta legítimo é escondido para o fluxo parecer mais curto;
+    - se a pessoa não consegue, o fluxo é simplificado sem retirar a proteção.
 
 ## Decisões pendentes do CTO (F)
 1. Destino de STACKS, RSK_BTC e SPARK no enum (UX-005).
