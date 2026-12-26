@@ -252,10 +252,11 @@ export function AgentIntentionPanel({ onIntentGenerated, matchCount, onResetFilt
           <span aria-hidden="true" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-brand-orange-accent/10 text-brand-orange-accent">
             <Bot className="h-4 w-4" />
           </span>
-          {/* "Sails Agent" is the product identity and is never truncated; the qualifier may be. Only the
+          {/* "Sails Agent" is the product identity and is never truncated: with enlarged text it takes two lines, clear of
+              the arrow. The qualifier may be truncated. Only the
               intent is AI-generated; the offer search that follows is deterministic (agent.boundary). */}
           <span className="flex min-w-0 flex-1 items-baseline gap-x-2">
-            <span className="shrink-0 text-sm font-semibold text-brand-text">Sails Agent</span>
+            <span className="md:shrink-0 text-sm font-semibold text-brand-text">Sails Agent</span>
             <span id="sails-agent-subtitle" className="hidden md:block min-w-0 truncate text-metadata">{t('agent.subtitle')}</span>
           </span>
           {open ? <ChevronUp aria-hidden="true" className="h-4 w-4 shrink-0 text-brand-text-secondary" /> : <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-brand-text-secondary" />}

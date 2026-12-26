@@ -52,15 +52,16 @@ export function NavIcon({ item, active }: { item: NavItem; active: boolean }) {
   if (item.to === '/profile') return <ProfileNavIcon active={active} />
   const icon = <item.icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
   if (item.to !== TRADES_ROUTES.active) return icon
-  return <span className="relative inline-flex">{icon}<TurnCount /></span>
+  return <span className="relative inline-flex max-[14.5rem]:items-center">{icon}<TurnCount /></span>
 }
 
-/** The number of trades waiting for the person, on the Trades icon. Outline, not solid: the step's action stays the screen's one solid orange. */
+/** The number of trades waiting for the person, on the Trades icon. Outline, not solid: the step's action stays the screen's one solid orange.
+ *  With enlarged text (BottomNav's two rows) it sits beside the icon, not over the label. */
 function TurnCount() {
   const text = turnBadge(useYourTurn())
   if (!text) return null
   return (
-    <span aria-hidden="true" className="absolute left-2.5 -top-2 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-brand-orange-accent bg-brand-bg px-0.5 whitespace-nowrap text-xs leading-none font-semibold tabular-nums text-brand-orange-hover">
+    <span aria-hidden="true" className="absolute left-2.5 -top-2 max-[14.5rem]:static max-[14.5rem]:ml-[2px] inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-brand-orange-accent bg-brand-bg px-0.5 whitespace-nowrap text-xs leading-none font-semibold tabular-nums text-brand-orange-hover">
       {text}
     </span>
   )

@@ -281,7 +281,7 @@ export function Marketplace() {
         // "Conectar wallet" (it unlocks every action), so "Nova oferta" goes tonal until there is a session.
         actions={<>
           {sideSegment('hidden md:flex', 'h-8 touch:h-11')}
-          <Link to={TRADES_ROUTES.newOffer} className={cn(buttonVariants({ variant: user ? 'default' : 'secondary', className: 'shrink-0 min-h-10 touch:min-h-11 px-4' }))}>
+          <Link to={TRADES_ROUTES.newOffer} className={cn(buttonVariants({ variant: user ? 'default' : 'secondary', className: 'h-auto max-w-full shrink-0 min-h-10 touch:min-h-11 px-4 whitespace-normal' }))}>
             <Plus aria-hidden="true" />
             {t('market.newOffer')}
           </Link>
