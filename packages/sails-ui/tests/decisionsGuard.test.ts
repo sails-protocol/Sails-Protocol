@@ -7,7 +7,10 @@ import { readdirSync, readFileSync } from 'fs'
 import { join, sep } from 'path'
 import { CATALOGS, type MessageKey } from '../src/i18n/catalog'
 import type { Message } from '../src/i18n/define'
-import { PAYMENT_METHODS_FILTERABLE } from '../src/data/mock'
+import { PAYMENT_METHODS, PAYMENT_METHODS_FILTERABLE, PUBLISH_PAYMENT_METHODS } from '../src/data/mock'
+import { parseSavedFilters } from '../src/lib/filters'
+import { PAYMENT_METHOD_LABELS } from '../src/lib/labels'
+import { DEFAULT_FILTERS } from '../src/types'
 import { FUTURE_PAYMENT_METHODS, hasAvailablePaymentMethod } from '../src/lib/paymentMethods'
 
 const SRC = join(__dirname, '..', 'src')
@@ -43,6 +46,20 @@ describe('decisions guard: structure', () => {
     expect((PAYMENT_METHODS_FILTERABLE as readonly string[]).filter((m) => FUTURE_PAYMENT_METHODS.has(m))).toEqual([])
     expect(hasAvailablePaymentMethod({ paymentMethod: 'LIGHTNING_DIRECT' })).toBe(false)
     expect(code('demo/demoBackend.ts')).not.toMatch(/LIGHTNING_DIRECT/)
+  })
+
+  it('direct crypto is not offered for a new offer nor in the filters, and records that have it still show its name (CTO 93)', () => {
+    expect([...PUBLISH_PAYMENT_METHODS, ...PAYMENT_METHODS_FILTERABLE] as string[]).not.toContain('CRYPTO_DIRECT')
+    // Everything else the server accepts is still offered.
+    expect(PAYMENT_METHODS.filter((m) => !(PUBLISH_PAYMENT_METHODS as readonly string[]).includes(m))).toEqual(['CRYPTO_DIRECT'])
+    expect(code('pages/PublishOffer.tsx')).not.toMatch(/(?<!MAX_|PUBLISH_)\bPAYMENT_METHODS\b/)
+    expect(PAYMENT_METHOD_LABELS.CRYPTO_DIRECT).toBe('Cripto direto')
+    expect(hasAvailablePaymentMethod({ paymentMethod: 'CRYPTO_DIRECT' })).toBe(true)
+  })
+  it('a saved filter with a method that left the list no longer hides offers', () => {
+    const saved = { ...DEFAULT_FILTERS, paymentMethods: ['CRYPTO_DIRECT', 'PIX'], country: 'BR', saveForNext: true }
+    expect(parseSavedFilters(JSON.stringify(saved))).toEqual({ ...saved, paymentMethods: ['PIX'] })
+    expect(() => parseSavedFilters('{}')).toThrow()
   })
 
   it("no secret key goes to storage in clear text, demo included (CodeQL #70)", () => {

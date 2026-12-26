@@ -4,7 +4,7 @@ import { PAYMENT_METHODS_FILTERABLE } from '../data/mock'
 import { fetchOffers } from '../lib/realOffers'
 import { forgetHeldOffers, heldOffers, heldOwnOffers, holdOffers, holdOwnOffers } from '../lib/heldOffers'
 import { demoOfferMarket } from '../lib/demoMarkers'
-import { countActiveFilters } from '../lib/filters'
+import { countActiveFilters, parseSavedFilters } from '../lib/filters'
 import { lastMarketView, rememberMarketView } from '../lib/marketView'
 import { isTradableCurrency } from '../lib/currency'
 import { OfferResults } from '../components/marketplace/OfferResults'
@@ -84,7 +84,7 @@ export function Marketplace() {
     // load a preference.
     try {
       const stored = localStorage.getItem(FILTERS_STORAGE_KEY)
-      return stored ? JSON.parse(stored) : DEFAULT_FILTERS
+      return stored ? parseSavedFilters(stored) : DEFAULT_FILTERS
     } catch {
       return DEFAULT_FILTERS
     }
