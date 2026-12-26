@@ -141,9 +141,9 @@ export const T = {
   confirmTextRefund: 'Você assina só esta devolução por acordo, só por este caminho. Os fundos voltam para o vendedor, no endereço que ele assinou para este depósito. O valor líquido e a taxa abaixo foram calculados aqui.',
   // After a dispute decision, the favoured party's part of the decided spend (its own quorum leaf). Draft pending
   // financial review: it says what this signature authorizes, never that the decision was checked here or the trade is done.
-  confirmTitleDecidedRelease: 'Confira antes de assinar a sua parte do pagamento ao comprador decidido na disputa',
-  confirmTitleDecidedRefund: 'Confira antes de assinar a sua parte da devolução ao vendedor decidida na disputa',
-  confirmTextDecided: 'Você está autorizando este pagamento, deste depósito, para o endereço que você mesmo informou. O pagamento só sai com a assinatura de duas operadoras. A outra parte não assina. O valor líquido e a taxa abaixo foram calculados aqui.',
+  confirmTitleDecidedRelease: 'Confira a liberação de bitcoin ao comprador decidida na disputa.',
+  confirmTitleDecidedRefund: 'Confira a devolução de bitcoin ao vendedor decidida na disputa.',
+  confirmTextDecided: 'Você está autorizando esta transação para o endereço que informou. Além da sua assinatura, são necessárias as assinaturas de pelo menos duas das três operadoras. A outra parte não precisa assinar. Confira abaixo o valor líquido e a taxa da rede.',
   operationDecidedRelease: 'Liberação decidida na disputa',
   operationDecidedRefund: 'Devolução decidida na disputa',
   refundBuyerNote: 'Depois de assinar esta devolução, você não poderá mais marcar o pagamento como enviado neste trade.',
