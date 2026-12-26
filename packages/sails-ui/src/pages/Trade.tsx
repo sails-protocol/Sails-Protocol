@@ -6,6 +6,7 @@ import { encryptChatMessage, SigningIntentVerificationError, SailsNotFoundError,
 import type { EscrowStatus, Message, User } from '../types'
 import { useAuth, WrongPassphraseError } from '../context/AuthContext'
 import { useEscrowKey } from '../hooks/useEscrowKey'
+import { useTradeLockSync } from '../hooks/useTradeLockSync'
 import { canRecordPayout, payoutRecordPending, signingViewer } from '../lib/payoutRecord'
 import { PayoutRecordCard } from '../components/trade/PayoutRecordCard'
 import { classifySigningWatchError, classifyPendingTransactionError } from '../lib/escrowErrorClassification'
@@ -491,15 +492,7 @@ function TradeScreen() {
   // shown. Other client-signing types have no verification -> never signable here.
   const viewerRole = isBuyer ? 'buyer' : isSeller ? 'seller' : 'other'
   const payoutPending = payoutRecordPending(escrow, viewerRole)
-  // A destination recorded by the other party sends no live frame: ask until the deposit address exists.
-  useEffect(() => {
-    if (!escrow || !payoutPending) return
-    const timer = setInterval(async () => {
-      const fresh = await sailsClient.settlement.get(escrow.id).catch(() => null)
-      if (fresh) setEscrow((prev) => (prev?.id === fresh.id ? fresh : prev))
-    }, 15_000)
-    return () => clearInterval(timer)
-  }, [escrow?.id, payoutPending])
+  const detailsOutdated = useTradeLockSync({ trade, escrow, userId: user?.id, waiting: !!payoutPending, setTrade, setEscrow })
   const verification = useMemo<SigningVerification>(() => {
     if (!pendingTx || !escrow || escrow.type !== 'MULTISIG') return { status: 'unsupported' }
     try {
@@ -1131,6 +1124,7 @@ function TradeScreen() {
     ? committedDestination(committed, readSigned(trade.tradeIntentId ?? ''), messages, trade.sellerId, keypair, counterpartyPublicKeyHex) : null
   // Finished (completed, cancelled, refunded or split): nothing left to pay, so no "Como pagar" or "Copiar dados".
   const finished = trade.status === 'COMPLETED' || trade.status === 'CANCELLED' || TERMINAL_ESCROW_STATUSES.has(escrowStatus)
+  const usesSignedDestination = canSignCommitment() && !isDemoMode() && (committed?.state === 'COMMITTED' || escrow?.type === 'MULTISIG')
   const paymentInstructions = (isBuyer || isSeller) && trade.offer && !finished ? (
     // paymentMethod/paymentDetails come from the originating Offer
     // (getTrade() includes it so a buyer mid-trade can still see them).
@@ -1141,7 +1135,8 @@ function TradeScreen() {
       viewer={isBuyer ? 'buyer' : 'seller'}
       visibility={state.instructions}
       methodLabel={methodLabel ?? PAYMENT_METHOD_LABELS[trade.offer.paymentMethod]}
-      details={canSignCommitment() && !isDemoMode() && (committed?.state === 'COMMITTED' || escrow?.type === 'MULTISIG')
+      loading={detailsOutdated && !usesSignedDestination}
+      details={usesSignedDestination
         ? signedDestination && destinationLines(signedDestination).map((l) => `${l.label}: ${l.value}`).join('\n')
         : trade.offer.userId === trade.sellerId ? trade.offer.paymentDetails : null}
     />

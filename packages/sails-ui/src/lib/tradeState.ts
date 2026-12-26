@@ -408,6 +408,15 @@ export function deriveTradeState(i: TradeStateInput): TradeState {
   }
 }
 
+/**
+ * The node gives the Offer's payment details to the other party only from the lock on, so a trade read earlier holds null.
+ * True while that null may be old: the trade was read with the escrow in another state (the read carries `escrow`; the SDK type omits it).
+ */
+export const paymentDetailsOutdated = (
+  trade: { offer?: { userId: string; paymentDetails: string | null } } | null, escrowStatus: string | undefined, userId: string | undefined,
+): boolean => !!trade?.offer && !!escrowStatus && trade.offer.userId !== userId && !trade.offer.paymentDetails
+  && (trade as { escrow?: { status: string } | null }).escrow?.status !== escrowStatus
+
 /** The buyer of an open trade with no escrow yet: the seller creates it, and the page is not told. */
 export const awaitsEscrow = (trade: { buyerId: string; status: string; escrowId?: string | null }, userId: string | undefined): boolean =>
   userId === trade.buyerId && !trade.escrowId && trade.status !== 'CANCELLED' && trade.status !== 'COMPLETED'

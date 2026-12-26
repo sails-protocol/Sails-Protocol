@@ -15,7 +15,7 @@
  * 2. "View a trade" — paste in a real `tradeId` (one of the two
  *    `examples/*.ts` scripts prints one when run) and see the real,
  *    unmodified `TradeCard`/`TradeStatusBadge` from `@satsails/sdk-react`
- *    render it, via `useSailsTrade()` (also no auth required).
+ *    render it, via `useSailsTrade()` (requires a session of a trade party).
  */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'

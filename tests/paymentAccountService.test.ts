@@ -13,6 +13,8 @@ export {} // same forced-module reasoning used throughout this suite
 const mockPaymentAccountFindUnique = jest.fn()
 const mockPaymentAccountCreate = jest.fn()
 const mockPaymentAccountUpdate = jest.fn()
+const mockPaymentAccountUpdateMany = jest.fn()
+const mockTradeFindFirst = jest.fn()
 const mockPaymentAccountCount = jest.fn().mockResolvedValue(0)
 const mockVouchFindFirst = jest.fn().mockResolvedValue(null)
 
@@ -22,7 +24,11 @@ jest.mock('../src/common/database', () => ({
       findUnique: (...args: unknown[]) => mockPaymentAccountFindUnique(...args),
       create: (...args: unknown[]) => mockPaymentAccountCreate(...args),
       update: (...args: unknown[]) => mockPaymentAccountUpdate(...args),
+      updateMany: (...args: unknown[]) => mockPaymentAccountUpdateMany(...args),
       count: (...args: unknown[]) => mockPaymentAccountCount(...args),
+    },
+    trade: {
+      findFirst: (...args: unknown[]) => mockTradeFindFirst(...args),
     },
     vouch: {
       findFirst: (...args: unknown[]) => mockVouchFindFirst(...args),
@@ -169,20 +175,64 @@ describe('PaymentAccountService — getOrCreate() vouch-based pre-signing (RFC-0
 })
 
 describe('PaymentAccountService — signPaymentAccount() (RFC-021 D1 attestation framing)', () => {
-  beforeEach(() => jest.clearAllMocks())
+  const firstUsedAt = new Date('2026-01-01')
+  const unsigned = { accountHash: 'hash-1', ownerId: 'owner-1', paymentMethod: 'PIX', signed: false, firstUsedAt }
 
-  it('signs an unsigned account for real', async () => {
-    mockPaymentAccountFindUnique.mockResolvedValue({ accountHash: 'hash-1', signed: false })
-    mockPaymentAccountUpdate.mockResolvedValue({ accountHash: 'hash-1', signed: true, signedBy: 'arbiter-1' })
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockPaymentAccountFindUnique.mockReset()
+    mockTradeFindFirst.mockReset().mockResolvedValue(null)
+    mockPaymentAccountUpdateMany.mockReset().mockResolvedValue({ count: 1 })
+  })
+
+  it('the counterparty of one completed, undisputed trade signs an unsigned account for real', async () => {
+    mockPaymentAccountFindUnique
+      .mockResolvedValueOnce(unsigned)
+      .mockResolvedValueOnce({ ...unsigned, signed: true, signedBy: 'peer-1' })
+    mockTradeFindFirst.mockResolvedValue({ id: 'trade-1' })
 
     const service = new PaymentAccountService()
-    const result = await service.signPaymentAccount('hash-1', 'arbiter-1')
+    const result = await service.signPaymentAccount('hash-1', 'peer-1')
 
-    expect(mockPaymentAccountUpdate).toHaveBeenCalledWith({
-      where: { accountHash: 'hash-1' },
-      data: { signed: true, signedBy: 'arbiter-1', signedAt: expect.any(Date) },
+    // Every condition in one query, so one single trade has to meet them all.
+    expect(mockTradeFindFirst).toHaveBeenCalledTimes(1)
+    expect(mockTradeFindFirst).toHaveBeenCalledWith({
+      where: {
+        OR: [{ buyerId: 'owner-1', sellerId: 'peer-1' }, { buyerId: 'peer-1', sellerId: 'owner-1' }],
+        status: 'COMPLETED',
+        completedAt: { gte: firstUsedAt },
+        escrow: { status: 'COMPLETED' },
+        disputes: { none: {} },
+        offer: { paymentMethod: 'PIX' },
+      },
+      select: { id: true },
     })
-    expect(result.signed).toBe(true)
+    expect(mockPaymentAccountUpdateMany).toHaveBeenCalledWith({
+      where: { accountHash: 'hash-1', signed: false },
+      data: { signed: true, signedBy: 'peer-1', signedAt: expect.any(Date) },
+    })
+    expect(result).toMatchObject({ signed: true, signedBy: 'peer-1' })
+  })
+
+  it('refuses anyone without such a trade, an arbiter who is not a party included: nothing is written', async () => {
+    mockPaymentAccountFindUnique.mockResolvedValue(unsigned)
+    const service = new PaymentAccountService()
+    for (const caller of ['stranger-1', 'arbiter-1']) {
+      await expect(service.signPaymentAccount('hash-1', caller)).rejects.toMatchObject({ statusCode: 403 })
+    }
+    expect(mockTradeFindFirst).toHaveBeenCalledTimes(2)
+    expect(mockPaymentAccountUpdateMany).not.toHaveBeenCalled()
+    expect(mockPaymentAccountUpdate).not.toHaveBeenCalled()
+  })
+
+  it('another signature landed first: returns the stored one', async () => {
+    mockPaymentAccountFindUnique
+      .mockResolvedValueOnce(unsigned)
+      .mockResolvedValueOnce({ ...unsigned, signed: true, signedBy: 'peer-first' })
+    mockTradeFindFirst.mockResolvedValue({ id: 'trade-1' })
+    mockPaymentAccountUpdateMany.mockResolvedValue({ count: 0 })
+
+    expect(await new PaymentAccountService().signPaymentAccount('hash-1', 'peer-2')).toMatchObject({ signedBy: 'peer-first' })
   })
 
   it('refuses a signature by the account owner, signed or not: nothing is written', async () => {
@@ -191,6 +241,8 @@ describe('PaymentAccountService — signPaymentAccount() (RFC-021 D1 attestation
       mockPaymentAccountFindUnique.mockResolvedValue({ accountHash: 'hash-1', ownerId: 'owner-1', signed })
       await expect(service.signPaymentAccount('hash-1', 'owner-1')).rejects.toMatchObject({ statusCode: 403 })
     }
+    expect(mockTradeFindFirst).not.toHaveBeenCalled()
+    expect(mockPaymentAccountUpdateMany).not.toHaveBeenCalled()
     expect(mockPaymentAccountUpdate).not.toHaveBeenCalled()
   })
 
@@ -200,6 +252,8 @@ describe('PaymentAccountService — signPaymentAccount() (RFC-021 D1 attestation
     const service = new PaymentAccountService()
     const result = await service.signPaymentAccount('hash-1', 'arbiter-2')
 
+    expect(mockTradeFindFirst).not.toHaveBeenCalled() // no trade is asked for
+    expect(mockPaymentAccountUpdateMany).not.toHaveBeenCalled()
     expect(mockPaymentAccountUpdate).not.toHaveBeenCalled()
     expect(result.signedBy).toBe('someone-else')
   })

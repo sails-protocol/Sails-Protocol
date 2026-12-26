@@ -334,6 +334,11 @@ this, not assumed:
   limits for that account start low and increase gradually with
   signed, uncontested history — mirroring Bisq's real 0.002 BTC
   starting cap that phases in fully over time.
+  **Corrected 2026-12-26:** the signer is the counterparty of that trade,
+  not the arbiter. An undisputed trade has no arbiter who saw it, so the
+  node accepts only the owner's counterparty in one completed, undisputed
+  trade, paid by the account's method and completed after the account was
+  registered.
 - **Implemented** (RFC-021 Phase 4): `PaymentAccount` model in
   `prisma/schema.prisma`, `payment-account.service.ts`'s
   `hashAccountIdentifier()` (server-side SHA-256, reference/test only)

@@ -107,7 +107,7 @@ export async function tradeRoutes(app: FastifyInstance): Promise<void> {
   }, async (request, reply) => {
     const { id } = tradeIdParamsSchema.parse(request.params)
     const participantId = (request as AuthenticatedRequest).participantId
-    const trade = await tradeService.getTrade(id)
+    const trade = await tradeService.getTrade(id, participantId)
     if (participantId !== trade.buyerId && participantId !== trade.sellerId) {
       throw new ForbiddenError(`${participantId} is not a party to trade ${id}`)
     }

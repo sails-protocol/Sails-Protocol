@@ -148,6 +148,8 @@ const mockArbiterProfileUpdate = jest.fn()
 const mockPaymentAccountFindUnique = jest.fn()
 const mockPaymentAccountCreate = jest.fn()
 const mockPaymentAccountUpdate = jest.fn()
+const mockPaymentAccountUpdateMany = jest.fn()
+const mockTradeFindFirst = jest.fn()
 // Missão 11 Fase 9.3.4 — payout-address privacy-boundary route tests.
 const mockPayoutAddressFindUnique = jest.fn()
 
@@ -192,6 +194,7 @@ jest.mock('../src/common/database', () => ({
     },
     trade: {
       findUnique: (...args: unknown[]) => mockTradeFindUnique(...args),
+      findFirst: (...args: unknown[]) => mockTradeFindFirst(...args),
       findMany: (...args: unknown[]) => mockTradeFindMany(...args),
       count: (...args: unknown[]) => mockTradeCount(...args),
       create: (...args: unknown[]) => mockTradeCreate(...args),
@@ -226,6 +229,7 @@ jest.mock('../src/common/database', () => ({
       findUnique: (...args: unknown[]) => mockPaymentAccountFindUnique(...args),
       create: (...args: unknown[]) => mockPaymentAccountCreate(...args),
       update: (...args: unknown[]) => mockPaymentAccountUpdate(...args),
+      updateMany: (...args: unknown[]) => mockPaymentAccountUpdateMany(...args),
       count: jest.fn().mockResolvedValue(0), // RFC-021 D7 — getOrCreate()'s "genuine first account" check
     },
     payoutAddress: {
@@ -1912,10 +1916,12 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
       })
     })
 
-    it('signs an unsigned payment account for real — signer is not the owner (the real RFC-021 D1 case: an arbiter/peer attesting someone else\'s account), so the response is the narrow public projection, not the raw row', async () => {
-      const token = await authedSession('arbiter-1')
+    it('signs an unsigned payment account for real — signer is not the owner (the counterparty attesting someone else\'s account), so the response is the narrow public projection, not the raw row', async () => {
+      const token = await authedSession('seller-1')
       mockPaymentAccountFindUnique.mockResolvedValueOnce({ accountHash: 'hash-1', ownerId: 'buyer-1', signed: false, firstUsedAt: new Date('2026-01-01'), completedTrades: 0, chargebacks: 0 })
-      mockPaymentAccountUpdate.mockResolvedValueOnce({ accountHash: 'hash-1', ownerId: 'buyer-1', signed: true, signedBy: 'arbiter-1', firstUsedAt: new Date('2026-01-01'), completedTrades: 0, chargebacks: 0 })
+      mockTradeFindFirst.mockResolvedValueOnce({ id: 'trade-1' })
+      mockPaymentAccountUpdateMany.mockResolvedValueOnce({ count: 1 })
+      mockPaymentAccountFindUnique.mockResolvedValueOnce({ accountHash: 'hash-1', ownerId: 'buyer-1', signed: true, signedBy: 'seller-1', firstUsedAt: new Date('2026-01-01'), completedTrades: 0, chargebacks: 0 })
 
       const res = await app.inject({
         method: 'POST',
@@ -1941,6 +1947,24 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
       })
 
       expect(res.statusCode).toBe(403)
+      expect(mockPaymentAccountUpdateMany).not.toHaveBeenCalled()
+      expect(mockPaymentAccountUpdate).not.toHaveBeenCalled()
+    })
+
+    it('refuses an arbiter who is not a party of the trade (403), and writes nothing', async () => {
+      const token = await authedSession('arbiter-1')
+      mockPaymentAccountFindUnique.mockResolvedValueOnce({ accountHash: 'hash-1', ownerId: 'buyer-1', signed: false, firstUsedAt: new Date('2026-01-01'), completedTrades: 0, chargebacks: 0 })
+      mockTradeFindFirst.mockResolvedValueOnce(null)
+      mockPaymentAccountUpdateMany.mockClear()
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/settlement/payment-accounts/hash-1/sign',
+        headers: { authorization: `Bearer ${token}` },
+      })
+
+      expect(res.statusCode).toBe(403)
+      expect(mockPaymentAccountUpdateMany).not.toHaveBeenCalled()
       expect(mockPaymentAccountUpdate).not.toHaveBeenCalled()
     })
 
@@ -2079,6 +2103,7 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
         buyerId: 'buyer-1',
         sellerId: 'seller-1',
         escrowId: 'escrow-1',
+        offer: { userId: 'seller-1', paymentDetails: null },
       })
 
       const res = await app.inject({
@@ -2102,6 +2127,7 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
         buyerId: 'buyer-1',
         sellerId: 'seller-1',
         escrowId: 'escrow-1',
+        offer: { userId: 'seller-1', paymentDetails: null },
       })
 
       const res = await app.inject({

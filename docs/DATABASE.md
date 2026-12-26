@@ -715,7 +715,7 @@ model PaymentAccount {
   accountHash     String        @unique // sha256(paymentMethod:rawIdentifier) — never the raw account identifier
   paymentMethod   PaymentMethod
   signed          Boolean       @default(false)
-  signedBy        String?       // the counterparty/arbiter (or RFC-021 D7 voucher) who attested this account
+  signedBy        String?       // the counterparty (or RFC-021 D7 voucher) who attested this account
   signedAt        DateTime?
   firstUsedAt     DateTime      @default(now())
   completedTrades Int           @default(0)
