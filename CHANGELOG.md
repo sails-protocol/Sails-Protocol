@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### September 2026 — current development highlights
 
+- Policy escrow: `GET /v1/settlement/gen2/escrows/:id/policy`, `GET …/policy-confirmation-request` and `POST …/possession-challenge` add `tradeCancelled`. When true, do not deposit. They are still answered, so a deposit already sent can be recorded and refunded (SDK: `tradeCancelled` on `settlement.gen2.policyConfirmationRequest` and `possessionRequest`).
 - Payment accounts: `POST /v1/settlement/payment-accounts/:accountHash/sign` is accepted only from the counterparty of a completed, undisputed trade with the account's owner, paid by the account's method and completed after the account was registered; anyone else, an arbiter included, gets `403`. Of two signatures at once the first one stays. The response is unchanged.
 - Trade detail (`GET /v1/openp2p/trades/:id` and `/by-intent/:intentId`): the party that does not own the Offer reads `offer.paymentDetails` while the escrow is locked and the trade is not finished, and `null` otherwise. The Offer's owner always reads it; `offer.paymentMethod` is unchanged.
 - Reputation: when a deposit is recorded after its trade was cancelled, the refund by dispute is neutral for both parties, burns no vouch, and opening that dispute does not raise either party's dispute count. The dispute stays in the history; every other dispute keeps its outcomes.

@@ -65,6 +65,9 @@ export async function loadEscrow(escrowId: string) {
   return escrow
 }
 
+/** A cancelled trade takes no new deposit; the policy, policy-confirmation and possession answers say so. */
+export const tradeCancelled = (escrow: { trade: { status: string } }): boolean => escrow.trade.status === 'CANCELLED'
+
 /** Registering a key (the last one creates the address) and cancelling the trade take the same lock, so one always sees the other. */
 async function lockForKeys(tx: Prisma.TransactionClient, escrow: { id: string; tradeId: string }): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${escrow.id})::bigint)`
@@ -288,7 +291,8 @@ export async function submitGen2LeafKeyRound(escrowId: string, roleInput: string
 /** Issues a single-use possession nonce for a role (party or operator), and what its device must sign. */
 export async function issueGen2PossessionChallenge(escrowId: string, roleInput: string, participantId: string) {
   const role = asRole(roleInput, GEN2_ROLES)
-  await assertActsFor(await loadEscrow(escrowId), role, participantId)
+  const row = await loadEscrow(escrowId)
+  await assertActsFor(row, role, participantId)
   const { escrow, checksum, publicPolicy } = await loadPolicyEscrow(escrowId)
   const challenge = randomBytes(32).toString('hex')
   const fields = { network: network(), escrowId, role, challenge }
@@ -296,7 +300,7 @@ export async function issueGen2PossessionChallenge(escrowId: string, roleInput: 
   const { input, opReturnNote } = gen2PossessionRequest(fields, escrow)
   // The same proof as a request for the participant's signer (public policy only, no return address: the Market adds its page).
   const request = gen2PossessionSigningRequest(fields, publicPolicy, { expiresAt: new Date(Date.now() + CHALLENGE_TTL_SECONDS * 1000).toISOString() })
-  return { ...fields, message: gen2PossessionMessage(fields, escrow), input, opReturnNote, expiresInSeconds: CHALLENGE_TTL_SECONDS, request }
+  return { ...fields, message: gen2PossessionMessage(fields, escrow), input, opReturnNote, expiresInSeconds: CHALLENGE_TTL_SECONDS, request, tradeCancelled: tradeCancelled(row) }
 }
 
 /** Verifies and records a role's possession proof; the nonce is consumed only by a valid signature. */

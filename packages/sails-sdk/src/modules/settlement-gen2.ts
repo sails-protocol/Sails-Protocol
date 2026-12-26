@@ -29,13 +29,22 @@ export interface PolicyEscrowSignerRequest {
   request: EscrowSigningRequest;
 }
 
+/** A signer request that carries the escrow's policy, and so its address. */
+export interface PolicyConfirmationRequest extends PolicyEscrowSignerRequest {
+  /**
+   * True when the trade is cancelled: do not show the escrow address as a place to deposit and send nothing to it. The step
+   * is still answered, to record and refund a deposit already sent. Absent on nodes older than this field.
+   */
+  tradeCancelled?: boolean;
+}
+
 export interface KeyRound extends PolicyEscrowSignerRequest {
   network: string;
   challenges: [string, string];
   expiresInSeconds: number;
 }
 
-export interface PossessionRequest extends PolicyEscrowSignerRequest {
+export interface PossessionRequest extends PolicyConfirmationRequest {
   challenge: string;
   expiresInSeconds: number;
 }
@@ -114,8 +123,8 @@ export class SailsSettlementGen2Calls {
   }
 
   /** The request the caller's signer answers to confirm the escrow address built from its keys. */
-  async policyConfirmationRequest(escrowId: string): Promise<PolicyEscrowSignerRequest> {
-    return this.transport.get<PolicyEscrowSignerRequest>(stepPath(escrowId, "policy-confirmation-request"), undefined, true);
+  async policyConfirmationRequest(escrowId: string): Promise<PolicyConfirmationRequest> {
+    return this.transport.get<PolicyConfirmationRequest>(stepPath(escrowId, "policy-confirmation-request"), undefined, true);
   }
 
   /** Sends the public checksum the caller's signer returned for the escrow address. */

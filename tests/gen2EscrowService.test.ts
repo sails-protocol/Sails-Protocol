@@ -886,6 +886,36 @@ describe("gen-2 policy version 2: each role registers two leaf keys with registr
     await expect(gen2DepositRecordRequestFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/not the recorded deposit/)
   })
 
+  it("the answers that carry the policy say whether the trade is cancelled, and are otherwise the same; a late deposit is still confirmed and recorded", async () => {
+    const { policy: pub } = await registerAllLeaves()
+    registerBitcoinEscrowChain()
+    const read = async () => {
+      const policy = await gen2PublicPolicyFor(ESCROW_ID, 'seller-1'), confirmation = await gen2PolicyConfirmationRequestFor(ESCROW_ID, 'seller-1')
+      const possession = await issueGen2PossessionChallenge(ESCROW_ID, 'SELLER', 'seller-1')
+      expect(verifyGen2PublicPolicy(policy, 'regtest')).toEqual({ ok: true })
+      expect(checkEscrowSigningRequest(confirmation.request)).toEqual({ ok: true })
+      expect(checkEscrowSigningRequest(possession.request)).toEqual({ ok: true })
+      expect(JSON.stringify([confirmation.request, possession.request])).not.toContain('tradeCancelled') // the signer's own format does not change
+      return { said: [policy, confirmation, possession].map((r) => r.tradeCancelled), policy: { ...policy, tradeCancelled: null }, payload: confirmation.request.payload }
+    }
+    escrowRow!.trade.status = 'ACTIVE'
+    const active = await read()
+    expect(active.said).toEqual([false, false, false])
+
+    escrowRow!.trade.status = 'CANCELLED' // no deposit recorded
+    expect(await read()).toEqual({ ...active, said: [true, true, true] })
+    tables.possessions.push({ escrowId: ESCROW_ID, role: 'SELLER' })
+    expect(await confirmGen2Descriptor(ESCROW_ID, 'SELLER', 'seller-1', undefined, pub!.publicDescriptorChecksum)).toBeTruthy()
+
+    const tx = new bitcoin.Transaction()
+    tx.addInput(Buffer.alloc(32, 9), 0)
+    tx.addOutput(Buffer.from(pub!.outputScript, 'hex'), 100_000n)
+    Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: tx.getId(), txLockVout: 0 }) // deposit recorded after the cancel
+    mockTxHex[tx.getId()] = tx.toHex()
+    expect(await read()).toEqual({ ...active, said: [true, true, true] })
+    expect((await gen2DepositRecordRequestFor(ESCROW_ID, 'seller-1')).request.payload.txHex).toBe(tx.toHex())
+  })
+
   it("set-up requests exist only for escrows built from leaf keys", async () => {
     await registerSoft()
     await expect(gen2PolicyConfirmationRequestFor(ESCROW_ID, 'buyer-1')).rejects.toThrow(/registered account keys/)
