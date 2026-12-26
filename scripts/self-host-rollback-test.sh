@@ -21,11 +21,12 @@ echo "${SAILS_SERVER_IMAGE:-} | $*" >>"$CALL_LOG"
 case "$*" in
   *"ps -q --status running server"*) echo abc123 ;;
   *rolsuper*) echo t ;;
+  *'readdirSync("prisma/migrations")'*) printf '%s' "${SHIPPED:-$BASE_NAME,${APPLIED:-},${APPLIED_BEFORE:-}}" | tr ',' '\n' ;;
   *to_regclass*) [ "${HAS_DB:-1}" = 1 ] && echo public._prisma_migrations ;;
   *pg_dump*) echo PGDMP-complete ;;
   *"from public._prisma_migrations"*)
-    # APPLIED_BEFORE (when set) answers the FIRST read of a run (the snapshot `update` takes before it changes anything); APPLIED every later one.
-    if [ -n "${APPLIED_BEFORE:-}" ] && [ ! -e "$CALL_LOG.cnt" ]; then touch "$CALL_LOG.cnt"; printf '%s' "$APPLIED_BEFORE" | tr ',' '\n'; exit 0; fi
+    # APPLIED_BEFORE (when set) answers up to the FIRST read after the server stopped (the snapshot `update` takes before it changes anything); APPLIED every later one.
+    if [ -n "${APPLIED_BEFORE:-}" ] && [ ! -e "$CALL_LOG.cnt" ]; then ! grep -q 'stop server' "$CALL_LOG" || touch "$CALL_LOG.cnt"; printf '%s' "$APPLIED_BEFORE" | tr ',' '\n'; exit 0; fi
     [ "${APPLIED:-}" = unreadable ] && exit 1
     printf '%s' "${APPLIED:-20260921121000_event_projection_claims}" | tr ',' '\n' ;;
   *"run --rm --name "*" migrate") [ -z "${MIGRATE_FAIL:-}" ] || exit 1 ;;
@@ -52,8 +53,8 @@ setup() { # creds(new|legacy) state-lines...
 snapshot() { { echo "# test snapshot"; printf '%s' "$1" | tr ',' '\n'; echo; } >"$H/applied-before"; }
 BASE="20260921121000_event_projection_claims"
 CONTRACT="20261122120000_escrow_type_drop_default"
-sh_env() { PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" SAILS_NODE_HOME="$H" SAILS_READY_TIMEOUT=2 SAILS_MIGRATE_TIMEOUT=30 "$@"; }
-update() { rm -f "$LOG.cnt"; ( sh_env bash deploy/self-host/sails-node update new2 ) >"$WORK/out" 2>&1; }
+sh_env() { PATH="$WORK/bin:$PATH" CALL_LOG="$LOG" BASE_NAME="$BASE" SAILS_NODE_HOME="$H" SAILS_READY_TIMEOUT=2 SAILS_MIGRATE_TIMEOUT=30 "$@"; }
+update() { rm -f "$LOG.cnt"; ( sh_env bash deploy/self-host/sails-node update "${TAG:-new2}" ) >"$WORK/out" 2>&1; }
 manual_rollback() { ( sh_env bash deploy/self-host/sails-node rollback ) >"$WORK/out" 2>&1; }
 line_of() { grep -n -m1 -e "$1" "$LOG" | cut -d: -f1 || true; }
 last_line_of() { grep -n -e "$1" "$LOG" | tail -1 | cut -d: -f1 || true; }
@@ -177,6 +178,64 @@ setup legacy current=old1
 HAS_DB=1 APPLIED_BEFORE="$BASE" APPLIED="$BASE,20990101000000_additive" MIGRATE_FAIL=1 update && fail "update succeeded"
 old_started && fail "a legacy server was resumed on a changed schema"
 pass "failed migration job: resumed only on a schema the previous server can write to"
+
+# --- going back from another checkout: a rollback refused here is refused there too
+NEWER=20261222120000_commitment_pairs_v3_tag
+OLDKIT="$WORK/oldkit"; mkdir -p "$OLDKIT/deploy" "$OLDKIT/prisma/migrations/$BASE"; cp -r deploy/self-host "$OLDKIT/deploy/self-host"
+grep -vx "$NEWER" deploy/self-host/contract-migrations.list >"$OLDKIT/deploy/self-host/contract-migrations.list"
+from_oldkit() { ( sh_env bash "$OLDKIT/deploy/self-host/sails-node" "$@" ) >"$WORK/out" 2>&1; }
+setup new current=old1 current_creds=new
+APPLIED_BEFORE="$BASE" APPLIED="$BASE,$NEWER" update || fail "the update failed: $(tail -5 "$WORK/out")"
+[ ! -e "$H/applied-before" ] && grep -qx "$NEWER" "$H/rollback-refused" || fail "the refusal was not recorded for other checkouts"
+: >"$LOG"; APPLIED="$BASE,$NEWER" from_oldkit rollback && fail "a checkout whose list lacks the migration rolled back"
+old_started && fail "the previous server was restarted from another checkout"
+grep -q "$NEWER" "$WORK/out" || fail "the refusal does not name the migration: $(tail -4 "$WORK/out")"
+pass "rollback refused by this update: refused from another checkout too"
+: >"$LOG"; TAG=new3 APPLIED_BEFORE="$BASE,$NEWER" APPLIED="$BASE,$NEWER,20990101000000_additive" update || fail "the next update failed: $(tail -5 "$WORK/out")"
+[ ! -e "$H/rollback-refused" ] && [ -s "$H/applied-before" ] || fail "an update that adds nothing listed kept the old refusal"
+pass "the next update without a listed migration clears the refusal"
+
+# --- the migration job fails: whatever it applied is judged before a rollback is possible again, from any checkout
+fail_job() { : >"$LOG"; TAG=new3 APPLIED_BEFORE="$BASE" APPLIED="$1" MIGRATE_FAIL=1 update && fail "update succeeded although the migration job failed"; : >"$LOG"; }
+installed() { setup new current=new2 current_creds=new previous=old1 previous_creds=new; snapshot "$BASE"; }
+for state in "$BASE,$NEWER" unreadable; do
+  installed; fail_job "$state"
+  APPLIED="$BASE,$NEWER" from_oldkit rollback && fail "a failed migration job left the rollback open to another checkout (applied: $state)"
+  old_started && fail "the previous server was restarted after a failed migration job (applied: $state)"
+done
+fail_job "$BASE"
+from_oldkit rollback || fail "a retry that applied nothing did not give the rollback back: $(tail -4 "$WORK/out")"
+installed; fail_job "$BASE,20990101000000_additive"
+APPLIED="$BASE,20990101000000_additive" manual_rollback || fail "a failed job that applied nothing listed blocked the rollback: $(tail -4 "$WORK/out")"
+old_started || fail "the previous server was not restarted"
+pass "failed migration job: rollback refused unless nothing listed was applied"
+
+# --- update to a version that lacks applied migrations: judged by the list; one this checkout does not have either is a refusal; nothing is stopped
+older() { setup new current=new2 current_creds=new; ( APPLIED="$1" SHIPPED="$2" sh_env bash "${3:-.}/deploy/self-host/sails-node" update old1 ) >"$WORK/out" 2>&1; }
+refused() { # what migration
+  grep -q 'stop server' "$LOG" && fail "$1: the running server was stopped"
+  grep -q 'run --rm --name' "$LOG" && fail "$1: a job ran"
+  grep -q "$2" "$WORK/out" || fail "$1: wrong refusal: $(tail -4 "$WORK/out")"
+  pass "update to an older version, $1: refused, the running server is not touched"
+}
+older "$BASE,$NEWER" "$BASE" && fail "an older version was installed over a listed migration"
+refused "listed migration" "$NEWER"
+older "$BASE,$NEWER" "$BASE" "$OLDKIT" && fail "an older checkout installed itself over a migration it does not have"
+refused "migration unknown to the checkout" "$NEWER"
+older unreadable "$BASE" && fail "an older version was installed without knowing what is applied"
+refused "applied migrations unreadable" "could not be read from the database"
+older "$BASE" "," && fail "a version whose migrations could not be read was installed"
+refused "image without a readable list" "could not be read from its image"
+# the current version again, after an update that failed: it is not a repeat if the database moved past it
+again() { setup new current=old1 current_creds=new; ( TAG=new2 APPLIED_BEFORE="$BASE" APPLIED="$1" MIGRATE_FAIL=1 update ) && fail "update succeeded although the migration job failed"; : >"$LOG"; ( APPLIED="$1" SHIPPED="$2" sh_env bash deploy/self-host/sails-node update old1 ) >"$WORK/out" 2>&1; }
+again "$BASE,$NEWER" "$BASE" && fail "the current version was started again over a listed migration"
+refused "current version after a failed update" "$NEWER"
+grep -q 'up -d server' "$LOG" && fail "the current version was started again over a listed migration"
+again "$BASE,20990101000000_additive" "$BASE,20990101000000_additive" || fail "repeating the current version was blocked: $(tail -4 "$WORK/out")"
+again "$BASE" "$BASE" || fail "a failed update that applied nothing blocked the current version: $(tail -4 "$WORK/out")"
+pass "current version again: installed when the database has only what it ships"
+older "$BASE,20261224120000_function_search_path" "$BASE" || fail "a migration that allows going back blocked it: $(tail -4 "$WORK/out")"
+pass "update to an older version, migration that allows going back: installed"
 
 # --- update records the credential era
 setup legacy current=old1

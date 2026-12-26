@@ -6163,7 +6163,7 @@ Open items:
 | Install/recovery on a real VPS | Not run | Partner dev |
 | P3-B interoperability | Not started | CTO |
 | cosign + SBOM; digest pinning of external images; `sails-node update` concurrency; QVAC offline; volume cleanup | Not done; planned | Dev |
-| `sails-node rollback` aware of contract migrations (it only warns today) | Gap | Dev |
+| `sails-node rollback` aware of contract migrations | Done: it refuses on `contract-migrations.list`; every new migration declares whether the previous server can work on it (`docs/MIGRATIONS.md`) | Dev |
 | Mutation harness (K-series) lives outside the repository | Not reproducible by a third party | Dev |
 
 ## Pending: general Redis command timeout (2026-12-05)
