@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router'
 import { toast } from '../ui/toast'
 import type { TradeIntentPayload, TradeProposal, CounterProposal } from '@satsails/p2p-trading-sdk'
 import { useAuth } from '../../context/AuthContext'
-import { sailsClient } from '../../lib/sailsClient'
+import { sailsClient, GEN2_RAIL } from '../../lib/sailsClient'
+import { gen2CannotStart } from '../../lib/gen2Methods'
+import { Alert } from '../ui/alert'
 import { errorMessage } from '../../lib/errors'
 import { generateIntentWithQvac, type AgentGeneratedIntent } from '../../lib/qvacAgent'
 import { InfoTooltip } from '../ui/InfoTooltip'
@@ -192,8 +194,9 @@ export function AgentIntentionPanel({ onIntentGenerated, matchCount, onResetFilt
   // call OfferDetail.tsx's handleStartTrade() already makes for a
   // manually-picked offer — this is the human's explicit approval
   // gate, the only route from a QVAC proposal to a real Trade/Escrow.
+  const gen2Held = proposal ? gen2CannotStart(GEN2_RAIL !== undefined, proposal.paymentMethods) : false
   const handleApprove = async () => {
-    if (!proposal) return
+    if (!proposal || gen2Held) return
     setApproving(true)
     try {
       // proposal.amount, not the quantity input state — the proposal
@@ -408,8 +411,9 @@ export function AgentIntentionPanel({ onIntentGenerated, matchCount, onResetFilt
                     <Field label={t('agent.proposal.reputation')} value={proposal.traderReputation !== null ? String(proposal.traderReputation) : '—'} />
                     <Field label={t('agent.proposal.payment')} value={proposal.paymentMethods.map((m) => PAYMENT_METHOD_LABELS[m as keyof typeof PAYMENT_METHOD_LABELS] ?? m).join(', ')} />
                   </div>
+                  {gen2Held && <Alert tone="info" size="sm">{t('offer.ticket.methodNotSupported')}</Alert>}
                   <div className="flex gap-2">
-                    <Button variant="secondary" onClick={handleApprove} loading={approving} className="px-3 py-1.5 text-xs">
+                    <Button variant="secondary" onClick={handleApprove} loading={approving} disabled={gen2Held} className="px-3 py-1.5 text-xs">
                       <CheckCircle2 className="size-icon-xs" />
                       {t(approving ? 'agent.starting' : 'agent.approve')}
                     </Button>

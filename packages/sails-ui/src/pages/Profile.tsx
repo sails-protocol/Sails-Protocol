@@ -30,10 +30,12 @@ import { MarketsCallToAction } from './markets/MarketsEntry'
 import { marketsValueLine } from './markets/shared'
 import { MerchantProgramSection } from './markets/MerchantProgram'
 import { MyStatsSection } from './stats/MyStats'
+import { useAccountDispute } from '../lib/useAccountDispute'
 import { t } from '../i18n'
 
 export function Profile() {
   const { user } = useAuth()
+  const dispute = useAccountDispute(user?.id)
   const [keyOpen, setKeyOpen] = useState(false)
   const [deckOpen, setDeckOpen] = useState(false)
   const own = useOwnAvatar()
@@ -123,7 +125,7 @@ export function Profile() {
             { label: t('profile.stat.trades'), value: user.totalTrades },
             // totalVolumeBtc adds up trades in different assets, so it has no unit to show (CTO 437): planned until a USD total exists.
             { label: t('profile.stat.volume'), value: <span className="text-body-sm font-normal text-brand-text-muted">{t('common.soon')}</span> },
-            { label: t('trades.history.stat.disputeRate'), value: formatAccountDisputeRate(user), info: accountDisputeRateDefinition() },
+            { label: t('trades.history.stat.disputeRate'), value: dispute ? formatAccountDisputeRate(dispute) : '—', info: accountDisputeRateDefinition() },
             { label: t('profile.stat.reputation'), value: <span className="inline-flex items-center gap-1.5">{user.reputationScore.toFixed(0)}<ExplanationPopover explanation={REPUTATION_EXPLANATION} label={REPUTATION_EXPLANATION.title} /></span> },
           ]}
         />

@@ -36,11 +36,18 @@ import { InfoTooltip } from '../ui/InfoTooltip'
 import { t } from '../../i18n'
 import { Lock, LockOpen } from 'lucide-react'
 
+import { addPending, canResend, ECHO_WAIT_MS, mineIds, onConnection, onEchoTimeout, onMine, type Pending } from '../../lib/chatPending'
+
 interface Props {
+  /** The trade is still open: the fixed line about staying in this chat shows above the message box. */
+  keepHere?: boolean
   messages: Message[]
   currentUserId?: string
-  /** Returns false when nothing was sent: the draft stays in the box. */
-  onSend: (content: string) => boolean | void
+  // true only when the message really went out; on false the text stays in the box.
+  onSend: (content: string) => boolean
+  // Live state of the chat connection. Sending is off unless 'open': a message must never vanish silently.
+  connection: 'connecting' | 'open' | 'failed'
+  onRetry: () => void
   // Opt-in end-to-end encryption (@satsails/p2p-trading-sdk's encryptChatMessage/
   // decryptChatMessage) — see Trade.tsx's own comment for the full wiring.
   encryptionEnabled: boolean
@@ -57,9 +64,9 @@ interface Props {
 }
 
 export function ChatWindow({
-  messages, currentUserId, onSend,
+  messages, currentUserId, onSend, connection, onRetry,
   encryptionEnabled, onToggleEncryption, encryptionAvailable,
-  counterpartyName, counterpartyOnline,
+  counterpartyName, counterpartyOnline, keepHere,
 }: Props) {
   const [input, setInput] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
@@ -72,19 +79,40 @@ export function ChatWindow({
   // several times. A ref-based lock is synchronous and doesn't depend on
   // render timing, unlike a second piece of state would.
   const sendingRef = useRef(false)
+  const [pending, setPending] = useState<Pending[]>([])
+  const keyRef = useRef(0)
+  const lastMineRef = useRef<ReadonlySet<string> | null>(null)
+
+  // A new message from me confirms the pending one with the same text, never another.
+  useEffect(() => {
+    const previous = lastMineRef.current
+    lastMineRef.current = mineIds(messages, currentUserId)
+    setPending((p) => onMine(p, previous, messages, currentUserId))
+  }, [messages, currentUserId])
+
+  // The connection dropped: whatever was still waiting for its echo is unconfirmed, never silently lost.
+  useEffect(() => {
+    setPending((p) => onConnection(p, connection))
+  }, [connection])
+
+  const track = (content: string, key: number) => {
+    window.setTimeout(() => setPending((p) => onEchoTimeout(p, key)), ECHO_WAIT_MS)
+    setPending((p) => addPending(p, content, key))
+  }
+  const resend = (item: Pending) => {
+    if (!canResend(connection)) return
+    if (onSend(item.content)) track(item.content, item.key)
+  }
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages.length])
+  }, [messages.length, pending.length])
 
   const handleSend = () => {
-    if (!input.trim() || sendingRef.current) return
+    if (!input.trim() || sendingRef.current || connection !== 'open') return
     sendingRef.current = true
-    if (onSend(input.trim()) === false) {
-      sendingRef.current = false
-      return
-    }
-    setInput('')
+    const text = input.trim()
+    if (onSend(text)) { setInput(''); track(text, ++keyRef.current) }
     queueMicrotask(() => { sendingRef.current = false })
   }
 
@@ -137,9 +165,30 @@ export function ChatWindow({
         {messages.map((m) => (
           <ChatMessage key={m.id} message={m} isMine={m.senderId === currentUserId} />
         ))}
+        {pending.map((x) => (
+          <div key={x.key} className="self-end max-w-[85%] rounded-md border border-brand-border px-3 py-2 text-sm text-brand-text-secondary">
+            <p className="[overflow-wrap:anywhere]">{x.content}</p>
+            {x.state === 'sending' ? <p role="status" className="text-xs">{t('trade.chat.sending')}</p> : (
+              <div role="alert" className="text-xs">
+                <p>{t('trade.chat.unconfirmed')}</p>
+                <Button type="button" variant="secondary" onClick={() => resend(x)} disabled={!canResend(connection)} className="mt-1 min-h-11">{t('trade.chat.resend')}</Button>
+              </div>
+            )}
+          </div>
+        ))}
         <div ref={endRef} />
       </div>
 
+      {connection === 'connecting' && (
+        <p role="status" className="border-t border-brand-border px-4 py-2 text-sm text-brand-text-secondary">{t('trade.chat.connecting')}</p>
+      )}
+      {connection === 'failed' && (
+        <div role="alert" className="border-t border-brand-border px-4 py-2 text-sm text-brand-text">
+          <p>{t('trade.chat.failed')}</p>
+          <Button type="button" variant="secondary" onClick={onRetry} className="mt-2 min-h-11">{t('trade.chat.retry')}</Button>
+        </div>
+      )}
+      {keepHere && <p className="border-t border-brand-border px-4 py-2 text-xs text-brand-text-secondary">{t('trade.chat.keepHere')}</p>}
       <div className="border-t border-brand-border p-3 flex gap-2">
         <Input
           value={input}
@@ -150,7 +199,7 @@ export function ChatWindow({
           className="flex-1 min-h-11"
         />
         {/* Tonal: the trade step action is the screen's one solid primary. */}
-        <Button variant="secondary" onClick={handleSend} className="min-h-11 px-4 text-sm">
+        <Button variant="secondary" onClick={handleSend} disabled={connection !== 'open'} className="min-h-11 px-4 text-sm">
           {t('trade.chat.send')}
         </Button>
       </div>

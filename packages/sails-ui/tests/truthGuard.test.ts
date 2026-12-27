@@ -204,9 +204,18 @@ describe('identity and recovery guard (Frente B, CTO R1 GO with adjustments, GK 
     expect(hits).toEqual([])
   })
   it('no seed or recovery words are shown to the user', () => {
+    // Second exception: the recovery-file text names the signer's recovery phrase only to say the file must be kept apart from it; no phrase is ever shown.
     // One exception, approved by PO/CTO (2026-12-08): the 'lose everything' answer warns never to share the wallet's phrase.
-    const hits = ALL_TEXT.filter((e) => e.key !== 'faq.loseAll.a').filter((e) => /\bseed\b|mnemonic|\bBIP-?39\b|frase de recupera|palavras de recupera|recovery phrase|\b(?:12|24) (?:palavras|words|palabras|mots|Wörter)\b/i.test(e.text)).map((e) => `${e.l} ${e.key}`)
+    const hits = ALL_TEXT.filter((e) => e.key !== 'faq.loseAll.a' && e.key !== 'escrow.gen2.recovery.generated').filter((e) => /\bseed\b|mnemonic|\bBIP-?39\b|frase de recupera|palavras de recupera|recovery phrase|\b(?:12|24) (?:palavras|words|palabras|mots|Wörter)\b/i.test(e.text)).map((e) => `${e.l} ${e.key}`)
     expect(hits).toEqual([])
+  })
+  it('the exception for escrow.gen2.recovery.generated is bound by mechanism, not by trust', () => {
+    // A later edit cannot hide behind the exception. The pt-BR text is the approved one;
+    // in all five languages the key may mention the signer's recovery phrase only, never seed / mnemonic / BIP-39 / 12-24 words.
+    const rows = ALL_TEXT.filter((e) => e.key === 'escrow.gen2.recovery.generated')
+    expect(rows).toHaveLength(5)
+    expect(rows.find((e) => e.l === 'pt-BR')?.text).toBe('Arquivo de recuperação gerado. Guarde este arquivo em local seguro, separado da frase de recuperação do assinador. Você pode precisar dos dois para recuperar o acesso ao escrow se perder este dispositivo.')
+    expect(rows.filter((e) => /\bseed\b|mnemonic|\bBIP-?39\b|\b(?:12|24)\b/i.test(e.text)).map((e) => e.l)).toEqual([])
   })
   it('the planned backup format is never named in user copy', () => {
     expect(ALL_TEXT.filter((e) => /SAILS-BACKUP/i.test(e.text)).map((e) => `${e.l} ${e.key}`)).toEqual([])

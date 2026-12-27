@@ -8,6 +8,8 @@ import type { EscrowStatus } from '../types'
 import { MARKETS_ROUTES, TRADES_ROUTES } from '../components/layout/navMatch'
 import { sailsClient } from './sailsClient'
 import { tradeNextStep } from './tradeNextStep'
+import { canSignCommitment } from './commitment'
+import { isDemoMode } from './demoMarkers'
 import { t } from '../i18n'
 
 export interface YourTurn {
@@ -44,16 +46,20 @@ export async function countYourTurn(userId: string, goOn: () => boolean = () => 
   const withEscrow = active.filter((trade) => trade.escrowId)
   if (withEscrow.length > MAX_ESCROWS) more = true
   if (withEscrow.length > 0 && !goOn()) return undefined
-  const statuses = new Map<string, EscrowStatus>()
+  const statuses = new Map<string, { status: EscrowStatus; gen2: boolean }>()
   try {
     await Promise.all(withEscrow.slice(0, MAX_ESCROWS).map(async (trade) => {
-      statuses.set(trade.id, (await sailsClient.settlement.get(trade.escrowId!)).status as EscrowStatus)
+      const escrow = await sailsClient.settlement.get(trade.escrowId!)
+      statuses.set(trade.id, { status: escrow.status as EscrowStatus, gen2: escrow.type === 'MULTISIG_TAPROOT' })
     }))
   } catch {
     return null
   }
+  const agreement = canSignCommitment() && !isDemoMode()
   const count = active.filter((trade) => (!trade.escrowId || statuses.has(trade.id))
-    && tradeNextStep(statuses.get(trade.id), { isBuyer: trade.buyerId === userId, isSeller: trade.sellerId === userId })?.yourTurn).length
+    && tradeNextStep(statuses.get(trade.id)?.status, { isBuyer: trade.buyerId === userId, isSeller: trade.sellerId === userId }, { gen2: !!statuses.get(trade.id)?.gen2, agreement })?.yourTurn).length
+  // The list does not say whose turn it is in these, so one of them may wait for the person.
+  if (active.some((trade) => (trade.escrowId ? statuses.get(trade.id)?.gen2 : agreement))) more = true
   return { count, more }
 }
 

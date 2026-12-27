@@ -3,7 +3,7 @@ import type { User } from '../../types'
 import { UserAvatar } from '../ui/UserAvatar'
 import { FavoriteButton } from '../ui/FavoriteButton'
 import { VouchButton } from '../ui/VouchButton'
-import { REPUTATION_EXPLANATION, trustItems } from '../../lib/reputation'
+import { REPUTATION_EXPLANATION, disputeMetric, trustItems } from '../../lib/reputation'
 import { TrustLine } from '../ui/TrustLine'
 import { ExplanationPopover } from '../ui/ExplanationPopover'
 import { Card } from '../ui/card'
@@ -66,7 +66,7 @@ function PartyRow({ user, role, isYou, online }: { user: User; role: string; isY
         {/* Same trust line as the Market rows: server counters only, no derived percentage. */}
         {/* Inline (not flex) so the info button wraps with the text on narrow phones. */}
         <div className="text-xs text-brand-text-muted">
-          <TrustLine items={trustItems(user)} />
+          <TrustLine items={trustItems({ ...user, dispute: disputeMetric(user) })} />
           <ExplanationPopover explanation={REPUTATION_EXPLANATION} label={REPUTATION_EXPLANATION.title} className="ml-1.5 align-middle" />
         </div>
       </div>

@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { ConfirmActionDialog } from '../ui/ConfirmActionDialog'
 import { toast } from '../ui/toast'
-import { ChevronDown, Copy, ExternalLink, LogOut, Settings, ShieldCheck, User as UserIcon } from 'lucide-react'
+import { ChevronDown, Copy, ExternalLink, KeyRound, LogOut, Settings, ShieldCheck, User as UserIcon } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
+import { requestUnlock } from '../../lib/unlockRequest'
 import type { User } from '../../types'
 import { UserAvatar } from '../ui/UserAvatar'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../ui/menu'
@@ -45,6 +46,8 @@ export function DisconnectDialog({ open, onOpenChange }: { open: boolean; onOpen
  */
 export function AccountMenu({ user, compact = false }: { user: User; compact?: boolean }) {
   const [confirming, setConfirming] = useState(false)
+  // A live session after a reload has no local key until the passphrase unlocks it on this device (nothing is stored).
+  const { keypair } = useAuth()
 
   const copyKey = async () => {
     try {
@@ -77,6 +80,11 @@ export function AccountMenu({ user, compact = false }: { user: User; compact?: b
           <div className="text-xs text-brand-text-muted font-mono">{shortKey(user.publicKey)}</div>
         </MenuLabel>
         <MenuSeparator />
+        {!keypair && (
+          <MenuItem onSelect={requestUnlock}>
+            <KeyRound aria-hidden="true" /> {t('auth.unlock.action')}
+          </MenuItem>
+        )}
         <MenuItem onSelect={copyKey}>
           <Copy aria-hidden="true" /> {t('shell.account.copyKey')}
         </MenuItem>

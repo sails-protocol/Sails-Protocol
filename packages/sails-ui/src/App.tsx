@@ -20,6 +20,7 @@ import { FAQ_ROUTE } from './lib/faq'
 // page an unauthenticated first visit always needs immediately, so
 // deferring it would just move the same waterfall one step earlier.
 import { Login } from './pages/Login'
+import { UnlockHost } from './components/auth/UnlockHost'
 import { NotFound } from './pages/NotFound'
 const Marketplace = lazy(() => import('./pages/Marketplace').then((m) => ({ default: m.Marketplace })))
 const MarketHome = lazy(() => import('./pages/Marketplace').then((m) => ({ default: m.MarketHome })))
@@ -28,6 +29,7 @@ const Trade = lazy(() => import('./pages/Trade').then((m) => ({ default: m.Trade
 const Profile = lazy(() => import('./pages/Profile').then((m) => ({ default: m.Profile })))
 const Faq = lazy(() => import('./pages/Faq').then((m) => ({ default: m.Faq })))
 const PublishOffer = lazy(() => import('./pages/PublishOffer').then((m) => ({ default: m.PublishOffer })))
+const TradeReturn = lazy(() => import('./pages/TradeReturn').then((m) => ({ default: m.TradeReturn })))
 const TradeRecord = lazy(() => import('./pages/TradeRecord').then((m) => ({ default: m.TradeRecord })))
 const TradeHistory = lazy(() => import('./pages/TradeHistory').then((m) => ({ default: m.TradeHistory })))
 const ActiveTrades = lazy(() => import('./pages/ActiveTrades').then((m) => ({ default: m.ActiveTrades })))
@@ -108,6 +110,7 @@ export default function App() {
             <Localized>
             <ThemedToaster />
             <SessionExpiryRedirect />
+            <UnlockHost />
             <Routes>
               {/* Console (dev only): one interface per role, outside the Market shell */}
               {ConsolePreview && <Route path="/dev/console/:roleId" element={<Suspense fallback={<RouteFallback />}><ConsolePreview /></Suspense>} />}
@@ -117,6 +120,7 @@ export default function App() {
                 <Route path="/" element={<Suspense fallback={<RouteFallback />}><MarketHome /></Suspense>} />
                 <Route path="/offer/:id" element={<Suspense fallback={<RouteFallback />}><OfferDetail /></Suspense>} />
                 <Route path="/trade/:id/record" element={<Suspense fallback={<RouteFallback />}><TradeRecord /></Suspense>} />
+                <Route path="/trade" element={<Suspense fallback={<RouteFallback />}><TradeReturn /></Suspense>} />
                 <Route path="/trade/:id" element={<Suspense fallback={<RouteFallback />}><Trade /></Suspense>} />
                 <Route path="/profile" element={<Suspense fallback={<RouteFallback />}><Profile /></Suspense>} />
                 <Route path={TRADES_ROUTES.active} element={<Suspense fallback={<RouteFallback />}><ActiveTrades /></Suspense>} />

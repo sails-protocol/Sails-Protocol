@@ -9,6 +9,7 @@ import { SideBadge, TradeStatusBadge } from '../components/ui/StatusBadges'
 import { ListSkeleton } from '../components/ui/skeleton'
 import { formatUsd, formatAmount, formatDateTime } from '../lib/format'
 import { ASSET_SHORT_LABELS } from '../lib/labels'
+import { useAccountDispute } from '../lib/useAccountDispute'
 import { accountDisputeRateDefinition, formatAccountDisputeRate } from '../lib/reputation'
 import { Card } from '../components/ui/card'
 import { Button, buttonVariants } from '../components/ui/button'
@@ -46,6 +47,7 @@ const COLS = 'lg:grid lg:grid-cols-[10rem_6.5rem_8rem_minmax(0,1fr)_7rem_1rem] l
 
 export function TradeHistory() {
   const { user, loading: authLoading } = useAuth()
+  const dispute = useAccountDispute(user?.id)
   const [trades, setTrades] = useState<Trade[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -120,7 +122,7 @@ export function TradeHistory() {
               items={[
                 { label: t('trades.history.stat.volume'), value: busy ? '—' : formatUsd(totalVolume) },
                 { label: t('trades.history.stat.completed'), value: busy ? '—' : completed },
-                { label: t('trades.history.stat.disputeRate'), value: busy || !user ? '—' : formatAccountDisputeRate(user), info: accountDisputeRateDefinition() },
+                { label: t('trades.history.stat.disputeRate'), value: busy || !user || !dispute ? '—' : formatAccountDisputeRate(dispute), info: accountDisputeRateDefinition() },
               ]}
             />
             <SegmentedControl label={t('trades.history.filterLabel')} options={filters()} value={filter} onChange={setFilter} />

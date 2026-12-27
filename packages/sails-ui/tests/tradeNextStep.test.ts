@@ -19,4 +19,10 @@ describe('trade list next step', () => {
   it('shows nothing when the escrow status could not be loaded', () => {
     expect(tradeNextStep(null, SELLER)).toBeNull()
   })
+  it('Gen-2 escrow and the pre-escrow agreement never name a step the status cannot know', () => {
+    expect(tradeNextStep('PAYMENT_PENDING', BUYER, { gen2: true })).toEqual({ yourTurn: false, text: 'Abra a negociação para ver o próximo passo.' })
+    expect(tradeNextStep('FUNDS_LOCKED', SELLER, { gen2: true })?.yourTurn).toBe(false)
+    expect(tradeNextStep(undefined, SELLER, { agreement: true })).toEqual({ yourTurn: false, text: 'Combine o pagamento na negociação.' })
+    expect(tradeNextStep(undefined, SELLER)).toEqual({ yourTurn: true, text: 'Sua vez: criar o escrow' })
+  })
 })

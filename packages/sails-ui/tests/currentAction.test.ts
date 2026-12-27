@@ -23,7 +23,7 @@ function legacy(status: EscrowStatus, isBuyer: boolean, isSeller: boolean) {
 
 const all = STATUSES.flatMap((status) => ROLES.map((r) => ({ status, ...r, view: deriveCurrentAction({ status, ...r }) })))
 
-describe('current action derivation (CTO 437)', () => {
+describe('current action derivation', () => {
   it('matches the former EscrowActions gating for every role x status', () => {
     for (const { status, isBuyer, isSeller, view } of all) {
       expect({ primary: view.primary?.action, canDispute: view.canDispute }).toEqual(legacy(status, isBuyer, isSeller))
@@ -59,6 +59,12 @@ describe('current action derivation (CTO 437)', () => {
     expect(deriveCurrentAction({ status: 'CREATED', isBuyer: true, isSeller: false }).title).toBe('Aguardando o vendedor bloquear os fundos')
     expect(deriveCurrentAction({ status: 'FUNDS_LOCKED', isBuyer: false, isSeller: true }).title).toBe('Aguardando o comprador marcar o pagamento como enviado')
     expect(deriveCurrentAction({ status: 'PAYMENT_PENDING', isBuyer: true, isSeller: false }).title).toBe('Aguardando o vendedor liberar')
+    // Once the release is on the network nobody waits for the seller any more (either party).
+    for (const r of ROLES.slice(0, 2)) {
+      const v = deriveCurrentAction({ status: 'PAYMENT_PENDING', ...r, releaseInPanel: true, releaseSent: true })
+      expect(v.title).toBe('Liberação enviada')
+      expect(v.tone).toBe('waiting')
+    }
   })
 
   it('never offers a release the interface cannot complete (releaseUnavailable)', () => {
@@ -103,5 +109,34 @@ describe("the payout send and the expired deadline", () => {
     expect(deriveCurrentAction({ status: 'EXPIRED', isBuyer: false, isSeller: true }).primary?.action).toBe('expiryRecovery')
     expect(deriveCurrentAction({ status: 'EXPIRED', isBuyer: true, isSeller: false }).primary).toBeUndefined()
     expect(deriveCurrentAction({ status: 'EXPIRED', isBuyer: false, isSeller: false }).primary).toBeUndefined()
+  })
+})
+
+describe('Gen-2 release is signed in the panel', () => {
+  it('keeps the seller card but offers no old release button', () => {
+    const v = deriveCurrentAction({ status: 'PAYMENT_PENDING', isBuyer: false, isSeller: true, releaseInPanel: true })
+    expect(v.primary).toBeUndefined()
+    expect(deriveCurrentAction({ status: 'PAYMENT_PENDING', isBuyer: false, isSeller: true }).primary?.action).toBe('release')
+  })
+})
+
+describe("deriveCurrentAction, Gen-2 panel takes the deposit record and the payment mark", () => {
+  it("no duplicate lock or mark-paid button next to the panel", () => {
+    expect(deriveCurrentAction({ status: 'CREATED', isBuyer: false, isSeller: true, releaseInPanel: true }).primary).toBeUndefined()
+    expect(deriveCurrentAction({ status: 'FUNDS_LOCKED', isBuyer: true, isSeller: false, releaseInPanel: true }).primary).toBeUndefined()
+    expect(deriveCurrentAction({ status: 'CREATED', isBuyer: false, isSeller: true }).primary?.action).toBe('lock')
+    expect(deriveCurrentAction({ status: 'FUNDS_LOCKED', isBuyer: true, isSeller: false }).primary?.action).toBe('markPaymentSent')
+  })
+})
+
+describe("release signature text stays on the cooperative path", () => {
+  it("a disputed escrow never shows the cooperative signing text, even with mySignTurn", () => {
+    const a = deriveCurrentAction({ status: "DISPUTED", isBuyer: true, isSeller: false, releaseInPanel: true, mySignTurn: true })
+    expect(a.title).not.toBe("Falta sua assinatura para a liberação")
+    expect(a.description).not.toMatch(/liberar por acordo/)
+  })
+  it("cooperative path with the node saying it is my turn", () => {
+    const a = deriveCurrentAction({ status: "PAYMENT_PENDING", isBuyer: true, isSeller: false, releaseInPanel: true, mySignTurn: true })
+    expect(a.title).toBe("Falta sua assinatura para a liberação")
   })
 })

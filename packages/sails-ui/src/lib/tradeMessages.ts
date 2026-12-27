@@ -34,7 +34,9 @@ export function decryptIncoming(
   if (msgType !== 'ENCRYPTED_TEXT') {
     return { content, type: (msgType as MessageType) ?? 'TEXT' }
   }
-  if (!myKeypair || !counterpartyPublicKeyHex) {
+  // No local keypair = this device's vault is locked (the person can act); only a missing counterparty key is "still loading".
+  if (!myKeypair) return { content: t('escrow.chat.locked'), type: 'ENCRYPTED_TEXT', decryptionFailed: true }
+  if (!counterpartyPublicKeyHex) {
     return { content: t('escrow.chat.loadingKeys'), type: 'ENCRYPTED_TEXT', decryptionFailed: true }
   }
   try {

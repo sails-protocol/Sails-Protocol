@@ -360,11 +360,17 @@ function requireParty(d: Dispute) {
   if (!isParty(findTrade(d.tradeId), me)) throw new SailsForbiddenError('Somente as partes do trade podem fazer isto (modo demonstração)')
   return me
 }
+// Same additive fields the node sends (SDK ReputationScore/PublicOfferSeller); the demo counts every dispute once.
+function demoDisputeStats(p: Participant) {
+  const disputeBase = Math.max(p.totalTrades, p.disputeCount)
+  return { disputedTrades: p.disputeCount, disputeBase, disputeRateByTrade: disputeBase ? p.disputeCount / disputeBase : 0 }
+}
 function reputationOf(p: Participant): ReputationScore {
   return {
     participantId: p.id, total: p.reputationScore, tradeScore: p.reputationScore, volumeScore: p.reputationScore,
     settlementScore: p.reputationScore, disputeRate: p.totalTrades ? p.disputeCount / p.totalTrades : 0,
     totalTrades: p.totalTrades, cumulativeFeesObserved: '0',
+    ...demoDisputeStats(p),
   }
 }
 const tradeWithOffer = (t: Trade): Trade => ({ ...t, offer: state.offers.find((o) => o.id === t.offerId) })
@@ -803,7 +809,7 @@ export function installDemoBackend() {
       const { userId: _u, paymentDetails: _d, ...rest } = o
       const detail: PublicOfferDetail = {
         ...rest,
-        seller: { id: p.id, publicKey: p.publicKey, displayName: p.displayName, peerId: p.peerId, verified: p.verified, reputationScore: p.reputationScore, totalTrades: p.totalTrades, disputeRate: reputationOf(p).disputeRate, ...DEMO_TRADER_EXTRAS[p.id] },
+        seller: { id: p.id, publicKey: p.publicKey, displayName: p.displayName, peerId: p.peerId, verified: p.verified, reputationScore: p.reputationScore, totalTrades: p.totalTrades, disputeRate: reputationOf(p).disputeRate, ...demoDisputeStats(p), ...DEMO_TRADER_EXTRAS[p.id] },
       }
       return detail
     },

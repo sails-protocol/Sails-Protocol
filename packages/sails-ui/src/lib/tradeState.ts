@@ -61,6 +61,12 @@ export interface TradeStateInput {
   isBuyer: boolean
   isSeller: boolean
   releaseUnavailable?: boolean
+  releaseSent?: boolean // Gen-2: the escrow panel read from the node that the release is on the network
+  gen2Actors?: StepActor[] // Gen-2: the parties whose next step the NODE says is an action (the status alone does not say whose turn it is)
+  refundRecorded?: boolean // Gen-2: a refund spend of the locked funds is stored (the seller's headline stops waiting for the payment mark)
+  payGate?: 'open' | 'mine' | 'other' | 'refund' | 'choose' | 'wait' | 'hold' | 'blocked' | 'unproven' | 'refundSigned' | 'signedByMe' | 'loading' // Gen-2 buyer: a destination is still missing, so no payment guidance yet (the node's own rule)
+  mySignTurn?: boolean // Gen-2: the node's own next step for this viewer is to sign the release
+  releaseInPanel?: boolean // Gen-2: the release is signed in the escrow panel, so no old release button
   /** A resolved dispute this viewer may still appeal: a terminal card must not say nothing is left to do. */
   appealAvailable?: boolean
   /** true only once checked and none is registered (not while still checking). */
@@ -91,6 +97,8 @@ export interface TradeStateInput {
   /** Escrow.expiresAt (server value); only used to detect a passed deadline the node has not enforced yet. */
   escrowExpiresAt?: string | null
   dispute?: { status: DisputeStatus; arbiterId: string | null; autoResolutionDeadline?: string | null } | null
+  /** When the payment was recorded as marked, if a record says so (none of the node reads carries it yet): lets a trade closed by dispute keep that step as done. */
+  paymentMarkedAt?: string | null
   /** Clock for deadline checks (ms); defaults to Date.now(). */
   now?: number
 }
@@ -193,7 +201,9 @@ function pendingSigners(i: TradeStateInput, r: RoundSigners): StepActor[] {
 // Who the current stage waits on, and whether this interface can do that action.
 // Gating mirrors currentAction.ts (seller creates/locks/releases, buyer marks payment).
 /** FUNDS_LOCKED and the server's expiresAt is already behind us, but the node has not recorded the expiry yet. */
-export function escrowDeadlinePassed(i: Pick<TradeStateInput, 'escrowStatus' | 'escrowExpiresAt' | 'now'>): boolean {
+export function escrowDeadlinePassed(i: Pick<TradeStateInput, 'escrowStatus' | 'escrowExpiresAt' | 'now' | 'escrowType'>): boolean {
+  // Gen-2: reaching expiresAt changes nothing and moves no funds today, so nothing on screen reacts to it.
+  if (i.escrowType === 'MULTISIG_TAPROOT') return false
   if (i.escrowStatus !== 'FUNDS_LOCKED' || !i.escrowExpiresAt) return false
   const at = Date.parse(i.escrowExpiresAt)
   return Number.isFinite(at) && at <= (i.now ?? Date.now())
@@ -206,6 +216,8 @@ function currentActors(i: TradeStateInput, cancelled: boolean, current: TradeSte
   if (i.signingRoundKind && i.round && (current === 'signatures' || current === 'outcome')) {
     return { actors: pendingSigners(i, i.round), ...(i.signingUnavailable ? { blocked: 'signing' as const } : {}) }
   }
+  // Gen-2 has finer steps than its status: name a party only when the node's own next step says so.
+  if (i.escrowType === 'MULTISIG_TAPROOT' && (s === 'CREATED' || s === 'FUNDS_LOCKED' || s === 'PAYMENT_PENDING')) return { actors: i.gen2Actors ?? [] }
   if (!s || s === 'CREATED') return { actors: ['seller'] }
   if (s === 'PAYMENT_PENDING') return { actors: ['seller'], ...(i.releaseUnavailable ? { blocked: 'release' as const } : {}) }
   if (s === 'FUNDS_LOCKED') return { actors: ['buyer'], ...(escrowDeadlinePassed(i) ? { blocked: 'deadline' as const } : {}) }
@@ -275,13 +287,17 @@ function steps(i: TradeStateInput, cancelled: boolean, locked: boolean): TradeSt
 
   const paid = s === 'PAYMENT_PENDING' || s === 'COMPLETED'
   const done = s === 'COMPLETED'
+  // Closed through a dispute: whether the payment was ever marked as sent is not recorded, so that step is omitted (as on the disputed branch above), never shown as done.
+  const viaDispute = done && !!i.dispute && !i.paymentMarkedAt
   // Only a round the server returned for this escrow; never assumed from the escrow type.
   const signatures: TradeStep[] = s === 'PAYMENT_PENDING' && i.signingRoundKind && i.round
     ? [{ id: 'signatures', label: t(i.signingRoundKind === 'release' ? 'escrow.rail.releaseSignatures' : ROUND_EVIDENCE[i.signingRoundKind]), state: 'upcoming', evidence: [{ label: t('escrow.rail.signatures'), value: roundProgress(i.round) }] }]
+    // Payment marked on an escrow that releases by signatures, no round yet: the current stage is the release itself, never an already-reached 'Concluído'.
+    : s === 'PAYMENT_PENDING' && i.escrowType === 'MULTISIG_TAPROOT' ? [{ id: 'signatures', label: t('escrow.rail.releaseSignatures'), state: 'upcoming' }]
     : []
   const list: TradeStep[] = [
     opened, escrow, ...deposit, lockedStep,
-    { id: 'paymentSent', label: L.PAYMENT_PENDING, state: paid ? 'done' : 'upcoming' },
+    ...(viaDispute ? [] : [{ id: 'paymentSent' as const, label: L.PAYMENT_PENDING, state: paid ? 'done' as const : 'upcoming' as const, ...(i.paymentMarkedAt ? { at: i.paymentMarkedAt } : {}) }]),
     ...signatures,
     { id: 'completed', label: L.COMPLETED, state: done ? 'done' : 'upcoming', at: done ? i.completedAt : null },
     ...(done ? transaction : []),
@@ -290,6 +306,18 @@ function steps(i: TradeStateInput, cancelled: boolean, locked: boolean): TradeSt
   if (next) next.state = 'current'
   return withActors(list)
 }
+
+/**
+ * The amounts strip says "you receive" only while nothing disputes it: once a dispute exists the arbiter's decision, not the trade terms,
+ * says who is paid, so the strip names the value without promising it to this person.
+ */
+export const receiveLabelKey = (hasDispute: boolean) => (hasDispute ? 'trade.amounts.tradeValue' : 'trade.amounts.youReceive') as 'trade.amounts.tradeValue' | 'trade.amounts.youReceive'
+
+/** Same rule for the buyer's first figure: after a dispute, no "Você paga" for a payment nobody marked (the node has no paid-at to show here). */
+export const payLabelKey = (hasDispute: boolean) => (hasDispute ? 'trade.amounts.tradeValue' : 'trade.amounts.youPay') as 'trade.amounts.tradeValue' | 'trade.amounts.youPay'
+
+/** The buyer's asset line next to "Valor do trade" after a dispute: its own name, so a screen reader does not hear the same label twice. */
+export const assetLabelKey = (hasDispute: boolean) => (hasDispute ? 'trade.amounts.quantity' : 'trade.amounts.youReceive') as 'trade.amounts.quantity' | 'trade.amounts.youReceive'
 
 /** A refund round on a funded, undisputed escrow: the seller chose to give the funds back. */
 const refunding = (i: TradeStateInput) => i.signingRoundKind === 'refund' && !!i.round && (i.escrowStatus === 'FUNDS_LOCKED' || i.escrowStatus === 'PAYMENT_PENDING')
@@ -358,7 +386,7 @@ function action(i: TradeStateInput, cancelled: boolean): CurrentAction {
       ? { tone: 'action', actorLabel: t('escrow.actor.sellerNeeded'), title: t('escrow.action.createEscrow.title'), description: t('escrow.action.createEscrow.description'), primary: { action: 'createEscrow', label: t('escrow.action.createEscrow.label') }, canDispute: false }
       : { tone: 'waiting', actorLabel: t(i.isBuyer ? 'escrow.actor.waiting' : 'escrow.actor.following'), title: t('escrow.action.waitCreate.title'), description: `${t('escrow.action.waitCreate.why')} ${t('escrow.action.noPaymentBeforeLock')}`, canDispute: false }
   }
-  const derived = deriveCurrentAction({ status: i.escrowStatus, isBuyer: i.isBuyer, isSeller: i.isSeller, releaseUnavailable: i.releaseUnavailable, signingUnavailable: i.signingUnavailable, deadlinePassed: escrowDeadlinePassed(i), send: i.escrowType === 'MULTISIG' && i.txLockId ? (i.txReleaseId ? 'recorded' : 'unrecorded') : undefined })
+  const derived = deriveCurrentAction({ status: i.escrowStatus, isBuyer: i.isBuyer, isSeller: i.isSeller, releaseUnavailable: i.releaseUnavailable, releaseInPanel: i.releaseInPanel, releaseSent: i.releaseSent, refundRecorded: i.refundRecorded, mySignTurn: i.mySignTurn, payGate: i.payGate, signingUnavailable: i.signingUnavailable, deadlinePassed: escrowDeadlinePassed(i), send: i.escrowType === 'MULTISIG' && i.txLockId ? (i.txReleaseId ? 'recorded' : 'unrecorded') : undefined })
   // One dispute per trade (Dispute.@@unique([tradeId])): once there is one, ruled or not, "Abrir disputa" is gone.
   const view = i.dispute ? { ...derived, canDispute: false, ...(derived.primary?.action === 'expiryRecovery' ? { primary: undefined, tone: 'attention' as const } : {}) } : derived
   // A resolved dispute can still be appealed (TradeDisputePanel): never say nothing is left to do next to that button.
@@ -397,7 +425,7 @@ export function deriveTradeState(i: TradeStateInput): TradeState {
   const open = !cancelled && (s === null || ACTIVE_ESCROW.has(s))
   const instructions: InstructionsVisibility = !open
     ? (locked || i.isSeller ? 'inactive' : 'hidden')
-    : i.isSeller || s === 'FUNDS_LOCKED' || s === 'PAYMENT_PENDING' ? 'active' : 'hidden'
+    : i.isSeller || s === 'PAYMENT_PENDING' || (s === 'FUNDS_LOCKED' && (i.payGate ?? 'open') === 'open') ? 'active' : 'hidden'
   return {
     status: statusChip(i, cancelled),
     steps: steps(i, cancelled, locked),

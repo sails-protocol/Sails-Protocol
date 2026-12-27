@@ -4,7 +4,7 @@ import { UserAvatar } from '../ui/UserAvatar'
 import { PaymentMethods } from '../ui/PaymentMethods'
 import { LIST_METHODS_MAX, LIST_METHODS_MAX_NARROW, offerPaymentMethods } from '../../lib/paymentMethods'
 import { buttonVariants } from '../ui/button'
-import { formatAmount } from '../../lib/format'
+import { limitsDisplay } from '../../lib/offerAmount'
 import { formatPrice } from '../../lib/currency'
 import { ASSET_LABELS, ASSET_SHORT_LABELS, PAYMENT_METHOD_LABELS } from '../../lib/labels'
 import { AssetNetworkLabel } from '../ui/AssetIcon'
@@ -16,7 +16,7 @@ import { ExplanationPopover } from '../ui/ExplanationPopover'
 import { REPUTATION_EXPLANATION } from '../../lib/reputation'
 import { offerRatings, ratingCompactItem } from '../../lib/ratings'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table'
-import { t } from '../../i18n'
+import { getLocale, t } from '../../i18n'
 
 /**
  * Desktop offer table: Anunciante | Preço | Limites | Pagamento | Ação.
@@ -63,7 +63,7 @@ function OfferTableRow({ offer, own }: { offer: Offer; own: boolean | undefined 
   const { text: action, variant } = offerAction(offer, own)
   const seller = name ?? t('market.offer.seller')
   const price = formatPrice(offer.priceFiat, offer.fiatCurrency)
-  const limits = `${formatAmount(offer.minAmount)} – ${formatAmount(offer.maxAmount)} ${ASSET_SHORT_LABELS[offer.asset]}`
+  const limits = limitsDisplay(offer.minAmount, offer.maxAmount, offer.asset, ASSET_SHORT_LABELS[offer.asset], getLocale()).text
   // Real offers carry one method; only the dev demo has several (offerPaymentMethods).
   const methods = offerPaymentMethods(offer).map((m) => PAYMENT_METHOD_LABELS[m])
   // Ratings: dev demo only until LOOSE_WIRES.readRatings; real rows show nothing. Same line as the trust line when it fits, else wraps.

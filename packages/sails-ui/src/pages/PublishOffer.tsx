@@ -60,8 +60,13 @@ import { forgetHeldOwnOffers } from '../lib/heldOffers'
 import { ASSETS, PUBLISH_PAYMENT_METHODS, COUNTRIES, countryLabel } from '../data/mock'
 import { formatByCurrency } from '../lib/currency'
 import { publicationPriceUsd } from '../lib/publicationPrice'
-import { PAYMENT_METHOD_LABELS } from '../lib/labels'
-import { sailsClient } from '../lib/sailsClient'
+import { ASSET_SHORT_LABELS, PAYMENT_METHOD_LABELS } from '../lib/labels'
+import { amountText, maxBelowMin, offerLimits, unitsFor, type AmountUnit } from '../lib/offerAmount'
+import { getLocale } from '../lib/locale'
+import { sailsClient, GEN2_RAIL } from '../lib/sailsClient'
+import { gen2RefusesMethod } from '../lib/gen2Methods'
+import { errorMessage } from '../lib/errors'
+import { minimumText, offerMinimumLine } from '../lib/offerMinimum'
 import { assertPublishedAsTyped, signFirstEnvelope } from '../lib/signedOffer'
 import { isDemoMode, tagDemoOfferMarket } from '../lib/demoMarkers'
 import { selectablePairs } from '../lib/assetCatalog'
@@ -112,6 +117,9 @@ export function PublishOffer() {
   // Step 2
   const [minAmount, setMinAmount] = useState('')
   const [maxAmount, setMaxAmount] = useState('')
+  // The unit is always visible and never guessed; the person can switch it, the review repeats it.
+  const [pickedUnit, setPickedUnit] = useState<AmountUnit>('ASSET')
+  const unit: AmountUnit = asset !== 'Todos' && unitsFor(asset).includes(pickedUnit) ? pickedUnit : 'ASSET'
   // Narrower than the UI's own `PaymentMethod` type on purpose: this
   // page submits straight to the real `liquidity.publish()` call
   // (@satsails/p2p-trading-sdk's real, backend-matching `PaymentMethod`), which has
@@ -158,7 +166,7 @@ export function PublishOffer() {
   const offerIdempotencyKeyRef = useRef<string>(crypto.randomUUID())
   useEffect(() => {
     offerIdempotencyKeyRef.current = crypto.randomUUID()
-  }, [asset, side, price, currency, minAmount, maxAmount, paymentMethod, demoMethods])
+  }, [asset, side, price, currency, minAmount, maxAmount, unit, paymentMethod, demoMethods])
 
   useEffect(() => {
     if (asset === 'Todos' || currency === 'Todas') {
@@ -185,7 +193,14 @@ export function PublishOffer() {
 
   const priceUsd = publicationPriceUsd(price, currency)
   const step1Valid = asset !== 'Todos' && priceType === 'FIXED' && priceUsd !== null
-  const step2Valid = Number(minAmount) > 0 && Number(maxAmount) > Number(minAmount) && method !== undefined && paymentDetails.trim().length > 0
+  const ticker = asset === 'Todos' ? '' : ASSET_SHORT_LABELS[asset]
+  const unitLabel = (u: AmountUnit) => (u === 'SATS' ? 'sats' : ticker)
+  const limits = offerLimits(minAmount, maxAmount, unit)
+  // Both values carry the unit they were typed in: "50 sats a 100 sats", never one unit shared by a bare pair.
+  const limitsMin = limits ? amountText(minAmount, unitLabel(unit), getLocale()) : ''
+  const limitsMax = limits ? amountText(maxAmount, unitLabel(unit), getLocale()) : ''
+  const methodRefused = method !== undefined && gen2RefusesMethod(GEN2_RAIL !== undefined, method)
+  const step2Valid = limits !== null && method !== undefined && !methodRefused && paymentDetails.trim().length > 0
 
   const goNext = () => {
     if (step === 1 && !step1Valid) {
@@ -193,13 +208,22 @@ export function PublishOffer() {
       return
     }
     if (step === 2 && !step2Valid) {
-      toast.error(t(method === undefined ? 'publish.error.noMethod' : 'publish.error.step2'))
+      toast.error(t(method === undefined ? 'publish.error.noMethod' : methodRefused ? 'publish.error.methodNotSupported' : 'publish.error.step2'))
       return
     }
     setStep((s) => Math.min(s + 1, 3))
   }
 
   const [publishing, setPublishing] = useState(false)
+  // The node's own minimum for an offer (BTC rail), shown before publishing. Only what the node answers; a failed read says it could not be checked.
+  const [nodeMinimum, setNodeMinimum] = useState<{ state?: string; minAmount?: string | null } | null | undefined>(undefined)
+  useEffect(() => {
+    if (demo || asset !== 'BTC') { setNodeMinimum(undefined); return }
+    let cancelled = false
+    sailsClient.settlement.getMinimumAmount().then((r) => { if (!cancelled) setNodeMinimum(r) }).catch(() => { if (!cancelled) setNodeMinimum(null) })
+    return () => { cancelled = true }
+  }, [asset, demo])
+  const minimumLine = nodeMinimum === undefined ? null : offerMinimumLine(nodeMinimum)
 
   const handlePublish = async () => {
     if (!user || asset === 'Todos') return
@@ -207,8 +231,8 @@ export function PublishOffer() {
       toast.error(t('publish.error.fixedUsdOnly'))
       return
     }
-    if (!step2Valid || method === undefined) {
-      toast.error(t('publish.error.step2'))
+    if (!step2Valid || method === undefined || limits === null) {
+      toast.error(t(methodRefused ? 'publish.error.methodNotSupported' : 'publish.error.step2'))
       return
     }
 
@@ -222,8 +246,8 @@ export function PublishOffer() {
         asset,
         side,
         priceUsd,
-        minAmount: minAmount,
-        maxAmount: maxAmount,
+        minAmount: limits.min,
+        maxAmount: limits.max,
         paymentMethod: method,
         // Demo backend only; never part of a real request (the SDK input has no such field).
         ...(demo ? { demoPaymentMethods: demoMethods } : {}),
@@ -243,7 +267,7 @@ export function PublishOffer() {
           if (!keypair) throw new Error('no session key')
           // Signed ONCE: a second send is the same bytes, which the node recognises. Signing again would stamp new times
           // on the same revision, and two different signed versions of one revision make the offer unacceptable for good.
-          assertPublishedAsTyped(published, { asset, side, paymentMethod: method, priceUsd, minAmount, maxAmount })
+          assertPublishedAsTyped(published, { asset, side, paymentMethod: method, priceUsd, minAmount: limits.min, maxAmount: limits.max })
           const envelope = signFirstEnvelope(published, keypair)
           try {
             await sailsClient.liquidity.publishOfferEnvelope(published.id, envelope)
@@ -255,11 +279,13 @@ export function PublishOffer() {
         }
       }
       if (signedSent) toast.success(t('publish.published'))
-      else toast.error(t('publish.envelopeFailed'))
-      // Back where the person came from (the conversation or the market), else My offers.
-      navigate(backTo ?? TRADES_ROUTES.offers, { state: backTo ? backState : undefined })
+      else toast.warning(t(keypair ? 'publish.envelopeFailed' : 'publish.envelopeLocked'))
+      // The signed version is still to send: land on the offer, where the pending step has its own button (no second offer).
+      // Otherwise back where the person came from (the conversation or the market), else My offers.
+      if (!signedSent) navigate(`/offer/${published.id}`)
+      else navigate(backTo ?? TRADES_ROUTES.offers, { state: backTo ? backState : undefined })
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('publish.failed'))
+      toast.error(errorMessage(err, t('publish.failed')))
     } finally {
       setPublishing(false)
     }
@@ -393,20 +419,31 @@ export function PublishOffer() {
 
         {step === 2 && (
           <div className="space-y-4">
+            {unitsFor(asset === 'Todos' ? '' : asset).length > 1 && (
+              <div>
+                <span className="text-xs text-brand-text-muted mb-1.5 block" id="publish-unit-label">{t('publish.amountUnit')}</span>
+                <div role="group" aria-labelledby="publish-unit-label" className={cn('flex gap-1', SEGMENT_TRACK)}>
+                  {unitsFor(asset === 'Todos' ? '' : asset).map((u) => (
+                    <button key={u} type="button" onClick={() => setPickedUnit(u)} aria-pressed={unit === u} className={cn('flex-1 h-8 touch:h-11 inline-flex items-center justify-center', segmentItemClass(unit === u))}>{unitLabel(u)}</button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs text-brand-text-muted mb-1.5 block">
-                  {t('publish.minAmount')}
-                  <Input value={minAmount} onChange={(e) => setMinAmount(e.target.value)} type="number" className="w-full mt-1.5" placeholder="0.00" />
-                </label>
-              </div>
-              <div>
-                <label className="text-xs text-brand-text-muted mb-1.5 block">
-                  {t('publish.maxAmount')}
-                  <Input value={maxAmount} onChange={(e) => setMaxAmount(e.target.value)} type="number" className="w-full mt-1.5" placeholder="0.00" />
-                </label>
-              </div>
+              {([['publish.minAmount', minAmount, setMinAmount], ['publish.maxAmount', maxAmount, setMaxAmount]] as const).map(([key, value, set]) => (
+                <div key={key}>
+                  <label className="text-xs text-brand-text-muted mb-1.5 block">
+                    {t(key)} ({unitLabel(unit) || '—'})
+                    <span className="relative block mt-1.5">
+                      <Input value={value} onChange={(e) => set(e.target.value)} type="text" inputMode="decimal" className="w-full pr-14 tabular-nums" placeholder="0" />
+                      <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-body-sm text-brand-text-secondary">{unitLabel(unit)}</span>
+                    </span>
+                  </label>
+                </div>
+              ))}
             </div>
+            {minimumLine && <p role="status" className="text-xs text-brand-text-secondary">{t(minimumLine.key, minimumLine.vars && { min: minimumText(minimumLine.vars.min, unit) })}</p>}
+            {minAmount !== '' && maxAmount !== '' && limits === null && <p role="alert" className="text-xs text-brand-text-secondary">{t(maxBelowMin(minAmount, maxAmount, unit) ? 'publish.error.limitsOrder' : 'publish.error.limits')}</p>}
 
             {demo ? (
             <div>
@@ -435,6 +472,7 @@ export function PublishOffer() {
                 {demoMethods.length === 0 ? ` · ${t('publish.chooseOneMethod')}` : methodsAtLimit ? ` · ${t('publish.limitReached', { max: MAX_PAYMENT_METHODS })}` : ''}
               </p>
               <p className="text-xs text-brand-text-muted mt-1">{t('publish.demoNote')}</p>
+              {methodRefused && <p role="alert" className="text-xs text-brand-text-secondary mt-1.5">{t('publish.error.methodNotSupported')}</p>}
             </div>
             ) : (
             <div>
@@ -449,6 +487,7 @@ export function PublishOffer() {
                   ))}
                 </SelectContent>
               </Select>
+              {methodRefused && <p role="alert" className="text-xs text-brand-text-secondary mt-1.5">{t('publish.error.methodNotSupported')}</p>}
             </div>
             )}
 
@@ -468,6 +507,7 @@ export function PublishOffer() {
 
         {step === 3 && (
           <div className="space-y-4">
+            <p role="status" className="rounded-lg bg-brand-elevated px-3 py-2 text-body-sm text-brand-text">{t('publish.limitsReview', { min: limitsMin, max: limitsMax })}</p>
             <div>
               <label className="text-xs text-brand-text-muted mb-1.5 block">{t('publish.country')}</label>
               <Select value={country} onValueChange={setCountry}>
@@ -509,7 +549,7 @@ export function PublishOffer() {
           </Button>
         ) : (
           <Button onClick={handlePublish} loading={publishing} disabled={!step1Valid || !step2Valid} className="min-h-10 touch:min-h-11 px-6">
-            {publishing ? t('publish.publishing') : t('trades.offers.publish')}
+            {publishing ? t('publish.publishing') : t('publish.publishLimits', { min: limitsMin, max: limitsMax })}
           </Button>
         )}
       </div>

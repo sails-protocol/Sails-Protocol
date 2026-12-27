@@ -12,12 +12,18 @@
  */
 import { SailsClient } from '@satsails/p2p-trading-sdk'
 import { recordServerDate } from './serverClock'
+import { requestedRail } from './gen2Create'
 import { recordNodeFailure, recordNodeResponse } from './nodeConnection'
 
-export const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000'
+// 'cookie': the session lives in an HttpOnly cookie the page's scripts cannot read (same-origin through the dev proxy);
+// the page keeps no session token anywhere. Default stays the in-memory token for nodes without cookie sessions.
+export const SESSION_COOKIE = import.meta.env.VITE_SESSION_MODE === 'cookie'
+// The rail this build asks for: Gen-2 only when VITE_GEN2_CREATE=1 (default off, every existing call unchanged).
+export const GEN2_RAIL = requestedRail(import.meta.env.VITE_GEN2_CREATE === '1', 'MULTISIG_TAPROOT')
+export const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? (SESSION_COOKIE ? '' : 'http://localhost:3000')
 
 // Records each response's Date header for deadline displays (lib/serverClock.ts) and the node's reachability
-// (lib/nodeConnection.ts: any response = online, a rejected fetch = unreachable); the response is untouched.
+// (lib/nodeConnection.ts: a response = online except the gateway's own 502/504 and non-JSON 503, a rejected fetch = unreachable); the response is untouched.
 const fetchWithServerDate: typeof fetch = async (input, init) => {
   let response: Response
   try {
@@ -26,9 +32,9 @@ const fetchWithServerDate: typeof fetch = async (input, init) => {
     recordNodeFailure(error)
     throw error
   }
-  recordNodeResponse()
+  recordNodeResponse(response.status, response.headers.get('content-type'))
   recordServerDate(response.headers.get('date'))
   return response
 }
 
-export const sailsClient = new SailsClient({ baseUrl: BASE_URL, fetchImpl: fetchWithServerDate })
+export const sailsClient = new SailsClient({ baseUrl: BASE_URL, fetchImpl: fetchWithServerDate, ...(SESSION_COOKIE ? { session: 'cookie' as const } : {}) })

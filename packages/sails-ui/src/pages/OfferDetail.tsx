@@ -24,18 +24,21 @@ import { ArrowLeft, Check, Lock, SearchX } from 'lucide-react'
 import { Alert } from '../components/ui/alert'
 import { formatAmount } from '../lib/format'
 import { formatByCurrency, formatPrice } from '../lib/currency'
-import { sailsClient } from '../lib/sailsClient'
+import { sailsClient, GEN2_RAIL } from '../lib/sailsClient'
+import { gen2CannotStart } from '../lib/gen2Methods'
 import { errorMessage } from '../lib/errors'
 import { SailsNotFoundError, SailsTransportError, type PublicOfferDetail, type PublicOfferSeller, type SignedOfferEnvelope } from '@satsails/p2p-trading-sdk'
 import { ASSET_LABELS, ASSET_SHORT_LABELS, PAYMENT_METHOD_LABELS } from '../lib/labels'
 import { AssetNetworkLabel } from '../components/ui/AssetIcon'
-import { disputeRatePct, RATINGS_DEMO_EXPLANATION, RATINGS_EXPLANATION, REPUTATION_EXPLANATION, trustItems } from '../lib/reputation'
+import { disputeMetric, disputeFieldsOf, RATINGS_DEMO_EXPLANATION, RATINGS_EXPLANATION, REPUTATION_EXPLANATION, trustItems } from '../lib/reputation'
 import { RatingSummaryLine } from '../components/ui/RatingSummaryLine'
 import { TrustLine } from '../components/ui/TrustLine'
 import { ExplanationPopover } from '../components/ui/ExplanationPopover'
 import { useAuth } from '../context/AuthContext'
+import { requestUnlock, resumeAfterUnlock } from '../lib/unlockRequest'
 import type { FiatCurrency } from '../types'
-import { t } from '../i18n'
+import { getLocale, t } from '../i18n'
+import { limitsDisplay } from '../lib/offerAmount'
 
 // Technical Debt #61 (2026-09-10) — this view model now maps directly
 // from the SDK's own PublicOfferDetail (liquidity.getOffer()'s real
@@ -181,7 +184,7 @@ export function OfferDetail() {
   const ownerTerms = (o: OfferDetailView): PublishedOffer => ({ id: o.id, asset: o.asset, side: o.side, paymentMethod: o.paymentMethod, ...o.rawTerms })
   // The same strings the envelope carries (toDecimal8), so the line shown is the content signed.
   const termsLine = (asset: OfferDetailView['asset'], x: { priceUsd: string; minAmount: string; maxAmount: string; paymentMethod: OfferDetailView['paymentMethod'] }) =>
-    `${toDecimal8(x.priceUsd)} USD · ${toDecimal8(x.minAmount)}–${toDecimal8(x.maxAmount)} ${ASSET_SHORT_LABELS[asset] ?? asset} · ${PAYMENT_METHOD_LABELS[x.paymentMethod] ?? x.paymentMethod}`
+    `${toDecimal8(x.priceUsd)} USD · ${limitsDisplay(Number(x.minAmount), Number(x.maxAmount), asset, ASSET_SHORT_LABELS[asset] ?? asset, getLocale()).text} · ${PAYMENT_METHOD_LABELS[x.paymentMethod] ?? x.paymentMethod}`
   const isOwner = !!user && !!baseOffer && user.id === baseOffer.seller.id
   useEffect(() => {
     setOwnerState(null)
@@ -218,6 +221,16 @@ export function OfferDetail() {
     }
   }
 
+  // "Desbloquear" on a pending send: once the key is here, the send itself runs once (no second click, never twice).
+  const resumeAsked = useRef(false)
+  const actionPending = ownerState?.kind === 'pending' || ownerState?.kind === 'renew'
+  useEffect(() => {
+    if (!resumeAfterUnlock({ asked: resumeAsked.current, hasKey: !!keypair, busy: ownerBusy, actionPending })) return
+    resumeAsked.current = false
+    void signOwnerEnvelope()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keypair, ownerBusy, actionPending])
+
   const back = (
     <Link to="/" className="touch:min-h-11 text-body-sm text-brand-text-secondary hover:text-brand-text inline-flex items-center gap-1 w-fit">
       <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Market
@@ -244,6 +257,7 @@ export function OfferDetail() {
       </Page>
     )
   }
+  const limitsShown = limitsDisplay(offer.minAmount, offer.maxAmount, offer.asset, ASSET_SHORT_LABELS[offer.asset], getLocale())
 
   const amountNum = Number(amount) || 0
   const withinLimits = amountNum >= offer.minAmount && amountNum <= offer.maxAmount
@@ -259,9 +273,12 @@ export function OfferDetail() {
   // field yet: LOOSE_WIRES.tradePaymentMethodChoice). Real offers carry one method, so no picker.
   const tradeMethods = offerPaymentMethods(offer).filter((m) => !isFuturePaymentMethod(m))
   const pickMethod = isDemoMode() && tradeMethods.length > 1
+  // Gen-2: an old offer whose method the V3 commitment refuses stays as it is; only the start is withheld.
+  const gen2Held = gen2CannotStart(GEN2_RAIL !== undefined, offerPaymentMethods(offer))
   const chosenMethod = pickMethod && method && tradeMethods.includes(method) ? method : tradeMethods[0]
 
   const handleStartTrade = async () => {
+    if (gen2Held) return
     if (!user) {
       // The sign-in opens in place with "Entre para continuar" and comes back to this offer (no error toast: not an error).
       // Carrega para onde voltar e o valor já digitado — sem isso o
@@ -336,7 +353,7 @@ export function OfferDetail() {
               {offer.network && <Fact label={t('offer.network')}>{offer.network}</Fact>}
               {/* Full list here. Real offers carry one method (LOOSE_WIRES.multiPaymentMethods); the method is not chosen at trade time yet (LOOSE_WIRES.tradePaymentMethodChoice). */}
               <Fact label={t('market.field.payment')}><PaymentMethods labels={offerPaymentMethods(offer).map((m) => PAYMENT_METHOD_LABELS[m])} className="text-sm text-brand-text" /></Fact>
-              <Fact label={t('market.table.limits')}><span className="tabular-nums">{formatAmount(offer.minAmount)} – {formatAmount(offer.maxAmount)} {ASSET_SHORT_LABELS[offer.asset]}</span></Fact>
+              <Fact label={t('market.table.limits')}><span className="tabular-nums">{limitsShown.text}</span>{limitsShown.exact && <span className="block text-xs text-brand-text-muted tabular-nums">{limitsShown.exact}</span>}</Fact>
             </dl>
           </div>
         </Card>
@@ -359,8 +376,8 @@ export function OfferDetail() {
                 </dl>
               )}
               {needsSigned && (ownerState?.kind === 'pending' || ownerState?.kind === 'renew') && (
-                <Button onClick={signOwnerEnvelope} loading={ownerBusy} disabled={!keypair} className="mt-4 w-full min-h-10 touch:min-h-11">
-                  {t(ownerState.kind === 'pending' ? 'offer.owner.resend' : 'offer.owner.republish')}
+                <Button onClick={keypair ? signOwnerEnvelope : () => { resumeAsked.current = true; requestUnlock() }} loading={ownerBusy} className="mt-4 w-full min-h-10 touch:min-h-11">
+                  {keypair ? t(ownerState.kind === 'pending' ? 'offer.owner.resend' : 'offer.owner.republish') : t('auth.unlock.action')}
                 </Button>
               )}
               <Link to={TRADES_ROUTES.offers} className={cn(buttonVariants({ variant: 'outline', className: 'mt-4 w-full min-h-10 touch:min-h-11' }))}>
@@ -434,10 +451,11 @@ export function OfferDetail() {
               {!hasAvailablePaymentMethod(offer) && (
                 <Alert tone="info" size="sm" className="mt-3">{t('offer.ticket.methodNotAvailable')}</Alert>
               )}
+              {hasAvailablePaymentMethod(offer) && gen2Held && <Alert tone="info" size="sm" className="mt-3">{t('offer.ticket.methodNotSupported')}</Alert>}
               {user && needsSigned && signed === null && <Alert tone="info" size="sm" className="mt-3">{t('offer.signed.checking')}</Alert>}
               {user && needsSigned && signed?.ok === false && <Alert tone="warning" size="sm" className="mt-3">{t(blockedKey(signed))}</Alert>}
               {user && needsSigned && signed?.ok === false && signed.kind === 'error' && <Button variant="outline" onClick={() => setSignedTick((n) => n + 1)} className="mt-2 min-h-11 text-sm">{t('trade.page.retry')}</Button>}
-              <Button onClick={handleStartTrade} loading={startingTrade} disabled={!hasAvailablePaymentMethod(offer) || (!!user && needsSigned && !signed?.ok)} variant={offer.side === 'SELL' ? 'buy' : 'sell'} className="mt-4 w-full min-h-10 touch:min-h-11">
+              <Button onClick={handleStartTrade} loading={startingTrade} disabled={!hasAvailablePaymentMethod(offer) || gen2Held || (!!user && needsSigned && !signed?.ok)} variant={offer.side === 'SELL' ? 'buy' : 'sell'} className="mt-4 w-full min-h-10 touch:min-h-11">
                 {startingTrade ? t('offer.ticket.starting') : t(offer.side === 'SELL' ? 'offer.ticket.buy' : 'offer.ticket.sell', { asset: ASSET_SHORT_LABELS[offer.asset] })}
               </Button>
             </Card>
@@ -457,7 +475,7 @@ export function OfferDetail() {
               </div>
               {/* reputationScore is an unbounded +2/-5 sum (lib/reputation.ts), never a 0-100 scale */}
               <div className="flex items-center gap-1.5 text-xs text-brand-text-muted">
-                <TrustLine items={[...trustItems({ reputationScore: offer.seller.reputationScore, totalTrades: offer.seller.totalTrades }), { kind: 'disputeRate', text: t('offer.seller.disputeRate', { pct: String(disputeRatePct(offer.seller.disputeRate)) }) }]} />
+                <TrustLine items={trustItems({ reputationScore: offer.seller.reputationScore, totalTrades: offer.seller.totalTrades, dispute: disputeMetric(disputeFieldsOf(offer.seller)) })} />
                 <ExplanationPopover explanation={REPUTATION_EXPLANATION} label={REPUTATION_EXPLANATION.title} />
               </div>
             </div>

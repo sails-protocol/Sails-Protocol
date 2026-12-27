@@ -22,7 +22,7 @@ import { useAuth } from '../context/AuthContext'
 import { sailsClient } from '../lib/sailsClient'
 import type { Dispute, DisputeRuling, Escrow, EscrowType, Trade } from '@satsails/p2p-trading-sdk'
 import { ESCROW_STATUS_LABEL, TradeStatusBadge } from '../components/ui/StatusBadges'
-import { formatAmount, formatDateTime, formatUsd } from '../lib/format'
+import { formatAmount, formatDateTime, formatUsdExact } from '../lib/format'
 import { errorMessage } from '../lib/errors'
 import { ASSET_LABELS, ASSET_SHORT_LABELS, DISPUTE_STATUS_LABEL } from '../lib/labels'
 import { decisionOptions, evidenceTypeLabel, multisigPendingSigner, parseEvidence, partyIdFor, partyRole, pendingSuggestion, RULING_DECISION, selectableOption, splitUnavailableHere, type DecisionChoice } from '../lib/disputeCase'
@@ -180,7 +180,7 @@ export function Disputes() {
                     <span className="flex items-center justify-between gap-3 lg:block">
                       <span className="min-w-0">
                         <span className="money block text-brand-text">{formatAmount(Number(tr.amount))} {ASSET_SHORT_LABELS[tr.asset]}</span>
-                        <span className="hidden lg:block text-xs text-brand-text-muted tabular-nums">{formatUsd(Number(tr.totalUsd))} USD</span>
+                        <span className="hidden lg:block text-xs text-brand-text-muted tabular-nums">{formatUsdExact(tr.totalUsd)} USD</span>
                       </span>
                       <span className="lg:hidden"><TradeStatusBadge status={tr.status} /></span>
                     </span>
@@ -188,7 +188,7 @@ export function Disputes() {
                     <span className="hidden lg:block"><TradeStatusBadge status={tr.status} /></span>
                     <span className="text-sm text-brand-text-secondary">{t('disputes.followOnTrade')}</span>
                     <span className="text-xs text-brand-text-muted tabular-nums lg:text-right">
-                      <span className="lg:hidden">{role} · {formatUsd(Number(tr.totalUsd))} USD · </span>
+                      <span className="lg:hidden">{role} · {formatUsdExact(tr.totalUsd)} USD · </span>
                       {formatDateTime(tr.updatedAt)}
                     </span>
                     <ChevronRight className="hidden lg:block h-4 w-4 text-brand-text-muted" aria-hidden="true" />

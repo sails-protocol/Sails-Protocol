@@ -23,17 +23,21 @@ interface Props {
   onCancelTrade?: () => void
   /** Shown only when given: the seller's way out with funds locked (MULTISIG refund round, "Cancelar e devolver"). */
   onRefund?: () => void
+  /** The host's handle on the card, to move focus here after the step that led to it (terms signed, escrow created). */
+  cardRef?: Ref<HTMLElement>
 }
 
 const ICONS = { createEscrow: Unlock, lock: Lock, markPaymentSent: Banknote, release: CheckCircle2, expiryRecovery: AlertTriangle }
 
-export function CurrentActionCard({ view, acting, onAction, onOpenDispute, children, disputeTriggerRef, onCancelTrade, onRefund }: Props) {
+export function CurrentActionCard({ view, acting, onAction, onOpenDispute, children, disputeTriggerRef, onCancelTrade, onRefund, cardRef }: Props) {
   const ActorIcon = view.tone === 'waiting' ? Hourglass : view.tone === 'action' ? AlertTriangle : Info
   const titleId = useId()
   const PrimaryIcon = view.primary ? ICONS[view.primary.action] : null
 
   return (
     <section
+      ref={cardRef}
+      tabIndex={-1}
       aria-labelledby={titleId}
       className={cn(
         'rounded-lg border border-brand-border-subtle bg-brand-elevated p-4 border-t-4',

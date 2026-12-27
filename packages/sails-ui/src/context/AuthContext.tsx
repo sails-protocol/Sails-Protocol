@@ -41,7 +41,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { generateKeypair, LocalKeypairWalletAdapter, type Ed25519Keypair, type WalletAdapter, type SailsAuthError } from '@satsails/p2p-trading-sdk'
 import type { User } from '../types'
-import { sailsClient } from '../lib/sailsClient'
+import { sailsClient, SESSION_COOKIE } from '../lib/sailsClient'
 import { openWithPassphrase, encryptBytes, decryptBytes } from '../lib/keyEncryption'
 import { WrongPassphraseError } from '../lib/errors'
 import { createSessionEpochGate } from '../lib/sessionEpochGate'
@@ -75,6 +75,7 @@ export { WrongPassphraseError }
 function toUser(participant: {
   id: string; publicKey: string; displayName: string | null; peerId: string | null
   reputationScore: number; totalTrades: number; disputeCount: number
+  disputedTrades?: number | null; disputeBase?: number | null; disputeRateByTrade?: number | null
   totalVolumeBtc: string; verified: boolean; createdAt: string
 }): User {
   return {
@@ -85,6 +86,7 @@ function toUser(participant: {
     reputationScore: participant.reputationScore,
     totalTrades: participant.totalTrades,
     disputeCount: participant.disputeCount,
+    disputedTrades: participant.disputedTrades, disputeBase: participant.disputeBase, disputeRateByTrade: participant.disputeRateByTrade,
     totalVolumeBtc: Number(participant.totalVolumeBtc), // RFC-009 decimal string -> UI number
     verified: participant.verified,
     createdAt: participant.createdAt,
@@ -130,6 +132,8 @@ async function storeKeypair(encryptionKey: CryptoKey, kp: Ed25519Keypair) {
 
 interface AuthContextType {
   user: User | null
+  /** Cookie session only: true until the node has answered whether a session exists (never true otherwise). */
+  restoring: boolean
   loading: boolean
   login: (passphrase: string) => Promise<void>
   /** Demo only: sign in with the demo identity (after a demo recovery). */
@@ -178,6 +182,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [keypair, setKeypair] = useState<Ed25519Keypair | null>(null)
   const [encryptionKey, setEncryptionKey] = useState<CryptoKey | null>(null)
   const [loading, setLoading] = useState(false)
+  const [restoring, setRestoring] = useState(SESSION_COOKIE)
   const [sessionExpiry, setSessionExpiry] = useState<{ episode: number; path: string } | null>(null)
   const wallet = useMemo(() => (keypair ? new LocalKeypairWalletAdapter(keypair) : null), [keypair])
 
@@ -289,7 +294,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setKeypair(null)
     setEncryptionKey(null)
     sailsClient.setSessionToken(null)
+    // Cookie session: the node ends it (the cookie is not readable here); a failure leaves it to expire on the node.
+    if (SESSION_COOKIE) void sailsClient.identity.logout().catch(() => undefined)
   }
+
+  // Cookie session survives a reload: the session state comes from the node (me(); 401 = signed out).
+  // Only the API session comes back - the local key stays locked until the passphrase unlocks it on this device.
+  useEffect(() => {
+    if (!SESSION_COOKIE) return
+    let cancelled = false
+    void sailsClient.identity.me().then((participant) => {
+      if (cancelled) return
+      epochGateRef.current!.activate()
+      setUser(toUser(participant))
+    }, () => undefined).finally(() => { if (!cancelled) setRestoring(false) })
+    return () => { cancelled = true }
+  }, [])
 
   // Own avatar pick (Perfil deck) follows the signed-in key; local to this browser.
   useEffect(() => setAvatarChoiceOwner(user?.publicKey || null), [user?.publicKey])
@@ -302,7 +322,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // exposure this change closes, so it can't stay.)
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, signInDemo, logout, keypair, encryptionKey, wallet, sessionExpiry }}>
+    <AuthContext.Provider value={{ user, restoring, loading, login, signInDemo, logout, keypair, encryptionKey, wallet, sessionExpiry }}>
       {children}
     </AuthContext.Provider>
   )

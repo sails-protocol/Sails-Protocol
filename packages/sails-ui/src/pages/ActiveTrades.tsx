@@ -8,6 +8,8 @@ import { errorMessage } from '../lib/errors'
 import { formatAmount, formatDateTime, formatUsd } from '../lib/format'
 import { ASSET_SHORT_LABELS } from '../lib/labels'
 import { tradeNextStep, type TradeNextStep } from '../lib/tradeNextStep'
+import { canSignCommitment } from '../lib/commitment'
+import { isDemoMode } from '../lib/demoMarkers'
 import { SideBadge, TradeStatusBadge } from '../components/ui/StatusBadges'
 import { ListSkeleton } from '../components/ui/skeleton'
 import { Button, buttonVariants } from '../components/ui/button'
@@ -65,14 +67,14 @@ export function ActiveTrades() {
         const statuses = await Promise.all(
           active.map((t) =>
             t.escrowId
-              ? sailsClient.settlement.get(t.escrowId).then((e) => e.status as EscrowStatus, () => null)
+              ? sailsClient.settlement.get(t.escrowId).then((e) => ({ status: e.status as EscrowStatus, gen2: e.type === 'MULTISIG_TAPROOT' }), () => null)
               : Promise.resolve(undefined)
           )
         )
         if (cancelled) return
         const next = active.map((trade, i) => {
           const isBuyer = trade.buyerId === user.id
-          return { trade, isBuyer, next: tradeNextStep(statuses[i], { isBuyer, isSeller: trade.sellerId === user.id }) }
+          return { trade, isBuyer, next: tradeNextStep(statuses[i] === undefined ? undefined : statuses[i] === null ? null : statuses[i]!.status, { isBuyer, isSeller: trade.sellerId === user.id }, { gen2: !!statuses[i]?.gen2, agreement: canSignCommitment() && !isDemoMode() }) }
         })
         // "Sua vez" first, then most recently updated.
         next.sort((a, b) => Number(!!b.next?.yourTurn) - Number(!!a.next?.yourTurn) || b.trade.updatedAt.localeCompare(a.trade.updatedAt))

@@ -49,7 +49,7 @@ describe('trade state derivation (single source for chip, timeline, action)', ()
   it('checks every step on completion and the chip agrees, even if the trade record lags', () => {
     const s = deriveTradeState(input('COMPLETED', SELLER, { tradeStatus: 'ACTIVE', completedAt: '2026-11-02T00:00:00.000Z' }))
     expect(s.steps.every((x) => x.state === 'done')).toBe(true)
-    expect(s.status).toEqual({ label: 'Escrow marcado como concluído', tone: 'neutral' })
+    expect(s.status).toEqual({ label: 'Concluído', tone: 'neutral' })
     expect(s.action.tone).toBe('terminal')
   })
 
@@ -134,7 +134,7 @@ describe('trade state derivation (single source for chip, timeline, action)', ()
     const c = deriveTradeState(input(null, BUYER, { tradeStatus: 'CANCELLED' }))
     expect(c.status.label).toBe('Trade cancelado')
     expect(c.action.tone).toBe('terminal')
-    expect(deriveTradeState(input('REFUNDED')).status.label).toBe('Escrow marcado como devolvido ao vendedor')
+    expect(deriveTradeState(input('REFUNDED')).status.label).toBe('Devolvido')
   })
 
   it('gates the buyer payment instructions on the recorded lock; the seller always sees their own', () => {
@@ -170,8 +170,8 @@ describe('trade state derivation (single source for chip, timeline, action)', ()
       const s = deriveTradeState(input(status, r))
       const text = [s.status.label, ...s.steps.map((x) => x.label)].join(' ').toLowerCase()
       expect(text).not.toMatch(/verificad|confirmad|liquidad|garant/)
-      // No bare "Concluído" chip and no success (financial) framing for any status.
-      expect(s.status.label).not.toMatch(/^conclu[ií]do$/i)
+      // "Concluído" only in the matching final state; never as a chip for any other status. No success (financial) framing.
+      if (status !== 'COMPLETED') expect(s.status.label).not.toMatch(/^conclu[ií]do$/i)
       expect(s.status.tone).not.toBe('success')
     }
   })
@@ -243,5 +243,87 @@ describe("signed payout records", () => {
     const base = { tradeStatus: 'ACTIVE', escrowStatus: 'FUNDS_LOCKED', isBuyer: true, isSeller: false, payoutAddressMissing: true, createdAt: '2026-12-07T00:00:00.000Z' } as Parameters<typeof deriveTradeState>[0]
     expect(deriveTradeState(base).payoutStep).toBe('missing')
     expect(deriveTradeState({ ...base, signedRecords: true }).payoutStep).toBeNull()
+  })
+})
+
+describe("Gen-2 buyer is guided to pay only when both destinations are authorized", () => {
+  it("holds the payment instructions back while a destination is missing, for either missing side", () => {
+    for (const payGate of ['mine', 'other', 'refund', 'choose', 'wait'] as const) { // 'wait' = the node's next step is unknown to the page: fail closed, no payment details
+      expect(deriveTradeState(input('FUNDS_LOCKED', BUYER, { payGate })).instructions).toBe('hidden')
+    }
+    expect(deriveTradeState(input('FUNDS_LOCKED', BUYER, { payGate: 'open' })).instructions).toBe('active')
+    expect(deriveTradeState(input('FUNDS_LOCKED', BUYER)).instructions).toBe('active')
+  })
+  it("never takes the instructions away from a buyer who already marked the payment", () => {
+    expect(deriveTradeState(input('PAYMENT_PENDING', BUYER, { payGate: 'other' })).instructions).toBe('active')
+  })
+  it("the seller's own details are never held back by the buyer's gate", () => {
+    expect(deriveTradeState(input('FUNDS_LOCKED', SELLER, { payGate: 'other' })).instructions).toBe('active')
+  })
+  it("the buyer's card names which destination is missing instead of asking to pay", () => {
+    const mine = deriveTradeState(input('FUNDS_LOCKED', BUYER, { payGate: 'mine' })).action
+    const other = deriveTradeState(input('FUNDS_LOCKED', BUYER, { payGate: 'other' })).action
+    expect([mine.tone, mine.primary]).toEqual(['action', undefined])
+    expect([other.tone, other.primary]).toEqual(['waiting', undefined])
+    expect(mine.title).not.toBe(other.title)
+  })
+  it("opening a dispute stays available while a destination is missing", () => {
+    for (const payGate of ['mine', 'other'] as const) expect(deriveTradeState(input('FUNDS_LOCKED', BUYER, { payGate })).action.canDispute).toBe(true)
+  })
+})
+
+describe("Gen-2 turn marker follows only what the node says", () => {
+  const G2 = { escrowType: 'MULTISIG_TAPROOT' }
+  const batonOf = (status: EscrowStatus, patch: Partial<TradeStateInput>, role = BUYER) => { const s = deriveTradeState(input(status, role, { ...G2, ...patch })); return s.steps.find((x) => x.state === 'current')?.actors }
+  it("names nobody when the node has not said whose turn it is", () => {
+    for (const status of ['CREATED', 'FUNDS_LOCKED', 'PAYMENT_PENDING'] as const) expect(batonOf(status, {})).toBeUndefined()
+  })
+  it("a cooperative release waiting for the buyer's signature is not called the seller's turn", () => {
+    expect(batonOf('PAYMENT_PENDING', { gen2Actors: ['buyer'] })).toEqual(['buyer'])
+    expect(batonOf('PAYMENT_PENDING', { gen2Actors: ['buyer', 'seller'] })).toEqual(['buyer', 'seller'])
+  })
+  it("the older escrow types keep deriving the turn from their status", () => {
+    const s = deriveTradeState(input('PAYMENT_PENDING', SELLER, { escrowType: 'MULTISIG' }))
+    expect(s.steps.find((x) => x.state === 'current')?.actors).toEqual(['seller'])
+  })
+})
+
+describe("Gen-2 buyer before the node's first answer", () => {
+  it("guides neither to pay nor to wait for anyone, and hides the payment instructions", () => {
+    const s = deriveTradeState(input('FUNDS_LOCKED', BUYER, { payGate: 'loading' }))
+    expect(s.instructions).toBe('hidden')
+    expect([s.action.tone, s.action.primary]).toEqual(['waiting', undefined])
+    expect(s.action.title).not.toMatch(/Aguardando o endereço|Marcar o pagamento/)
+    expect(s.action.canDispute).toBe(true)
+  })
+  it("a buyer who already marked the payment keeps the instructions while loading", () => {
+    expect(deriveTradeState(input('PAYMENT_PENDING', BUYER, { payGate: 'loading' })).instructions).toBe('active')
+  })
+})
+
+describe("the final chips say what happened, and only then", () => {
+  it("COMPLETED shows 'Concluído' and REFUNDED shows 'Devolvido', for both roles; no other status shows either", () => {
+    for (const role of [BUYER, SELLER]) {
+      expect(deriveTradeState(input('COMPLETED', role)).status.label).toBe('Concluído')
+      expect(deriveTradeState(input('REFUNDED', role)).status.label).toBe('Devolvido')
+    }
+    for (const status of STATUSES.filter((x) => x !== 'COMPLETED' && x !== 'REFUNDED')) for (const role of [BUYER, SELLER]) {
+      expect(['Concluído', 'Devolvido']).not.toContain(deriveTradeState(input(status, role)).status.label)
+    }
+  })
+})
+
+describe("payment marked on an external-signing escrow, release not signed yet", () => {
+  it("the current stage is the release signatures, never 'Concluído', which only the closed escrow reaches", () => {
+    const s = deriveTradeState(input('PAYMENT_PENDING', SELLER, { escrowType: 'MULTISIG_TAPROOT' }))
+    expect(stepIds(s, 'current')).toEqual(['signatures'])
+    expect(s.steps.find((x) => x.id === 'signatures')?.label).toBe('Assinaturas da liberação')
+    expect(s.steps.find((x) => x.id === 'completed')?.state).toBe('upcoming')
+    expect(s.steps[s.steps.length - 1].id).toBe('completed')
+  })
+  it("a completed escrow still ends on 'Concluído' with the release stage gone", () => {
+    const s = deriveTradeState(input('COMPLETED', SELLER, { escrowType: 'MULTISIG_TAPROOT' }))
+    expect(s.steps.find((x) => x.id === 'completed')?.state).toBe('done')
+    expect(s.steps.some((x) => x.id === 'signatures')).toBe(false)
   })
 })

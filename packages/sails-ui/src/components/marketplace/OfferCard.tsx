@@ -3,7 +3,7 @@ import type { Offer } from '../../types'
 import { PaymentMethods } from '../ui/PaymentMethods'
 import { LIST_METHODS_MAX, LIST_METHODS_MAX_NARROW, offerPaymentMethods } from '../../lib/paymentMethods'
 import { UserAvatar } from '../ui/UserAvatar'
-import { formatAmount } from '../../lib/format'
+import { limitsDisplay } from '../../lib/offerAmount'
 import { formatPrice } from '../../lib/currency'
 import { ASSET_LABELS, ASSET_SHORT_LABELS, PAYMENT_METHOD_LABELS } from '../../lib/labels'
 import { AssetNetworkLabel } from '../ui/AssetIcon'
@@ -13,7 +13,7 @@ import { offerRatings, ratingCompactItem } from '../../lib/ratings'
 import { buttonVariants } from '../ui/button'
 import { cn } from '../../lib/utils'
 import { Check } from 'lucide-react'
-import { t } from '../../i18n'
+import { getLocale, t } from '../../i18n'
 
 /**
  * Compact offer row for widths below the desktop table (OfferTable.tsx): the same cells folded into
@@ -27,7 +27,7 @@ export function OfferCard({ offer, own }: { offer: Offer; own: boolean | undefin
   const { name, items } = sellerTrust(offer)
   const seller = name ?? t('market.offer.seller')
   const price = formatPrice(offer.priceFiat, offer.fiatCurrency)
-  const limits = `${formatAmount(offer.minAmount)} – ${formatAmount(offer.maxAmount)} ${ASSET_SHORT_LABELS[offer.asset]}`
+  const limits = limitsDisplay(offer.minAmount, offer.maxAmount, offer.asset, ASSET_SHORT_LABELS[offer.asset], getLocale()).text
   // Real offers carry one method; only the dev demo has several (offerPaymentMethods).
   const methods = offerPaymentMethods(offer).map((m) => PAYMENT_METHOD_LABELS[m])
   // One concise accessible name instead of every cell's text read in a row (same wording as the table).

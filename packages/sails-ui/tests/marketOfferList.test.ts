@@ -54,9 +54,9 @@ describe('Market seller cell', () => {
     expect(seller(o)).toEqual({ name: null, parts: ['Reputação 92'] })
   })
 
-  it('shows name and counters when the summary carries them', () => {
+  it('shows name and trade count, and no dispute line even when the summary carries the old counter', () => {
     const o = offer('x', { makerStats: { totalTrades: 12, disputeCount: 1 } }, { displayName: 'Carol', reputationScore: 19 })
-    expect(seller(o)).toEqual({ name: 'Carol', parts: ['Reputação 19', '12 trades', '1 disputa'] })
+    expect(seller(o)).toEqual({ name: 'Carol', parts: ['Reputação 19', '12 trades'] })
   })
 
   it('shows trade count without inventing a dispute count', () => {
@@ -69,10 +69,10 @@ describe('Market seller cell', () => {
     expect(seller(o)).toEqual({ name: 'Maré', parts: ['Reputação 0'] })
   })
 
-  it('offers built from a full User use its counters', () => {
+  it('offers built from a full User use its reputation and trade count, no dispute counter', () => {
     const o = offer('x', {}, { displayName: 'Ana', reputationScore: 40, totalTrades: 20, disputeCount: 0 })
-    expect(seller(o).parts).toEqual(['Reputação 40', '20 trades', '0 disputas'])
-    expect(sellerTrust(o).items.map((i) => i.kind)).toEqual(['reputation', 'trades', 'disputes'])
+    expect(seller(o).parts).toEqual(['Reputação 40', '20 trades'])
+    expect(sellerTrust(o).items.map((i) => i.kind)).toEqual(['reputation', 'trades'])
   })
 })
 
