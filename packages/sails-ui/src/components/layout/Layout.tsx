@@ -11,7 +11,6 @@ import { opensAtTop, TRADES_ROUTES } from './navMatch'
 import { useAuth } from '../../context/AuthContext'
 import { buttonVariants } from '../ui/button'
 import { cn } from '../../lib/utils'
-import { hasSeenOnboarding, markOnboardingSeen } from '../../lib/onboarding'
 import { SailsLogo } from '../brand/SailsLogo'
 import { useNavPosition } from '../../lib/navPosition'
 import { rememberMarketView } from '../../lib/marketView'
@@ -51,18 +50,9 @@ export function Layout() {
   const waiting = useYourTurn()
   useEffect(() => { document.title = titleWithTurn(pageTitle(location.pathname), waiting) }, [location.pathname, waiting])
 
-  // First-time onboarding (2026-08-04) — owned here rather than inside
-  // OnboardingTour itself, since Layout already knows `user` and wraps
-  // every authenticated route. Fires once per browser on the first
-  // render where a session exists and the flag hasn't been set yet —
-  // not tied to the login action itself, so a session restored on page
-  // load (AuthContext's own silent re-authenticate effect) triggers it
-  // exactly the same as a fresh "Conectar wallet" click would.
+  // The tour never opens by itself: it would cover the page the person was about to use.
+  // Configurações' "Rever tour" opens it.
   const [tourOpen, setTourOpen] = useState(false)
-  // Not over the sign-in dialog: the tour waits until the person is back on the page they came from.
-  useEffect(() => {
-    if (user && !hasSeenOnboarding() && location.pathname !== '/login') setTourOpen(true)
-  }, [user, location.pathname])
 
   // Bumped when the nó Sails answers again after "Tentar de novo": remounts the page so it reads its data again.
   const [reloadKey, setReloadKey] = useState(0)
@@ -82,11 +72,6 @@ export function Layout() {
     signedInAs.current = user?.id
   // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the person changes
   }, [user?.id])
-
-  const closeTour = (open: boolean) => {
-    setTourOpen(open)
-    if (!open) markOnboardingSeen()
-  }
 
   return (
     // UI-FOUNDATION-1 — hybrid sidebar + topbar shell
@@ -132,7 +117,7 @@ export function Layout() {
         <StatusFooter />
       </div>
       <BottomNav />
-      <OnboardingTour open={tourOpen} onOpenChange={closeTour} />
+      <OnboardingTour open={tourOpen} onOpenChange={setTourOpen} />
     </div>
   )
 }

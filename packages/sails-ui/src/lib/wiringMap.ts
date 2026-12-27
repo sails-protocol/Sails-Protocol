@@ -65,8 +65,8 @@ export const WIRE_META: Readonly<Record<LooseWireId, WireMeta>> = {
   personalStats: sim('Aparência e conta', 'Perfil → Minhas estatísticas · real: contagens e volume por ativo dos trades, tempo médio para liberar pelos eventos do escrow; falta histórico de reputação; a demonstração lê os trades do backend simulado'),
   spacePurchase: sim('Serviços Satsails', 'Criar mercado: escolha do tipo e "Revisar e pagar" (checkout simulado); /markets/space redireciona · fora do Day 0 (CTO 36)', SATSAILS),
   // Wallet e chaves: never simulated (real secrets or funds outside the app).
-  satsailsWallet: notice('Wallet e chaves', 'Configurações → Wallet; Conectar wallet'),
-  walletConnect: notice('Wallet e chaves', 'Configurações → Wallet; Conectar wallet'),
+  satsailsWallet: notice('Wallet e chaves', 'Configurações → Wallet; Entrar'),
+  walletConnect: notice('Wallet e chaves', 'Configurações → Wallet; Entrar'),
   defaultReceiveAddress: notice('Wallet e chaves', 'Configurações → Wallet'),
   keyBackup: notice('Wallet e chaves', 'Configurações → Segurança'),
   // Demo screens with no key material at all (BackupDemo.tsx); real mode "Em breve" until R0 (SDK) exists.
@@ -74,7 +74,7 @@ export const WIRE_META: Readonly<Record<LooseWireId, WireMeta>> = {
   keyBackupImport: sim('Wallet e chaves', 'Configurações → Segurança → Importar backup · falta o R0 no SDK (decisão do CTO)'),
   sessionLock: sim('Wallet e chaves', 'Configurações → Segurança'),
   // CTO 29 portable identity (2026-11-23): demo flows only; contracts pending the Principal and the GK.
-  portableIdentity: sim('Wallet e chaves', 'Configurações → Identidade e recuperação (Ativar, Recuperar); Conectar wallet → Já usei o Sails em outro app ou aparelho · contrato pendente (Principal, GK)'),
+  portableIdentity: sim('Wallet e chaves', 'Configurações → Identidade e recuperação (Ativar, Recuperar); Entrar → Já usei o Sails em outro app ou aparelho · contrato pendente (Principal, GK)'),
   portableRecord: sim('Wallet e chaves', 'Recuperar minha identidade → resultado; Configurações → Identidade e recuperação → Dados sociais portáteis · contrato pendente (Principal, GK)'),
   groupMembershipStatus: sim('Mercados', 'Recuperar minha identidade → resultado (grupos) · contrato pendente (Principal, GK)'),
   marketOwnershipRecovery: sim('Mercados', 'Recuperar minha identidade → resultado (Seus mercados); Meus mercados (aviso ao dono, Contestar); página do mercado → Sobre · período de segurança mínimo de 7 dias, contrato pendente (Principal, GK)'),

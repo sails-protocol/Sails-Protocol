@@ -113,8 +113,8 @@ Regras de aplicação (2026-11-21; consolidam as regras acima e o `DECISIONS.md`
   critério (verificado por quem, o quê). Nunca laranja, nunca sucesso, nunca só
   ícone. Texto de info no tint: 5.44 escuro / 5.74 claro.
 - **Um só laranja sólido por tela** (Product Owner, 2026-11-21). Sem sessão, o
-  sólido é o "Conectar wallet" do topo, porque destrava todas as ações: o "Nova
-  oferta" do Market e os "Conectar wallet" dentro das páginas ficam tonais. Com
+  sólido é o "Entrar" do topo, porque destrava todas as ações: o "Nova
+  oferta" do Market e os "Entrar" dentro das páginas ficam tonais. Com
   sessão, o sólido volta para o "Nova oferta". No ticket da oferta o lado
   substitui o laranja. No trade, a ação da etapa é o sólido e o "Enviar" do
   chat é tonal. Qualquer outra ação da mesma tela usa `secondary` (tonal).
@@ -331,7 +331,7 @@ fixo) vira três colunas, a logo (símbolo + "Sails Market") à esquerda, os
 itens de `NAV_ITEMS` no centro (4) (ícone + rótulo, mesma ordem, rotas e
 `isNavActive`, tom ativo `navItemTone` igual ao da barra lateral,
 `aria-current="page"`, 36 com ponteiro fino / 44 no toque) e a conta à direita
-(`AccountMenu`, ou "Conectar wallet" sem sessão); a barra lateral some nessa
+(`AccountMenu`, ou "Entrar" sem sessão); a barra lateral some nessa
 largura e o conteúdo usa a largura toda (mesmas larguras de `Page`). Abaixo de
 1024 vale o layout de hoje qualquer que seja a escolha; no celular, a barra
 inferior não muda. Teclado: "Pular para o conteúdo" é a primeira parada (leva a

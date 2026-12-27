@@ -1,7 +1,7 @@
 /**
  * "Desbloquear neste dispositivo" opens the local-key step IN PLACE (a dialog over the screen the person is on) when a key is
  * stored on this device; with no stored key it goes to the full login (the screen state is then not kept). Never the
- * generic "Conectar wallet" route when a key exists: the screen keeps its state (a half-filled form, the current step) and the person resumes at
+ * generic "Entrar" route when a key exists: the screen keeps its state (a half-filled form, the current step) and the person resumes at
  * the same point. Callers only ask; the host (components/auth/UnlockHost) decides. Pure decision, so it is tested.
  */
 export const UNLOCK_EVENT = 'sails:unlock-request'

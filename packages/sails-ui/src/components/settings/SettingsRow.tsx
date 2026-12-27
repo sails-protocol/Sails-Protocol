@@ -72,7 +72,7 @@ export function SettingsRow({ icon: Icon, label, description, value, control, on
       </span>
       {planned ? (
         // Below sm the badge goes under the text: beside it, a long description was left with a third of the width.
-        <span className="shrink-0 max-sm:basis-full max-sm:pl-12"><Badge variant="outline" className="border-transparent bg-brand-tonal font-medium text-brand-text-secondary">{plannedLabel}</Badge></span>
+        <span className="shrink-0 max-sm:basis-full max-sm:pl-12 max-[17em]:pl-0!"><Badge variant="outline" className="border-transparent bg-brand-tonal font-medium text-brand-text-secondary">{plannedLabel}</Badge></span>
       ) : (
         <>
           {/* Below sm, beside a description, the value goes under the text (same reason as the badge above); the chevron stays on the first line. */}

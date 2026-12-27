@@ -188,7 +188,7 @@ O "como" (tokens, componentes, estados, contraste) está em `DESIGN_SYSTEM.md`. 
   - Todo link abre em nova aba com `rel="noopener noreferrer"` e "(abre em nova aba)" no nome acessível.
 
 ## Identidade
-- Logo: direção A, "Vela dupla" (vela laranja, bujarrona azul, linha d'água). Assinatura com o símbolo e o nome "Sails Market" na horizontal. "Conectar wallet" não faz parte da logo (2026-11-20).
+- Logo: direção A, "Vela dupla" (vela laranja, bujarrona azul, linha d'água). Assinatura com o símbolo e o nome "Sails Market" na horizontal. "Entrar" não faz parte da logo (2026-11-20).
   - Versões em uma cor (Product Owner, 2026-11-22): branca #FFFFFF (`sails-mark-white.svg`, `sails-logo-white.svg`) para fundos escuros, e cinza neutro #8A919E (`sails-mark-gray.svg`, `sails-logo-gray.svg`) para usos discretos nos dois temas. Em `public/brand/` e no Design System (Logos).
 - Avatares próprios, gerados a partir da chave pública, nos estilos Vela, Maré e Grade. Cada pessoa escolhe o estilo em que vê os avatares (2026-11-20).
   - **Escolher o próprio avatar no Perfil** (Product Owner, 2026-11-22): tocar no avatar abre o baralho (Dialog no desktop, Sheet no celular) com Vela / Maré / Grade e 8 variações cada, geradas da própria chave (a variação 1 é o avatar padrão). A escolha vale para o seu avatar em todas as telas que você vê. Por enquanto, aparece só para você, neste aparelho: as contrapartes continuam vendo o avatar gerado da sua chave até o nó Sails guardar o avatar público (`LOOSE_WIRES.publicAvatar`, em breve), e o baralho diz isso. O estilo de Configurações → Aparência continua valendo para os avatares das contrapartes (e para o seu, até você escolher um).
@@ -206,7 +206,7 @@ O "como" (tokens, componentes, estados, contraste) está em `DESIGN_SYSTEM.md`. 
   - **Formato do dólar** (Product Owner, 2026-11-21): cada idioma mostra no formato local, pelas normas CLDR do navegador. Em português, "US$ 97.800,00"; em inglês, "$97,800.00"; em alemão, "97.800,00 USD", porque o "$" sozinho ali seria ambíguo (item 38 da avaliação do Architect).
   - **Textos de dinheiro e de disputa sem revisão nativa ficam fora da publicação** (2026-11-21). **Substituída em 2026-12-07** (ver \"Publicação dos cinco idiomas\"). As chaves de dinheiro, disputa, prazo, reputação, custódia e confirmação em inglês, espanhol, francês e alemão só vão para produção depois de um falante nativo revisar (lista `NEEDS_NATIVE_REVIEW`, DESIGN_SYSTEM.md §7.3).
 - Referências de qualidade: Apple HIG, Material 3 e WCAG 2.2 AA. Para padrões de mercado P2P: Binance P2P e Hodl Hodl. Nunca copiar nenhuma delas (2026-11-20).
-- **Um só laranja sólido por tela** (Product Owner, 2026-11-21). Sem sessão, o laranja sólido é o "Conectar wallet" do topo, porque ele destrava todas as ações; o "Nova oferta" do Market fica tonal até a pessoa entrar e volta a ser laranja sólido com sessão.
+- **Um só laranja sólido por tela** (Product Owner, 2026-11-21). Sem sessão, o laranja sólido é o "Entrar" do topo, porque ele destrava todas as ações; o "Nova oferta" do Market fica tonal até a pessoa entrar e volta a ser laranja sólido com sessão.
 - **Ícone de 14 px oficial** (`size-icon-xs`), só ao lado de texto de 12 px: selos, chips e linhas de meta. A escala fica 14/16/20/24 (Product Owner, 2026-11-21; aplicado, o Architect pode ajustar na ratificação).
 - **Textos honestos, com o tom do Sails** (Product Owner, 2026-11-21):
   - nenhuma promessa que o protocolo não garante (árbitro "sempre", prazo, reembolso); quando a regra depende do tipo de escrow, o texto diz que cada trade mostra a regra;
@@ -229,7 +229,7 @@ O "como" (tokens, componentes, estados, contraste) está em `DESIGN_SYSTEM.md`. 
   - bloqueado = atenção (âmbar) em todos os cartões; assinatura feita e aval já dado = azul; ícone de erro = perigo; wallets "Em breve" do login com os tokens de desativado;
   - pendentes com o Architect: cor do selo "Verificado" e tom de oferta ativa x trade ativo.
 - **Auditoria de copy, itens médios e baixos** (2026-11-21): aplicados nas cinco línguas, com o glossário da auditoria. Termos fixados: "devolução" (não "reembolso") para fundos que voltam ao vendedor, "não disponível" (não "indisponível"), "Não foi possível…" para erros, "anunciante" para quem publica a oferta.
-- **"Conectar wallet" dentro das páginas é tonal** (2026-11-21): com sessão vazia, o laranja sólido é o do topo; os botões de conexão no meio de Trades, Histórico, Ofertas, Disputas, Configurações e da página de um trade ficam tonais.
+- **"Entrar" dentro das páginas é tonal** (2026-11-21): com sessão vazia, o laranja sólido é o do topo; os botões de conexão no meio de Trades, Histórico, Ofertas, Disputas, Configurações e da página de um trade ficam tonais.
 - **Chave pública no Perfil:** começo e fim sempre visíveis ("5be90dfe1d…b50ee0e9"), com o botão "Ver chave completa" que abre a chave inteira no lugar, em qualquer tela (o toque não depende de tooltip). O "Copiar" continua ao lado (Product Owner, 2026-11-21).
 
 ## Market e ofertas
@@ -528,6 +528,14 @@ Metas, ainda não cumpridas em todas as telas:
 - **Kit, faixas de opções** (abas, controle segmentado, seletor de período): quando não cabem, o lado que ainda esconde opções some aos poucos, e a opção atual fica à vista.
 - **Perfil no celular** (abaixo de 768 px): os gráficos e os benefícios e critérios do Programa Merchant ficam atrás de um botão. O aviso de proposta, os níveis e os números do período continuam à vista, e o link direto para o Programa Merchant abre o detalhe.
 - **Primeira visita:** sem sessão, o Market mostra a linha "Primeira vez aqui? Como funciona". Ela abre os quatro passos, que são o próprio texto da Ajuda, leva à explicação completa e pode ser dispensada de vez neste aparelho.
+
+## Entrada em uma tela só (PO, 2026-12-26)
+
+- **Uma tela:** quem toca em "Entrar" já vê o campo da senha, com um botão para mostrar o que digitou. Antes havia uma lista com quatro opções, e só uma funcionava.
+- **As outras formas ficam à vista embaixo**, com "Em breve": recuperar a identidade, Satsails Wallet e WalletConnect. Nenhuma sai e nenhuma fica atrás de outro toque.
+- **"Entrar" no lugar de "Conectar wallet"** nos botões e avisos: hoje ninguém conecta uma wallet, a chave é criada neste navegador.
+- **A apresentação não abre sozinha.** Quem quiser abre em Configurações, "Rever tour". O Market continua com "Primeira vez aqui? Como funciona".
+- A criação, a cifra e a guarda da chave, e a sessão, não mudaram.
 
 ## Pendente de decisão (não tratar como fechado)
 
