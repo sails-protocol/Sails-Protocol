@@ -5,12 +5,12 @@
  *      whose new server never becomes ready: no automatic rollback, and `sails-node rollback` refuses too (the kit reads the real _prisma_migrations);
  *   3. after the upgrade the V1 rows are unchanged, a pending V1 pair still commits, and a V2 pair commits once the owner has declared its capacity
  *      again for the offer revision (the V1 declaration stored before the upgrade does not bind a V2 pair).
- * A `docker` shim stands in for Docker only. The previous server binary itself is not executed: the proof is that the kit never starts it.
+ * A `docker` shim stands in for Docker only; the new image ships this checkout's migrations. The previous server binary itself is not executed: the proof is that the kit never starts it.
  */
 import nacl from 'tweetnacl'
 import { randomUUID } from 'crypto'
 import { spawnSync } from 'child_process'
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import path from 'path'
 import { Client } from 'pg'
@@ -70,6 +70,7 @@ case "$*" in
   *"ps -q --status running server"*) echo abc123 ;;
   *rolsuper*) echo t ;;
   *pg_dump*) echo PGDMP-stand-in ;;
+  *'readdirSync("prisma/migrations")'*) ls ${JSON.stringify(fwd(MIG_DIR))} ;;
   *to_regclass*|*"from public._prisma_migrations"*) exec "$SHIM_NODE" "$SHIM_DIR/q.js" "\${@: -1}" ;;
   *"run --rm --name "*" migrate") exec "$SHIM_NODE" "$SHIM_DIR/migrate.js" ;;
   *"exec -T server"*) [ "$SAILS_SERVER_IMAGE" != sails-server:new2 ] || exit 1 ;;
@@ -195,10 +196,12 @@ exit 0
     expect(r.out).toContain(V2)
     expect(r.out).toContain('is NOT restarted')
     expect(previousStarted()).toBe(false)
-    expect(readFileSync(path.join(home, 'applied-before'), 'utf8')).not.toContain(V2)
+    // The refusal is recorded by name, and no snapshot is left for a rollback to be judged by.
+    expect(readFileSync(path.join(home, 'rollback-refused'), 'utf8')).toContain(V2)
+    expect(existsSync(path.join(home, 'applied-before'))).toBe(false)
   })
 
-  it("3. `sails-node rollback` refuses and names V2; with V2 already known before the update it would start (control)", async () => {
+  it("3. `sails-node rollback` refuses and names V2; with every migration already known before the update it would start (control)", async () => {
     pg.requirePostgres('rollback')
     const state = 'current=new2\ncurrent_creds=new\nprevious=old1\nprevious_creds=new\n'
     writeFileSync(path.join(home, 'state'), state)
@@ -208,8 +211,8 @@ exit 0
     expect(refused.out).toContain(V2)
     expect(previousStarted()).toBe(false)
 
-    const before = readFileSync(path.join(home, 'applied-before'), 'utf8')
-    writeFileSync(path.join(home, 'applied-before'), `${before}${V2}\n`)
+    rmSync(path.join(home, 'rollback-refused'))
+    writeFileSync(path.join(home, 'applied-before'), `${(await applied()).join('\n')}\n`)
     const control = sailsNode('rollback')
     expect(control).toMatchObject({ status: 0 })
     expect(previousStarted()).toBe(true)

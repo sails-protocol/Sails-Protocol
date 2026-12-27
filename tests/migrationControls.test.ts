@@ -115,6 +115,19 @@ describe('migration lint: directory checks', () => {
     expect(run(['--published', published]).error.join('\n')).toMatch(/was EDITED/)
     expect(run(['--published', join(dir, 'none.json')]).code).toBe(2)
   })
+  it("freezing keeps the answer about the previous server, from the SQL and from the published record", () => {
+    const sql = 'CREATE TABLE "c" ("id" TEXT NOT NULL);'
+    const published = join(dir, 'published.json')
+    writeFileSync(published, JSON.stringify({ schema: 1, migrations: { '20260103000000_c': { sha256: sha(sql), previousServer: 'refuse', reason: 'x' } } }))
+    migration('20260101000000_a', `${OK}\nCREATE TABLE "a" ("id" TEXT NOT NULL);`)
+    migration('20260102000000_b', `${REFUSE}\nCREATE TABLE "b" ("id" TEXT NOT NULL);`)
+    migration('20260103000000_c', sql)
+    const rows = () => JSON.parse(run(['--json', '--published', published]).log.join('')).rows.map((r: { baseline: boolean; previousServer?: string }) => [r.baseline, r.previousServer])
+    for (let freeze = 0; freeze < 2; freeze++) {
+      expect(run(['--write-baseline', '--published', published]).code).toBe(0)
+      expect(rows()).toEqual([[true, 'ok'], [true, 'refuse'], [true, 'refuse']])
+    }
+  })
   it('refuses a removed baseline migration, a bad directory name and a missing migration.sql', () => {
     migration('20260101000000_init', 'CREATE TABLE "a" ("id" TEXT NOT NULL);')
     run(['--write-baseline'])

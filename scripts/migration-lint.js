@@ -204,6 +204,7 @@ function lint({ dir, baseline, extension = EMPTY_EXTENSION, published = {} }) {
     const frozen = baseline.migrations[name] || extension.migrations[name]
     const row = { name, klass, reasons, sha256: hash, baseline: Boolean(frozen), extension: fromExtension, annotated: false }
     if (frozen) {
+      if (frozen.previousServer) row.previousServer = frozen.previousServer
       if (frozen.sha256 !== hash) violations.push(`${name}: applied migration was EDITED (sha256 ${hash.slice(0, 12)} != baseline ${frozen.sha256.slice(0, 12)}); write a new migration instead`)
       else if (fromExtension && frozen.class !== klass) violations.push(`${name}: the extension records class ${frozen.class} but this script computes ${klass}; a changed rule needs a new individual review`)
     } else if (klass !== ADDITIVE) {
@@ -276,12 +277,14 @@ function main(argv, out = console) {
   const extensionFile = arg('--extension', DEFAULT_EXTENSION)
   const publishedFile = arg('--published', DEFAULT_PUBLISHED)
   try {
+    const published = JSON.parse(fs.readFileSync(publishedFile, 'utf8'))
+    if (published.schema !== 1 || typeof published.migrations !== 'object') throw new Error(`${publishedFile}: unexpected schema`)
     if (argv.includes('--write-baseline')) {
-      const { rows, violations } = lint({ dir, baseline: { migrations: {} } })
+      const { rows, violations } = lint({ dir, baseline: { migrations: {} }, published: published.migrations })
       const structural = violations.filter(v => !/without "-- migration-class|exactly one line "-- previous-server/.test(v))
       if (structural.length) { structural.forEach(v => out.error(v)); return 1 }
       const migrations = {}
-      for (const r of rows) migrations[r.name] = { class: r.klass, sha256: r.sha256 }
+      for (const r of rows) migrations[r.name] = { class: r.klass, sha256: r.sha256, previousServer: r.previousServer } // no answer: the key is not written
       fs.writeFileSync(baselineFile, JSON.stringify({ schema: 1, migrations }, null, 2) + '\n')
       out.log(`baseline written: ${rows.length} migrations -> ${baselineFile}`)
       return 0
@@ -299,8 +302,6 @@ function main(argv, out = console) {
       if (!problems.length) out.log(`extension verified: ${Object.keys(extension.migrations).length} migrations match the reviewed record`)
       return problems.length ? 1 : 0
     }
-    const published = JSON.parse(fs.readFileSync(publishedFile, 'utf8'))
-    if (published.schema !== 1 || typeof published.migrations !== 'object') throw new Error(`${publishedFile}: unexpected schema`)
     const { rows, violations } = lint({ dir, baseline, extension, published: published.migrations })
     if (argv.includes('--json')) out.log(JSON.stringify({ rows, violations }, null, 2))
     else {

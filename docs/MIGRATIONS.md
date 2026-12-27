@@ -60,7 +60,7 @@ migration written in a function body is not. Reviewers decide; the lint makes su
    `NOT NULL` column without `DEFAULT` on an existing table, or a removed enum value. New tables, new nullable/defaulted
    columns and new enum values pass. It creates and drops its own database; it never touches an existing one.
 5. **Freezing at release.** When a release is cut, `node scripts/migration-lint.js --write-baseline` records the
-   migrations it shipped. That is a reviewed commit: it is what turns "new" into "shipped" for the two controls above.
+   migrations it shipped, each with its answer about the previous server. That is a reviewed commit: it is what turns "new" into "shipped" for the two controls above.
 
 What the probe does **not** prove: that the previous server's *queries* still work (it compares the schema shape, not the
 code); behaviour of data migrations on production-sized data; lock durations. These need staged tests, which have not
