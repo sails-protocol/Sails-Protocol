@@ -240,14 +240,23 @@ for variant in missing empty comments directory; do
   older "$BASE,$NEWER" "$BASE" "$LISTKIT" && fail "an older version was installed with an unusable contract list ($variant)"
   refused "contract list $variant" "contract-migrations.list is missing, unreadable or has no names"
 done
-# A comparison that fails is a refusal, not "no difference".
-printf '#!/bin/sh\nexit 1\n' >"$WORK/bin/comm"; chmod +x "$WORK/bin/comm"
-older "$BASE,$NEWER" "$BASE" && fail "an older version was installed although the migrations could not be compared"
-refused "comparison failed" "could not be compared"
-setup new current=new2 current_creds=new previous=old1 previous_creds=new; snapshot "$BASE"
-APPLIED="$BASE,$NEWER" manual_rollback && fail "a rollback was allowed although the migrations could not be compared"
-old_started && fail "the previous server was restarted although the migrations could not be compared"
-rm -f "$WORK/bin/comm"
+# A step of the comparison that fails is a refusal, not "no difference". Each tool fails always, then only once the migration job has run.
+for tool in comm sort grep; do
+  real="$(command -v "$tool")"; only=':'
+  if [ "$tool" = grep ]; then only='case " $* " in *" -Fx "*|*" -qFx "*) ;; *) exec "$REAL" "$@" ;; esac'; fi # only the search in the list
+  printf '#!/usr/bin/env bash\nREAL="%s"\n%s\nif [ -n "${AFTER_JOB:-}" ]; then "%s" -q "run --rm --name" "$CALL_LOG" || exec "$REAL" "$@"; fi\nexit 2\n' "$real" "$only" "$(command -v grep)" >"$WORK/$tool"; chmod +x "$WORK/$tool"
+  mv "$WORK/$tool" "$WORK/bin/$tool"
+  older "$BASE,$NEWER" "$BASE" && fail "an older version was installed although the migrations could not be compared ($tool)"
+  refused "$tool fails" "could not be compared"
+  setup new current=new2 current_creds=new previous=old1 previous_creds=new; snapshot "$BASE"
+  APPLIED="$BASE,$NEWER" manual_rollback && fail "a rollback was allowed although the migrations could not be compared ($tool)"
+  old_started && fail "the previous server was restarted although the migrations could not be compared ($tool)"
+  setup new current=old1 current_creds=new
+  AFTER_JOB=1 APPLIED_BEFORE="$BASE" APPLIED="$BASE,$NEWER" MIGRATE_FAIL=1 update && fail "update succeeded although the migration job failed"
+  old_started && fail "the previous server was started again after a failed job although the migrations could not be compared ($tool)"
+  rm -f "$WORK/bin/$tool"; hash -r
+  pass "$tool fails: no rollback, and no previous server after a failed job"
+done
 # The database does not answer the first question: refused after the stop too, whether or not it answers by then, and nothing is left changed.
 for ask in always first; do
   setup new current=new2 current_creds=new previous=old0 previous_creds=new; snapshot "$BASE"; before="$(cat "$H/state" "$H/applied-before")"

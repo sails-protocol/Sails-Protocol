@@ -224,21 +224,31 @@ start_evidence_store() {
 
 # The names on contract-migrations.list. A list that is missing, unreadable or has no name fails: every caller refuses.
 contract_names() { grep -v '^[[:space:]]*#' "$HERE/contract-migrations.list" 2>/dev/null | grep -v '^[[:space:]]*$'; }
+# The lines of $1 that $2 does not have. A step that fails is a failure, never "none": inside <( ) the failure of a sort would be lost.
+lines_missing_from() {
+  local a b
+  a="$(printf '%s\n' "$1" | sort)" || return 1
+  b="$(printf '%s\n' "$2" | sort)" || return 1
+  comm -23 <(printf '%s\n' "$a") <(printf '%s\n' "$b")
+}
+# The lines of $1 that are in $2. It fails when grep could not compare: only its status 1 means "none".
+lines_on_list() { local rc=0; printf '%s\n' "$1" | grep -Fx -f <(printf '%s\n' "$2") || rc=$?; [ "$rc" -le 1 ]; }
 # May the quiesced previous server be started again once the migration job has run? Every migration STARTED since the transition snapshot
 # counts, finished or not. Anything on contract-migrations.list refuses; for a version that ran as the administrator any new migration does.
 # An unreadable state or list is a refusal.
 resume_is_safe() { # legacy|new
-  local has now before delta listed
+  local has now before delta listed hit
   has="$(db_exec psql -h 127.0.0.1 -U sails -d sails -Atc "select to_regclass('public._prisma_migrations')" 2>/dev/null)" || return 1
   [ -n "$has" ] || return 0
   now="$(db_exec psql -h 127.0.0.1 -U sails -d sails -Atc "select migration_name from public._prisma_migrations where rolled_back_at is null order by 1" 2>/dev/null)" || return 1
   [ -r "$APPLIED_BEFORE_FILE.next" ] || return 1
   listed="$(contract_names)" || return 1
   before="$(grep -v '^[[:space:]]*#' "$APPLIED_BEFORE_FILE.next" || true)"
-  delta="$(comm -23 <(printf '%s\n' "$now" | sort) <(printf '%s\n' "$before" | sort))" || return 1
+  delta="$(lines_missing_from "$now" "$before")" || return 1
   [ -n "$delta" ] || return 0
   [ "$1" != legacy ] || return 1
-  ! printf '%s\n' "$delta" | grep -qFx -f <(printf '%s\n' "$listed")
+  hit="$(lines_on_list "$delta" "$listed")" || return 1
+  [ -z "$hit" ]
 }
 
 # EXIT trap of `update` while the server is quiesced: start the previous image again (never the new one).
@@ -392,8 +402,8 @@ listed_since() { # SNAPSHOT
   now="$(applied_now)" || return 2
   [ -n "$now" ] || return 2
   before="$(grep -v '^[[:space:]]*#' "$1" || true)"
-  delta="$(comm -23 <(printf '%s\n' "$now" | sort) <(printf '%s\n' "$before" | sort))" || return 2
-  hit="$(printf '%s\n' "$delta" | grep -Fx -f <(printf '%s\n' "$listed") || true)"
+  delta="$(lines_missing_from "$now" "$before")" || return 2
+  hit="$(lines_on_list "$delta" "$listed")" || return 2
   if [ -z "$hit" ]; then return 0; fi
   printf '%s\n' "$hit"; return 1
 }
@@ -425,11 +435,13 @@ older_version_check() {
   shipped="$(docker run --rm --entrypoint "$NODE_BIN" "sails-server:$1" -e 'console.log(require("fs").readdirSync("prisma/migrations").join("\n"))' | tr -d '\r')" && [ -n "$shipped" ] \
     || { say "the migrations of $1 could not be read from its image"; return 1; }
   listed="$(contract_names)" || { say "deploy/self-host/contract-migrations.list is missing, unreadable or has no names: restore it from this version"; return 1; }
-  missing="$(comm -23 <(printf '%s\n' "$applied" | sort) <(printf '%s\n' "$shipped" | sort))" || { say "the applied migrations could not be compared with those of $1"; return 1; }
+  missing="$(lines_missing_from "$applied" "$shipped")" || { say "the applied migrations could not be compared with those of $1"; return 1; }
   [ -n "$missing" ] || return 0
-  while IFS= read -r name; do
-    if grep -qFx -- "$name" <<<"$listed" || [ ! -d "$REPO/prisma/migrations/$name" ]; then hit="$hit $name"; fi
-  done <<<"$missing"
+  listed="$(lines_on_list "$missing" "$listed")" || { say "the applied migrations could not be compared with contract-migrations.list"; return 1; }
+  for name in $missing; do
+    case " ${listed//$'\n'/ } " in *" $name "*) hit="$hit $name"; continue ;; esac
+    [ -d "$REPO/prisma/migrations/$name" ] || hit="$hit $name"
+  done
   [ -z "$hit" ] || { say "$1 cannot work with migrations already applied to this database:$hit"; say "update to a version that has them, or restore the pre-update backup (docs/SELF_HOSTING.md, Roll back)"; return 1; }
 }
 
