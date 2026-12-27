@@ -164,6 +164,20 @@ one for protocol-specification changes specifically; this section
 generalizes the same reasoning to engineering work that never touches
 the spec at all (a UI change, a test, an internal refactor).
 
+### 4.1 Financial authority: what counts as proof
+
+For the last row of the table, green CI, a passing suite or a review is
+evidence, not proof of economic safety by itself (`CONTRIBUTING.md`, "Submit
+evidence through the existing gates").
+
+- The proof includes, where applicable, tests that try to break the invariant,
+  not only the intended path; failure, concurrency, restart and recovery cases;
+  and containment, so that one failed control does not become a loss of funds.
+- A fix is a new change with its own risk. Closing one defect does not show
+  that the patch did not open another, so the patch gets the same scrutiny.
+
+When the property cannot be demonstrated, §6 applies.
+
 ---
 
 ## 5. Definition of Ready
@@ -223,12 +237,20 @@ A STOP is recorded — in the Issue, in the PR, or as a new Issue if none
 existed — stating what was found and why proceeding would have been
 unsafe. It is never silently absorbed into "I decided to do it a
 different way" without the reasoning being visible to the next reader.
+It also names what is missing, who provides it and what releases it.
 
 This is not new to Sails — every Mission 9 sub-mission (M9-R, M8-RF,
 M9-F, M9-EI, M9-TC) used exactly this discipline, and the M9 Final Freeze
 report is the concrete, checked-in example of what "evidence-bounded, STOP
 where warranted" looks like in practice. This document names the pattern
 so a future contributor does not have to reconstruct it from those reports.
+
+Incomplete functionality may merge only when it is shown to be isolated and
+inactive. A feature flag alone is not that proof; this also holds for the
+feature flag in the §8A decision outcomes (outcome B). The proof is observed
+behavior: the default configuration, indirect paths and, where they apply,
+direct calls. It does not waive the gates of the change's Tier, and it does not
+authorize activating the functionality or using real funds.
 
 ---
 
@@ -247,6 +269,11 @@ STOP gates as human-authored work, before a human reviewer merges it. An
 AI agent does not receive special standing to bypass §1's central
 principle; a challenge it raises is evaluated on the evidence it presents,
 exactly like a human's.
+
+**Who fixes does not approve the fix.** The author of a fix, or of a test that
+establishes the property under review, never gives the independent verdict on
+it: another reviewer does. Reviewer scope and merge authority do not change
+(`docs/governance/MERGE_AUTONOMY_POLICY.md`).
 
 **Current staffing update (2026-11-07; proposed temporary exception):** The
 repository owner (`alan-schramm`) reports being the only active human
