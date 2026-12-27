@@ -376,7 +376,7 @@ export function MarketContextPreview() {
 
       {/* Fictional rows: capture clicks so the links never open a real offer route. */}
       <div className="mt-3 overflow-hidden rounded-lg border border-brand-border-subtle" onClickCapture={(e) => e.preventDefault()}>
-        {offers.length > 0 ? offers.map((o) => <OfferCard key={o.id} offer={o} />) : <p className="px-4 py-8 text-center text-sm text-brand-text-secondary">{scenario.offline ? COPY.offlineNotice : COPY.noOffers}</p>}
+        {offers.length > 0 ? offers.map((o) => <OfferCard key={o.id} offer={o} own={false} />) : <p className="px-4 py-8 text-center text-sm text-brand-text-secondary">{scenario.offline ? COPY.offlineNotice : COPY.noOffers}</p>}
       </div>
     </div>
   )

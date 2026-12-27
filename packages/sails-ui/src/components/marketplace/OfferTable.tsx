@@ -10,7 +10,7 @@ import { ASSET_LABELS, ASSET_SHORT_LABELS, PAYMENT_METHOD_LABELS } from '../../l
 import { AssetNetworkLabel } from '../ui/AssetIcon'
 import { cn } from '../../lib/utils'
 import { Check } from 'lucide-react'
-import { sellerTrust } from './offerList'
+import { offerAction, sellerTrust } from './offerList'
 import { TrustLine } from '../ui/TrustLine'
 import { ExplanationPopover } from '../ui/ExplanationPopover'
 import { REPUTATION_EXPLANATION } from '../../lib/reputation'
@@ -23,7 +23,7 @@ import { t } from '../../i18n'
  * Rows are split by one hairline, no boxes. The action is the row's one real link
  * (keyboard reachable); its ::after stretches over the row so the whole row is clickable.
  */
-export function OfferTable({ offers, isOwn }: { offers: Offer[]; isOwn?: (offer: Offer) => boolean }) {
+export function OfferTable({ offers, isOwn }: { offers: Offer[]; isOwn: (offer: Offer) => boolean | undefined }) {
   return (
     <Table className="table-fixed">
       <caption className="sr-only">{t('market.results.list')}</caption>
@@ -51,16 +51,16 @@ export function OfferTable({ offers, isOwn }: { offers: Offer[]; isOwn?: (offer:
         </tr>
       </TableHeader>
       <TableBody>
-        {offers.map((offer) => <OfferTableRow key={offer.id} offer={offer} own={!!isOwn?.(offer)} />)}
+        {offers.map((offer) => <OfferTableRow key={offer.id} offer={offer} own={isOwn(offer)} />)}
       </TableBody>
     </Table>
   )
 }
 
-function OfferTableRow({ offer, own }: { offer: Offer; own: boolean }) {
+function OfferTableRow({ offer, own }: { offer: Offer; own: boolean | undefined }) {
   const { name, items } = sellerTrust(offer)
   // The viewer's own offer gets no trade action, only a quiet link to the offer.
-  const action = own ? t('market.offer.yours') : offer.side === 'SELL' ? t('labels.side.buy') : t('labels.side.sell')
+  const { text: action, variant } = offerAction(offer, own)
   const seller = name ?? t('market.offer.seller')
   const price = formatPrice(offer.priceFiat, offer.fiatCurrency)
   const limits = `${formatAmount(offer.minAmount)} – ${formatAmount(offer.maxAmount)} ${ASSET_SHORT_LABELS[offer.asset]}`
@@ -101,7 +101,7 @@ function OfferTableRow({ offer, own }: { offer: Offer; own: boolean }) {
             own
               ? 'inline-flex min-h-9 touch:min-h-11 items-center text-xs font-medium text-brand-text-secondary hover:text-brand-text rounded-md'
               // The row action IS the viewer's side: tonal green "Comprar" / tonal red "Vender".
-              : cn(buttonVariants({ variant: offer.side === 'SELL' ? 'buy-tonal' : 'sell-tonal', size: 'sm' }), 'min-w-[5.5rem]'),
+              : cn(buttonVariants({ variant, size: 'sm' }), 'min-w-[5.5rem]'),
             'after:absolute after:inset-0 after:content-[""]'
           )}
         >

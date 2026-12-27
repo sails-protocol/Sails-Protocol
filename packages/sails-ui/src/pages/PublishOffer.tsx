@@ -56,7 +56,8 @@ import { PaymentMethods } from '../components/ui/PaymentMethods'
 import { ArrowLeft, Check } from 'lucide-react'
 import { SideArrow } from '../components/ui/StatusBadges'
 import { fetchOffers } from '../lib/realOffers'
-import { ASSETS, PAYMENT_METHODS, COUNTRIES, countryLabel } from '../data/mock'
+import { forgetHeldOwnOffers } from '../lib/heldOffers'
+import { ASSETS, PUBLISH_PAYMENT_METHODS, COUNTRIES, countryLabel } from '../data/mock'
 import { formatByCurrency } from '../lib/currency'
 import { publicationPriceUsd } from '../lib/publicationPrice'
 import { PAYMENT_METHOD_LABELS } from '../lib/labels'
@@ -116,18 +117,18 @@ export function PublishOffer() {
   // (@satsails/p2p-trading-sdk's real, backend-matching `PaymentMethod`), which has
   // none of the UI-only additions researched in from HodlHodl/Airtm/El
   // Dorado/Noones (see types.ts's own comment). Derived directly from
-  // `PAYMENT_METHODS` (the real list, already what the <select>'s
+  // `PUBLISH_PAYMENT_METHODS` (a part of the real list, already what the <select>'s
   // options use below) rather than hand-listing every UI-only value to
   // exclude — stays correct automatically if that list ever grows again.
   const qMethod = searchParams.get('method')
-  const [paymentMethod, setPaymentMethod] = useState<(typeof PAYMENT_METHODS)[number]>(() => ((PAYMENT_METHODS as readonly string[]).includes(qMethod ?? '') ? (qMethod as (typeof PAYMENT_METHODS)[number]) : 'PIX'))
+  const [paymentMethod, setPaymentMethod] = useState<(typeof PUBLISH_PAYMENT_METHODS)[number]>(() => ((PUBLISH_PAYMENT_METHODS as readonly string[]).includes(qMethod ?? '') ? (qMethod as (typeof PUBLISH_PAYMENT_METHODS)[number]) : 'PIX'))
   // Dev demo only: up to MAX_PAYMENT_METHODS methods, stored by the demo backend. The real publish()
   // takes ONE paymentMethod (multi-method contract: issue #735), so real mode keeps the single Select.
   const [demo] = useState(isDemoMode)
-  const [demoMethods, setDemoMethods] = useState<(typeof PAYMENT_METHODS)[number][]>(['PIX'])
+  const [demoMethods, setDemoMethods] = useState<(typeof PUBLISH_PAYMENT_METHODS)[number][]>(['PIX'])
   const method = demo ? demoMethods[0] : paymentMethod
   const methodsAtLimit = demoMethods.length >= MAX_PAYMENT_METHODS
-  const toggleDemoMethod = (m: (typeof PAYMENT_METHODS)[number]) => {
+  const toggleDemoMethod = (m: (typeof PUBLISH_PAYMENT_METHODS)[number]) => {
     if (demoMethods.includes(m)) setDemoMethods(demoMethods.filter((x) => x !== m))
     else if (!methodsAtLimit) setDemoMethods([...demoMethods, m])
   }
@@ -232,6 +233,7 @@ export function PublishOffer() {
         idempotencyKey: offerIdempotencyKeyRef.current,
       })
       offerIdempotencyKeyRef.current = crypto.randomUUID() // this attempt is now settled — a new key for whatever comes next
+      forgetHeldOwnOffers() // back on the Market, the new offer must not come with a trade action
       if (marketId) tagDemoOfferMarket(published.id, marketId)
       // The owner signs the offer's terms on this device and the node stores that signed version (#860). Demo has no node
       // to store it. A failure here leaves the offer published but unacceptable, so say so instead of "published".
@@ -413,7 +415,7 @@ export function PublishOffer() {
                 multiple
                 label={t('publish.methods')}
                 valueText={`${t('publish.methodsOf', { count: demoMethods.length, max: MAX_PAYMENT_METHODS })}${demoMethods.length ? `, ${demoMethods.map((m) => PAYMENT_METHOD_LABELS[m]).join(', ')}` : ''}`}
-                options={PAYMENT_METHODS.map((m) => isFuturePaymentMethod(m)
+                options={PUBLISH_PAYMENT_METHODS.map((m) => isFuturePaymentMethod(m)
                   ? { value: m, label: `${PAYMENT_METHOD_LABELS[m]} · ${t('common.soon')}`, disabled: true }
                   : { value: m, label: PAYMENT_METHOD_LABELS[m], disabled: methodsAtLimit && !demoMethods.includes(m) })}
                 selected={demoMethods}
@@ -437,12 +439,12 @@ export function PublishOffer() {
             ) : (
             <div>
               <label className="text-xs text-brand-text-muted mb-1.5 block">{t('publish.method')}</label>
-              <Select value={paymentMethod} onValueChange={(v) => setPaymentMethod(v as (typeof PAYMENT_METHODS)[number])}>
+              <Select value={paymentMethod} onValueChange={(v) => setPaymentMethod(v as (typeof PUBLISH_PAYMENT_METHODS)[number])}>
                 <SelectTrigger aria-label={t('publish.method')} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {PAYMENT_METHODS.map((m) => (
+                  {PUBLISH_PAYMENT_METHODS.map((m) => (
                     <SelectItem key={m} value={m} disabled={isFuturePaymentMethod(m)}>{PAYMENT_METHOD_LABELS[m]}{isFuturePaymentMethod(m) ? ` · ${t('common.soon')}` : ''}</SelectItem>
                   ))}
                 </SelectContent>

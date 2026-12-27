@@ -4,6 +4,8 @@
  * The whole card is one target through the action link (stretched); nothing else inside is interactive.
  * Copy from props, tokens only.
  */
+import { AssetPairIcon } from '../ui/AssetIcon'
+import { ASSET_CATALOG } from '../../lib/assetCatalog'
 import type { ReactNode } from 'react'
 import { Badge } from '../ui/badge'
 import { cn } from '../../lib/utils'
@@ -56,7 +58,10 @@ export function MarketCard({ market: m, copy, action, badges, className }: {
         {(copy.entry?.(m) || (m.assets && m.assets.length > 0)) && (
           <ul className="flex flex-wrap gap-1">
             {copy.entry?.(m) && <li className="rounded-sm bg-brand-elevated px-1.5 text-caption text-brand-text-secondary">{copy.entry(m)}</li>}
-            {m.assets?.map((a) => <li key={a} className="rounded-sm bg-brand-elevated px-1.5 text-caption text-brand-text-secondary">{a}</li>)}
+            {m.assets?.map((a) => {
+              const pair = ASSET_CATALOG.find((p) => p.label === a)
+              return <li key={a} className="inline-flex items-center gap-1.5 rounded-sm bg-brand-elevated px-1.5 text-caption text-brand-text-secondary">{pair && <AssetPairIcon pair={pair} size="sm" />}{a}</li>
+            })}
           </ul>
         )}
         <p className="tabular-nums text-caption text-brand-text-muted">{copy.meta(m)}</p>

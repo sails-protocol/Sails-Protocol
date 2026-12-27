@@ -68,11 +68,11 @@ const ASSET_ACCENTS: Partial<Record<AssetType, AssetAccent>> = {
 const FALLBACK_CLASSNAME = 'bg-brand-elevated text-brand-text-muted'
 
 export type AssetIconSize = 'sm' | 'md' | 'lg'
-// Icon scale 16/20/24; the network chip is half the logo, with a 1px surface ring so it separates on any row.
-const SIZE: Record<AssetIconSize, { box: string; px: number; chip: string }> = {
-  sm: { box: 'size-icon-sm', px: 16, chip: 'size-2.5 -bottom-0.5 -right-1' },
-  md: { box: 'size-icon', px: 20, chip: 'size-3 -bottom-0.5 -right-1' },
-  lg: { box: 'size-icon-lg', px: 24, chip: 'size-3.5 -bottom-0.5 -right-1' },
+// Icon scale 16/20/24. The network chip is a share of the logo, never rem, or enlarged text would grow it over the logo.
+const SIZE: Record<AssetIconSize, { box: string; px: number }> = {
+  sm: { box: 'size-icon-sm', px: 16 },
+  md: { box: 'size-icon', px: 20 },
+  lg: { box: 'size-icon-lg', px: 24 },
 }
 
 /** Layer A: asset logo + network chip from image URLs (any host passes its own). Decorative. */
@@ -82,7 +82,7 @@ export function AssetLogo({ assetSrc, networkSrc, size = 'md', className }: { as
     <span aria-hidden="true" className={cn('relative inline-flex shrink-0', s.box, className)}>
       <img src={assetSrc} alt="" width={s.px} height={s.px} className="size-full" draggable={false} />
       {networkSrc && (
-        <span className={cn('absolute inline-flex items-center justify-center rounded-full bg-asset-chip ring-1 ring-brand-border-subtle dark:ring-brand-surface', s.chip)}>
+        <span className="absolute -bottom-px -right-1/5 inline-flex size-3/5 items-center justify-center rounded-full bg-asset-chip ring-1 ring-brand-border-subtle dark:ring-brand-surface">
           <img src={networkSrc} alt="" width={s.px / 2} height={s.px / 2} className="size-full" draggable={false} />
         </span>
       )}
@@ -95,11 +95,10 @@ export function AssetPairIcon({ pair, size = 'md', className }: { pair: AssetPai
   return <AssetLogo assetSrc={ASSET_LOGO[pair.asset]} networkSrc={networkChipLogo(pair.asset, pair.network)} size={size} className={className} />
 }
 
-export function AssetIcon({ asset, size = 'md', className }: { asset: AssetType; size?: AssetIconSize; className?: string }) {
-  const pair = pairForAssetType(asset)
-  if (pair) return <AssetPairIcon pair={pair} size={size} className={className} />
-  const legacy = LEGACY_LOGOS[asset]
-  if (legacy) return <AssetLogo assetSrc={ASSET_LOGO[legacy.asset]} networkSrc={networkChipLogo(legacy.asset, legacy.network)} size={size} className={className} />
+/** `network={false}` hides the network chip: the trade's recorded network is not the one the type implies. */
+export function AssetIcon({ asset, size = 'md', network = true, className }: { asset: AssetType; size?: AssetIconSize; network?: boolean; className?: string }) {
+  const mark = pairForAssetType(asset) ?? LEGACY_LOGOS[asset]
+  if (mark) return <AssetLogo assetSrc={ASSET_LOGO[mark.asset]} networkSrc={network ? networkChipLogo(mark.asset, mark.network) : null} size={size} className={className} />
   const accent = ASSET_ACCENTS[asset]
   const glyph = accent?.glyph ?? ASSET_SHORT_LABELS[asset]?.[0] ?? '?'
   return (

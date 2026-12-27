@@ -81,13 +81,13 @@ Regras:
 - **Laranja não é "compra"; verde não é necessariamente "compra"; vermelho não é "venda".**
 - **Um botão sólido laranja por tela** (a ação primária). No ticket da oferta a ação primária é o próprio lado (sólido verde "Comprar" / sólido vermelho "Vender") e substitui o laranja ali; continua uma única ação primária.
 - **Azul da marca ≠ info.** Tokens diferentes mesmo quando o valor coincide (escuro: ambos #60A5FA no texto). O azul da marca é para links, seleção, gráficos e destaques; info é status.
-- A cor nunca é o único sinal: todo status tem rótulo (e, nas badges, ícone).
+- A cor nunca é o único sinal: todo status tem rótulo, com ponto na lista e com ícone no escrow.
 - **Lado e status têm formas diferentes** (**provisório — ratificação pendente**). Na tela, compra ≈ sucesso
   (mesmo matiz 158° no escuro) e venda ≈ perigo; para quem não distingue
   vermelho/verde eles colapsam. Então: **lado = texto colorido + seta**
   (`SideBadge`: `ArrowDownLeft` Comprar, o ativo entra; `ArrowUpRight` Vender, o
-  ativo sai; sem pílula); **status = pílula com tint + ícone + rótulo**
-  (`TONE_CLASS`). Nunca só cor. Botão de lado (fase 4A): sólido `buy`/`sell` só na ação única do ticket da
+  ativo sai; sem pílula); **status = ponto colorido + rótulo, sem caixa**
+  (`StatusDot`). Nunca só cor. Botão de lado (fase 4A): sólido `buy`/`sell` só na ação única do ticket da
   oferta; tonal `buy-tonal`/`sell-tonal` na ação da linha do Market; "Sua oferta" fica neutra. O rótulo
   ("Comprar"/"Vender") sempre acompanha a cor.
 - **Marcado ≠ ação.** Checkbox e switch ligados usam `--color-checked` (azul da
@@ -131,12 +131,17 @@ Regras de aplicação (2026-11-21; consolidam as regras acima e o `DECISIONS.md`
   2.76 (venda) sobre fundo, superfície e elevado: ali o texto usa um tom mais
   claro do lado, `--segment-buy` / `--segment-sell` (≥ 4.5:1 nos três; trava em
   `tests/contrast.test.ts`). "Sua oferta" fica neutra.
-- **Status = tint + ícone + rótulo.** Chips e badges usam `TONE_CLASS` com o
-  ícone do estado (`TradeStatusBadge`, `EscrowStatusBadge`, `OfferStatusBadge`);
-  avisos usam `Alert` (tint + ícone, sem borda). Nenhum status novo nasce só com
+  Enquanto não se sabe quais ofertas são da pessoa (leitura em curso ou que falhou), a ação é
+  "Ver oferta", neutra: nunca "Comprar" ou "Vender" no que pode ser a própria oferta.
+- **Status numa lista = ponto + rótulo** (`StatusDot`, usado por `TradeStatusBadge`
+  e `OfferStatusBadge`; Product Owner, 2026-12-26): ponto de 8 px na cor do sentido
+  (info em andamento, warning aguardando, danger em disputa, neutral encerrado ou
+  pausado), texto neutro, sem caixa nem contorno, para a próxima ação da linha se
+  destacar. O rótulo diz a situação ("Em andamento", nunca só "Ativo"). Escrow
+  (`EscrowStatusBadge`) segue em `TONE_CLASS` com o ícone do estado; avisos usam `Alert` (tint + ícone, sem borda). Nenhum status novo nasce só com
   cor, só com texto colorido ou só com ícone.
-- **A cor nunca é o único sinal.** Lado tem seta e rótulo; status tem ícone e
-  rótulo; seleção tem check ou rádio; a vez no trilho tem "Sua vez" e o pulso.
+- **A cor nunca é o único sinal.** Lado tem seta e rótulo; status tem ponto e
+  rótulo na lista, ícone e rótulo no escrow; seleção tem check ou rádio; a vez no trilho tem "Sua vez" e o pulso.
 - **Concluído é azul, nunca verde** (CTO 437: concluído não é finalidade de
   liquidação). No trilho, etapa feita = azul da marca, e o final fica todo azul,
   sem comemoração (5.5). Nos chips, `COMPLETED` é neutro (provisório, acima).
@@ -235,6 +240,8 @@ no escuro; ratificado pelo Architect 2026-11-21, item 9) no canto; tamanhos `sm`
 `public/brand/{assets,networks}`, sem alteração (`THIRD_PARTY_LOGOS.md`); o
 monograma fica só para valores sem marca oficial. `AssetNetworkLabel` = ícone +
 "BTC · On-chain", o único jeito de escrever um par na interface.
+Numa negociação vale a rede gravada nela (`tradeNetwork`); a do tipo de ativo só entra
+quando o campo vem vazio, e se as duas não batem a logo fica sem a marca da rede.
 
 ### 2.4 White-label
 
@@ -303,6 +310,8 @@ Os pontos de quebra são os do Tailwind que o código já usa (768/1024/1280); o
 que muda é o significado de cada classe. **Corrected 2026-11-28 to match DECISIONS (PO 2026-11-27):**
 a navegação troca a barra inferior pelo trilho a partir de 600 px (`medium`,
 `--breakpoint-medium` em `index.css`); abaixo de 600 px fica a barra inferior.
+Com a letra ampliada (tela com menos de 14,5rem), a barra inferior vira duas linhas
+de dois, ícone ao lado do nome: nenhum nome quebra no meio (Product Owner, 2026-12-26).
 Margens, gutter, controles `touch:` e os layouts de página continuam em `md` (768). **Tablet:** layout da classe Média ou
 Expandida (trilho, tabela a partir de 1024), alvos pelo ponteiro: um iPad tem
 44, um laptop estreito mantém 36/40. Nem celular esticado nem desktop espremido.
@@ -426,7 +435,7 @@ toda animação e transição fica instantânea (regra global), spinners só gir
 |---|---|---|
 | `Button` (`ui/button.tsx`) | `default` = ação primária (uma por tela); `secondary` (tonal; `outline` é alias) para ações de apoio; `ghost` para baixa ênfase; `destructive` só para ação destrutiva; `buy`/`sell`/`buy-tonal`/`sell-tonal` só para a ação que é o lado do trade (5.1); carregando = prop `loading` (ver 5.2), indisponível = `disabled` | dois sólidos laranja lado a lado; cor manual em botão; contorno cinza em botão; `disabled` para "carregando" |
 | `Input` | rótulo visível; erro = `aria-invalid` (a borda fica danger via `field-focus`) + mensagem `text-brand-danger-fg` ligada por `aria-describedby` | placeholder no lugar de rótulo; outline em volta de campo |
-| Badges (`StatusBadges.tsx`) | `SideBadge` (lado: texto + seta), `TradeStatusBadge`, `EscrowStatusBadge`, `OfferStatusBadge` (status: pílula + ícone + rótulo); rótulos longos quebram linha, nunca transbordam | cor solta por tela; status só por cor; lado em pílula |
+| Badges (`StatusBadges.tsx`) | `SideBadge` (lado: texto + seta), `TradeStatusBadge`, `EscrowStatusBadge`, `OfferStatusBadge` (status: `StatusDot`, ponto + rótulo; escrow: pílula + ícone + rótulo); rótulos longos quebram linha, nunca transbordam | cor solta por tela; status só por cor; lado em pílula |
 | `TONE_CLASS` (`lib/tone.ts`) | chips e avisos de status | reutilizar buy/sell como status |
 | `StateBlock` | loading / empty / error / signedOut em toda superfície de conteúdo | spinner solto, tela vazia sem saída |
 | `ConfirmActionDialog` | toda ação irreversível: resumo, consequência, avisos; foco inicial em Cancelar | confirmar com Enter por acidente |
@@ -968,7 +977,7 @@ atenção, encerrado, sem total; claro e escuro).
 - **Eventos separados:** pagamento entre as partes, depósito no escrow e liberação ou devolução; em disputa, decisão e execução são etapas diferentes.
 - **TXID** (`lib/explorerLinks.ts`): copiável; link montado por rede, nunca por ativo, sem chamar API de explorador; regtest e rede desconhecida sem link. TXID não é confirmação nem prova do pagamento fiat.
 - **Desconhecido:** "Indisponível" ou "Pendente", nunca zero. Sem data registrada, nenhuma data é mostrada.
-- **Downloads** (`lib/tradeRecord.ts`): recibo só de negociação concluída; CSV por período, com as em andamento; sem chat, dados bancários nem evidências de disputa.
+- **Downloads** (`lib/tradeRecord.ts`): recibo só de negociação concluída; CSV por período, com as em andamento; sem chat, dados bancários nem evidências de disputa. As datas do CSV abrem no botão "Baixar CSV" (Product Owner, 2026-12-26): valem para o arquivo, então não ficam soltas sobre a lista, onde parecem filtro. O campo de data é o do aparelho (`type="date"`), com De e Até lado a lado quando cabem.
 - **Repasse:** quatro estados, nesta ordem: a receber, programado, enviado, confirmado.
 - **Validação pendente:** o extrato da Console só foi visto com dados simulados; o registro da negociação ainda não foi visto com backend real.
 - **Idiomas:** os textos `record.*` seguem a regra "Os cinco idiomas saem juntos"; a revisão nativa é desejável, não obrigatória.
@@ -1126,7 +1135,7 @@ nada de largura fixa em rótulo. A auditoria de overflow roda nos cinco idiomas.
 - [ ] Foco: nada de `ring-offset`/`outline-none` sem substituto; campos usam `field-focus`.
 - [ ] Alvos de 44px no toque e no móvel (`touch:`); 36/40 com ponteiro fino.
 - [ ] Hover/pressionado com `state-layer`; carregando com `loading`, não `disabled`.
-- [ ] Lado = texto + seta; status = pílula + ícone; marcado = azul.
+- [ ] Lado = texto + seta; status = ponto + rótulo; marcado = azul.
 - [ ] Botão de lado só para "Comprar"/"Vender" (`buy`/`sell` no ticket, `-tonal` na linha), escolhido a partir do `side`.
 - [ ] Recurso futuro = "Em breve" ligado a `LOOSE_WIRES` (`PlannedItem` ou linha planejada), sem número inventado.
 - [ ] Números pelo `lib/format.ts` (no idioma da interface).

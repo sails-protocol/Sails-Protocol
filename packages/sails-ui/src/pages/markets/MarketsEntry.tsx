@@ -62,14 +62,15 @@ export function MarketsDiscoveryCard({ className }: { className?: string }) {
   const titleId = useId()
   if (!visible) return null
   return (
-    <aside aria-labelledby={titleId} className={cn('flex items-start gap-3 rounded-lg bg-brand-surface p-3', className)}>
+    // Enlarged text (a screen under 14.5rem): the words get a line of their own, under the icon and the close button.
+    <aside aria-labelledby={titleId} className={cn('flex items-start gap-3 rounded-lg bg-brand-surface p-3 max-[14.5rem]:flex-wrap max-[14.5rem]:justify-between', className)}>
       <ActionIcon icon={MARKET_ACTION_ICON.explore} />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 max-[14.5rem]:order-last max-[14.5rem]:basis-full">
         <h2 id={titleId} className="text-sm font-medium text-brand-text">{t('markets.discovery.title')}</h2>
         <p className="mt-0.5 text-caption text-brand-text-secondary">{marketsValueLine()}</p>
         <div className="mt-2 flex flex-wrap gap-2">
-          <Link to={MARKETS_ROUTES.explore} className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'touch:min-h-11 h-auto min-h-9 max-w-full whitespace-normal')}>{t('markets.action.explore')}</Link>
-          <Link to={MARKETS_ROUTES.create} className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'touch:min-h-11 h-auto min-h-9 max-w-full whitespace-normal')}>{t('markets.action.create')}</Link>
+          <Link to={MARKETS_ROUTES.explore} className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'touch:min-h-11 h-auto min-h-9 max-w-full whitespace-normal max-[14.5rem]:py-1.5')}>{t('markets.action.explore')}</Link>
+          <Link to={MARKETS_ROUTES.create} className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'touch:min-h-11 h-auto min-h-9 max-w-full whitespace-normal max-[14.5rem]:py-1.5')}>{t('markets.action.create')}</Link>
         </div>
       </div>
       <IconButton label={t('common.close')} size="sm" onClick={() => dismissDiscovery(Date.now())}>

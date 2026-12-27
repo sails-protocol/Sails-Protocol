@@ -28,6 +28,10 @@ export { ENUM_ASSET_TYPES as ASSETS } from '../lib/assetCatalog'
 // render, not by this array's own raw key spelling.
 export const PAYMENT_METHODS = ['CRYPTO_DIRECT', 'LIGHTNING_DIRECT', 'OTHER', 'PIX', 'TED', 'BANK_TRANSFER'] as const
 
+// What a new offer can be published with (PublishOffer.tsx). CRYPTO_DIRECT is not offered on Day 0 (CTO 93): this is a
+// choice of the screens only, the protocol still accepts it, and offers and trades that already have it are shown as before.
+export const PUBLISH_PAYMENT_METHODS = ['LIGHTNING_DIRECT', 'OTHER', 'PIX', 'TED', 'BANK_TRANSFER'] as const
+
 // Adds the UI-only payment methods (see types.ts's own comment for the
 // full per-platform sourcing) on top of the real list above, alphabetized
 // by friendly label across the *whole* merged set (not real-then-extra) —
@@ -38,8 +42,8 @@ export const PAYMENT_METHODS = ['CRYPTO_DIRECT', 'LIGHTNING_DIRECT', 'OTHER', 'P
 // or Binance P2P (PicPay specifically), not just the ones repeated across
 // all of them.
 export const PAYMENT_METHODS_FILTERABLE = [
-  'ADVCASH', 'BANCOLOMBIA', 'BOLETO', 'CREDIT_DEBIT_CARD', 'CASH_APP', 'CRYPTO_DIRECT',
-  'DEPIX', 'MOBILE_MONEY', // LIGHTNING_DIRECT: future modality (CTO 28), not filterable on Day 0
+  'ADVCASH', 'BANCOLOMBIA', 'BOLETO', 'CREDIT_DEBIT_CARD', 'CASH_APP',
+  'DEPIX', 'MOBILE_MONEY', // Not filterable on Day 0: LIGHTNING_DIRECT (future modality, CTO 28) and CRYPTO_DIRECT (CTO 93)
   'MERCADO_PAGO', 'NETELLER', 'NEQUI', 'OTHER', 'PAYEER', 'PAYONEER', 'PAYPAL', 'PERFECT_MONEY',
   'PICPAY', 'PIX', 'PLIN', 'REVOLUT', 'SKRILL', 'TED', 'BANK_TRANSFER', 'GIFT_CARD', 'VENMO', 'WALLY',
   'WEBMONEY', 'WISE', 'YAPE', 'ZELLE', 'ZINLI',

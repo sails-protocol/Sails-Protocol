@@ -9,7 +9,8 @@ import { t } from '../../i18n'
 /**
  * Phone navigation (below 600 px, `medium`; the rail takes over from there): the Sidebar's own destinations, icons and labels (NAV_ITEMS), so the
  * product has one navigation at every width. Items size to their label (`flex-auto`) so the longest
- * one ("Configurações") fits at 320px without shrinking the 12px text floor.
+ * one ("Configurações") fits at 320px without shrinking the 12px text floor. With enlarged text (a screen under
+ * 14.5rem) four labels no longer fit side by side: two rows of two, the icon beside the label, so no word breaks.
  */
 export function BottomNav() {
   const { user } = useAuth()
@@ -41,7 +42,7 @@ export function BottomNav() {
   }, [])
 
   return (
-    <nav ref={navRef} aria-label={t('shell.nav.main')} className="medium:hidden fixed bottom-0 inset-x-0 z-40 bg-brand-surface border-t border-brand-border-subtle flex pb-[env(safe-area-inset-bottom)]">
+    <nav ref={navRef} aria-label={t('shell.nav.main')} className="medium:hidden fixed bottom-0 inset-x-0 z-40 bg-brand-surface border-t border-brand-border-subtle flex max-[14.5rem]:grid max-[14.5rem]:grid-cols-[auto_auto] pb-[env(safe-area-inset-bottom)]">
       {items.map((item) => {
         const isActive = isNavActive(pathname, item)
         return (
@@ -52,11 +53,13 @@ export function BottomNav() {
             className={cn(
               // Active: a top accent bar plus orange label, the same language as the Sidebar's tint.
               'relative flex-auto min-w-0 min-h-14 px-1 flex flex-col items-center justify-center gap-1 text-xs text-center wrap-anywhere transition-colors focus-visible:-outline-offset-2',
+              // Pixels here: the spacing scale grows with the text, and the room goes to the words.
+              'max-[14.5rem]:min-h-[48px] max-[14.5rem]:flex-row max-[14.5rem]:justify-start max-[14.5rem]:gap-[4px] min-[11rem]:max-[14.5rem]:gap-[6px] max-[14.5rem]:pl-[8px] max-[14.5rem]:pr-[2px] max-[14.5rem]:text-left',
               isActive ? 'text-brand-orange-hover font-semibold' : 'text-brand-text-secondary'
             )}
           >
-            {isActive && <span className="absolute top-0 inset-x-1/4 h-0.5 rounded-full bg-brand-orange-accent" aria-hidden="true" />}
-            <span className="flex h-6 items-center"><NavIcon item={item} active={isActive} /></span>
+            {isActive && <span className="absolute top-0 inset-x-1/4 h-0.5 rounded-full bg-brand-orange-accent max-[14.5rem]:inset-x-auto max-[14.5rem]:left-0 max-[14.5rem]:inset-y-[8px] max-[14.5rem]:h-auto max-[14.5rem]:w-[3px]" aria-hidden="true" />}
+            <span className="flex h-6 items-center max-[14.5rem]:h-auto max-[14.5rem]:justify-center min-[11rem]:max-[14.5rem]:min-w-[24px]"><NavIcon item={item} active={isActive} /></span>
             <span>{item.label}<span className="sr-only">{navNote(item)}</span></span>
           </Link>
         )

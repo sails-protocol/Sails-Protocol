@@ -34,7 +34,7 @@ const FIRST_ROWS = 20
  */
 export const OfferResults = memo(function OfferResults({ offers, ownOfferIds, userId }: {
   offers: Offer[]
-  ownOfferIds: ReadonlySet<string>
+  ownOfferIds: ReadonlySet<string> | null
   userId?: string
 }) {
   const table = useTableLayout()

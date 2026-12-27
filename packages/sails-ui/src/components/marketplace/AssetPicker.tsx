@@ -82,7 +82,7 @@ export function AssetPicker({ value, onChange, allLabel = t('market.asset.all'),
       trigger={
         <span className="flex items-center gap-1.5 min-w-0">
           {value !== 'Todos' && <AssetIcon asset={value} />}
-          <span className={value === 'Todos' && hideAllOption ? 'truncate text-brand-text-muted' : 'font-medium truncate'}>{valueText}</span>
+          <span className={value === 'Todos' && hideAllOption ? 'text-left leading-tight text-brand-text-muted' : 'font-medium truncate'}>{valueText}</span>
         </span>
       }
       searchPlaceholder={t('market.asset.search')}
