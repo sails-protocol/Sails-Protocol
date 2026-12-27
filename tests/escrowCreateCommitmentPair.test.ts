@@ -9,7 +9,21 @@ jest.mock('../src/modules/open-p2p/commitment-pair.service', () => ({ lockPairFo
 const order: string[] = []
 const mockPolicyFind = jest.fn(async (): Promise<unknown> => null)
 const mockPayoutFind = jest.fn(async (): Promise<unknown[]> => [])
-const txMarker = { marker: 'tx', feePolicyVersion: { findUnique: (...a: unknown[]) => (mockPolicyFind as any)(...a) }, payoutAddress: { findMany: (...a: unknown[]) => (mockPayoutFind as any)(...a) } }
+const mockOperators = (operatorIds: string[]) => {
+  const operatorPublicKeys = ['1', '2', '3'].map((c) => c.repeat(64))
+  return { digest: jest.requireActual('../src/modules/open-settlement/gen2-gate').gen2OperatorSetDigest(operatorIds, operatorPublicKeys) as string, operatorIds, operatorPublicKeys }
+}
+let mockSet: ReturnType<typeof mockOperators>
+let mockUsers: { id: string; publicKey: string }[]
+beforeEach(() => {
+  mockSet = mockOperators(['op-1', 'op-2', 'op-3'])
+  mockUsers = [{ id: 'buyer-1', publicKey: 'b'.repeat(64) }, { id: 'seller-1', publicKey: 'c'.repeat(64) }, { id: 'judge', publicKey: '9'.repeat(64) }]
+})
+const txMarker = { marker: 'tx', feePolicyVersion: { findUnique: (...a: unknown[]) => (mockPolicyFind as any)(...a) }, payoutAddress: { findMany: (...a: unknown[]) => (mockPayoutFind as any)(...a) },
+  // What the role check reads: the signed pair, its recorded operators and the holders of the party and ruling keys.
+  commitmentPair: { findUnique: async () => ({ rail: 'MULTISIG_TAPROOT', policy: { policyVersion: `sails-arbitration-gen2-quorum-v1/${mockSet.digest}` }, trade: { commitmentVersion: 3 }, arbitration: { arbiterRef: '9'.repeat(64) } }) },
+  gen2OperatorSet: { findUnique: async () => mockSet },
+  user: { findMany: async () => mockUsers } }
 jest.mock('../src/common/database', () => ({
   prisma: { $transaction: async (fn: (tx: unknown) => Promise<unknown>) => { order.push('tx:open'); const r = await fn(txMarker); order.push('tx:close'); return r } },
 }))
@@ -52,6 +66,17 @@ describe('createEscrow() A1: bound to the COMMITTED pair of the trade\'s own Int
     expect(order).toEqual(['tx:open', 'lock', 'repo.create', 'tx:close'])
     expect(repoCreate.mock.calls[0][0]).toMatchObject({ type: 'MULTISIG_TAPROOT', commitmentPairId: 'pair-7' })
     expect(repoCreate.mock.calls[0][1]).toBe(txMarker) // the INSERT runs on the transaction that holds the lock
+  })
+
+  it.each(['buyer-1', 'seller-1'])("refuses a pair whose signed roles include %s twice, under the pair lock: nothing is created", async (party) => {
+    mockFindById.mockResolvedValue(trade({ tradeIntentId: 'anchor-1' }))
+    mockLock.mockResolvedValue({ row: pair('pair-7', 'MULTISIG_TAPROOT'), readiness: { ok: true }, t: new Date() })
+    mockSet = mockOperators(['op-1', party, 'op-3'])
+    await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')).rejects.toMatchObject({ statusCode: 409, code: 'ROLE_CONFLICT' })
+    mockSet = mockOperators(['op-1', 'op-2', 'op-3'])
+    mockUsers = mockUsers.filter((u) => u.id !== 'judge').map((u) => (u.id === party ? { id: party, publicKey: '9'.repeat(64) } : u))
+    await expect(service.createEscrow(input('MULTISIG_TAPROOT'), 'buyer-1')).rejects.toMatchObject({ code: 'ROLE_CONFLICT' })
+    expect(repoCreate).not.toHaveBeenCalled()
   })
 
   it('a real type refuses when the pair is not ready (any readiness code), and when the trade has no anchor: nothing is created', async () => {

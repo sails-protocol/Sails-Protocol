@@ -179,3 +179,6 @@ pair the session is not a party to is 404.
   `E26_CAPABILITY_RAIL_MISMATCH`, `E26_ARBITER_REF_INVALID`, `E26_TERMS_REFUSED`, `E26_POLICY_DIGEST_MISMATCH`,
   `E26_COMMITMENT_BINDING_MISMATCH`, `E26_NONCANONICAL_FIELD`, `E26_DIGEST_MISMATCH`, `E26_SIGNATURE_INVALID`,
   `E26_COSIGNATURE_INCOMPLETE`, `E26_EQUIVOCATED`.
+- Participants: `ROLE_CONFLICT` on terms, proposal and signature when the two parties, the holder of the ruling key and,
+  on `MULTISIG_TAPROOT`, the three operators are not different participants, or no account holds that key there. A pair
+  already proposed can still be withdrawn.

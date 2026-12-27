@@ -12,7 +12,8 @@ import { offerEnvelopeRepository } from '../open-liquidity/offer-envelope-reposi
 import { feePolicyService } from '../open-settlement/fee-policy.service'
 import { assertDeploymentEligible } from '../open-settlement/escrow-providers'
 import { arbitrationCapabilityFor } from '../open-settlement/arbitration-policy'
-import { GEN2_POLICY_VERSION_PREFIX, GEN2_RAIL, currentGen2OperatorSet, gen2CreationOpen, recordGen2OperatorSet } from '../open-settlement/gen2-gate'
+import { GEN2_POLICY_VERSION_PREFIX, GEN2_RAIL, currentGen2OperatorSet, gen2CreationOpen, recordGen2OperatorSet, type Gen2OperatorSet } from '../open-settlement/gen2-gate'
+import { assertNoRoleConflict, assertPairRolesClear } from '../open-settlement/role-conflict'
 import { hashArbitrationPolicy, type ArbitrationCommitmentV1, type ArbitrationPolicyV1 } from './arbitration-commitment'
 import { CommitmentPairRefused, CommitmentPairService, loadFeePolicy, type PairRole } from './commitment-pair.service'
 import {
@@ -133,6 +134,10 @@ async function arbitrationPolicyFor(rail: string) {
   return { policy: gen2ArbitrationPolicy(operators.digest), operators }
 }
 
+/** Refused before anyone signs: the roles a new pair of this trade would fix. */
+const assertTradeRoles = (trade: { buyerId: string; sellerId: string }, operators?: Gen2OperatorSet) =>
+  assertNoRoleConflict({ partyIds: [trade.buyerId, trade.sellerId], arbiterRef: config.settlement.arbiterRulingPublicKey, operators })
+
 async function liveFeePolicyId(rail: string): Promise<string> {
   const live = await feePolicyService.findLivePolicyForRail(rail)
   if (!live) throw new CommitmentPairRefused('E25_FEE_POLICY_NOT_PUBLISHED')
@@ -152,6 +157,7 @@ export async function commitmentTerms(tradeId: string, participantId: string, re
   const proposedAt = t.toISOString()
   const expiresAt = new Date(Math.min(t.getTime() + COMMITMENT_PENDING_MS, envelope.expiresAt.getTime())).toISOString()
   const { policy, operators } = await arbitrationPolicyFor(rail)
+  await assertTradeRoles(trade, operators)
   const signed = offerEnvelopeRepository.reconstructSignedEnvelope(envelope)
   // A rail with a payment window gets V3 terms (the window both parties sign); the others keep V2, unchanged.
   const windowed = PAYMENT_WINDOW_RAILS.includes(rail)
@@ -198,6 +204,7 @@ export async function proposeCommitmentPair(tradeId: string, participantId: stri
   if (c.feePolicyVersionId !== await liveFeePolicyId(rail)) throw new CommitmentPairRefused('E25_FEE_POLICY_DIGEST_MISMATCH', { field: 'feePolicyVersionId' })
   if (body.arbitration.commitment.arbiterRef !== config.settlement.arbiterRulingPublicKey) throw new CommitmentPairRefused('E26_ARBITER_REF_INVALID')
   const { policy, operators } = await arbitrationPolicyFor(rail)
+  await assertTradeRoles(trade, operators)
   if (operators) await recordGen2OperatorSet(operators) // the set the policy version names, before the pair exists
   return pairService().proposePair({
     participantId, idempotencyKey: body.idempotencyKey,
@@ -219,24 +226,25 @@ export async function listCommitmentPairs(tradeId: string, participantId: string
   }))
 }
 
-/** The pair, its trade's party check (404 otherwise) and the session's role in it. */
-async function pairForParty(pairId: string, participantId: string): Promise<PairRole> {
+/** The pair's trade (404 for anyone but its parties) and the session's role in the pair. */
+async function pairForParty(pairId: string, participantId: string): Promise<{ role: PairRole; trade: { buyerId: string; sellerId: string } }> {
   const pair = await prisma.commitmentPair.findUnique({ where: { id: pairId }, select: { anchorRef: true, trade: true } })
   const trade = pair && await prisma.trade.findFirst({ where: { tradeIntentId: pair.anchorRef }, select: { buyerId: true, sellerId: true } })
   if (!pair || !trade || (participantId !== trade.buyerId && participantId !== trade.sellerId)) throw new NotFoundError('CommitmentPair', pairId)
   const user = await prisma.user.findUniqueOrThrow({ where: { id: participantId }, select: { publicKey: true } })
   const c = pair.trade as unknown as TradeCommitmentV1
-  if (user.publicKey === c.makerPublicKey) return 'maker'
-  if (user.publicKey === c.takerPublicKey) return 'taker'
+  if (user.publicKey === c.makerPublicKey) return { role: 'maker', trade }
+  if (user.publicKey === c.takerPublicKey) return { role: 'taker', trade }
   throw new CommitmentPairRefused('E25_NOT_A_PARTY')
 }
 
 export async function signCommitmentPair(pairId: string, participantId: string, body: { idempotencyKey: string; tradeSignature: string; arbitrationSignature: string }) {
-  const role = await pairForParty(pairId, participantId)
+  const { role, trade } = await pairForParty(pairId, participantId)
+  await assertPairRolesClear(pairId, trade) // the pair may be older than this rule; withdrawing it stays open
   return pairService().signPair({ ...body, participantId, pairId, role })
 }
 
 export async function withdrawCommitmentPair(pairId: string, participantId: string, body: { idempotencyKey: string; proof: string }) {
-  const role = await pairForParty(pairId, participantId)
+  const { role } = await pairForParty(pairId, participantId)
   return pairService().withdrawPair({ ...body, participantId, pairId, role })
 }

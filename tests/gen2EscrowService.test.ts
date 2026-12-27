@@ -61,6 +61,8 @@ const mockDb: any = {
   gen2DescriptorConfirmation: table('confirmations', [['escrowId', 'role']]),
   gen2DestinationAuthorization: table('destinations', [['escrowId', 'role']]),
 }
+let users: Row[]
+mockDb.user = { findMany: async () => users }
 const lockCalls: string[] = []
 mockDb.trade = { findUnique: async () => escrowRow?.trade ?? null }
 mockDb.$executeRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => { lockCalls.push(strings.join('?') + ' ' + values.join(',')); return [] }
@@ -111,7 +113,8 @@ beforeEach(() => {
   const ids = ['arb-1', 'arb-2', 'arb-3'], keys = ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64)]
   const digest = gen2OperatorSetDigest(ids, keys)
   operatorSets = [{ digest, operatorIds: ids, operatorPublicKeys: keys }]
-  pairRow = { rail: 'MULTISIG_TAPROOT', policy: { policyVersion: `sails-arbitration-gen2-quorum-v1/${digest}` } }
+  pairRow = { rail: 'MULTISIG_TAPROOT', policy: { policyVersion: `sails-arbitration-gen2-quorum-v1/${digest}` }, trade: { commitmentVersion: 3 }, arbitration: { arbiterRef: 'd'.repeat(64) } }
+  users = [{ id: 'buyer-1', publicKey: 'e'.repeat(64) }, { id: 'seller-1', publicKey: 'f'.repeat(64) }, { id: 'judge-1', publicKey: 'd'.repeat(64) }]
 })
 
 async function registerAll() {
@@ -571,6 +574,16 @@ describe("gen-2 policy version 2: each role registers two leaf keys with registr
     const sighash = toSign.hashForWitnessV1(0, [Buffer.from(pub.outputScript, 'hex')], [1n], bitcoin.Transaction.SIGHASH_DEFAULT, gen2TapleafHash(leaf))
     return Buffer.from(ecc.signSchnorr(sighash, leafKey(role, 0).privateKey!)).toString('hex')
   }
+
+  it.each(['buyer-1', 'seller-1'])("no key is registered, of either version, while %s also holds the ruling key; what is already registered stays", async (party) => {
+    await registerLeaf('ARBITER_1', 0)
+    users = users.filter((u) => u.id !== 'judge-1').map((u) => (u.id === party ? { id: party, publicKey: 'd'.repeat(64) } : u))
+    await expect(registerLeaf('BUYER', 0)).rejects.toMatchObject({ statusCode: 409, code: 'ROLE_CONFLICT' })
+    expect(tables.leafKeys).toHaveLength(1)
+    tables.leafKeys = []
+    await expect(registerGen2AccountKey(ESCROW_ID, 'BUYER', 'buyer-1', FIVE[0])).rejects.toMatchObject({ code: 'ROLE_CONFLICT' })
+    expect(tables.keys).toHaveLength(0)
+  })
 
   it("builds and records the version-2 policy only with the tenth proved key; no deposit address before", async () => {
     for (const role of ROLES) for (const slot of [0, 2] as const) {

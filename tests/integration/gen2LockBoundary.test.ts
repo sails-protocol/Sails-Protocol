@@ -155,6 +155,38 @@ describe('Gen-2 lock boundary (real PostgreSQL)', () => {
     expect((await e.recorded()).status).toBe('DISPUTED')
   })
 
+  it("the ruling key's account counts once it is registered in lowercase: roles, open-escrow list and dispute", async () => {
+    pg.requirePostgres('gen2 ruling key letter case')
+    const e = await created()
+    const { assertPairRolesClear } = require('../../src/modules/open-settlement/role-conflict')
+    const { findEscrowsWithRoleFindings } = require('../../src/modules/open-settlement/role-check')
+    const disputes = require('../../src/modules/open-settlement/dispute.service').getDisputeService()
+    const pairId = (await prisma.escrow.findUniqueOrThrow({ where: { id: e.escrow.id } })).commitmentPairId!
+    const { arbiterRef } = (await prisma.commitmentPair.findUniqueOrThrow({ where: { id: pairId } })).arbitration as { arbiterRef: string }
+    const capitals = arbiterRef.toUpperCase()
+    expect(capitals).not.toBe(arbiterRef)
+    await e.lock()
+    const holder = await prisma.user.update({ where: { publicKey: arbiterRef }, data: { publicKey: capitals } })
+    let lowercase = false
+    const toLowercase = async () => { if (!lowercase) await prisma.user.update({ where: { id: holder.id }, data: { publicKey: arbiterRef } }); lowercase = true }
+    try {
+      const dispute = await disputes.raiseDispute(e.trade.id, e.buyer.id, 'letter case')
+      const answers = async () => {
+        await disputes.recoverUnassignedDisputes(-60_000) // no wait for the opening to finish
+        return {
+          roles: await assertPairRolesClear(pairId, e.trade).then(() => 'clear', (x: any) => x.code),
+          listed: (await findEscrowsWithRoleFindings()).filter((r: any) => r.escrowId === e.escrow.id).flatMap((r: any) => r.findings),
+          arbiterId: (await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } })).arbiterId,
+        }
+      }
+      expect(await answers()).toEqual({ roles: 'ROLE_CONFLICT', listed: ['DECIDER_WITHOUT_ACCOUNT'], arbiterId: null })
+      await toLowercase()
+      expect(await answers()).toEqual({ roles: 'clear', listed: [], arbiterId: holder.id })
+    } finally {
+      await toLowercase()
+    }
+  })
+
   it("a disputed Gen-2 escrow that never recorded its deposit gets it with its evidence, and stays disputed", async () => {
     pg.requirePostgres('gen2 late deposit')
     const e = await created()

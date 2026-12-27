@@ -52,6 +52,7 @@ import { sweepEntitlementAllocations } from './modules/open-settlement/entitleme
 import { sweepMultisigFundingReorgs } from './modules/open-settlement/multisig-funding-reorg-sweep'
 import { sweepMultisigReleaseReorgs } from './modules/open-settlement/multisig-release-reorg-sweep'
 import { startCancelledCapacitySweep } from './modules/open-liquidity/offer-capacity-release'
+import { findEscrowsWithRoleFindings } from './modules/open-settlement/role-check'
 import { gen2ReleaseSweeperOn } from './modules/open-settlement/gen2-gate'
 import { metricsRegistry, httpRequestsTotal, httpRequestDurationSeconds } from './common/metrics'
 import { recordSuspiciousActivity } from './common/security/suspicious-activity'
@@ -571,6 +572,11 @@ export async function startServer() {
   if (config.features.gen2TaprootEscrow && !gen2ReleaseSweeperOn()) {
     app.log.error({ msg: 'Gen-2 creation stays closed: GEN2_TAPROOT_ESCROW=true needs MULTISIG_RELEASE_REORG_SWEEPER=true (existing Gen-2 escrows are not affected)', module: 'gen2-gate' })
   }
+
+  // Read-only, on every start and never blocking it: open escrows keep their lifecycle, the node operator is told.
+  findEscrowsWithRoleFindings()
+    .then((escrows) => { if (escrows.length) app.log.error({ msg: 'Open escrows need a review of their roles', module: 'escrow-role-check', escrows }) })
+    .catch((err) => app.log.error({ msg: 'Escrow role check failed: open escrows were not checked', module: 'escrow-role-check', err: err instanceof Error ? err.message : err }))
 
   // BACKLOG.md P0, "Escrow timelock proactive sweeper" — off by default,
   // see config/index.ts's own comment for why. `unref()`'d so a running

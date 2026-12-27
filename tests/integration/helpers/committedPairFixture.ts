@@ -63,6 +63,7 @@ export async function createCommitmentFixture(prisma: any, opts: CommitmentFixtu
 
   const upsertUser = async (k: nacl.SignKeyPair) => (await prisma.user.upsert({ where: { publicKey: hex(k.publicKey) }, update: {}, create: { publicKey: hex(k.publicKey), displayName: 'fixture' } })).id
   const makerId = opts.maker?.id ?? await upsertUser(maker), takerId = opts.taker?.id ?? await upsertUser(taker)
+  if (rail === 'MULTISIG_TAPROOT') await upsertUser(arbiter) // a Gen-2 escrow needs an account that holds its ruling key
 
   const fee = opts.feePolicyVersionId
     ? await prisma.feePolicyVersion.findUniqueOrThrow({ where: { id: opts.feePolicyVersionId } })

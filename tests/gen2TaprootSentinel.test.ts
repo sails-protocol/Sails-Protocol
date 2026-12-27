@@ -62,6 +62,7 @@ describe("gen-2 Taproot escrow type sentinel", () => {
       'modules/open-settlement/multisig.provider.ts': 1,
       'modules/open-settlement/party-absence-signals.service.ts': 1,
       'modules/open-settlement/payout-destination-records.ts': 1,
+      'modules/open-settlement/role-check.ts': 2, // read-only list of open escrows: Gen-1 by its script's arbiter, Gen-2 by its pair's operators
       'modules/open-settlement/settlement-confirmations.ts': 1,
       'modules/open-settlement/unilateral-revocation.ts': 2, // when one party may cancel: Gen-1 reads its deposit address here, Gen-2 its policy's
     })

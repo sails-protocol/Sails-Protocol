@@ -165,6 +165,10 @@ describe('commitment pair rail and policy rules', () => {
 describe('gen-2 commitment terms: zero-fee policy and the operator set in the signed policy', () => {
   const RULING = 'ab'.repeat(32)
   const OPS = [{ id: 'op-1', publicKey: '1'.repeat(64) }, { id: 'op-2', publicKey: '2'.repeat(64) }, { id: 'op-3', publicKey: '3'.repeat(64) }]
+  // Everyone else the terms read: the two parties and the holder of the ruling key.
+  const PEOPLE = [{ id: 'u1', publicKey: '4'.repeat(64) }, { id: 'u2', publicKey: '5'.repeat(64) }, { id: 'judge', publicKey: RULING }]
+  let people: { id: string; publicKey: string }[], tradeParties: { buyerId: string; sellerId: string }, recordedSets: jest.Mock, storedPair: Record<string, any> | null
+  beforeEach(() => { people = PEOPLE; tradeParties = { buyerId: 'u1', sellerId: 'u2' }; recordedSets = jest.fn(async () => ({ count: 1 })); storedPair = null })
   const FEE_POLICY = { protocolFeeRate: '0', payerModel: 'SELLER', economicBasis: 'GROSS', requiredConfirmations: 1, smallTradeRule: null }
   const saved = { ...process.env }
   afterEach(() => { process.env = { ...saved } })
@@ -174,9 +178,11 @@ describe('gen-2 commitment terms: zero-fee policy and the operator set in the si
     let mod: any
     jest.isolateModules(() => {
       jest.doMock('../src/common/database', () => ({ prisma: {
-        trade: { findUnique: async () => ({ id: 't1', buyerId: 'u1', sellerId: 'u2', asset: 'BTC', amount: { toFixed: () => '0.00100000' }, tradeIntentId: 'i1', acceptedEnvelopeId: 'env-1', offer: { userId: 'u2' } }) },
+        trade: { findFirst: async () => tradeParties, findUnique: async () => ({ id: 't1', ...tradeParties, asset: 'BTC', amount: { toFixed: () => '0.00100000' }, tradeIntentId: 'i1', acceptedEnvelopeId: 'env-1', offer: { userId: 'u2' } }) },
         offerEnvelope: { findUnique: async () => envelope },
-        user: { findUniqueOrThrow: async () => ({ publicKey: 't'.repeat(64) }), findMany: async () => OPS },
+        user: { findUniqueOrThrow: async () => ({ publicKey: 't'.repeat(64) }), findMany: async () => [...OPS, ...people] },
+        commitmentPair: { findUnique: async () => storedPair },
+        gen2OperatorSet: { createMany: (...a: unknown[]) => recordedSets(...a), findUnique: async () => storedPair?.operators ?? null },
         $queryRaw: async () => [{ t: new Date() }],
         feePolicyVersion: { findUnique: async () => null },
       } }))
@@ -217,6 +223,59 @@ describe('gen-2 commitment terms: zero-fee policy and the operator set in the si
     expect(terms.trade.commitmentVersion).toBe(2)
     expect('paymentWindowMinutes' in terms.trade).toBe(false)
     expect(terms.arbitration.commitment.commitmentDomainTag).toBe('sails-trade-commitment-v2')
+  })
+
+  describe("the parties, the ruling key and the operators are different participants (409 ROLE_CONFLICT)", () => {
+    const LIVE = { id: '11111111-1111-4111-8111-111111111111' }
+    const conflict = { statusCode: 409, code: 'ROLE_CONFLICT' }
+    const holds = (id: string, publicKey: string) => PEOPLE.filter((p) => p.id !== 'judge').map((p) => (p.id === id ? { id, publicKey } : p))
+    const proposal = (rail: string) => ({
+      idempotencyKey: 'k', trade: { commitment: { rail, commitmentVersion: rail === 'MULTISIG' ? 2 : 3, anchorRef: 'i1', network: 'regtest', offerEnvelopeDigest: 'c'.repeat(64), feePolicyVersionId: LIVE.id }, declaredDigest: 'd', takerSignature: 's' },
+      arbitration: { commitment: { arbiterRef: RULING }, declaredDigest: 'd', takerSignature: 's' },
+    })
+    const BOTH = ['MULTISIG_TAPROOT', 'MULTISIG']
+
+    it.each(BOTH.flatMap((rail) => [[rail, 'u1'], [rail, 'u2']]))("%s terms and proposal are refused when %s holds the ruling key", async (rail, party) => {
+      people = holds(party, RULING)
+      await expect(load(LIVE).commitmentTerms('t1', 'u1', rail)).rejects.toMatchObject(conflict)
+      await expect(load(LIVE).proposeCommitmentPair('t1', 'u1', proposal(rail))).rejects.toMatchObject(conflict)
+      expect(recordedSets).not.toHaveBeenCalled()
+    })
+
+    it.each([['the buyer', { buyerId: 'op-2', sellerId: 'u2' }], ['the seller', { buyerId: 'u1', sellerId: 'op-3' }]])("Gen-2 terms and proposal are refused when %s is an operator; MULTISIG has none", async (_who, parties) => {
+      tradeParties = parties
+      const caller = parties.buyerId
+      await expect(load(LIVE).commitmentTerms('t1', caller, 'MULTISIG_TAPROOT')).rejects.toMatchObject(conflict)
+      await expect(load(LIVE).proposeCommitmentPair('t1', caller, proposal('MULTISIG_TAPROOT'))).rejects.toMatchObject(conflict)
+      expect(recordedSets).not.toHaveBeenCalled()
+      expect((await load(LIVE).commitmentTerms('t1', caller, 'MULTISIG')).trade.rail).toBe('MULTISIG')
+    })
+
+    it("a ruling key without an account is refused for Gen-2; different people pass", async () => {
+      await load(LIVE).proposeCommitmentPair('t1', 'u1', proposal('MULTISIG_TAPROOT')).catch((e: { code?: string }) => expect(e.code).not.toBe('ROLE_CONFLICT'))
+      expect(recordedSets).toHaveBeenCalledTimes(1) // past the role check
+      people = PEOPLE.filter((p) => p.id !== 'judge')
+      await expect(load(LIVE).commitmentTerms('t1', 'u1', 'MULTISIG_TAPROOT')).rejects.toMatchObject(conflict)
+    })
+
+    it("a pair proposed before this rule is not signed, and can still be withdrawn", async () => {
+      const { gen2OperatorSetDigest } = jest.requireActual('../src/modules/open-settlement/gen2-gate')
+      const ids = OPS.map((o) => o.id), keys = OPS.map((o) => o.publicKey), digest = gen2OperatorSetDigest(ids, keys)
+      const sign = (m: any, by: string) => m.signCommitmentPair('p1', by, { idempotencyKey: 'k', tradeSignature: 's', arbitrationSignature: 's' })
+      for (const rail of BOTH) {
+        storedPair = {
+          anchorRef: 'i1', rail, trade: { makerPublicKey: 't'.repeat(64) }, arbitration: { arbiterRef: RULING }, policy: { policyVersion: `sails-arbitration-gen2-quorum-v1/${digest}` },
+          operators: { digest, operatorIds: ids, operatorPublicKeys: keys },
+        }
+        people = PEOPLE
+        await sign(load(LIVE), 'u1').catch((e: { code?: string }) => expect(e.code).not.toBe('ROLE_CONFLICT'))
+        for (const party of ['u1', 'u2']) {
+          people = holds(party, RULING)
+          await expect(sign(load(LIVE), party)).rejects.toMatchObject(conflict)
+          await load(LIVE).withdrawCommitmentPair('p1', party, { idempotencyKey: 'k', proof: 's' }).catch((e: { code?: string }) => expect(e.code).not.toBe('ROLE_CONFLICT'))
+        }
+      }
+    })
   })
 
   it.each<[string, string, number]>([['a V2 proposal on Gen-2', 'MULTISIG_TAPROOT', 2], ['a V3 proposal on the legacy rail', 'MULTISIG', 3]])("%s is refused (E25_COMMITMENT_VERSION_REQUIRED) before any pair, escrow or deposit address exists: no fallback", async (_n, rail, version) => {
