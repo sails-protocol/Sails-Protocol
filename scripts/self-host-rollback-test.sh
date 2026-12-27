@@ -22,7 +22,10 @@ case "$*" in
   *"ps -q --status running server"*) echo abc123 ;;
   *rolsuper*) echo t ;;
   *'readdirSync("prisma/migrations")'*) printf '%s' "${SHIPPED:-$BASE_NAME,${APPLIED:-},${APPLIED_BEFORE:-}}" | tr ',' '\n' ;;
-  *to_regclass*) [ "${HAS_DB:-1}" = 1 ] && echo public._prisma_migrations ;;
+  *to_regclass*)
+    # ASK_FAIL: `always`, or `first` = only until the server is stopped.
+    case "${ASK_FAIL:-}" in always) exit 1 ;; first) grep -q 'stop server' "$CALL_LOG" || exit 1 ;; esac
+    [ "${HAS_DB:-1}" = 1 ] && echo public._prisma_migrations ;;
   *pg_dump*) echo PGDMP-complete ;;
   *"from public._prisma_migrations"*)
     # APPLIED_BEFORE (when set) answers up to the FIRST read after the server stopped (the snapshot `update` takes before it changes anything); APPLIED every later one.
@@ -226,6 +229,34 @@ older unreadable "$BASE" && fail "an older version was installed without knowing
 refused "applied migrations unreadable" "could not be read from the database"
 older "$BASE" "," && fail "a version whose migrations could not be read was installed"
 refused "image without a readable list" "could not be read from its image"
+# A list that cannot be used is a refusal, also for a migration this checkout has (the names below are real directories).
+LISTKIT="$WORK/listkit"; mkdir -p "$LISTKIT/deploy" "$LISTKIT/prisma/migrations/$BASE" "$LISTKIT/prisma/migrations/$NEWER"; cp -r deploy/self-host "$LISTKIT/deploy/self-host"
+LIST="$LISTKIT/deploy/self-host/contract-migrations.list"
+older "$BASE,$NEWER" "$BASE" "$LISTKIT" && fail "the control of the list variants installed an older version"
+refused "complete list (control)" "$NEWER"
+for variant in missing empty comments directory; do
+  rm -rf "$LIST"
+  case "$variant" in empty) : >"$LIST" ;; comments) printf '# no names\n\n' >"$LIST" ;; directory) mkdir "$LIST" ;; esac
+  older "$BASE,$NEWER" "$BASE" "$LISTKIT" && fail "an older version was installed with an unusable contract list ($variant)"
+  refused "contract list $variant" "contract-migrations.list is missing, unreadable or has no names"
+done
+# A comparison that fails is a refusal, not "no difference".
+printf '#!/bin/sh\nexit 1\n' >"$WORK/bin/comm"; chmod +x "$WORK/bin/comm"
+older "$BASE,$NEWER" "$BASE" && fail "an older version was installed although the migrations could not be compared"
+refused "comparison failed" "could not be compared"
+setup new current=new2 current_creds=new previous=old1 previous_creds=new; snapshot "$BASE"
+APPLIED="$BASE,$NEWER" manual_rollback && fail "a rollback was allowed although the migrations could not be compared"
+old_started && fail "the previous server was restarted although the migrations could not be compared"
+rm -f "$WORK/bin/comm"
+# The database does not answer the first question: refused after the stop too, whether or not it answers by then, and nothing is left changed.
+for ask in always first; do
+  setup new current=new2 current_creds=new previous=old0 previous_creds=new; snapshot "$BASE"; before="$(cat "$H/state" "$H/applied-before")"
+  ( APPLIED="$BASE,$NEWER" SHIPPED="$BASE" ASK_FAIL="$ask" sh_env bash deploy/self-host/sails-node update old1 ) >"$WORK/out" 2>&1 && fail "an older version was installed without asking what is applied (ask: $ask)"
+  grep -q 'run --rm --name\|pg_dump\|up -d server' "$LOG" && fail "something ran after the refusal (ask: $ask)"
+  grep -q '^sails-server:new2 | .*up -d --no-deps server' "$LOG" || fail "the running version was not started again (ask: $ask)"
+  [ "$(cat "$H/state" "$H/applied-before")" = "$before" ] && [ -z "$(ls "$H/backups")" ] && [ "$(ls "$H" | tr '\n' ' ')" = "applied-before backups secrets state " ] || fail "the refusal left something changed (ask: $ask): $(ls "$H" | tr '\n' ' ')"
+  pass "database does not answer ($ask): refused, no job, no backup, same state, running version started again"
+done
 # the current version again, after an update that failed: it is not a repeat if the database moved past it
 again() { setup new current=old1 current_creds=new; ( TAG=new2 APPLIED_BEFORE="$BASE" APPLIED="$1" MIGRATE_FAIL=1 update ) && fail "update succeeded although the migration job failed"; : >"$LOG"; ( APPLIED="$1" SHIPPED="$2" sh_env bash deploy/self-host/sails-node update old1 ) >"$WORK/out" 2>&1; }
 again "$BASE,$NEWER" "$BASE" && fail "the current version was started again over a listed migration"
