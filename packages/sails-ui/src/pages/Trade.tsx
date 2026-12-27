@@ -466,6 +466,7 @@ function TradeScreen() {
         // route's own max (chat.routes.ts), requested explicitly rather
         // than falling back to its default 50 for a trade's full history.
         const history = await sailsClient.openp2p.getMessages(t.id, { limit: 100 }).catch(() => null)
+        if (cancelled) return // the page moved on while the history was read: a channel opened now would never be closed
         // A failed read keeps the conversation of this trade on screen (another trade or account was already cleared above).
         if (!cancelled && history) { setMessages(history.items.map((m) => toUiMessage(m, b, s, keypair, counterpartyPublicKeyHex))); setHistoryRead(true) }
 
@@ -501,8 +502,9 @@ function TradeScreen() {
           setCounterpartyOnline(frame.type === 'USER_ONLINE')
         })
         setChatState('connecting')
-        channel.onConnectionStateChange((st) => setChatState(st === 'open' ? 'open' : st === 'closed' ? 'failed' : 'connecting'))
         channelRef.current = channel
+        // Only the channel in use speaks for the chat: the late close of the one it replaced says nothing about it.
+        channel.onConnectionStateChange((st) => { if (channelRef.current === channel) setChatState(st === 'open' ? 'open' : st === 'closed' ? 'failed' : 'connecting') })
         }
         retryChatRef.current = startChat
         await startChat()
