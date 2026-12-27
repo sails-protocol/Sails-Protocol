@@ -3,9 +3,12 @@
 // entry point's own suite: commitmentPairRoutes, escrowCreateCommitmentPair, gen2EscrowService and escrowProviderWiring.
 type Row = Record<string, any>
 let users: Row[], pairs: Record<string, Row>, sets: Row[], escrows: Row[]
+// As PostgreSQL compares: letter case counts unless the query says otherwise.
+const mockHolds = (u: Row, k: any) => u.publicKey === (k?.equals ?? k) || (k?.mode === 'insensitive' && u.publicKey.toLowerCase() === k.equals.toLowerCase())
 const mockDb: any = {
   user: {
-    findMany: async ({ where }: Row) => users.filter((u) => (where.OR ?? [where]).some((w: Row) => w.id?.in.includes(u.id) || u.publicKey === w.publicKey)),
+    findMany: async ({ where }: Row) => users.filter((u) => (where.OR ?? [where]).some((w: Row) => w.id?.in.includes(u.id) || mockHolds(u, w.publicKey))),
+    findFirst: async ({ where }: Row) => users.find((u) => mockHolds(u, where.publicKey)) ?? null,
     findUnique: async ({ where }: Row) => users.find((u) => u.publicKey === where.publicKey) ?? null,
   },
   commitmentPair: { findUnique: async ({ where }: Row) => pairs[where.id] ?? null },
@@ -87,6 +90,14 @@ describe("trade roles: different participants", () => {
     expect(await roleConflictsOf({ partyIds, arbiterRef: REF })).toEqual([])
   })
 
+  it("the account that decides is the one registered with the ruling key in lowercase, as the terms sign it", async () => {
+    const asked = async () => [await roleConflictsOf({ partyIds, arbiterRef: REF, operators: OPS }), await roleConflictsOf({ partyIds, arbiterRef: REF, scriptArbiter: { id: 'judge', agreed: true } })]
+    setKey('judge', REF.toUpperCase())
+    expect(await asked()).toEqual([['DECIDER_WITHOUT_ACCOUNT'], ['SCRIPT_ARBITER_NOT_AGREED']])
+    setKey('judge', REF)
+    expect(await asked()).toEqual([[], []])
+  })
+
   it("the refusal is 409 ROLE_CONFLICT and names no role", async () => {
     users = users.filter((u) => u.id !== 'judge')
     const e: any = await assertNoRoleConflict({ partyIds, arbiterRef: REF, operators: OPS }).catch((x) => x)
@@ -145,6 +156,15 @@ describe("open escrows that need attention (read-only)", () => {
   it("an escrow with nothing to report is not listed, and a closed one is not read", async () => {
     pairs.p = gen2Pair()
     escrows = [escrow('ok'), ...['COMPLETED', 'REFUNDED', 'SPLIT'].map((status) => escrow(status, { status, commitmentPairId: 'none' }))]
+    expect(await findings()).toEqual({})
+  })
+
+  it("lists an escrow whose ruling key's account was not registered in lowercase", async () => {
+    pairs.p = gen1Pair()
+    escrows = [escrow('e', { type: 'MULTISIG', participantKeys: [{ participantId: 'judge' }] })]
+    setKey('judge', REF.toUpperCase())
+    expect(await findings()).toEqual({ e: ['DECIDER_WITHOUT_ACCOUNT'] })
+    setKey('judge', REF)
     expect(await findings()).toEqual({})
   })
 
