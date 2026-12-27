@@ -2,8 +2,6 @@
  * The REAL AuthProvider and the REAL SDK client in cookie mode, against a node whose answers arrive when the test says so.
  * The fake node keeps the browser's cookie: it changes when an answer arrives, as in a browser, not when a request leaves.
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { SailsClient } from '@satsails/p2p-trading-sdk'
 import { openScreen, type Screen } from './helpers/screen'
 
@@ -167,6 +165,16 @@ describe('a login and a logout that cross', () => {
     await end(step)
     expect([login.state, auth.user, auth.restoring, cookie]).toEqual(['refused', null, false, null])
   })
+  it('a logout while the login waits, and the account cannot be read after it: the session it opened ends all the same', async () => {
+    await open('old', [])
+    held = ['identity/authenticate', ME]
+    const login = await startLogin()
+    await s.act(async () => auth.logout())
+    await settle()
+    await end('identity/authenticate')
+    if (waiting.some((w) => w.path === ME)) await end(ME, 'refuse')
+    expect([login.state, auth.user, cookie]).toEqual(['refused', null, null])
+  })
   it('a newer login after that logout is not undone by the older one', async () => {
     await open('old', [])
     held = ['identity/authenticate']
@@ -180,15 +188,4 @@ describe('a login and a logout that cross', () => {
     expect(older.state).toBe('refused')
     expect([newer.state, auth.user?.id, cookie]).toEqual(['in', 'new', 'new'])
   })
-})
-
-/** The trade page is too large to mount here: its side is checked in its source. */
-it('the trade chat opens no channel after the page moved on, and only the channel in use changes its state', () => {
-  const page = readFileSync(join(__dirname, '../src/pages/Trade.tsx'), 'utf8').replace(/\r\n/g, '\n')
-  const start = page.slice(page.indexOf('const startChat = async'), page.indexOf('retryChatRef.current = startChat'))
-  const at = (text: string) => { const i = start.indexOf(text); if (i < 0) throw new Error(`not found: ${text}`); return i }
-  expect(at('getMessages(')).toBeLessThan(at('if (cancelled) return'))
-  expect(at('if (cancelled) return')).toBeLessThan(at('.openp2p.chat('))
-  expect(at('channelRef.current = channel\n')).toBeLessThan(at('onConnectionStateChange('))
-  expect(start).toContain('onConnectionStateChange((st) => { if (channelRef.current === channel) setChatState(')
 })

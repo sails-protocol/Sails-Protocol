@@ -449,15 +449,16 @@ function TradeScreen() {
         if (!cancelled) setEscrow(e)
       }
 
+      if (cancelled) return // a newer load of this page has its own chat: an older one may not close it nor take over its retry
       if (user) {
         // b/s (just-fetched) rather than the `buyer`/`seller` state, which
         // hasn't re-rendered yet at this point in the same async run.
         const counterpartyPublicKeyHex = user.id === t.buyerId ? s.publicKey : user.id === t.sellerId ? b.publicKey : undefined
         const counterpartyId = user.id === t.buyerId ? t.sellerId : t.buyerId
         // Only the chat (history + live channel): a retry from the commitment step runs this again without reading the trade, the parties, their reputation or the escrow.
+        const closeChannel = () => { channelRef.current?.close(); channelRef.current = null }
         const startChat = async () => {
-        channelRef.current?.close()
-        channelRef.current = null
+        closeChannel()
         setCounterpartyOnline(null) // unknown again on every new trade/channel
 
         // getMessages() returns PaginatedMessages now (chat pagination,
@@ -472,6 +473,7 @@ function TradeScreen() {
 
         // Real WS chat (RFC-004/API_REFERENCE.md §5) — live NEW_MESSAGE
         // frames appended as they arrive, same channel used to send.
+        closeChannel() // a retry may have opened one while this history was read: only one stays open
         const channel = sailsClient.openp2p.chat(t.id)
         channel.onMessage((m) => setMessages((prev) => [...prev, toUiMessageFromEvent(m, b, s, keypair, counterpartyPublicKeyHex)]))
         // Live sync (Lote B): a status frame only triggers a read-only refetch
