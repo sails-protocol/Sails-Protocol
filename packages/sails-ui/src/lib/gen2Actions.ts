@@ -55,10 +55,8 @@ export async function startRound(d: StartDeps, kind: Gen2RoundKind, tradeId: str
 const pair = (v: unknown): v is Pair => Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'string')
 const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0
 
-/** Sends a checked answer to the node, once; false when none is waiting or it is not usable. The round is dropped only after the node accepts it. */
-export async function sendRoundAnswer(api: Gen2Api, storage: RoundStorage, escrowId: string): Promise<boolean> {
-  const round: StoredRound | undefined = loadRounds(storage).find((r) => r.request.escrowId === escrowId && r.answer)
-  if (!round) return false
+/** One answer to the node; false when it is not usable. The round is dropped only after the node accepts it. */
+async function sendOne(api: Gen2Api, storage: RoundStorage, escrowId: string, round: StoredRound): Promise<boolean> {
   const payload = round.answer?.payload
   if (!payload || typeof payload !== 'object') return false
   const x = round.extra ?? {}
@@ -81,4 +79,19 @@ export async function sendRoundAnswer(api: Gen2Api, storage: RoundStorage, escro
   }
   removeRound(storage, round)
   return true
+}
+
+/**
+ * Sends every checked answer waiting for this escrow, once each; false when there was none to send. One that fails or is not usable never holds
+ * back the others, and the recovery file (optional) goes last. Each failure is told to `onFailure`, and the first one is thrown at the end.
+ */
+export async function sendRoundAnswer(api: Gen2Api, storage: RoundStorage, escrowId: string, onFailure?: (round: StoredRound, error: unknown) => void): Promise<boolean> {
+  const waiting = loadRounds(storage).filter((r) => r.request.escrowId === escrowId && r.answer)
+  const failures: unknown[] = []
+  let sent = false
+  for (const round of [...waiting.filter((r) => r.kind !== 'deposit'), ...waiting.filter((r) => r.kind === 'deposit')]) {
+    try { sent = (await sendOne(api, storage, escrowId, round)) || sent } catch (e) { failures.push(e); onFailure?.(round, e) }
+  }
+  if (failures.length) throw failures[0]
+  return sent
 }

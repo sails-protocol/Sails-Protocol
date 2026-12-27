@@ -34,7 +34,7 @@ import { useAccountDispute } from '../lib/useAccountDispute'
 import { t } from '../i18n'
 
 export function Profile() {
-  const { user } = useAuth()
+  const { user, restoring } = useAuth()
   const dispute = useAccountDispute(user?.id)
   const [keyOpen, setKeyOpen] = useState(false)
   const [deckOpen, setDeckOpen] = useState(false)
@@ -50,8 +50,9 @@ export function Profile() {
     // `location.state.from` is unset), the same real return-path gap
     // OfferDetail.tsx's handleStartTrade() and Trade.tsx's own reconnect
     // button already close for their pages.
-    if (!user) navigate('/login', { state: { from: '/profile' } })
-  }, [user, navigate])
+    // A cookie session is still being asked of the node: nobody is signed out yet.
+    if (!user && !restoring) navigate('/login', { state: { from: '/profile' } })
+  }, [user, restoring, navigate])
 
   if (!user) return null
   const ratings = sellerRatings({ demoRatings: demoRatingsOf(user) }) // dev demo only; null for real data

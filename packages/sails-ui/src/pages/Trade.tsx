@@ -262,6 +262,7 @@ function TradeScreen() {
   const [buyer, setBuyer] = useState<User | null>(null)
   const [seller, setSeller] = useState<User | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [historyRead, setHistoryRead] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<'notFound' | 'failed' | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
@@ -408,6 +409,7 @@ function TradeScreen() {
     setPending({ status: 'none' })
     // Another trade's escrow must never show on this one (in-app navigation reuses this page).
     if (!refresh) { setEscrow(null); lastEscrowStatusRef.current = undefined }
+    if (!refresh) { setMessages([]); setHistoryRead(false) } // nor another trade's (or account's) conversation
     ;(async () => {
       let t: SdkTrade
       try {
@@ -464,7 +466,8 @@ function TradeScreen() {
         // route's own max (chat.routes.ts), requested explicitly rather
         // than falling back to its default 50 for a trade's full history.
         const history = await sailsClient.openp2p.getMessages(t.id, { limit: 100 }).catch(() => null)
-        if (!cancelled) setMessages((history?.items ?? []).map((m) => toUiMessage(m, b, s, keypair, counterpartyPublicKeyHex)))
+        // A failed read keeps the conversation of this trade on screen (another trade or account was already cleared above).
+        if (!cancelled && history) { setMessages(history.items.map((m) => toUiMessage(m, b, s, keypair, counterpartyPublicKeyHex))); setHistoryRead(true) }
 
         // Real WS chat (RFC-004/API_REFERENCE.md §5) — live NEW_MESSAGE
         // frames appended as they arrive, same channel used to send.
@@ -1506,6 +1509,7 @@ function TradeScreen() {
           <div id="trade-chat" className={cn('lg:min-h-0 lg:flex-1', chatOpen ? '' : 'hidden lg:block')}>
             <ChatWindow
               messages={messages}
+              historyRead={historyRead}
               currentUserId={user?.id}
               onSend={handleSend}
               connection={chatState}

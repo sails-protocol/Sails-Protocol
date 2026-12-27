@@ -97,7 +97,7 @@ export function OfferDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
-  const { user, keypair } = useAuth()
+  const { user, keypair, restoring } = useAuth()
   const [baseOffer, setOffer] = useState<OfferDetailView | null>(null)
   // The owner's own view of the signed version (CTO 2026-12-06): pending -> resend, expired or changed -> republish.
   const [ownerState, setOwnerState] = useState<OwnerEnvelope | null>(null)
@@ -279,6 +279,7 @@ export function OfferDetail() {
 
   const handleStartTrade = async () => {
     if (gen2Held) return
+    if (restoring) return // a cookie session is still being asked of the node: nobody is signed out yet
     if (!user) {
       // The sign-in opens in place with "Entre para continuar" and comes back to this offer (no error toast: not an error).
       // Carrega para onde voltar e o valor já digitado — sem isso o
@@ -455,7 +456,7 @@ export function OfferDetail() {
               {user && needsSigned && signed === null && <Alert tone="info" size="sm" className="mt-3">{t('offer.signed.checking')}</Alert>}
               {user && needsSigned && signed?.ok === false && <Alert tone="warning" size="sm" className="mt-3">{t(blockedKey(signed))}</Alert>}
               {user && needsSigned && signed?.ok === false && signed.kind === 'error' && <Button variant="outline" onClick={() => setSignedTick((n) => n + 1)} className="mt-2 min-h-11 text-sm">{t('trade.page.retry')}</Button>}
-              <Button onClick={handleStartTrade} loading={startingTrade} disabled={!hasAvailablePaymentMethod(offer) || gen2Held || (!!user && needsSigned && !signed?.ok)} variant={offer.side === 'SELL' ? 'buy' : 'sell'} className="mt-4 w-full min-h-10 touch:min-h-11">
+              <Button onClick={handleStartTrade} loading={startingTrade || restoring} disabled={!hasAvailablePaymentMethod(offer) || gen2Held || (!!user && needsSigned && !signed?.ok)} variant={offer.side === 'SELL' ? 'buy' : 'sell'} className="mt-4 w-full min-h-10 touch:min-h-11">
                 {startingTrade ? t('offer.ticket.starting') : t(offer.side === 'SELL' ? 'offer.ticket.buy' : 'offer.ticket.sell', { asset: ASSET_SHORT_LABELS[offer.asset] })}
               </Button>
             </Card>

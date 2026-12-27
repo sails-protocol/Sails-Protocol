@@ -78,4 +78,33 @@ describe("gen2 rounds: send the checked answer", () => {
     await expect(sendRoundAnswer(api({ proveKeyPossession: async () => { throw new Error('no') } }), s, 'e1')).rejects.toThrow()
     expect(loadRounds(s)).toHaveLength(1) // kept: it can be sent again
   })
+  it("every answer waiting goes in one pass; one that fails or is not usable holds back no other, and the optional recovery file goes last", async () => {
+    const s = store()
+    saveRound(s, answered('deposit', undefined, { txid: 'a', vout: 0 }))
+    saveRound(s, answered('possession', {}, { psbt: 'p' })) // unusable: it lost its challenge
+    saveRound(s, answered('policy', undefined, { publicDescriptorChecksum: 'sum' }))
+    saveRound(s, answered('destination', { address: 'bcrt1q' }, { psbt: 'p' }))
+    expect(await sendRoundAnswer(api(), s, 'e1')).toBe(true)
+    expect(calls.map((c) => c[0])).toEqual(['confirmPolicy', 'authorizeDestination', 'recordRecoveryFile'])
+    expect(loadRounds(s).map((r) => r.kind)).toEqual(['possession'])
+  })
+  it("the recovery file or an earlier answer failing: the others still reach the node, only the failed one stays, and the failure is told", async () => {
+    const s = store()
+    saveRound(s, answered('deposit', undefined, { txid: 'a', vout: 0 }))
+    saveRound(s, answered('policy', undefined, { publicDescriptorChecksum: 'sum' }))
+    saveRound(s, answered('destination', { address: 'bcrt1q' }, { psbt: 'p' }))
+    const no = async () => { throw new Error('policy no') }
+    const file = async () => { throw new Error('file no') }
+    const failed: string[] = []
+    await expect(sendRoundAnswer(api({ confirmPolicy: no, recordRecoveryFile: file }), s, 'e1', (r) => failed.push(r.kind))).rejects.toThrow('policy no')
+    expect(calls.map((c) => c[0])).toEqual(['authorizeDestination'])
+    expect(failed).toEqual(['policy', 'deposit'])
+    expect(loadRounds(s).map((r) => r.kind)).toEqual(['deposit', 'policy'])
+  })
+  it("another escrow's answer is never sent from here", async () => {
+    const s = store()
+    saveRound(s, answered('policy', undefined, {}))
+    expect(await sendRoundAnswer(api(), s, 'e2')).toBe(false)
+    expect(calls).toHaveLength(0)
+  })
 })

@@ -105,7 +105,7 @@ describe('a node that refuses the payment mark (canMark false)', () => {
       expect(s.action.primary).toBeUndefined()
       expect(JSON.stringify(s.action)).not.toMatch(/marcar|marque/i)
     }
-    expect(panel).toContain('markPaymentOpen(next, role, agreement, proceed, refundRecorded) && !markRefused && (')
+    expect(panel).toContain('markPaymentOpen(next, role, agreement, proceed, refundRecorded) && !markRefused && !payShut && (')
     expect(panel).toContain('const payHeld = steps?.allowed?.canPay === false || markRefused')
     expect(panel).toContain("(myRole?.next === 'mark-payment' && markRefused)") // nor is it shown as the buyer's turn
   })
@@ -146,8 +146,8 @@ describe('a node that refuses the payment mark (canMark false)', () => {
     expect(at("'escrow.action.refundStarted.alreadyPaid'")).toBeLessThan(at("open('spend')"))
     expect(at("open('spend')")).toBeLessThan(at('            </>'))
     // "Follow with the payment" and its text are gone with the mark refused.
-    expect(box).toContain("{!payHeld && <p className=\"text-sm text-brand-text-secondary\">{t('escrow.refund.decide.pay')}</p>}")
-    expect(box).toMatch(/\{!payHeld && <Button [^\n]*followWithPayment\(\)/)
+    expect(box).toContain("{!payHeld && !refundWaiting && <p className=\"text-sm text-brand-text-secondary\">{t('escrow.refund.decide.pay')}</p>}")
+    expect(box).toMatch(/\{!payHeld && !refundWaiting && <Button [^\n]*followWithPayment\(\)/)
   })
   it('each reason has its own text under the same title, in the five languages, and none tells anyone to mark the payment', () => {
     const says = (g: TradeStateInput['payGate']) => deriveTradeState(buyer(g)).action

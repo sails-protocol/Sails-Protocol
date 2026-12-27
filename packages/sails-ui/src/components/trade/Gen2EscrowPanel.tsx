@@ -9,9 +9,9 @@ import type { EscrowStepsView } from '@satsails/p2p-trading-sdk'
 import { escrowSigningFragment } from '../../../../sails-sdk/src/modules/escrow-signing-transport'
 import { sailsClient } from '../../lib/sailsClient'
 import { depositTotalParts, depositTotalValid } from '../../lib/depositTotal'
-import { afterFailedRead, afterSuccessfulRead, bindOpen, gen2View, isReleaseSpend, isTerminalStatus, nodeActors, payGate, paymentLine, spendActionKey, decisionAgainstMe, dueSpend, markPaymentOpen, markRefusal, recoveryUi, refundAgreement, refundDecision, refundHeld, releaseCheckOpen, type RefundSigning, releaseIsFinal, roundObsolete, REFUND_SELECTION, signedSpendCount, spendSelection, spendTurn, waitsForOtherDestination, waitsForPayment, type Gen2Next, type Gen2Steps } from '../../lib/gen2Steps'
+import { afterFailedRead, afterSuccessfulRead, bindOpen, gen2View, isReleaseSpend, isTerminalStatus, nodeActors, payGate, shownPayGate, paymentLine, spendActionKey, decisionAgainstMe, dueSpend, markPaymentOpen, markRefusal, recoveryUi, refundAgreement, refundDecision, refundHeld, releaseCheckOpen, type RefundSigning, releaseIsFinal, roundObsolete, REFUND_SELECTION, signedSpendCount, spendSelection, spendTurn, waitsForOtherDestination, waitsForPayment, type Gen2Next, type Gen2Steps } from '../../lib/gen2Steps'
 import { sendRoundAnswer, startRound, type Gen2Api } from '../../lib/gen2Actions'
-import { loadRounds, removeRound, type Gen2RoundKind } from '../../lib/gen2Return'
+import { loadRounds, removeRound, type Gen2RoundKind, type StoredRound } from '../../lib/gen2Return'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Alert } from '../ui/alert'
@@ -74,12 +74,23 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
 
   // The last read of the steps failed, by any path (timer, button, after an action): what is on screen is an older answer.
   const [readFailed, setReadFailed] = useState(false)
+  // Several paths read at once (timer, page change, button, return from the signer) and the answers can arrive in another order: each read takes
+  // its turn when it starts, and one that ends after a later read has already ended changes nothing on screen, whether it answered or failed.
+  const readsStarted = useRef(0)
+  const lastSettled = useRef(0)
+  /** The node's answer, or null when a later read already ended: that one speaks for this one too, and its failure is no news. */
   const read = useCallback(async () => {
+    const turn = ++readsStarted.current
+    const inOrder = () => { if (turn <= lastSettled.current) return false; lastSettled.current = turn; return true }
     try {
       const fresh = await sailsClient.settlement.getSteps(escrowId)
+      if (!inOrder()) return null
       setSteps(fresh); setReadFailed(false); setMessage((m) => afterSuccessfulRead(m, t('escrow.gen2.checkUnavailable')))
       return fresh
-    } catch (e) { setReadFailed(true); throw e }
+    } catch (e) {
+      if (!inOrder()) return null
+      setReadFailed(true); throw e
+    }
   }, [escrowId])
 
   // `quiet`: a background read never replaces what is on screen with an error line.
@@ -107,8 +118,14 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
       let failed = false
       let failure: unknown
       let answered = false
-      try { answered = await sendRoundAnswer(api, sessionStorage, escrowId) } catch (e) { failed = true; failure = e }
+      const refused: Array<{ round: StoredRound; error: unknown }> = []
+      const waiting = () => loadRounds(sessionStorage).filter((r) => r.request.escrowId === escrowId && r.answer).length
+      const before = waiting()
+      try { answered = await sendRoundAnswer(api, sessionStorage, escrowId, (round, error) => refused.push({ round, error })) } catch (e) { failed = true; failure = e }
+      const someAccepted = waiting() < before
       answered = answered || failed
+      // The node may have changed with that answer: whatever was read before it, on screen or still on its way, no longer counts.
+      if (answered) { lastSettled.current = readsStarted.current; setSteps(null) }
       try { await refresh() } finally { setReturning(false) } // whatever the read does, the panel never stays blank
       if (answered) { setFocusSection(true); if (!failed) { setReturnedNote(''); window.setTimeout(() => setReturnedNote(t('escrow.gen2.returned')), 50) } } // emptied first: the same text set twice in a row is not announced twice // back from the signer: land on this step, not at the top of the page, and say so
       if (failed) {
@@ -117,10 +134,13 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
         const next = s?.roles.find((r) => r.role === role)?.next as Gen2Next | undefined
         const stale = next ? loadRounds(sessionStorage).filter((r) => r.request.escrowId === escrowId && r.answer && roundObsolete(r.kind, next)) : []
         stale.forEach((r) => removeRound(sessionStorage, r))
-        if (!stale.length) {
-          // The node's own code says why (the payment was marked first, the refund no longer stands): say that, and drop an answer that can never be accepted.
-          if (isFinalRoundRefusal(failure)) loadRounds(sessionStorage).filter((r) => r.request.escrowId === escrowId && r.answer).forEach((r) => removeRound(sessionStorage, r))
-          setMessage(roundFailureText(failure, s?.spend?.seen === true)); setFocusMessage(true); setFocusSection(false)
+        if (stale.length) void refresh(true) // that answer no longer waits: what it kept closed follows the node again
+        const left = refused.filter((x) => !stale.some((r) => r.kind === x.round.kind))
+        if (left.length || !refused.length) {
+          // The node's own code says why (the payment was marked first, the refund no longer stands): say that, and drop an answer that can never be accepted (only that one).
+          left.filter((x) => isFinalRoundRefusal(x.error)).forEach((x) => removeRound(sessionStorage, x.round))
+          failure = left[0]?.error ?? failure
+          setMessage(roundFailureText(failure, s?.spend?.seen === true, someAccepted)); setFocusMessage(true); setFocusSection(false)
         }
       }
     })()
@@ -156,9 +176,15 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
   const heldText = held && (held === 'now' ? t('escrow.refund.heldNow') : t(shownAgreement === 'continue' ? 'escrow.refund.heldSignUntil' : 'escrow.refund.heldUntil', { date: formatDateTime(held.until) }))
   const refusal = markRefusal(myRole?.next, steps?.allowed, refundSigning)
   const decision = refundDecision(steps?.allowed)
-  const step = payGate(role, steps?.status, myRole?.next as Gen2Next | undefined, agreement, proceed, refundRecorded, steps?.allowed?.canPay, steps?.allowed?.canMark)
+  // The buyer signed the refund and the node has not confirmed it: the answer waits in this tab and goes again on reload, so nothing here may lead to a payment.
+  const refundWaiting = role === 'BUYER' && steps?.status !== 'PAYMENT_PENDING' && loadRounds(sessionStorage).some((r) => r.request.escrowId === escrowId && r.kind === 'spend' && !!r.answer)
+  const payShut = readFailed || refundWaiting
+  const nodeStep = payGate(role, steps?.status, myRole?.next as Gen2Next | undefined, agreement, proceed, refundRecorded, steps?.allowed?.canPay, steps?.allowed?.canMark)
+  const step = shownPayGate(nodeStep, { role, steps: steps?.status, page: escrowStatus, readFailed, refundWaiting })
   const gate = step === 'blocked' && refusal ? refusal : step
   useEffect(() => { if (steps && !returning) onPayGate?.(gate) }, [steps, gate, onPayGate, returning])
+  // No steps to show and the read failed: the page never keeps a gate opened by an earlier answer.
+  useEffect(() => { if (!steps && readFailed && !returning) onPayGate?.(gate) }, [steps, readFailed, gate, onPayGate, returning])
   // A step the node lists but does not take now is nobody's turn: the plan of an earlier decision, or a payment mark it refuses.
   const spendMine = !!steps && !!myRole && spendTurn(steps.status, role, myRole.next as Gen2Next, signedSpendCount(myRole.signed), steps)
   const idle = (myRole?.next === 'sign-spend' && !spendMine) || (myRole?.next === 'mark-payment' && markRefused)
@@ -216,7 +242,8 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
   const followWithPayment = async () => {
     setCheckingPay(true)
     try {
-      const fresh = await read()
+      const fresh = await read() ?? await read() // null: a later read ended first, so ask once more; the choice never rests on an answer that was set aside
+      if (!fresh) { setMessage(t('escrow.gen2.checkUnavailable')); return }
       if (refundAgreement(fresh.status, role, fresh.roles.find((r) => r.role === role), (fresh as { refundSigning?: RefundSigning }).refundSigning) === 'decide') {
         setProceed(true)
         window.setTimeout(() => { const el = document.getElementById('payment-instructions'); el?.scrollIntoView({ block: 'center' }); el?.focus() }, 300)
@@ -254,7 +281,7 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
           <Button onClick={() => void act(() => sailsClient.settlement.lock(escrowId))} loading={busy} className="min-h-11 whitespace-normal">{t('escrow.gen2.deposit.confirm.action')}</Button>
         </>
       )}
-      {next && markPaymentOpen(next, role, agreement, proceed, refundRecorded) && !markRefused && (
+      {next && markPaymentOpen(next, role, agreement, proceed, refundRecorded) && !markRefused && !payShut && (
         <>
           <p className="text-sm text-brand-text-secondary">{t('escrow.gen2.markPaid.hint')}</p>
           <p className="text-sm text-brand-text">{t(markPaidNoteKey(paymentMethod))}</p>
@@ -263,7 +290,7 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
       )}
       {next && waitsForPayment(next, role) && !refundRecorded && <p role="status" className="text-sm text-brand-text-secondary">{t('escrow.gen2.markPaid.waiting')}</p>}
       {(() => { const r = refusalFromNode(steps.spendFee, steps.depositRefusal); const keys = r ? refusalKeys(r) : []; return keys.length > 0 ? <Alert tone="warning" live>{keys.map((k) => t(k as MessageKey)).join(' ')}</Alert> : null })()}
-      {view.chainCheckUnavailable && <p role="status" className="text-sm text-brand-text-secondary">{t('escrow.gen2.checkUnavailable')}</p>}
+      {(view.chainCheckUnavailable || (readFailed && role === 'BUYER' && steps.status === 'FUNDS_LOCKED' && message !== t('escrow.gen2.checkUnavailable'))) && <p role="status" className="text-sm text-brand-text-secondary">{t('escrow.gen2.checkUnavailable')}</p>}
       {view.otherSpend !== 'none' && <p role="status" className="text-sm text-brand-text">{view.otherSpend === 'recorded' ? t(view.buyerRefund ? 'escrow.gen2.spend.recordedBuyerRefund' : recordedKey) : view.otherSpend === 'unavailable' ? t(view.buyerRefund ? 'escrow.gen2.spend.unavailableBuyerRefund' : unavailableKey) : view.otherSpend === 'other' ? t('escrow.gen2.spendSent') : view.otherSpendProgress ? t('escrow.gen2.refundSentProgress', { n: view.otherSpendProgress.confirmations, required: view.otherSpendProgress.required }) : t('escrow.gen2.refundSent')} {(view.otherSpend === 'refund' || view.otherSpend === 'other') && view.txids.release && <span className="font-mono [overflow-wrap:anywhere]">{t('escrow.gen2.txid')}: {view.txids.release}</span>}</p>}
       {view.release !== 'none' && <p role="status" className="text-sm text-brand-text">{view.release === 'confirmed' ? t('escrow.gen2.release.confirmed') : view.release === 'recorded' ? t(recordedKey) : view.release === 'unavailable' ? t(unavailableKey) : view.releaseFinalizing ? t('escrow.gen2.release.finalizing') : view.releaseProgress ? t('escrow.gen2.releasedProgress', { n: view.releaseProgress.confirmations, required: view.releaseProgress.required }) : t('escrow.gen2.released')} {(view.release === 'sent' || view.release === 'confirmed') && view.txids.release && <span className="font-mono [overflow-wrap:anywhere]">{t('escrow.gen2.txid')}: {view.txids.release}</span>}</p>}
       {/* The way to report a case stays in sight in every spend state (sent, recorded, not readable): never only after a refusal. */}
@@ -315,8 +342,8 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
               <Button onClick={() => void open('spend')} loading={busy} className="min-h-11 self-start whitespace-normal">{t('escrow.refund.decide.action')}</Button>
             </>
           )}
-          {!payHeld && <p className="text-sm text-brand-text-secondary">{t('escrow.refund.decide.pay')}</p>}
-          {!payHeld && <Button variant="outline" loading={checkingPay} onClick={() => void followWithPayment()} className="min-h-11 self-start whitespace-normal">{t('escrow.refund.decide.payAction')}</Button>}
+          {!payHeld && !refundWaiting && <p className="text-sm text-brand-text-secondary">{t('escrow.refund.decide.pay')}</p>}
+          {!payHeld && !refundWaiting && <Button variant="outline" loading={checkingPay} onClick={() => void followWithPayment()} className="min-h-11 self-start whitespace-normal">{t('escrow.refund.decide.payAction')}</Button>}
           {decision !== 'closed' && <p className="text-caption text-brand-text-muted">{t('escrow.refund.decide.window')}</p>}
         </div>
       )}

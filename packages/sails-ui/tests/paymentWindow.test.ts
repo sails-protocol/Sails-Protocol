@@ -46,10 +46,10 @@ describe('the node says not to pay now (canPay false)', () => {
   it("the panel reads both answers from the node and the page passes the reason on", () => {
     const src = (f: string) => readFileSync(join(__dirname, '../src', f), 'utf8')
     expect(src('components/trade/Gen2EscrowPanel.tsx')).toContain('agreement, proceed, refundRecorded, steps?.allowed?.canPay, steps?.allowed?.canMark)')
-    expect(src('components/trade/Gen2EscrowPanel.tsx')).toContain('markPaymentOpen(next, role, agreement, proceed, refundRecorded) && !markRefused && (')
+    expect(src('components/trade/Gen2EscrowPanel.tsx')).toContain('markPaymentOpen(next, role, agreement, proceed, refundRecorded) && !markRefused && !payShut && (')
     // With a refund request open and no payment allowed, the panel offers the mark and not 'follow with the payment'.
     expect(src('components/trade/Gen2EscrowPanel.tsx')).toContain('const proceed = chosePayment || payHeld')
-    expect(src('components/trade/Gen2EscrowPanel.tsx')).toContain('{!payHeld && <Button variant="outline" loading={checkingPay} onClick={() => void followWithPayment()}')
+    expect(src('components/trade/Gen2EscrowPanel.tsx')).toContain('{!payHeld && !refundWaiting && <Button variant="outline" loading={checkingPay} onClick={() => void followWithPayment()}')
     expect(src('pages/Trade.tsx')).toContain("payOnHold={state.instructions === 'hidden' && ['hold', 'blocked', 'unproven', 'refundSigned', 'signedByMe'].includes(gen2PayGate)}")
     expect(src('components/trade/PaymentInstructions.tsx')).toContain("payOnHold ? 'trade.payment.hiddenOnHold'")
   })

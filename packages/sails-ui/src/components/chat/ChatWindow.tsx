@@ -42,6 +42,8 @@ interface Props {
   /** The trade is still open: the fixed line about staying in this chat shows above the message box. */
   keepHere?: boolean
   messages: Message[]
+  /** The saved history of this trade was read at least once: until then nothing says which messages are older than the one being sent. */
+  historyRead: boolean
   currentUserId?: string
   // true only when the message really went out; on false the text stays in the box.
   onSend: (content: string) => boolean
@@ -64,7 +66,7 @@ interface Props {
 }
 
 export function ChatWindow({
-  messages, currentUserId, onSend, connection, onRetry,
+  messages, historyRead, currentUserId, onSend, connection, onRetry,
   encryptionEnabled, onToggleEncryption, encryptionAvailable,
   counterpartyName, counterpartyOnline, keepHere,
 }: Props) {
@@ -82,13 +84,16 @@ export function ChatWindow({
   const [pending, setPending] = useState<Pending[]>([])
   const keyRef = useRef(0)
   const lastMineRef = useRef<ReadonlySet<string> | null>(null)
+  const historyReadRef = useRef(historyRead)
 
-  // A new message from me confirms the pending one with the same text, never another.
+  // A new message from me confirms the pending one with the same text, never another. The first saved history only records what is there: it can
+  // bring an older message with the same text, which is no proof that the waiting one arrived.
   useEffect(() => {
-    const previous = lastMineRef.current
+    const previous = historyRead === historyReadRef.current ? lastMineRef.current : null
+    historyReadRef.current = historyRead
     lastMineRef.current = mineIds(messages, currentUserId)
     setPending((p) => onMine(p, previous, messages, currentUserId))
-  }, [messages, currentUserId])
+  }, [messages, historyRead, currentUserId])
 
   // The connection dropped: whatever was still waiting for its echo is unconfirmed, never silently lost.
   useEffect(() => {

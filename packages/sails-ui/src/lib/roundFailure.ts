@@ -16,5 +16,5 @@ export const isFinalRoundRefusal = (err: unknown): boolean => typeof codeOf(err)
 // The answer stays in this tab and is sent again when the page loads; the node takes a repeated one.
 const isUnconfirmed = (err: unknown): boolean => codeOf(err) === 'TRANSPORT_ERROR' || Number((err as { statusCode?: unknown } | null)?.statusCode) >= 500
 
-/** `spendSeen`: the last steps read had spend.seen true (it picks the "sent" text for GEN2_SPEND_RECORDED; never "sent" otherwise). */
-export const roundFailureText = (err: unknown, spendSeen = false): string => isKnownRoundRefusal(err) ? errorMessage(err, t('escrow.gen2.sendFailed'), spendSeen) : t(isUnconfirmed(err) ? 'escrow.gen2.sendUnconfirmed' : 'escrow.gen2.sendFailed')
+/** `someAccepted`: another answer sent with it was accepted, so "nothing was changed" would be false. `spendSeen`: the last steps read had spend.seen true (it picks the "sent" text for GEN2_SPEND_RECORDED; never "sent" otherwise). */
+export const roundFailureText = (err: unknown, spendSeen = false, someAccepted = false): string => isKnownRoundRefusal(err) ? errorMessage(err, t('escrow.gen2.sendFailed'), spendSeen) : t(isUnconfirmed(err) || someAccepted ? 'escrow.gen2.sendUnconfirmed' : 'escrow.gen2.sendFailed')

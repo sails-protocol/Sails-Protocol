@@ -27,7 +27,9 @@ describe('the "could not check" notice leaves when a read works again', () => {
 
   it('both the Atualizar read (refresh) and the background poll call it', () => {
     // One read for every path: the only place that puts the node's steps on screen, and it takes the notice away.
-    expect(panel.match(/setSteps\(/g)).toHaveLength(1)
+    // (`setSteps(null)` only takes away what was read before an answer from the signer).
+    expect(panel.match(/setSteps\((?!null\))/g)).toHaveLength(1)
+    expect(panel.match(/setSteps\(null\)/g)).toHaveLength(1)
     const read = panel.slice(panel.indexOf('const read = useCallback('), panel.indexOf('const refresh = useCallback('))
     expect(read).toContain('const fresh = await sailsClient.settlement.getSteps(escrowId)')
     expect(read.split('\n').find((l) => l.includes('setSteps(fresh)'))).toContain("afterSuccessfulRead(m, t('escrow.gen2.checkUnavailable'))")

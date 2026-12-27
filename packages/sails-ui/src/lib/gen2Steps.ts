@@ -310,6 +310,18 @@ export function payGate(role: string, status: string | undefined, next: Gen2Next
   return next === 'wait-for-other-destination' || next === undefined ? 'other' : 'wait'
 }
 
+/**
+ * What the page may show the buyer from that gate. The payment opens only on the node's last answer: after a failed read, or while a refund
+ * the buyer signed waits in this tab for the node, it is closed; and when the page and the steps disagree about the funds being locked, one of
+ * the two is older, so nobody is guided until they agree.
+ */
+export function shownPayGate(gate: PayGate, now: { role: string; steps: string | undefined; page: string | undefined; readFailed: boolean; refundWaiting: boolean }): PayGate {
+  if (now.role !== 'BUYER' || (now.steps && now.steps !== 'FUNDS_LOCKED' && now.page !== 'FUNDS_LOCKED')) return gate
+  if (now.refundWaiting && (gate === 'open' || gate === 'hold' || gate === 'choose')) return 'blocked'
+  if (now.readFailed && (gate === 'open' || gate === 'hold')) return 'blocked'
+  return now.page === 'FUNDS_LOCKED' && now.steps !== 'FUNDS_LOCKED' ? 'wait' : gate
+}
+
 const ACTIONABLE: Gen2Next[] = ['register-key', 'prove-possession', 'confirm-descriptor', 'authorize-destination', 'request-spend', 'sign-spend', 'bind-deposit', 'mark-payment']
 /** The parties the node itself asks to act now (its next step for that role is something the person does). Never deduced from the status. */
 export function nodeActors(roles: readonly { role: string; next: string }[]): Array<'buyer' | 'seller'> {
