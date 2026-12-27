@@ -17,13 +17,14 @@ import { TradesTabs } from '../components/layout/TradesTabs'
 import { TRADES_ROUTES } from '../components/layout/navMatch'
 import { cn } from '../lib/utils'
 import { sailsClient } from '../lib/sailsClient'
-import { formatAmount, formatDateTime } from '../lib/format'
+import { formatDateTime } from '../lib/format'
 import { ASSET_LABELS, ASSET_SHORT_LABELS } from '../lib/labels'
 import { errorMessage } from '../lib/errors'
 import { formatPrice } from '../lib/currency'
 import type { Offer, OfferStatus, User } from '../types'
 import { demoHooks } from '../lib/demoHooks'
-import { t } from '../i18n'
+import { getLocale, t } from '../i18n'
+import { limitsDisplay } from '../lib/offerAmount'
 
 // Moved here from Profile.tsx unchanged (2026-11-20, DECISIONS.md "Reorganização pela visão do usuário"):
 // "Minhas ofertas" is a Trades tab now; Perfil renders the same section, so nothing left either screen.
@@ -195,7 +196,7 @@ export function MyOffersSection({ user, className }: { user: User; className?: s
                       {/* priceUsd is a USD value: always formatted as USD, never with the offer's fiat symbol. */}
                       <span className="text-sm font-medium text-brand-text tabular-nums">{formatPrice(o.priceUsd, 'USD')}</span>
                       <span className="text-body-sm text-brand-text-secondary tabular-nums">
-                        {formatAmount(o.minAmount)} – {formatAmount(o.maxAmount)} {ASSET_SHORT_LABELS[o.asset]}
+                        {limitsDisplay(o.minAmount, o.maxAmount, o.asset, ASSET_SHORT_LABELS[o.asset], getLocale()).text}
                       </span>
                       <span><OfferStatusBadge status={o.status} /></span>
                       <span className="text-xs text-brand-text-muted tabular-nums basis-full xl:basis-auto"><span className="xl:hidden">{t('trades.offers.col.created')} </span>{formatDateTime(o.createdAt)}</span>

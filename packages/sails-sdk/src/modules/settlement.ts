@@ -282,6 +282,12 @@ export interface EscrowStepsView {
   depositMismatch?: { expectedSats: string; seenSats: string[] } | null;
   /** Before the deposit is bound: "detected" (an output of exactly the escrow amount, not yet confirmed), "confirmed" (confirmed, not yet bound), or null. */
   depositObserved?: "detected" | "confirmed" | null;
+  /**
+   * True when the node could not read the deposit address now, before a deposit is bound: `depositObserved` and
+   * `depositMismatch` are then empty because nothing was read, not because nothing is there. Do not show the address or
+   * say "no deposit" meanwhile. Absent on nodes older than this field.
+   */
+  depositCheckUnavailable?: boolean;
   funded: { txid: string; vout: number } | null;
   /**
    * The complete spend recorded for this escrow. `seen`: the network shows the deposit spent by exactly this txid; only

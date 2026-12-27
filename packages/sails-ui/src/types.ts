@@ -186,6 +186,10 @@ export interface User {
   reputationScore: number
   totalTrades: number
   disputeCount: number
+  /** The node's dispute metric (optional: an older node does not send it). */
+  disputedTrades?: number | null
+  disputeBase?: number | null
+  disputeRateByTrade?: number | null
   totalVolumeBtc: number
   verified: boolean
   createdAt: string

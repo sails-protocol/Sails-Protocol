@@ -65,7 +65,8 @@ export default defineConfig({
   // forces the same esbuild pre-bundling path every other dependency
   // already gets.
   optimizeDeps: {
-    include: ['@satsails/p2p-trading-sdk'],
+    // Both SDK entries in one pre-bundle, so they share one chunk and one escrow chain registry.
+    include: ['@satsails/p2p-trading-sdk', '@satsails/p2p-trading-sdk/bitcoin'],
   },
   server: {
     // Falls back to 5173 for a plain `npm run dev -w @sails/ui` (no env

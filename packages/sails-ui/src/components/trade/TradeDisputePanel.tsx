@@ -18,7 +18,8 @@
  * backend's appeal view it is never offered (on Day 0 the nó Sails refuses it). The ruling shows only its
  * result and date; no justification field exists.
  */
-import { useState, type ReactNode } from 'react'
+import { disputeReasonTitle } from '../../lib/disputeReasonTitle'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Dispute } from '@satsails/p2p-trading-sdk'
 import { Button } from '../ui/button'
 import { Textarea } from '../ui/textarea'
@@ -41,6 +42,11 @@ interface Props {
   evidenceNote: string
   /** Maps a participant id to a role label ("Você", "Comprador", ...). */
   partyLabel: (participantId: string) => string
+  /** The "opened by" phrase with its preposition ("por você", "pelo vendedor"). */
+  openedByLabel: (participantId: string | null | undefined) => string
+  /** Set right after this person opened the dispute: the form is gone, so the focus moves to this region. */
+  focusOnOpen?: boolean
+  onFocused?: () => void
   onEvidenceNoteChange: (value: string) => void
   onSubmitEvidence: () => void
   onContestAutoResolution: () => void
@@ -84,13 +90,15 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export function TradeDisputePanel({
-  dispute, isBuyer, isSeller, acting, evidenceNote, partyLabel,
+  dispute, isBuyer, isSeller, acting, evidenceNote, partyLabel, openedByLabel, focusOnOpen, onFocused,
   onEvidenceNoteChange, onSubmitEvidence, onContestAutoResolution, onAppeal, turnLabel, children,
   appealView, demo, notice, escrowStatus, onDeadlinePassed, onRetryAppealView, onRetryRefresh,
 }: Props) {
   const isParty = isBuyer || isSeller
   // Shared `acting`: the clicked action shows loading, the others are blocked (lib/busy.ts).
   const [running, setRunning] = useState<string | null>(null)
+  const regionRef = useRef<HTMLElement>(null)
+  useEffect(() => { if (focusOnOpen) { regionRef.current?.focus(); onFocused?.() } }, [focusOnOpen]) // eslint-disable-line react-hooks/exhaustive-deps
   const run = (key: string, fn: () => void) => () => { setRunning(key); fn() }
   const resolved = dispute.status === 'RESOLVED'
   // One reading of Dispute.evidence for the trade page and the arbiter console (SDK descriptor field: `uri`).
@@ -98,12 +106,12 @@ export function TradeDisputePanel({
   const terminal = escrowStatus ? ESCROW_TERMINAL[escrowStatus] : undefined
 
   return (
-    <section aria-label={t('trade.dispute.label')} className="rounded-lg border border-brand-border-subtle bg-brand-surface p-4 space-y-3">
+    <section ref={regionRef} tabIndex={-1} aria-label={t('trade.dispute.label')} className="rounded-lg border border-brand-border-subtle bg-brand-surface p-4 space-y-3">
       {resolved ? (
         <p className="text-sm font-semibold text-brand-text">{t('trade.dispute.resolved')}</p>
       ) : (
         <Alert tone="danger" live icon={AlertTriangle} className="text-sm">
-          {withStrong(t('trade.dispute.openedBy', { date: formatDateTime(dispute.createdAt) }), '{party}', partyLabel(dispute.openedBy))}
+          {withStrong(t('trade.dispute.openedBy', { date: formatDateTime(dispute.createdAt) }), '{party}', openedByLabel(dispute.openedBy))}
         </Alert>
       )}
       <p className="flex flex-wrap items-center gap-2 text-caption text-brand-text-secondary">
@@ -121,7 +129,8 @@ export function TradeDisputePanel({
       )}
       {children}
 
-      <Section title={t('trade.dispute.reason')}>
+      {/* The other party reads a reason it did not write: say who wrote it. */}
+      <Section title={disputeReasonTitle(dispute.openedBy, partyLabel)}>
         <p className="whitespace-pre-line [overflow-wrap:anywhere]">{dispute.reason}</p>
       </Section>
 

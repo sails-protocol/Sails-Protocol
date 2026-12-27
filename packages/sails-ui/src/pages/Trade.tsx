@@ -1,3 +1,4 @@
+import { isBankMethod, markPaidNoteKey, releaseCheckKeys } from '../lib/paymentCheck'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useNavigate, useLocation } from 'react-router'
 import { toast as appToast } from '../components/ui/toast'
@@ -13,11 +14,14 @@ import { classifySigningWatchError, classifyPendingTransactionError } from '../l
 import { checkMultisigPending, MultisigSigningIntentError } from '../lib/multisigSigningIntent'
 import { assertOwnDestination } from '../lib/signingDestination'
 import { deriveSigningRequest, roundSnapshotChanged, signingActionLabel, unknownSignerLabel, type RoundSnapshot, type SigningVerification } from '../lib/signingRequest'
-import { sailsClient } from '../lib/sailsClient'
+import { sailsClient, GEN2_RAIL } from '../lib/sailsClient'
+import { disputeFieldsOf } from '../lib/reputation'
 import { chatSendMode, toUiMessage, toUiMessageFromEvent } from '../lib/tradeMessages'
 import { EscrowCountdown } from '../components/trade/EscrowCountdown'
 import { CurrentActionCard } from '../components/trade/CurrentActionCard'
 import { CommitmentStep } from '../components/trade/CommitmentStep'
+import { commitmentGate } from '../lib/commitmentGate'
+import { requestUnlock } from '../lib/unlockRequest'
 import { canSignCommitment, committedDestination, livePair, readSigned, destinationLines } from '../lib/commitment'
 import { Alert } from '../components/ui/alert'
 import { runTradeAction, toastWhile } from '../lib/tradeAction'
@@ -30,11 +34,14 @@ import { PaymentInstructions } from '../components/trade/PaymentInstructions'
 import { PayoutAddressForm } from '../components/trade/PayoutAddressForm'
 import { FundingInstructionCard } from '../components/trade/FundingInstructionCard'
 import { EscrowDepositsSection } from '../components/trade/EscrowDepositsSection'
+import { Gen2EscrowPanel } from '../components/trade/Gen2EscrowPanel'
+import { SpendReportChannel } from '../components/trade/SpendReportChannel'
 import { depositsReadShown } from '../lib/depositStatus'
 import { deriveFundingInstruction, deriveFundingRecordRows, lockRefusalMessage } from '../lib/fundingInstruction'
-import { batonLabel, awaitsEscrow, canCancelTrade, custodyModelLabel, deriveTradeState, ESCROW_STATE_LABEL, payoutTxLabel } from '../lib/tradeState'
+import { batonLabel, awaitsEscrow, canCancelTrade, custodyModelLabel, deriveTradeState, ESCROW_STATE_LABEL, payoutTxLabel, assetLabelKey, payLabelKey, receiveLabelKey } from '../lib/tradeState'
 import { TradeParties } from '../components/trade/TradeParties'
 import { TradeDisputePanel } from '../components/trade/TradeDisputePanel'
+import { disputeOpenedByKey } from '../lib/disputeReasonTitle'
 import type { DisputeNotice } from '../components/trade/DisputeAppealBlock'
 import { deriveAppealBlock, parseAppealView, submitFailure, type AppealViewState } from '../lib/disputeAppeal'
 import { demoAppealViewOf, demoFeeBreakdownOf, isDemoMode } from '../lib/demoMarkers'
@@ -60,6 +67,7 @@ import { AssetNetworkLabel } from '../components/ui/AssetIcon'
 import { getLocale, t } from '../i18n'
 import { FaqLink } from '../components/faq/FaqLink'
 import { protocolFeeRateLabel } from '../lib/faq'
+import { escrowTypeToCreate } from '../lib/gen2Create'
 import { FeeBreakdown } from '../components/ui/FeeBreakdown'
 import { SimulatedBadge } from '../components/ui/SimulatedBadge'
 import { AsideResizer, useTradeAsideWidth } from '../components/trade/AsideResizer'
@@ -110,7 +118,9 @@ function toParticipantUser(
     // the same arithmetic the server used to produce disputeRate in the
     // first place, not a compensation for a broken contract.
     reputationScore: rep.total, totalTrades: rep.totalTrades,
-    disputeCount: Math.round(rep.disputeRate * rep.totalTrades),
+    // The count is no longer recovered from the old rate: the node's own metric (disputedTrades/disputeBase/disputeRateByTrade) is read, or the line stays neutral.
+    disputeCount: 0,
+    ...disputeFieldsOf(rep),
     totalVolumeBtc: 0, verified: p.verified, createdAt: '',
   }
 }
@@ -239,13 +249,27 @@ function TradeScreen() {
   }
 
   const [trade, setTrade] = useState<SdkTrade | null>(null)
+  // Gen-2: the escrow panel reports that the release is on the network, so the headline stops saying "waiting for the seller".
+  const [gen2ReleaseSent, setGen2ReleaseSent] = useState(false)
+  const [gen2SpendSeen, setGen2SpendSeen] = useState(false) // the node's own sighting of the spend (picks the text of a refused mark or dispute)
+  const [gen2MySignTurn, setGen2MySignTurn] = useState(false)
+  // Gen-2 buyer: held back until the node says both destinations are authorized (unknown counts as held back).
+  const [gen2Actors, setGen2Actors] = useState<Array<'buyer' | 'seller'>>([])
+  const [gen2PayGate, setGen2PayGate] = useState<'open' | 'mine' | 'other' | 'refund' | 'choose' | 'wait' | 'hold' | 'blocked' | 'unproven' | 'refundSigned' | 'signedByMe' | 'loading'>('loading')
+  const [gen2RefundRecorded, setGen2RefundRecorded] = useState(false) // a refund spend of the locked funds is stored: nobody waits for the payment mark any more
   const [escrow, setEscrow] = useState<SdkEscrow | null>(null)
+  useEffect(() => { setGen2PayGate('loading'); setGen2RefundRecorded(false) }, [escrow?.id])
   const [buyer, setBuyer] = useState<User | null>(null)
   const [seller, setSeller] = useState<User | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [historyRead, setHistoryRead] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<'notFound' | 'failed' | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  // The trade this screen already shows: a re-read of the same trade (the escrow appeared, a retry) refreshes in place. Unmounting the whole page for it would drop the focus of someone typing in the chat.
+  const shownIdRef = useRef<string | null>(null)
+  // The trade chat link: a sealed message leaves only while it is open; the screen always says which state it is in.
+  const [chatState, setChatState] = useState<'connecting' | 'open' | 'failed'>('connecting')
   const [acting, setActing] = useState(false)
   // The last failed action stays on the card (a toast alone vanishes and leaves the card unexplained); cleared on the next try or when the trade changes.
   const [actionError, setActionError] = useState<string | null>(null)
@@ -257,6 +281,15 @@ function TradeScreen() {
   const [pending, setPending] = useState<PendingState>({ status: 'none' })
   const [roundDialog, setRoundDialog] = useState<RoundDialog | null>(null)
   const [showDisputeForm, setShowDisputeForm] = useState(false)
+  const [focusDispute, setFocusDispute] = useState(false)
+  // After the terms are signed or the escrow is created the button that did it is gone: focus goes to the next step.
+  const [focusStep, setFocusStep] = useState(false)
+  const stepRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!focusStep) return
+    setFocusStep(false)
+    ;(stepRef.current ?? document.getElementById('main-content'))?.focus()
+  }, [focusStep])
   const aside = useTradeAsideWidth()
   const [disputeReason, setDisputeReason] = useState('')
   // RFC-021 D6/D7/D8 — evidence/contest/appeal are real, trade-party-only
@@ -303,6 +336,11 @@ function TradeScreen() {
     if (!escrowId) return
     sailsClient.settlement.get(escrowId).then((e) => { setEscrow(e); setAppealViewKey((k) => k + 1) }).catch(() => {})
   }, [escrowId])
+  // The Gen-2 panel saw the escrow closed before this page did: read it again so the headline matches the panel.
+  const rereadEscrow = useCallback(() => {
+    if (!escrowId) return
+    sailsClient.settlement.get(escrowId).then(setEscrow).catch(() => {})
+  }, [escrowId])
   // Opt-in per BACKLOG.md's own note on chat-encryption.ts — encrypting
   // by default would silently change behaviour for every existing
   // plaintext history, so this starts off and only the sender's own new
@@ -315,6 +353,16 @@ function TradeScreen() {
   // on why null is a distinct "not yet observed" state, never guessed.
   const [counterpartyOnline, setCounterpartyOnline] = useState<boolean | null>(null)
   const channelRef = useRef<WebSocketChannel | null>(null)
+  const retryChatRef = useRef<(() => Promise<void>) | null>(null) // set by the load effect once it has the parties; retries only the chat
+  // Both retry buttons (the chat window and the commitment step) restart only the chat; the whole page reloads only before the load effect has set it.
+  // A click while a retry is still running is ignored: two overlapping retries would each open a channel and the first would be left open.
+  const retryingChatRef = useRef(false)
+  const retryChat = () => {
+    if (!retryChatRef.current) { setReloadKey((k) => k + 1); return }
+    if (retryingChatRef.current) return
+    retryingChatRef.current = true
+    void retryChatRef.current().catch(() => setChatState('failed')).finally(() => { retryingChatRef.current = false })
+  }
   // M8-R2 (2026-09-11) — the buyer's own registered payout destination
   // for this trade's asset. null means "checked, none registered yet"
   // (getPayoutAddress() 404s — see this page's own fetch effect below),
@@ -353,12 +401,15 @@ function TradeScreen() {
     // getTrade() needs a session; a logged-out visitor gets the connect prompt below, not an error.
     if (!user) { setLoading(false); return }
     let cancelled = false
-    setLoading(true)
+    // The key carries the account too: another account on the same trade is a first read, not a refresh.
+    const shownKey = `${id}:${user?.id ?? ''}`
+    const refresh = shownIdRef.current === shownKey
+    if (!refresh) setLoading(true)
     setLoadError(null)
     setPending({ status: 'none' })
     // Another trade's escrow must never show on this one (in-app navigation reuses this page).
-    setEscrow(null)
-    lastEscrowStatusRef.current = undefined
+    if (!refresh) { setEscrow(null); lastEscrowStatusRef.current = undefined }
+    if (!refresh) { setMessages([]); setHistoryRead(false) } // nor another trade's (or account's) conversation
     ;(async () => {
       let t: SdkTrade
       try {
@@ -370,6 +421,7 @@ function TradeScreen() {
       }
       if (cancelled) return
       setTrade(t)
+      shownIdRef.current = shownKey
 
       const [b, s] = await Promise.all([
         fetchParticipantUser(t.buyerId),
@@ -397,11 +449,16 @@ function TradeScreen() {
         if (!cancelled) setEscrow(e)
       }
 
+      if (cancelled) return // a newer load of this page has its own chat: an older one may not close it nor take over its retry
       if (user) {
         // b/s (just-fetched) rather than the `buyer`/`seller` state, which
         // hasn't re-rendered yet at this point in the same async run.
         const counterpartyPublicKeyHex = user.id === t.buyerId ? s.publicKey : user.id === t.sellerId ? b.publicKey : undefined
         const counterpartyId = user.id === t.buyerId ? t.sellerId : t.buyerId
+        // Only the chat (history + live channel): a retry from the commitment step runs this again without reading the trade, the parties, their reputation or the escrow.
+        const closeChannel = () => { channelRef.current?.close(); channelRef.current = null }
+        const startChat = async () => {
+        closeChannel()
         setCounterpartyOnline(null) // unknown again on every new trade/channel
 
         // getMessages() returns PaginatedMessages now (chat pagination,
@@ -410,10 +467,13 @@ function TradeScreen() {
         // route's own max (chat.routes.ts), requested explicitly rather
         // than falling back to its default 50 for a trade's full history.
         const history = await sailsClient.openp2p.getMessages(t.id, { limit: 100 }).catch(() => null)
-        if (!cancelled) setMessages((history?.items ?? []).map((m) => toUiMessage(m, b, s, keypair, counterpartyPublicKeyHex)))
+        if (cancelled) return // the page moved on while the history was read: a channel opened now would never be closed
+        // A failed read keeps the conversation of this trade on screen (another trade or account was already cleared above).
+        if (!cancelled && history) { setMessages(history.items.map((m) => toUiMessage(m, b, s, keypair, counterpartyPublicKeyHex))); setHistoryRead(true) }
 
         // Real WS chat (RFC-004/API_REFERENCE.md §5) — live NEW_MESSAGE
         // frames appended as they arrive, same channel used to send.
+        closeChannel() // a retry may have opened one while this history was read: only one stays open
         const channel = sailsClient.openp2p.chat(t.id)
         channel.onMessage((m) => setMessages((prev) => [...prev, toUiMessageFromEvent(m, b, s, keypair, counterpartyPublicKeyHex)]))
         // Live sync (Lote B): a status frame only triggers a read-only refetch
@@ -443,7 +503,13 @@ function TradeScreen() {
           if (payload.participantId !== counterpartyId) return
           setCounterpartyOnline(frame.type === 'USER_ONLINE')
         })
+        setChatState('connecting')
         channelRef.current = channel
+        // Only the channel in use speaks for the chat: the late close of the one it replaced says nothing about it.
+        channel.onConnectionStateChange((st) => { if (channelRef.current === channel) setChatState(st === 'open' ? 'open' : st === 'closed' ? 'failed' : 'connecting') })
+        }
+        retryChatRef.current = startChat
+        await startChat()
       }
     })()
       .catch(() => { if (!cancelled) setLoadError('failed') })
@@ -453,6 +519,7 @@ function TradeScreen() {
       cancelled = true
       channelRef.current?.close()
       channelRef.current = null
+      retryChatRef.current = null
     }
   }, [id, user, keypair, reloadKey])
 
@@ -625,7 +692,7 @@ function TradeScreen() {
         action: fn,
         setError: setActionError,
         notify: (m) => toast.error(m),
-        messageFor: (err) => lockRefusalMessage(err) ?? errorMessage(err, t('trade.toast.actionFailed')),
+        messageFor: (err) => lockRefusalMessage(err) ?? errorMessage(err, t('trade.toast.actionFailed'), gen2SpendSeen),
       })
     } finally {
       setActing(false)
@@ -639,10 +706,11 @@ function TradeScreen() {
   })
 
   const handleCreateEscrow = () => trade && withGuard(async () => {
-    const e = await sailsClient.settlement.create({ tradeId: trade.id, lockedAmount: trade.amount, asset: trade.asset })
+    const e = await sailsClient.settlement.create({ tradeId: trade.id, lockedAmount: trade.amount, asset: trade.asset, ...(escrowTypeToCreate(GEN2_RAIL) ? { type: escrowTypeToCreate(GEN2_RAIL) } : {}) })
     // The create answer lacks the commitment pair the signed destination binds to: read the escrow back.
     setEscrow(await sailsClient.settlement.get(e.id).catch(() => e))
     toast.success(t('trade.toast.escrowCreated'))
+    setFocusStep(true)
   })
 
   const handleLockFunds = () => escrow && withGuard(async () => {
@@ -823,6 +891,8 @@ function TradeScreen() {
     setEscrow(refreshed)
     toast.error(t('trade.toast.disputeOpened'))
     setShowDisputeForm(false)
+    // Only when the read-back carries the dispute: otherwise the panel never mounts and the mark would wait for a later one.
+    setFocusDispute(!!refreshed.disputes?.length)
     setDisputeReason('')
   })
 
@@ -909,18 +979,25 @@ function TradeScreen() {
     async () => (await sailsClient.settlement.appealDispute(dispute.id)).dispute,
     () => toast.success(t('trade.toast.appealed')))
 
+  // Returns true only if the frame was handed to an open socket; the box keeps the text otherwise.
   const handleSend = (content: string): boolean => {
+    if (chatState !== 'open' || !channelRef.current) return false
     const mode = chatSendMode(encryptionEnabled, !!keypair && !!counterpartyPublicKeyHex)
     // Encryption is on but the other party's key is gone: nothing is sent (never plaintext under an "encrypted" header), the draft stays.
     if (mode === 'blocked') {
       toast.error(t('trade.chat.keyMissing'))
       return false
     }
-    if (mode === 'encrypted' && keypair && counterpartyPublicKeyHex) {
-      const encrypted = encryptChatMessage(content, counterpartyPublicKeyHex, keypair)
-      channelRef.current?.send({ content: JSON.stringify(encrypted), msgType: 'ENCRYPTED_TEXT' })
-    } else {
-      channelRef.current?.send({ content, msgType: 'TEXT' })
+    try {
+      if (mode === 'encrypted' && keypair && counterpartyPublicKeyHex) {
+        const encrypted = encryptChatMessage(content, counterpartyPublicKeyHex, keypair)
+        channelRef.current.send({ content: JSON.stringify(encrypted), msgType: 'ENCRYPTED_TEXT' })
+      } else {
+        channelRef.current.send({ content, msgType: 'TEXT' })
+      }
+    } catch {
+      setChatState('failed')
+      return false
     }
     // Risk detection always runs on the plaintext the user actually typed —
     // unaffected by whether the outgoing wire content ends up encrypted.
@@ -1009,6 +1086,12 @@ function TradeScreen() {
     isBuyer,
     isSeller,
     releaseUnavailable: !!escrow && UNSIGNABLE_ESCROW_TYPES.has(escrow.type),
+    releaseInPanel: escrow?.type === 'MULTISIG_TAPROOT',
+    releaseSent: gen2ReleaseSent,
+    refundRecorded: gen2RefundRecorded,
+    mySignTurn: gen2MySignTurn,
+    gen2Actors,
+    payGate: escrow?.type === 'MULTISIG_TAPROOT' && isBuyer ? gen2PayGate : undefined,
     // Only the backend's permission (C12 view); without the view nothing is offered.
     appealAvailable: (() => { const a = dispute ? deriveAppealBlock(dispute, appealView, Date.now()) : null; return a?.kind === 'open' && a.canAppeal })(),
     payoutAddressMissing: payoutAddress === null,
@@ -1044,7 +1127,7 @@ function TradeScreen() {
     : t('trade.header.observer', { amount: qty(trade.amount), asset: short })
   const totalLabel = formatUsdExact(trade.totalUsd)
   const totalSub = `${t('trade.amounts.tradeValueUsd')}${methodLabel ? ` · ${methodLabel}` : ''}`
-  const partyLabel = (pid: string) => t(pid === user.id ? 'trade.parties.you' : pid === trade.buyerId ? 'trade.parties.buyer' : pid === trade.sellerId ? 'trade.parties.seller'
+  const partyLabel = (pid: string) => t(pid === user.id ? 'trade.parties.youAfterPreposition' : pid === trade.buyerId ? 'trade.parties.buyer' : pid === trade.sellerId ? 'trade.parties.seller'
     : pid === dispute?.arbiterId ? 'trade.parties.arbitrator' : 'trade.parties.unknown')
 
   // custodyModel is only on getEscrow() reads (absent after a create/lock response): no row then, never a guess.
@@ -1118,6 +1201,11 @@ function TradeScreen() {
   )
   const priceItem = { label: t('trade.amounts.price'), value: `${formatUsdExact(trade.priceUsd)} / ${short}`, sub: t('trade.amounts.unitPrice') }
   const actionCardShown = !(escrowStatus === 'DISPUTED' && dispute) && !showDisputeForm
+  // The external-signing panel is the same wherever it stands: with the action card, or (a loaded dispute / the dispute form) beside the dispute panel,
+  // where the favoured party asks for and signs the spend the arbiter decided (the node says request-spend; the loser is never offered it).
+  const gen2Panel = escrow && escrow.type === 'MULTISIG_TAPROOT' && viewerRole !== 'other' && trade ? (
+    <Gen2EscrowPanel tradeId={trade.id} escrowId={escrow.id} role={isBuyer ? 'BUYER' : 'SELLER'} partiesPaid={escrow.status === 'COMPLETED'} payoutAddress={payoutAddress?.address} onReleaseSent={setGen2ReleaseSent} onSpendSeen={setGen2SpendSeen} onRefundRecorded={setGen2RefundRecorded} onMySignTurn={setGen2MySignTurn} onPayGate={setGen2PayGate} onActors={setGen2Actors} onTerminal={rereadEscrow} onMarkPaid={() => setConfirmStep('markPaid')} escrowStatus={escrow.status} paymentMethod={tradeMethod} canDispute={state.action.canDispute} decisionRuling={dispute && (dispute.status === 'ARBITRATED' || dispute.status === 'RESOLVED') ? dispute.ruling : null} />
+  ) : null
   const commitmentPending = canSignCommitment() && !isDemoMode() && (isBuyer || isSeller) && !escrow && !trade.escrowId
     && trade.status !== 'CANCELLED' && trade.status !== 'COMPLETED' && committedTradeId !== trade.id
   const signedDestination = committed && keypair && counterpartyPublicKeyHex
@@ -1132,8 +1220,14 @@ function TradeScreen() {
     // published the offer; on a BUY offer they belong to the buyer.
     <PaymentInstructions
       embedded={actionCardShown && state.instructions === 'active'}
+      onUnlock={keypair || isDemoMode() ? undefined : requestUnlock}
       viewer={isBuyer ? 'buyer' : 'seller'}
+      bankMethod={isBankMethod(tradeMethod)}
       visibility={state.instructions}
+      waitingForDestinations={state.instructions === 'hidden' && (gen2PayGate === 'mine' || gen2PayGate === 'other')}
+      waitingForRefund={state.instructions === 'hidden' && gen2PayGate === 'refund'}
+      choosingRefund={state.instructions === 'hidden' && gen2PayGate === 'choose'}
+      payOnHold={state.instructions === 'hidden' && ['hold', 'blocked', 'unproven', 'refundSigned', 'signedByMe'].includes(gen2PayGate)}
       methodLabel={methodLabel ?? PAYMENT_METHOD_LABELS[trade.offer.paymentMethod]}
       loading={detailsOutdated && !usesSignedDestination}
       details={usesSignedDestination
@@ -1148,7 +1242,8 @@ function TradeScreen() {
   const viewerSide = isBuyer ? 'buyer' : isSeller ? 'seller' : null
   const baton = batonLabel(state.steps.find((s) => s.state === 'current'), viewerSide, { buyer: buyer.displayName, seller: seller.displayName })
   // The timelock sits with the stage it limits.
-  const countdown = escrow ? <EscrowCountdown expiresAt={escrow.expiresAt} timelockHours={escrow.timelockHours} status={escrowStatus} /> : null
+  // Gen-2: no escrow countdown or deadline text until the deadline design is decided; reaching expiresAt moves nothing.
+  const countdown = escrow && escrow.type !== 'MULTISIG_TAPROOT' ? <EscrowCountdown expiresAt={escrow.expiresAt} timelockHours={escrow.timelockHours} status={escrowStatus} /> : null
   // The signing round is a sub-step of the current stage: rendered inside the stage card (or the dispute panel).
   const signing = (embedded: boolean) => !escrow ? null
     : pending.status === 'loading' ? <SigningRequestCard embedded={embedded} status="loading" label={t('trade.sign.loading')} />
@@ -1226,12 +1321,12 @@ function TradeScreen() {
       {/* The counterparty is in its own block (with presence and the chat), not in the amounts. */}
       <TradeAmountsStrip
         items={isBuyer ? [
-          { label: t('trade.amounts.youPay'), value: totalLabel, sub: totalSub },
-          { label: t('trade.amounts.youReceive'), value: `${qty(trade.amount)} ${short}`, sub: <AssetNetworkLabel asset={trade.asset} /> },
+          { label: t(payLabelKey(!!dispute)), value: totalLabel, sub: totalSub },
+          { label: t(assetLabelKey(!!dispute)), value: `${qty(trade.amount)} ${short}`, sub: <AssetNetworkLabel asset={trade.asset} /> },
           priceItem,
         ] : isSeller ? [
           { label: t('trade.amounts.youSell'), value: `${qty(trade.amount)} ${short}`, sub: <AssetNetworkLabel asset={trade.asset} /> },
-          { label: t('trade.amounts.youReceive'), value: totalLabel, sub: totalSub },
+          { label: t(receiveLabelKey(!!dispute)), value: totalLabel, sub: totalSub },
           priceItem,
         ] : [
           { label: t('trade.amounts.quantity'), value: `${qty(trade.amount)} ${short}`, sub: <AssetNetworkLabel asset={trade.asset} /> },
@@ -1249,7 +1344,12 @@ function TradeScreen() {
         <div className="flex min-w-0 flex-col gap-4 lg:col-start-1 lg:row-start-1">
           {/* CTO 29, demo: R0 is asked only once an escrow is open (one prompt per page load). */}
           {/* An open dispute is the current state: its panel below replaces the action card instead of repeating it. */}
-          {commitmentPending && keypair && counterpartyPublicKeyHex ? (
+          {commitmentGate({ pending: commitmentPending, hasKey: !!keypair, hasCounterpartyKey: !!counterpartyPublicKeyHex }) === 'locked' ? (
+            <Alert tone="warning" title={t('trade.commitment.lockedTitle')}>
+              <p>{t('trade.commitment.locked')}</p>
+              <Button variant="secondary" onClick={requestUnlock} className="mt-2 min-h-11">{t('auth.unlock.action')}</Button>
+            </Alert>
+          ) : commitmentPending && keypair && counterpartyPublicKeyHex ? (
             <CommitmentStep
               key={trade.id}
               trade={trade}
@@ -1257,12 +1357,18 @@ function TradeScreen() {
               keypair={keypair}
               counterpartyKey={counterpartyPublicKeyHex}
               messages={messages}
-              sendSealed={(content) => channelRef.current?.send({ content, msgType: 'ENCRYPTED_TEXT' })}
-              onReady={() => setCommittedTradeId(trade.id)}
+              chatState={chatState}
+              onRetryChat={retryChat}
+              sendSealed={(content) => {
+                if (chatState !== 'open' || !channelRef.current) return false
+                try { channelRef.current.send({ content, msgType: 'ENCRYPTED_TEXT' }); return true } catch { return false }
+              }}
+              onReady={(focusNext) => { setCommittedTradeId(trade.id); if (focusNext) setFocusStep(true) }}
               onCancelTrade={canCancelTrade({ tradeStatus: trade.status, hasEscrow: false, isBuyer, isSeller }) ? () => setConfirmStep('cancelTrade') : undefined}
             />
           ) : escrowStatus === 'DISPUTED' && dispute ? null : actionCardShown ? (
             <CurrentActionCard
+              cardRef={stepRef}
               view={state.action}
               acting={acting}
               onAction={(a) => ({ createEscrow: handleCreateEscrow, lock: handleLockFunds, markPaymentSent: () => setConfirmStep('markPaid'), release: () => setConfirmRelease(true), expiryRecovery: () => setConfirmStep('expiry') })[a]()}
@@ -1274,18 +1380,19 @@ function TradeScreen() {
               onRefund={isSeller && escrow?.type === 'MULTISIG' && escrowStatus === 'FUNDS_LOCKED' && pending.status === 'none' ? () => setConfirmStep('refund') : undefined}
             >
               {countdown}
-              {actionError && <Alert tone="danger" size="sm" live title={t('trade.actionError.title')} className="mt-3">{actionError}</Alert>}
+              {actionError && <Alert tone="danger" size="sm" live title={t('trade.actionError.title')} className="mt-3">{actionError}{(actionError === t('escrow.error.spendAlreadySent') || actionError === t('escrow.gen2.spend.recorded')) && <SpendReportChannel />}</Alert>}
               {payoutPending && <Alert tone="warning" size="sm" title={t('trade.payoutRecord.title')} className="mt-3">{t(`trade.payoutRecord.${payoutPending === 'mine' && canRecordPayout() ? 'mineAction' : payoutPending}`)}</Alert>}
               {payoutPending === 'mine' && viewerRole !== 'other' && canRecordPayout() && <PayoutRecordCard role={viewerRole} busy={acting} onRecord={handleRecordPayout} />}
               {fundingView && <FundingInstructionCard view={fundingView} />}
               {escrow && depositsReadShown(escrow) && <EscrowDepositsSection escrowId={escrow.id} escrowStatus={escrowStatus} />}
-              {state.payoutStep === 'checkFailed' && (
+              {gen2Panel}
+              {state.payoutStep === 'checkFailed' && escrow?.type !== 'MULTISIG_TAPROOT' && (
                 <div className="mt-4 pt-4 border-t border-brand-border-subtle flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <p role="status" className="text-sm text-brand-text-secondary">{t('trade.payout.checkFailed')}</p>
                   <Button variant="outline" onClick={() => setPayoutCheckRun((n) => n + 1)} className="min-h-11 shrink-0 text-sm">{t('trade.page.retry')}</Button>
                 </div>
               )}
-              {state.payoutStep === 'missing' && (
+              {state.payoutStep === 'missing' && escrow?.type !== 'MULTISIG_TAPROOT' && (
                 // M8-R2 — the BENEFICIARY registers their OWN destination
                 // (setPayoutAddress()); the seller never chooses it. Release
                 // resolves this address server-side and fails without one.
@@ -1338,6 +1445,9 @@ function TradeScreen() {
               acting={acting}
               evidenceNote={evidenceNote}
               partyLabel={partyLabel}
+              openedByLabel={(pid) => t(disputeOpenedByKey(pid, { userId: user?.id, buyerId: trade.buyerId, sellerId: trade.sellerId }))}
+              focusOnOpen={focusDispute}
+              onFocused={() => setFocusDispute(false)}
               onEvidenceNoteChange={setEvidenceNote}
               onSubmitEvidence={handleSubmitEvidence}
               onContestAutoResolution={() => {
@@ -1368,6 +1478,7 @@ function TradeScreen() {
           )}
           {/* The action card is skipped for a loaded dispute, so the deposit read is shown here instead. */}
           {escrowStatus === 'DISPUTED' && dispute && escrow && depositsReadShown(escrow) && <EscrowDepositsSection escrowId={escrow.id} escrowStatus={escrowStatus} />}
+          {!actionCardShown && gen2Panel}
           {/* Dispute form open (no dispute yet): the round stays visible on its own. */}
           {!actionCardShown && !dispute && signing(false)}
 
@@ -1402,13 +1513,17 @@ function TradeScreen() {
           <div id="trade-chat" className={cn('lg:min-h-0 lg:flex-1', chatOpen ? '' : 'hidden lg:block')}>
             <ChatWindow
               messages={messages}
+              historyRead={historyRead}
               currentUserId={user?.id}
               onSend={handleSend}
+              connection={chatState}
+              onRetry={retryChat}
               encryptionEnabled={encryptionEnabled}
               onToggleEncryption={setEncryptionEnabled}
               encryptionAvailable={!!keypair && !!counterpartyPublicKeyHex}
               counterpartyName={counterpartyName ?? undefined}
               counterpartyOnline={counterpartyOnline}
+              keepHere={!finished}
             />
           </div>
         </aside>
@@ -1445,11 +1560,11 @@ function TradeScreen() {
         summary={[
           { label: t('trade.confirm.release.amount'), value: `${qty(trade.amount)} ${short} — ${ASSET_LABELS[trade.asset]}` },
           { label: t('trade.record.tradeValueUsd'), value: totalLabel },
-          { label: t('trade.parties.buyer'), value: buyer.displayName ?? t('trade.confirm.nameMissing') },
+          ...(buyer.displayName ? [{ label: t('trade.parties.buyer'), value: buyer.displayName }] : []), // no name on record: the row is left out
           { label: t('trade.confirm.currentState'), value: ESCROW_STATE_LABEL[escrowStatus] },
         ]}
         warnings={[
-          t('trade.confirm.release.warnBank'),
+          ...releaseCheckKeys(tradeMethod).map((k) => t(k)),
           t('trade.confirm.release.warnAmount'),
         ]}
         consequence={t('trade.confirm.release.consequence')}
@@ -1468,11 +1583,11 @@ function TradeScreen() {
         summary={[
           { label: t('trade.confirm.markPaid.amountUsd'), value: totalLabel },
           { label: t('trade.record.paymentMethod'), value: methodLabel ?? t('trade.record.notInformed') },
-          { label: t('trade.parties.seller'), value: seller.displayName ?? t('trade.confirm.nameMissing') },
+          ...(seller.displayName ? [{ label: t('trade.parties.seller'), value: seller.displayName }] : []), // no name on record: the row is left out
           { label: t('trade.confirm.currentState'), value: ESCROW_STATE_LABEL[escrowStatus] },
         ]}
         warnings={[
-          t('trade.confirm.markPaid.warnBank'),
+          t(markPaidNoteKey(tradeMethod)),
           t('trade.confirm.markPaid.warnAccount'),
         ]}
         consequence={t('trade.confirm.markPaid.consequence')}
@@ -1519,7 +1634,7 @@ function TradeScreen() {
         title={t('trade.confirm.refund.title')}
         summary={[
           { label: t('trade.confirm.release.amount'), value: `${qty(trade.amount)} ${short} — ${ASSET_LABELS[trade.asset]}` },
-          { label: t('trade.parties.buyer'), value: buyer.displayName ?? t('trade.confirm.nameMissing') },
+          ...(buyer.displayName ? [{ label: t('trade.parties.buyer'), value: buyer.displayName }] : []), // no name on record: the row is left out
           { label: t('trade.confirm.currentState'), value: ESCROW_STATE_LABEL[escrowStatus] },
         ]}
         consequence={t('trade.confirm.refund.consequence')}

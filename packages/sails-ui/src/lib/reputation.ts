@@ -15,18 +15,55 @@ export const accountDisputeRateDefinition = () => t('reputation.disputeRateDefin
 
 // The explanation objects below use getters so they follow the interface language on every read.
 
-// disputeCount rises on every dispute; totalTrades only on release/split (events/handlers.ts),
-// so refunded or open disputes can push the ratio past 100% or have no denominator at all.
-export function formatAccountDisputeRate(user: Pick<User, 'totalTrades' | 'disputeCount'>): string {
-  if (user.disputeCount === 0) return '0%'
-  if (user.totalTrades === 0 || user.disputeCount > user.totalTrades) {
-    return disputeCountText(user.disputeCount)
-  }
-  return `${Math.round((user.disputeCount / user.totalTrades) * 100)}%`
+/**
+ * The node's dispute metric (optional, new fields): disputedTrades = trades that had a dispute (a reopened dispute is still one trade),
+ * disputeBase = the trades the rate is measured against, disputeRateByTrade = disputedTrades / disputeBase as the node computed it (0..1).
+ * A node that does not send them is 'unknown': never "0 disputas" and never the old rate shown as if it were this one.
+ * Base 0 is a real answer ('no-history'), decided by disputeBase and never by totalTrades.
+ */
+export interface DisputeFields { disputedTrades?: number | null; disputeBase?: number | null; disputeRateByTrade?: number | null }
+export type DisputeMetric = { kind: 'unknown' } | { kind: 'no-history' } | { kind: 'rate'; disputed: number; base: number; pct: number }
+
+const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0
+/** Loads the node's dispute fields for one account (Profile, Meus Trades); a failed or old-node answer is 'unknown', never a made-up number. */
+export async function loadDisputeFields(getRep: (id: string) => Promise<unknown>, id: string): Promise<DisputeFields> {
+  try { return disputeFieldsOf(await getRep(id)) } catch { return {} }
+}
+/** The three optional fields off any record (an SDK object that has not got them yet gives none). */
+export const disputeFieldsOf = (o: unknown): DisputeFields => {
+  const r = (o ?? {}) as Record<string, unknown>
+  return { disputedTrades: r.disputedTrades as number | null | undefined, disputeBase: r.disputeBase as number | null | undefined, disputeRateByTrade: r.disputeRateByTrade as number | null | undefined }
+}
+export function disputeMetric(f: DisputeFields | null | undefined): DisputeMetric {
+  if (!f || !isCount(f.disputedTrades) || !isCount(f.disputeBase)) return { kind: 'unknown' }
+  if (f.disputeBase === 0) return { kind: 'no-history' }
+  if (f.disputedTrades > f.disputeBase) return { kind: 'unknown' } // more disputed trades than the base cannot be a real answer
+  const r = f.disputeRateByTrade
+  if (typeof r !== 'number' || !Number.isFinite(r) || r < 0 || r > 1) return { kind: 'unknown' }
+  return { kind: 'rate', disputed: f.disputedTrades, base: f.disputeBase, pct: Math.round(r * 100) }
 }
 
-export function disputeRatePct(disputeRate: number): number {
-  return Math.round(disputeRate * 100)
+/** A rate that rounds to 0 while a trade was disputed reads "<1", and one that rounds to 100 while some were not reads ">99". */
+const pctText = (m: { disputed: number; base: number; pct: number }) => (m.disputed > 0 && m.pct === 0 ? '<1' : m.disputed < m.base && m.pct === 100 ? '>99' : String(m.pct))
+
+/** The account's dispute rate as one value (Profile, Meus Trades): the node's rate, or a neutral line when there is none. */
+export function formatAccountDisputeRate(f: DisputeFields | null | undefined): string {
+  const m = disputeMetric(f)
+  return m.kind === 'rate' ? `${pctText(m)}% (${t('reputation.disputeOfBase', { disputed: String(m.disputed), base: String(m.base) })})` : t(m.kind === 'no-history' ? 'reputation.disputeNoHistory' : 'reputation.disputeUnknown')
+}
+
+/**
+ * Trust-line item for the metric. With a rate it is ONE item that carries its own base ("taxa de disputas 83% (5 de 6)"), never a
+ * rate or a count next to a trade total of another base; otherwise one neutral line.
+ */
+const disputeItem = (m: DisputeMetric): TrustLineItem => {
+  if (m.kind !== 'rate') return { kind: 'disputes', text: t(m.kind === 'no-history' ? 'reputation.disputeNoHistory' : 'reputation.disputeUnknown') }
+  const pct = pctText(m)
+  return {
+    kind: 'disputeRate',
+    text: `${t('offer.seller.disputeRate', { pct })} (${t('reputation.disputeOfBase', { disputed: String(m.disputed), base: String(m.base) })})`,
+    srText: t('reputation.disputeRateSr', { pct, disputes: disputeCountText(m.disputed), trades: tradeCountText(m.base) }),
+  }
 }
 
 // RFC-021 D7 (real peer vouching) — mirrors vouch.service.ts's own
@@ -72,10 +109,13 @@ export const REPUTATION_EXPLANATION: Explanation & { trigger: string } = {
  * the trade parties and the offer detail. Only the reputation is guaranteed; a count the source did not
  * return is left out instead of shown as "—" or a made-up 0.
  */
-export function trustItems(s: { reputationScore: number; totalTrades?: number; disputeCount?: number }): TrustLineItem[] {
+export function trustItems(s: { reputationScore: number; totalTrades?: number; disputeCount?: number; dispute?: DisputeMetric }): TrustLineItem[] {
   const items: TrustLineItem[] = [{ kind: 'reputation', text: formatReputation(s.reputationScore), srText: t('reputation.scoreSr', { score: s.reputationScore.toFixed(0) }) }]
-  if (s.totalTrades !== undefined) items.push({ kind: 'trades', text: tradeCountText(s.totalTrades) })
-  if (s.disputeCount !== undefined) items.push({ kind: 'disputes', text: disputeCountText(s.disputeCount) })
+  // With a rate the line shows the dispute base itself, so the trade total (another base) is not repeated beside it.
+  if (s.totalTrades !== undefined && s.dispute?.kind !== 'rate') items.push({ kind: 'trades', text: tradeCountText(s.totalTrades) })
+  // With the node's metric: the rate with its base (or a neutral line); the old counter is only for lists that have nothing newer.
+  if (s.dispute) items.push(disputeItem(s.dispute))
+  else if (s.disputeCount !== undefined) items.push({ kind: 'disputes', text: disputeCountText(s.disputeCount) })
   return items
 }
 

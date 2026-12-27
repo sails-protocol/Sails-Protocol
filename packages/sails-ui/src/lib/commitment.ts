@@ -31,6 +31,9 @@ export const DESTINATION_FIELDS: Record<string, readonly { key: string; options?
   LIGHTNING_DIRECT: [{ key: 'lightningAddress' }],
 }
 
+/** The one rule: a method the commitment can carry. Anything else is refused by the V3 pair, so Gen-2 never offers it. */
+export const commitmentAcceptsMethod = (method: string): boolean => Object.prototype.hasOwnProperty.call(DESTINATION_FIELDS, method)
+
 export const instructionOf = (method: string, fields: Record<string, string>): PaymentInstruction | null => {
   const instruction = { method, fields: Object.fromEntries((DESTINATION_FIELDS[method] ?? []).map((f) => [f.key, (fields[f.key] ?? '').trim()])) }
   return validatePaymentInstruction(instruction).ok ? instruction : null

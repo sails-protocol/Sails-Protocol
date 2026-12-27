@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   getNodeConnectionStatus, recordNodeFailure, recordNodeResponse, resetNodeConnection, subscribeNodeConnection,
 } from '../src/lib/nodeConnection'
 
 // Same shape as the fetchImpl wrapper in src/lib/sailsClient.ts (which needs Vite's import.meta and the SDK).
-async function tracked(fetchFn: () => Promise<{ status: number }>) {
+async function tracked(fetchFn: () => Promise<{ status: number; contentType?: string }>) {
   let response
   try {
     response = await fetchFn()
@@ -11,7 +13,7 @@ async function tracked(fetchFn: () => Promise<{ status: number }>) {
     recordNodeFailure(error)
     throw error
   }
-  recordNodeResponse()
+  recordNodeResponse(response.status, response.contentType ?? null)
   return response
 }
 
@@ -22,12 +24,47 @@ describe('nodeConnection', () => {
     expect(getNodeConnectionStatus()).toBe('unknown')
   })
 
-  it('any HTTP response is online, 4xx and 5xx included', async () => {
-    for (const status of [200, 404, 401, 500, 503]) {
+  it('any HTTP response from the node is online, 4xx and 5xx included', async () => {
+    for (const status of [200, 404, 401, 500, 501, 429]) {
       resetNodeConnection()
       await tracked(async () => ({ status }))
       expect(getNodeConnectionStatus()).toBe('online')
     }
+  })
+
+  it('502 and 504 are unreachable (the node never sends them), and a later 200 brings it back online', async () => {
+    for (const status of [502, 504]) {
+      resetNodeConnection()
+      await tracked(async () => ({ status }))
+      expect(getNodeConnectionStatus()).toBe('unreachable')
+      await tracked(async () => ({ status: 200, contentType: 'application/json' }))
+      expect(getNodeConnectionStatus()).toBe('online')
+    }
+  })
+
+  it("a 503 is the node's own when it is JSON, and the gateway's when it is text, HTML or has no type", async () => {
+    await tracked(async () => ({ status: 503, contentType: 'application/json; charset=utf-8' }))
+    expect(getNodeConnectionStatus()).toBe('online')
+    for (const contentType of ['text/plain', 'text/html; charset=utf-8', undefined]) {
+      resetNodeConnection()
+      await tracked(async () => ({ status: 503, contentType }))
+      expect(getNodeConnectionStatus()).toBe('unreachable')
+    }
+    await tracked(async () => ({ status: 200, contentType: 'application/json' }))
+    expect(getNodeConnectionStatus()).toBe('online')
+  })
+
+  it('a 500 or 404 after a gateway answer is the node answering: online', async () => {
+    await tracked(async () => ({ status: 502 }))
+    await tracked(async () => ({ status: 500, contentType: 'text/plain' }))
+    expect(getNodeConnectionStatus()).toBe('online')
+    await tracked(async () => ({ status: 502 }))
+    await tracked(async () => ({ status: 404 }))
+    expect(getNodeConnectionStatus()).toBe('online')
+  })
+
+  it('sailsClient passes the HTTP status to recordNodeResponse', () => {
+    expect(readFileSync(join(__dirname, '../src/lib/sailsClient.ts'), 'utf8')).toContain("recordNodeResponse(response.status, response.headers.get('content-type'))")
   })
 
   it('a rejected fetch is unreachable', async () => {

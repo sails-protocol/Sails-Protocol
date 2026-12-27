@@ -1,6 +1,9 @@
 const getTrades = jest.fn()
 const getEscrow = jest.fn()
 jest.mock('../src/lib/sailsClient', () => ({ sailsClient: { openp2p: { getTrades: (p: unknown) => getTrades(p) }, settlement: { get: (id: string) => getEscrow(id) } } }))
+const mockAgreement = jest.fn(() => false)
+jest.mock('../src/lib/commitment', () => ({ canSignCommitment: () => mockAgreement() }))
+jest.mock('../src/lib/demoMarkers', () => ({ isDemoMode: () => false }))
 
 import { countYourTurn, EVERY_MS, getYourTurn, isBusy, MIN_GAP_MS, setYourTurn, subscribeYourTurn, titleWithTurn, turnBadge, turnNote, watchYourTurn } from '../src/lib/yourTurn'
 
@@ -25,6 +28,21 @@ describe('countYourTurn', () => {
     ])
     await expect(countYourTurn('me')).resolves.toEqual(exact(2))
     expect(getEscrow).not.toHaveBeenCalledWith('done')
+  })
+
+  it('claims no turn where the list claims none, and says the number is a floor', async () => {
+    oneList([trade(), trade({ escrowId: 'gen2' })])
+    getEscrow.mockImplementation((e: string) => Promise.resolve({ status: 'FUNDS_LOCKED', type: e === 'gen2' ? 'MULTISIG_TAPROOT' : 'MULTISIG' }))
+    await expect(countYourTurn('me')).resolves.toEqual({ count: 1, more: true })
+    mockAgreement.mockReturnValue(true)
+    try {
+      oneList([trade(), trade({ escrowId: undefined, buyerId: 'other', sellerId: 'me' })]) // the agreement comes first, not the escrow
+      await expect(countYourTurn('me')).resolves.toEqual({ count: 1, more: true })
+      oneList([trade()])
+      await expect(countYourTurn('me')).resolves.toEqual(exact(1))
+    } finally {
+      mockAgreement.mockReturnValue(false)
+    }
   })
 
   it('is unknown, never lower, when an escrow cannot be read', async () => {

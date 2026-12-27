@@ -22,8 +22,15 @@ export interface TradeNextStep {
  * the seller creates it) and `null` when an escrow exists but its status
  * could not be loaded, in which case there is no honest next step to show.
  */
-export function tradeNextStep(escrowStatus: EscrowStatus | null | undefined, role: { isBuyer: boolean; isSeller: boolean }): TradeNextStep | null {
+/**
+ * `ctx.gen2`: the escrow is a Gen-2 one, whose real steps (keys, deposit, destination, signatures) are finer than its status,
+ * so the status would name the wrong step: the row only points to the trade. `ctx.agreement`: the payment agreement comes
+ * before any escrow, so "create the escrow" is not yet the next step. Neither claims a turn it cannot know.
+ */
+export function tradeNextStep(escrowStatus: EscrowStatus | null | undefined, role: { isBuyer: boolean; isSeller: boolean }, ctx: { gen2?: boolean; agreement?: boolean } = {}): TradeNextStep | null {
   if (escrowStatus === null) return null
+  if (ctx.gen2 && escrowStatus !== undefined && escrowStatus !== 'COMPLETED' && escrowStatus !== 'DISPUTED') return { yourTurn: false, text: t('escrow.nextStep.openTrade') }
+  if (escrowStatus === undefined && ctx.agreement) return { yourTurn: false, text: t('escrow.nextStep.agreement') }
   if (escrowStatus === undefined) {
     return role.isSeller ? { yourTurn: true, text: t(YOUR_TURN.createEscrow) } : { yourTurn: false, text: t('escrow.action.waitCreate.title') }
   }

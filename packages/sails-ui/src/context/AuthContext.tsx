@@ -41,7 +41,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { generateKeypair, LocalKeypairWalletAdapter, type Ed25519Keypair, type WalletAdapter, type SailsAuthError } from '@satsails/p2p-trading-sdk'
 import type { User } from '../types'
-import { sailsClient } from '../lib/sailsClient'
+import { sailsClient, SESSION_COOKIE } from '../lib/sailsClient'
 import { openWithPassphrase, encryptBytes, decryptBytes } from '../lib/keyEncryption'
 import { WrongPassphraseError } from '../lib/errors'
 import { createSessionEpochGate } from '../lib/sessionEpochGate'
@@ -75,6 +75,7 @@ export { WrongPassphraseError }
 function toUser(participant: {
   id: string; publicKey: string; displayName: string | null; peerId: string | null
   reputationScore: number; totalTrades: number; disputeCount: number
+  disputedTrades?: number | null; disputeBase?: number | null; disputeRateByTrade?: number | null
   totalVolumeBtc: string; verified: boolean; createdAt: string
 }): User {
   return {
@@ -85,6 +86,7 @@ function toUser(participant: {
     reputationScore: participant.reputationScore,
     totalTrades: participant.totalTrades,
     disputeCount: participant.disputeCount,
+    disputedTrades: participant.disputedTrades, disputeBase: participant.disputeBase, disputeRateByTrade: participant.disputeRateByTrade,
     totalVolumeBtc: Number(participant.totalVolumeBtc), // RFC-009 decimal string -> UI number
     verified: participant.verified,
     createdAt: participant.createdAt,
@@ -130,6 +132,8 @@ async function storeKeypair(encryptionKey: CryptoKey, kp: Ed25519Keypair) {
 
 interface AuthContextType {
   user: User | null
+  /** Cookie session only: true until the node has answered whether a session exists (never true otherwise). */
+  restoring: boolean
   loading: boolean
   login: (passphrase: string) => Promise<void>
   /** Demo only: sign in with the demo identity (after a demo recovery). */
@@ -178,6 +182,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [keypair, setKeypair] = useState<Ed25519Keypair | null>(null)
   const [encryptionKey, setEncryptionKey] = useState<CryptoKey | null>(null)
   const [loading, setLoading] = useState(false)
+  const [restoring, setRestoring] = useState(SESSION_COOKIE)
   const [sessionExpiry, setSessionExpiry] = useState<{ episode: number; path: string } | null>(null)
   const wallet = useMemo(() => (keypair ? new LocalKeypairWalletAdapter(keypair) : null), [keypair])
 
@@ -194,6 +199,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const epochGateRef = useRef<ReturnType<typeof createSessionEpochGate> | null>(null)
   if (epochGateRef.current === null) epochGateRef.current = createSessionEpochGate()
 
+  // Cookie session: the read of the session that existed when the page opened. `stale` from the moment a login or a logout
+  // changes that session, null once it was answered.
+  const restoreRef = useRef<{ stale: boolean } | null>(null)
+  // The order of logins and logouts: a login that ends after a later logout must not sign the person in again.
+  const authTurn = useRef(0)
+  const lastLogout = useRef(0)
+  // The node's answer to a logout clears the cookie, so the next login waits for it.
+  const pendingLogout = useRef<Promise<void>>(Promise.resolve())
+
   useEffect(() => {
     sailsClient.setOnSessionExpired((_err: SailsAuthError) => {
       // Multiple authenticated requests can legitimately share one
@@ -206,6 +220,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // reaching this line for the current epoch gets a non-null result;
       // every other one (including a late call after an explicit
       // logout() already ran) gets null and no-ops below.
+      // A 401 does not say which request it answers. While the read of the previous session is unanswered it may be that one,
+      // so it never ends the new session; a session that did end is refused again on its next request.
+      if (restoreRef.current?.stale) return
       const claimedEpoch = epochGateRef.current!.claimExpiry()
       if (claimedEpoch === null) return
       setUser(null)
@@ -219,10 +236,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Signs in with a keypair already in hand (shared by login() and the demo-only session restore below).
   const adopt = async (keypair: Ed25519Keypair, derivedKey: CryptoKey) => {
+    const turn = ++authTurn.current
+    // From here the previous session's answer is worth nothing, not even while this login runs.
+    if (restoreRef.current) restoreRef.current.stale = true
+    try {
+      await pendingLogout.current
+      await signIn(keypair, derivedKey, turn)
+    } finally {
+      setRestoring(false)
+    }
+  }
+
+  const signIn = async (keypair: Ed25519Keypair, derivedKey: CryptoKey, turn: number) => {
     // Real challenge-response — requests a challenge, signs it, submits
     // it, and stores the returned session token on the client's
     // transport for every subsequent authenticated call.
     await sailsClient.identity.authenticate(keypair)
+    refuseAfterLogout(turn)
     const participant = await sailsClient.identity.me()
     // Issue #303 - production servers enforce Capability Authority
     // (ENFORCE_CAPABILITIES=true is mandatory), so a participant with no
@@ -231,6 +261,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // exist), so it runs on every login; self-issued consent, not
     // independent permission - see capabilities.ts.
     await sailsClient.capabilities.ensureCanonicalGrants(participant.id)
+    refuseAfterLogout(turn)
     // Mission 3 R2 — activate() BEFORE the React state setters below,
     // synchronously, in this same function (never deferred to an
     // effect): the epoch gate must already reflect "this session is
@@ -241,6 +272,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(toUser(participant))
     setKeypair(keypair)
     setEncryptionKey(derivedKey)
+  }
+
+  // The person signed out while this login was still running: the session it opened ends too, unless a newer login took over.
+  const refuseAfterLogout = (turn: number) => {
+    if (lastLogout.current < turn) return
+    if (authTurn.current === lastLogout.current) endSession()
+    throw new Error(t('auth.local.connectFailed'))
+  }
+
+  const endSession = () => {
+    sailsClient.setSessionToken(null)
+    // Cookie session: the node ends it (the cookie is not readable here); a failure leaves it to expire on the node.
+    if (SESSION_COOKIE) pendingLogout.current = Promise.allSettled([pendingLogout.current, sailsClient.identity.logout()]).then(() => undefined)
   }
 
   const login = async (passphrase: string) => {
@@ -285,11 +329,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // than manufacturing a new expiry episode for a session the user
     // just left on purpose.
     epochGateRef.current!.deactivate()
+    lastLogout.current = ++authTurn.current
+    if (restoreRef.current) restoreRef.current.stale = true
+    setRestoring(false)
     setUser(null)
     setKeypair(null)
     setEncryptionKey(null)
-    sailsClient.setSessionToken(null)
+    endSession()
   }
+
+  // Cookie session survives a reload: the session state comes from the node (me(); 401 = signed out).
+  // Only the API session comes back - the local key stays locked until the passphrase unlocks it on this device.
+  useEffect(() => {
+    if (!SESSION_COOKIE) return
+    const restore = { stale: false }
+    restoreRef.current = restore
+    void sailsClient.identity.me().then((participant) => {
+      if (restore.stale) return
+      epochGateRef.current!.activate()
+      setUser(toUser(participant))
+    }, () => undefined).finally(() => {
+      if (restoreRef.current === restore) restoreRef.current = null
+      if (!restore.stale) setRestoring(false)
+    })
+    return () => { restore.stale = true }
+  }, [])
 
   // Own avatar pick (Perfil deck) follows the signed-in key; local to this browser.
   useEffect(() => setAvatarChoiceOwner(user?.publicKey || null), [user?.publicKey])
@@ -302,7 +366,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // exposure this change closes, so it can't stay.)
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, signInDemo, logout, keypair, encryptionKey, wallet, sessionExpiry }}>
+    <AuthContext.Provider value={{ user, restoring, loading, login, signInDemo, logout, keypair, encryptionKey, wallet, sessionExpiry }}>
       {children}
     </AuthContext.Provider>
   )

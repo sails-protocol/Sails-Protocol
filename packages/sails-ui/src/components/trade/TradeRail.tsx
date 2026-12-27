@@ -102,7 +102,7 @@ export function TradeRail({ steps, status, baton, viewer = null, title = t('trad
             <span key={s.id} className={cn('rounded-full', DOT[stageTone(s, viewer)])} />
           ))}
         </span>
-        {current && <span className="min-w-0 text-xs text-brand-text-secondary [overflow-wrap:anywhere]"><span className="sr-only">{t('trade.rail.currentStep')} </span>{current.label}</span>}
+        {current && <span className="min-w-0 text-xs text-brand-text-secondary [overflow-wrap:anywhere]">{t('trade.rail.stepOf', { n: steps.indexOf(current) + 1, total: steps.length })} {current.label}</span>}
       </div>
 
       <ol id={listId} className={cn('mt-4 lg:grid lg:auto-cols-fr lg:grid-flow-col', open ? 'block' : 'hidden')}>

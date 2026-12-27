@@ -17,7 +17,7 @@ describe("chatSendMode: encryption that is on but cannot be applied never falls 
   it("the page blocks the send and keeps the draft instead of sending plaintext", () => {
     expect(page).toContain("chatSendMode(encryptionEnabled, !!keypair && !!counterpartyPublicKeyHex)")
     expect(page).toMatch(/mode === 'blocked'[\s\S]{0,160}return false/)
-    expect(win).toContain("onSend(input.trim()) === false")
+    expect(win).toContain("if (onSend(text)) { setInput(''); track(text, ++keyRef.current) }")
     // With the key gone the switch must still be able to turn encryption OFF, or every send stays blocked.
     expect(win).toContain("disabled={!encryptionAvailable && !encryptionEnabled}")
   })

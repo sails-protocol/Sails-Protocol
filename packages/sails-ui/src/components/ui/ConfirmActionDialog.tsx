@@ -47,10 +47,11 @@ export function ConfirmActionDialog({
 
         {summary && summary.length > 0 && (
           <dl className="rounded-lg bg-brand-elevated divide-y divide-brand-border-subtle text-sm">
+            {/* flex-wrap on each row: a value that does not fit beside its label drops below it whole, so an amount or key is never cut mid-token */}
             {summary.map((item) => (
-              <div key={item.label} className="flex justify-between gap-3 px-3 py-2">
-                <dt className="text-brand-text-muted">{item.label}</dt>
-                <dd className="font-medium text-brand-text text-right break-words min-w-0">{item.value}</dd>
+              <div key={item.label} className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 px-3 py-2">
+                <dt className="shrink-0 text-brand-text-muted">{item.label}</dt>
+                <dd className="ml-auto max-w-full font-medium text-brand-text text-right break-words">{item.value}</dd>
               </div>
             ))}
           </dl>

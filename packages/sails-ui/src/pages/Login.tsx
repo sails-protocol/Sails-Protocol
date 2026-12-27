@@ -13,6 +13,7 @@ import { ActivationFlow, RecoveryFlow } from '../components/settings/PortableIde
 import { isDemoMode } from '../lib/demoMarkers'
 import { markOnboardingSeen } from '../lib/onboarding'
 import { t } from '../i18n'
+import { errorMessage } from '../lib/errors'
 
 // Routes a visitor can see without a session. Cancelling the dialog returns
 // there; returning to a protected route would bounce straight back here.
@@ -136,10 +137,12 @@ function Option({ icon: Icon, title, subtitle, trailing, onSelect }: {
   )
 }
 
-function LocalKeyStep({ onBack, onConnected }: { onBack: () => void; onConnected: (isNew: boolean) => void }) {
+export function LocalKeyStep({ onBack, onConnected, title, unlocking = false, autoFocusField = true }: { onBack: () => void; onConnected: (isNew: boolean) => void; title?: string; /** Opened only to unlock the key already on this device: the button says so, not "log in". */ unlocking?: boolean; /** False inside UnlockHost: the dialog focuses the field itself after it recorded the control that opened it. */ autoFocusField?: boolean }) {
   const { login } = useAuth()
   const [connecting, setConnecting] = useState(false)
   const [passphrase, setPassphrase] = useState('')
+  // Shown next to the field and announced (role=alert), not only as a toast that disappears.
+  const [error, setError] = useState<string | null>(null)
   // An existing encrypted keypair decides the copy ("crie" vs "digite").
   const [isReturning] = useState(() => hasStoredIdentity())
   // New key only: a typo here would lock the key away for good.
@@ -151,11 +154,12 @@ function LocalKeyStep({ onBack, onConnected }: { onBack: () => void; onConnected
 
   const handleConnect = async () => {
     if (!passphrase) {
-      toast.error(isReturning ? t('auth.local.enterPassphrase') : t('auth.local.createToProtect'))
+      setError(isReturning ? t('auth.local.enterPassphrase') : t('auth.local.createToProtect'))
       return
     }
     if (!canConnect) return
     setConnecting(true)
+    setError(null)
     try {
       // Real Ed25519 challenge-response (packages/sails-sdk/src/modules/identity.ts).
       // `passphrase` never reaches the SDK/backend — AuthContext uses it only
@@ -164,7 +168,7 @@ function LocalKeyStep({ onBack, onConnected }: { onBack: () => void; onConnected
       toast.success(t('auth.local.connected'))
       onConnected(!isReturning)
     } catch (err) {
-      toast.error(err instanceof WrongPassphraseError || err instanceof Error ? err.message : t('auth.local.connectFailed'))
+      setError(err instanceof WrongPassphraseError ? err.message : errorMessage(err, t('auth.local.connectFailed')))
     } finally {
       setConnecting(false)
     }
@@ -181,10 +185,10 @@ function LocalKeyStep({ onBack, onConnected }: { onBack: () => void; onConnected
         >
           <ArrowLeft className="h-4 w-4" />
         </button>
-        <DialogTitle className="flex items-center gap-1.5">
-          {t('auth.login.localKey')}
+        <div className="flex items-center gap-1.5">
+          <DialogTitle>{title ?? t('auth.login.localKey')}</DialogTitle>
           <InfoTooltip text={t('auth.local.info')} />
-        </DialogTitle>
+        </div>
         <DialogDescription>
           {isReturning ? t('auth.local.descriptionReturning') : t('auth.local.descriptionNew')}
         </DialogDescription>
@@ -198,14 +202,17 @@ function LocalKeyStep({ onBack, onConnected }: { onBack: () => void; onConnected
         <Input
           type="password"
           value={passphrase}
-          onChange={(e) => setPassphrase(e.target.value)}
+          onChange={(e) => { setPassphrase(e.target.value); setError(null) }}
           onKeyDown={(e) => e.key === 'Enter' && !connecting && handleConnect()}
           placeholder={isReturning ? t('auth.local.enterPassphrase') : t('auth.local.createPassphrase')}
+          aria-invalid={!!error}
+          aria-describedby={error ? 'local-key-error' : undefined}
           className="w-full mt-1.5"
           autoComplete={isReturning ? 'current-password' : 'new-password'}
-          autoFocus
+          autoFocus={autoFocusField}
         />
       </label>
+      {error && <p id="local-key-error" role="alert" className="mt-1.5 text-xs text-brand-danger-fg">{error}</p>}
       {!isReturning && (
         <>
           <div role="status" className="mt-1.5 flex flex-col gap-1">
@@ -242,7 +249,7 @@ function LocalKeyStep({ onBack, onConnected }: { onBack: () => void; onConnected
         </>
       )}
       <Button onClick={handleConnect} loading={connecting} disabled={!canConnect} className="mt-3 w-full h-11">
-        {connecting ? t('auth.local.connecting') : t('auth.local.connect')}
+        {connecting ? t('auth.local.connecting') : t(unlocking ? 'auth.local.unlock' : 'auth.local.connect')}
       </Button>
       <p className="mt-3 flex gap-2 text-xs text-brand-text-secondary">
         <ShieldCheck className="h-4 w-4 shrink-0" />
