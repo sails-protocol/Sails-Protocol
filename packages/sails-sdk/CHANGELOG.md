@@ -76,6 +76,9 @@ silently as a side effect of tagging a release candidate.
 
 ## [Unreleased]
 
+### Added
+- `ReputationScore` (`reputation.get()`, `getScoreByPeerId()`) and `PublicOfferSeller` (`liquidity.getOffer()`) gain three optional fields that count each trade once: `disputedTrades` (trades that had a dispute), `disputeBase` (trades completed, by release or split, or disputed; 0 means no history) and `disputeRateByTrade` (`disputedTrades / disputeBase`, 0 when the base is 0, always between 0 and 1). A dispute over a deposit recorded after the trade was cancelled is not counted. Optional because an older node does not send them. `disputeRate` is unchanged in value and meaning (`disputeCount / totalTrades`, a ratio of counters that can exceed 1, because a disputed and refunded trade adds only to the first); its documentation now says so.
+
 ### Security
 - Offer capacity declaration V2: `signOfferCapacity()` / `offerCapacityDigest()` sign `sails-offer-capacity-v2` when the declaration carries `offerEnvelopeDigest` and `offerRevision` (both or neither; `OFFER_CAPACITY_V2_DOMAIN_TAG`). The commitment pair flow requires V2, made for the revision the pair accepts, with `capacityTotal` exactly its `maxAmount`. Without the two fields the bytes are unchanged (V1).
 - `Escrow.payoutDestinations[]` gains optional `signature` (present for the trade's parties, absent for the assigned arbiter), so a co-signer can check each record with `verifyPayoutDestination()` before signing. On escrows with signed destinations the server now pays exactly those records in release, refund and split, and refuses a different `toAddress`.

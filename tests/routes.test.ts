@@ -35,6 +35,8 @@ import { redis } from '../src/common/redis'
 const TEST_PUBLIC_KEY = 'a'.repeat(64)
 const TEST_PUBLIC_KEY_2 = 'b'.repeat(64)
 const mockUserFindUnique = jest.fn()
+// disputeStatsFor()'s one read (src/modules/open-reputation/dispute-stats.ts): no rows = no trades.
+const mockQueryRaw = jest.fn(async (..._args: unknown[]): Promise<unknown[]> => [])
 const mockUserCreate = jest.fn()
 const mockUserFindMany = jest.fn()
 const mockUserCount = jest.fn().mockResolvedValue(0)
@@ -256,6 +258,7 @@ jest.mock('../src/common/database', () => ({
       update: (...args: unknown[]) => mockCapabilityGrantUpdate(...args),
     },
     $transaction: (...args: unknown[]) => mockCapabilityGrantTransaction(...(args as [any])),
+    $queryRaw: (...args: unknown[]) => mockQueryRaw(...args),
     claim: {
       create: (...args: unknown[]) => mockClaimCreate(...args),
       findUnique: (...args: unknown[]) => mockClaimFindUnique(...args),
@@ -2269,13 +2272,24 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
 
       const body = JSON.parse(res.body).data
       expect(Object.keys(body).sort()).toEqual([
-        'cumulativeFeesObserved', 'disputeRate', 'participantId', 'settlementScore', 'total', 'totalTrades', 'tradeScore', 'volumeScore',
+        'cumulativeFeesObserved', 'disputeBase', 'disputeRate', 'disputeRateByTrade', 'disputedTrades', 'participantId', 'settlementScore', 'total', 'totalTrades', 'tradeScore', 'volumeScore',
       ])
       expect(body).not.toHaveProperty('id')
       expect(body).not.toHaveProperty('publicKey')
       expect(body).not.toHaveProperty('displayName')
       expect(body).not.toHaveProperty('reputationScore')
       expect(body).not.toHaveProperty('disputeCount')
+    })
+
+    // 2026-12-20 - additive: the per-trade stats ride next to the frozen disputeRate, which keeps disputeCount / totalTrades.
+    it('adds disputedTrades / disputeBase / disputeRateByTrade from the stats query; disputeRate stays disputeCount / totalTrades', async () => {
+      mockUserFindUnique.mockResolvedValueOnce({ id: 'user-1', reputationScore: 7, totalTrades: 4, disputeCount: 1, cumulativeFeesObserved: '0' })
+      mockQueryRaw.mockResolvedValueOnce([{ pid: 'user-1', disputed: 1, base: 5 }])
+
+      const res = await app.inject({ method: 'GET', url: '/v1/reputation/user-1' })
+
+      expect(res.statusCode).toBe(200)
+      expect(JSON.parse(res.body).data).toEqual(expect.objectContaining({ disputeRate: 0.25, disputedTrades: 1, disputeBase: 5, disputeRateByTrade: 0.2 }))
     })
 
     it('resolves a score by peerId (RFC-013 — Pears identity is the portable substrate, not a reputation source itself)', async () => {

@@ -29,6 +29,14 @@ is real and asymmetric on purpose:
 - `disputeCount / totalTrades` is a real, live-computed dispute rate
   (`getScore()`), not a static field — a Sybil identity that starts
   losing disputes can't hide that ratio behind a raw score number.
+  **Corrected 2026-12-20:** that ratio (`disputeRate`) counts disputes
+  whatever their end but completions only on release or split, so a disputed
+  and refunded trade adds only to the disputes: the ratio can exceed 1, and an
+  identity whose only trades ended that way reads 0. `disputedTrades` /
+  `disputeBase` / `disputeRateByTrade` (same response) count each trade
+  once over trades completed or disputed, so a refunded dispute is not
+  hidden behind `totalTrades = 0`. A dispute over a deposit recorded after
+  the trade was cancelled is not counted.
 
 📋 **Planned, no code exists yet** — everything below this line. This
 document exists specifically because none of it does.

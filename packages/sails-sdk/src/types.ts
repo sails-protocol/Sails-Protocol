@@ -445,6 +445,17 @@ export interface PaginatedMessages {
 // first time it rendered a real (non-mock) score — `score.publicKey`
 // was never actually present. Fixed alongside this type in the same
 // phase; see that component's own updated header comment.
+//
+// Dispute numbers (2026-12-20). `disputeRate` is unchanged in value and
+// meaning: `disputeCount / totalTrades` (0 when totalTrades is 0), two
+// counters that move on different events - the dispute count when a trade
+// is disputed, totalTrades only on a release or split. A disputed and
+// refunded trade adds to the first and not to the second, so it is a ratio
+// of counters, NOT a bounded percentage: it can exceed 1, and it is 0 for a
+// participant whose only trades were disputed and refunded. The recovery above
+// (`Math.round(disputeRate * totalTrades)`) still holds. For a number to
+// show as "share of trades that were disputed", read the three optional
+// per-trade fields below; they are absent from a node older than them.
 export interface ReputationScore {
   participantId: string
   total: number
@@ -454,6 +465,12 @@ export interface ReputationScore {
   disputeRate: number
   totalTrades: number
   cumulativeFeesObserved: string
+  /** Trades of this participant that had a dispute, each counted once. A dispute over a deposit recorded after the trade was cancelled is not counted. */
+  disputedTrades?: number
+  /** Trades of this participant that ended completed (release or split) OR count in disputedTrades; each counts once. 0 = no history. */
+  disputeBase?: number
+  /** disputedTrades / disputeBase (0 when disputeBase is 0). Always between 0 and 1. */
+  disputeRateByTrade?: number
 }
 
 // GET /v1/reputation/leaderboard's real Prisma `select` (reputation.service.ts's

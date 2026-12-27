@@ -139,7 +139,7 @@ Score tied to the Ed25519 key. The score is a single number that moves in fixed 
 
 - **Trade ratings (1–5)** — informational feedback; `rate()` does not mutate `ReputationScore` (RFC-007).
 - **Settlement outcomes** — the inputs that move the score, through `recordOutcome()` / `recordOutcomeOnce()`; the party that loses a dispute receives a negative outcome and the winner a positive one. Volume is not a score input, and BTC-equivalent volume is not independently verified.
-- **Dispute history** — reported as `disputeRate`, a risk signal, not automatic proof of bad faith; its only effect on the score is through the dispute outcome above.
+- **Dispute history** — reported as `disputeRate`, a risk signal, not automatic proof of bad faith; its only effect on the score is through the dispute outcome above. `disputeRate` is a ratio of counters (a disputed and refunded trade adds to the disputes and not to the completions, which count only a release or split), so it can exceed 1 and reads 0 when every trade was disputed and refunded. **Added 2026-12-20:** `disputedTrades` / `disputeBase` / `disputeRateByTrade` count each trade once (base = trades completed or disputed; a dispute over a deposit recorded after the trade was cancelled is not counted), so the rate stays between 0 and 1; they expose counts only, never a trade, escrow or dispute id.
 
 ### 1.3 Verifiable Identity
 
