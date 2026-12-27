@@ -26,6 +26,12 @@ describe("signRequestLine (validity only when the node reports it)", () => {
 })
 
 describe("deposit line, one per state", () => {
+  it("a failed read is never 'no deposit'; a deposit already bound or seen keeps its own line", () => {
+    expect(depositKey("none", undefined, true)).toBe("escrow.gen2.checkUnavailable")
+    expect(depositKey("none", "detected", true)).toBe("escrow.gen2.deposit.detected")
+    expect(depositKey("confirmed", undefined, true)).toBe("escrow.gen2.deposit.confirmed")
+    expect(depositKey("none", undefined, false)).toBe("escrow.gen2.deposit.none")
+  })
   it("no deposit", () => expect(depositLine("none", undefined)).toBe("Nenhum depósito visto na rede ainda."))
   it("detected: the approved text, never registered/held/confirmed", () => {
     expect(depositLine("none", "detected")).toBe("Depósito detectado. Aguardando confirmação na rede Bitcoin.")

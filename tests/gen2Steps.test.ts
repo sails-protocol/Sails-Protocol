@@ -244,6 +244,41 @@ describe("gen-2 steps: deposit, binding and the payment mark", () => {
     expect(await gen2StepsFor(ESCROW_ID, 'seller-1')).toMatchObject({ depositObserved: null, funded: { txid: FUNDED } })
   })
 
+  it("a failed read of the deposit address says so to every role, before and after the deposit was seen; an empty answer does not; nothing else in the answer changes", async () => {
+    readyForDeposit()
+    const read = async (who: string) => (await gen2StepsFor(ESCROW_ID, who)) as Record<string, unknown>
+    const empty = await read('seller-1')
+    expect(empty).toMatchObject({ depositCheckUnavailable: false, depositObserved: null, deposit: { address: ESCROW_ADDR } })
+    mockChain.down = true
+    const failed = await read('seller-1')
+    expect(failed).toEqual({ ...empty, depositCheckUnavailable: true }) // the address, the refusal, the next step and what is allowed are the same
+    expect(JSON.stringify(failed)).not.toContain('503') // the fact only, never the error
+    for (const who of ['buyer-1', 'arb-1']) expect(await read(who)).toMatchObject({ depositCheckUnavailable: true, depositObserved: null })
+    for (const confirmed of [false, true]) {
+      mockChain.utxos[ESCROW_ADDR] = [{ confirmed }]
+      mockChain.down = false
+      expect(await read('seller-1')).toMatchObject({ depositCheckUnavailable: false, depositObserved: confirmed ? 'confirmed' : 'detected' })
+      mockChain.down = true
+      expect(await read('seller-1')).toMatchObject({ depositCheckUnavailable: true, depositObserved: null, depositMismatch: null })
+    }
+    Object.assign(escrowRow!, { status: 'FUNDS_LOCKED', txLockId: FUNDED, txLockVout: 0 })
+    expect(await read('seller-1')).toMatchObject({ depositCheckUnavailable: false, funded: { txid: FUNDED } }) // bound: that address is no longer read (depositChain says its own)
+  })
+
+  it("a cancelled trade keeps its own refusal while the read fails: no address, and the failure is said too", async () => {
+    readyForDeposit()
+    escrowRow!.trade.status = 'CANCELLED'
+    for (const down of [false, true]) {
+      mockChain.down = down
+      expect(await gen2StepsFor(ESCROW_ID, 'seller-1')).toMatchObject({ deposit: null, depositRefusal: { code: 'TRADE_CANCELLED' }, depositCheckUnavailable: down })
+    }
+  })
+
+  it("before there is a deposit address nothing was read, so nothing failed", async () => {
+    mockChain.down = true
+    expect(await gen2StepsFor(ESCROW_ID, 'seller-1')).toMatchObject({ deposit: null, depositCheckUnavailable: false })
+  })
+
   it("third-party dust, another value or two exact outputs before the deposit do not count as paid: the floor still holds the address back", async () => {
     readyForDeposit()
     escrowRow!.lockedAmount = '0.00005' // under the floor

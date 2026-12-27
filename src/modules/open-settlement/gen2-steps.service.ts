@@ -125,6 +125,9 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   const expectedSats = ready !== null ? btcDecimalToSats(ready.amount) : 0
   const confirmedValues = (outputs ?? []).filter((o) => o.confirmed).map((o) => o.value)
   const depositObserved = confirmedValues.includes(expectedSats) ? 'confirmed' as const : (outputs ?? []).some((o) => !o.confirmed && o.value === expectedSats) ? 'detected' as const : null
+  // The read of the deposit address failed: the empty depositObserved and depositMismatch above then mean "not known", not
+  // "nothing there". Only the fact, never the error; nothing here is decided by it.
+  const depositCheckUnavailable = ready !== null && !funded && outputs === null
   const depositSeen = depositObserved === 'confirmed' && mine.includes('SELLER')
   const depositMismatch = mine.includes('SELLER') && confirmedValues.length > 0 && depositObserved !== 'confirmed' ? { expectedSats: String(expectedSats), seenSats: confirmedValues.map(String) } : null
   // The amount floor is checked again before the address is shown, never once the deposit is sent (one output of the
@@ -231,7 +234,7 @@ export async function gen2StepsFor(escrowId: string, participantId: string) {
   }
   // v6 §5 `deadlines`: the window both parties signed, as the node derives it (no payment fact is read or claimed).
   const deadlines = win ? { windowMinutes: win.minutes, windowStartsAt: win.startsAt.toISOString(), windowEndsAt: win.endsAt.toISOString(), windowOpen: win.open } : null
-  return { escrowId, status: escrow.status, policyReady: policy !== null, deposit, depositRefusal, depositMismatch, depositObserved, funded, spend, spendSigning: signing?.plan ?? null, refundSigning, roles, depositChain, release, spendFee, deadlines, allowed }
+  return { escrowId, status: escrow.status, policyReady: policy !== null, deposit, depositRefusal, depositMismatch, depositObserved, depositCheckUnavailable, funded, spend, spendSigning: signing?.plan ?? null, refundSigning, roles, depositChain, release, spendFee, deadlines, allowed }
 }
 
 /** The recorded spend with whether it is seen on the network (gen2SpendSeen); unavailable = the explorer could not be read. */

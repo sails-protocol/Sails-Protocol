@@ -18,6 +18,8 @@ export interface Gen2Steps {
   funded: { txid: string; vout: number } | null
   depositMismatch?: { expectedSats: string; seenSats: string[] } | null // seller only: a CONFIRMED output of another value; the deposit registration is NOT offered
   depositObserved?: 'detected' | 'confirmed' | null // node field (all roles): detected = exact-value output seen, unconfirmed; confirmed = confirmed, not yet bound
+  depositCheckUnavailable?: boolean // node field: the deposit address could not be read now, so an empty depositObserved means "not known", never "no deposit"; absent on an older node
+  depositRefusal?: { code: string } | null // node field: why it gives no deposit address now
   // seen === true: the network shows the deposit spent by exactly this txid (the ONLY state that may say "sent"). seen false/absent: recorded for sending, not seen yet.
   // unavailable: the network could not be read, which proves neither the sending nor its absence.
   spend: { txid: string; seen?: boolean; unavailable?: boolean } | null
@@ -50,6 +52,8 @@ export interface Gen2View {
   txids: { deposit?: string; release?: string }
   depositTo: { address: string; amount: string; asset: string } | null // where and how much to deposit, only while nothing is bound or seen yet
   doNotResend: boolean // the seller's exact deposit was already seen and is not bound yet: no address and no amount, so nobody deposits twice
+  depositUnknown: boolean // the node could not read the deposit address and nothing is bound: no address, no amount and never "no deposit"
+  depositNotChecked: 'seller' | 'buyer' | 'other' | null // the text for that: each party has its own, anyone else a neutral one; none once the escrow is closed
   recovery: 'none' | 'generated' | 'notConfirmed' // parties only; never blocks anything
 }
 
@@ -64,6 +68,13 @@ export const isReleaseSpend = (status: string | undefined): boolean => status ==
 /** A read that worked takes away the "could not check" notice and nothing else (an action's own error stays). */
 export const afterSuccessfulRead = (message: string | null, readWarning: string): string | null => (message === readWarning ? null : message)
 
+/**
+ * The steps still on screen after a whole read of them failed: the last answer no longer says what the deposit address shows,
+ * so before the deposit is bound it counts as not checked (no address, no amount). A deposit already seen stays seen.
+ */
+export const afterFailedRead = <T extends Pick<Gen2Steps, 'deposit' | 'depositRefusal' | 'depositCheckUnavailable'>>(steps: T): T =>
+  (steps.deposit || steps.depositRefusal) ? { ...steps, depositCheckUnavailable: true } : steps
+
 export function gen2View(steps: Gen2Steps, myRole: string, last: LastRequest | null, nowSec: number): Gen2View {
   const mine = steps.roles.find((r) => r.role === myRole)
   const next = mine?.next ?? 'wait-for-other-keys'
@@ -73,6 +84,7 @@ export function gen2View(steps: Gen2Steps, myRole: string, last: LastRequest | n
   const rel = steps.release
   const releaseTxid = rel?.txid ?? steps.spend?.txid
   const isRelease = isReleaseSpend(steps.status)
+  const depositUnknown = !steps.funded && !steps.depositObserved && steps.depositCheckUnavailable === true
   // "Sent" only with the node's own sighting; a stored spend that was not seen (or an old node with no field) is never "sent".
   const seen = steps.spend?.seen === true
   const started = !!steps.spend || rel?.state === 'broadcast' || rel?.state === 'confirmed'
@@ -102,8 +114,10 @@ export function gen2View(steps: Gen2Steps, myRole: string, last: LastRequest | n
     txids: { deposit: steps.funded?.txid, release: releaseTxid ?? undefined },
     // Only the seller deposits, and the network text names Bitcoin: no block for the buyer or another asset.
     // Nor once the agreed value was seen there. Another value does not hide it: anyone could send dust to that address.
-    depositTo: steps.deposit && !steps.funded && !steps.depositObserved && myRole === 'SELLER' && steps.deposit.asset === 'BTC' ? steps.deposit : null,
+    depositTo: steps.deposit && !steps.funded && !steps.depositObserved && !steps.depositCheckUnavailable && myRole === 'SELLER' && steps.deposit.asset === 'BTC' ? steps.deposit : null,
     doNotResend: !steps.funded && !!steps.depositObserved && myRole === 'SELLER',
+    depositUnknown,
+    depositNotChecked: !depositUnknown || isTerminalStatus(steps.status) ? null : myRole === 'SELLER' ? 'seller' : myRole === 'BUYER' ? 'buyer' : 'other',
     // recoveryFile absent (the node does not report it yet) is 'not confirmed', never 'generated'.
     recovery: !steps.funded ? 'none' : mine?.recoveryFile === 'generated' ? 'generated' : 'notConfirmed',
   }

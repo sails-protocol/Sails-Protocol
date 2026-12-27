@@ -9,16 +9,17 @@ export type DepositObserved = 'detected' | 'confirmed' | null | undefined
  * "held", "confirmed" or "registered"; the old "no deposit seen" line never shows next to a detected one.
  * `bound` = the old view.deposit ('none' | 'seen' | 'confirmed'), derived from the bound funding output.
  */
-export function depositKey(bound: 'none' | 'seen' | 'confirmed' | 'unknown', observed: DepositObserved): MessageKey {
+export function depositKey(bound: 'none' | 'seen' | 'confirmed' | 'unknown', observed: DepositObserved, notChecked = false): MessageKey {
   if (bound === 'confirmed') return 'escrow.gen2.deposit.confirmed'
   if (bound === 'unknown') return 'escrow.gen2.deposit.unknown' // null count: never "seen"; the transaction may have vanished after a reorg
   if (bound === 'seen') return 'escrow.gen2.deposit.seen'
   if (observed === 'detected') return 'escrow.gen2.deposit.detected'
   if (observed === 'confirmed') return 'escrow.gen2.deposit.confirmed'
+  if (notChecked) return 'escrow.gen2.checkUnavailable' // the node could not read the address: never "no deposit"
   return 'escrow.gen2.deposit.none'
 }
 
-export const depositLine = (bound: 'none' | 'seen' | 'confirmed' | 'unknown', observed: DepositObserved): string => t(depositKey(bound, observed))
+export const depositLine = (bound: 'none' | 'seen' | 'confirmed' | 'unknown', observed: DepositObserved, notChecked = false): string => t(depositKey(bound, observed, notChecked))
 
 /** Node field depositMismatch (seller only): a CONFIRMED output of another value. Both values in the approved format; never offers the registration. */
 // Local on purpose: fundingInstruction.ts pulls the SDK runtime into this pure module.

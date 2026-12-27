@@ -125,12 +125,20 @@ describe('a node that refuses the payment mark (canMark false)', () => {
     expect(deriveTradeState(buyer('signedByMe')).action).toMatchObject({ title: t('escrow.action.payHold.title'), description: t('escrow.error.refundSignedByBuyer'), canDispute: true })
     expect(panel).toContain("{shownAgreement === 'buyer-signed' && refusal === 'signedByMe' && <p className=\"text-sm text-brand-text\">{t('escrow.error.refundSignedByBuyer')}</p>}")
   })
+  it('no mark, and an answer that does not say whether the dispute is open: closed, no signature and no text until the next reading', () => {
+    expect(refundDecision({ canMark: false })).toBe('closed')
+    expect(markRefusal('mark-payment', { canMark: false }, { kind: 'REFUND', path: 'BILATERAL', txid: 'r', signedBy: ['SELLER'], awaitingParties: ['BUYER'] })).toBeNull()
+  })
+  it('an older node that sends no `allowed` at all: the usual warning and the signature stay', () => {
+    expect(refundDecision(undefined)).toBe('pay')
+    expect(markRefusal('mark-payment', undefined, { kind: 'REFUND', path: 'BILATERAL', txid: 'r', signedBy: ['SELLER'], awaitingParties: ['BUYER'] })).toBeNull()
+  })
   it('next to the refund request: do not sign when no mark is taken, whoever signed; the usual warning when it is; no signature when the dispute is closed too', () => {
     // The seller's signature is not an input: a request nobody signed yet gets the same warning.
     expect(refundDecision.length).toBe(1)
     expect(refundDecision({ canMark: false, canDispute: true })).toBe('dont-sign')
-    for (const allowed of [{ canMark: true, canDispute: true }, { canMark: true, canDispute: false }, {}, undefined]) expect(refundDecision(allowed)).toBe('pay')
-    for (const canDispute of [false, undefined]) expect(refundDecision({ canMark: false, canDispute })).toBe('closed')
+    for (const canDispute of [true, false]) expect(refundDecision({ canMark: true, canDispute })).toBe('pay')
+    expect(refundDecision({ canMark: false, canDispute: false })).toBe('closed')
     const box = panel.slice(panel.indexOf("{shownAgreement === 'decide' && ("), panel.indexOf("{shownAgreement === 'seller-signed'"))
     const at = (x: string) => { expect([x, box.split(x).length]).toEqual([x, 2]); return box.indexOf(x) }
     // The warning comes before the button, and the button is offered only inside the block that 'closed' takes away.
@@ -186,7 +194,7 @@ describe('the payment details wait for the node', () => {
   })
   it("'follow with the payment' opens them only from a new read of the node that still has the request", () => {
     const body = panel.slice(panel.indexOf('const followWithPayment = async'), panel.indexOf('const skip = '))
-    const read = body.indexOf('const fresh = await sailsClient.settlement.getSteps(escrowId)')
+    const read = body.indexOf('const fresh = await read()') // the panel's one read of the node (readWarning.test.ts)
     const check = body.indexOf('if (refundAgreement(fresh.status, role, fresh.roles'), open = body.indexOf('setProceed(true)')
     expect(read).toBeGreaterThan(0)
     expect(check).toBeGreaterThan(read)

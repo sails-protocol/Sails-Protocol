@@ -104,6 +104,29 @@ describe('the deposit address once the deposit was seen', () => {
   it("after the deposit is registered the notice is gone", () => {
     expect(gen2View(steps({ funded: { txid: 'a'.repeat(64), vout: 0 }, depositObserved: 'confirmed' }), 'SELLER', null, 0)).toMatchObject({ depositTo: null, doNotResend: false })
   })
+  it("a failed read of the address hides the address and the amount and tells each party its own text, whatever else the answer carries", () => {
+    for (const patch of [{}, { depositObserved: null }, { depositRefusal: { code: 'FUNDING_CLOSED', details: null }, deposit: null }] as Partial<Gen2Steps>[]) {
+      const failed = steps({ ...patch, depositCheckUnavailable: true })
+      expect(gen2View(failed, 'SELLER', null, 0)).toMatchObject({ depositTo: null, doNotResend: false, depositNotChecked: 'seller' })
+      expect(gen2View(failed, 'BUYER', null, 0)).toMatchObject({ depositTo: null, doNotResend: false, depositNotChecked: 'buyer' })
+      expect(gen2View(failed, 'ARBITER_1', null, 0)).toMatchObject({ depositTo: null, depositUnknown: true, depositNotChecked: 'other' })
+    }
+  })
+  it("a read that worked, or a node without the field, keeps the screen as it was: the address when nothing was seen, the notice when it was", () => {
+    for (const patch of [{ depositCheckUnavailable: false }, {}]) {
+      expect(gen2View(steps(patch), 'SELLER', null, 0)).toMatchObject({ depositTo: deposit, depositNotChecked: null })
+      expect(gen2View(steps({ ...patch, depositObserved: 'detected' }), 'SELLER', null, 0)).toMatchObject({ depositTo: null, doNotResend: true, depositNotChecked: null })
+    }
+    expect(gen2View(steps({ funded: { txid: 'a'.repeat(64), vout: 0 }, depositCheckUnavailable: true }), 'SELLER', null, 0)).toMatchObject({ depositNotChecked: null }) // bound: depositChain speaks
+    expect(gen2View(steps({ depositObserved: 'detected', depositCheckUnavailable: true }), 'SELLER', null, 0)).toMatchObject({ depositTo: null, doNotResend: true, depositNotChecked: null }) // seen in this same answer: one notice, not two
+  })
+  it("the panel gives the failed read to the deposit line and shows each party its text", () => {
+    const panel = readFileSync(join(__dirname, '../src/components/trade/Gen2EscrowPanel.tsx'), 'utf8')
+    expect(panel).toContain('depositLine(view.deposit, steps.depositObserved, view.depositUnknown)')
+    expect(panel).toContain('{view.depositNotChecked && <Alert tone="warning" live>{t(`escrow.gen2.deposit.notChecked.${view.depositNotChecked}`)}</Alert>}')
+    expect(t('escrow.gen2.deposit.notChecked.seller')).toMatch(/Não envie agora.*não envie de novo/)
+    expect(t('escrow.gen2.deposit.notChecked.buyer')).toMatch(/Não faça o pagamento agora/)
+  })
   it("the panel shows the notice", () => {
     expect(readFileSync(join(__dirname, '../src/components/trade/Gen2EscrowPanel.tsx'), 'utf8')).toContain("view.doNotResend && <Alert tone=\"info\">{t('escrow.gen2.deposit.doNotResend')}")
   })

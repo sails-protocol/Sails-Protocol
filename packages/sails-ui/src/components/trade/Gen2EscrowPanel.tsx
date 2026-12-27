@@ -9,7 +9,7 @@ import type { EscrowStepsView } from '@satsails/p2p-trading-sdk'
 import { escrowSigningFragment } from '../../../../sails-sdk/src/modules/escrow-signing-transport'
 import { sailsClient } from '../../lib/sailsClient'
 import { depositTotalParts, depositTotalValid } from '../../lib/depositTotal'
-import { afterSuccessfulRead, bindOpen, gen2View, isReleaseSpend, isTerminalStatus, nodeActors, payGate, paymentLine, spendActionKey, decisionAgainstMe, dueSpend, markPaymentOpen, markRefusal, recoveryUi, refundAgreement, refundDecision, refundHeld, releaseCheckOpen, type RefundSigning, releaseIsFinal, roundObsolete, REFUND_SELECTION, signedSpendCount, spendSelection, spendTurn, waitsForOtherDestination, waitsForPayment, type Gen2Next, type Gen2Steps } from '../../lib/gen2Steps'
+import { afterFailedRead, afterSuccessfulRead, bindOpen, gen2View, isReleaseSpend, isTerminalStatus, nodeActors, payGate, paymentLine, spendActionKey, decisionAgainstMe, dueSpend, markPaymentOpen, markRefusal, recoveryUi, refundAgreement, refundDecision, refundHeld, releaseCheckOpen, type RefundSigning, releaseIsFinal, roundObsolete, REFUND_SELECTION, signedSpendCount, spendSelection, spendTurn, waitsForOtherDestination, waitsForPayment, type Gen2Next, type Gen2Steps } from '../../lib/gen2Steps'
 import { sendRoundAnswer, startRound, type Gen2Api } from '../../lib/gen2Actions'
 import { loadRounds, removeRound, type Gen2RoundKind } from '../../lib/gen2Return'
 import { Button } from '../ui/button'
@@ -72,19 +72,26 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
   const [returning, setReturning] = useState(() => loadRounds(sessionStorage).some((r) => r.request.escrowId === escrowId && !!r.answer))
   const api = sailsClient.settlement.gen2 as unknown as Gen2Api
 
+  // The last read of the steps failed, by any path (timer, button, after an action): what is on screen is an older answer.
+  const [readFailed, setReadFailed] = useState(false)
+  const read = useCallback(async () => {
+    try {
+      const fresh = await sailsClient.settlement.getSteps(escrowId)
+      setSteps(fresh); setReadFailed(false); setMessage((m) => afterSuccessfulRead(m, t('escrow.gen2.checkUnavailable')))
+      return fresh
+    } catch (e) { setReadFailed(true); throw e }
+  }, [escrowId])
+
   // `quiet`: a background read never replaces what is on screen with an error line.
   const refresh = useCallback(async (quiet = false) => {
-    try { setSteps(await sailsClient.settlement.getSteps(escrowId)); setMessage((m) => afterSuccessfulRead(m, t('escrow.gen2.checkUnavailable'))) } catch { if (!quiet) setMessage(t('escrow.gen2.checkUnavailable')) }
-  }, [escrowId])
+    try { await read() } catch { if (!quiet) setMessage(t('escrow.gen2.checkUnavailable')) }
+  }, [read])
 
   // Always fresh, within the node's request limit: one read every 10 s while the tab is visible, one more when it comes back to the front
   // (and right after each action, below). One at a time, and quiet after a 429 until the time the node asked for (see startPolling).
   // It stops once the node closed the escrow (nothing left to change).
   const closedRef = useRef(false)
-  useEffect(() => startPolling(
-    async () => { setSteps(await sailsClient.settlement.getSteps(escrowId)); setMessage((m) => afterSuccessfulRead(m, t('escrow.gen2.checkUnavailable'))) },
-    { intervalMs: REFRESH_MS, enabled: () => !closedRef.current },
-  ), [escrowId])
+  useEffect(() => startPolling(read, { intervalMs: REFRESH_MS, enabled: () => !closedRef.current }), [read])
   useEffect(() => { if (partiesPaid) void refresh(true) }, [partiesPaid, refresh])
   // The page changed the escrow (for example after its confirmation dialog): read the steps again at once.
   useEffect(() => { if (escrowStatus) void refresh(true) }, [escrowStatus, refresh])
@@ -168,7 +175,8 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
   const returnedLive = <p className="sr-only" role="status" aria-live="polite">{returnedNote}</p>
   if (!steps || returning) return <>{returnedLive}{message ? <div ref={messageRef} tabIndex={-1}><Alert tone="warning" live>{message}</Alert></div> : null}</>
   const mine = steps.roles.find((r) => r.role === role)
-  const view = gen2View(steps as unknown as Gen2Steps, role, null, Math.floor(Date.now() / 1000))
+  const shown = steps as unknown as Gen2Steps
+  const view = gen2View(readFailed ? afterFailedRead(shown) : shown, role, null, Math.floor(Date.now() / 1000))
   // Only the buyer paid outside Sails, so only the buyer's text adds "do not repeat the payment"; neither text says anything is being sent.
   const recordedKey = role === 'BUYER' ? 'escrow.gen2.spend.recordedBuyer' : 'escrow.gen2.spend.recorded'
   const unavailableKey = role === 'BUYER' ? 'escrow.gen2.spend.unavailableBuyer' : 'escrow.gen2.spend.unavailable'
@@ -208,8 +216,7 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
   const followWithPayment = async () => {
     setCheckingPay(true)
     try {
-      const fresh = await sailsClient.settlement.getSteps(escrowId)
-      setSteps(fresh)
+      const fresh = await read()
       if (refundAgreement(fresh.status, role, fresh.roles.find((r) => r.role === role), (fresh as { refundSigning?: RefundSigning }).refundSigning) === 'decide') {
         setProceed(true)
         window.setTimeout(() => { const el = document.getElementById('payment-instructions'); el?.scrollIntoView({ block: 'center' }); el?.focus() }, 300)
@@ -217,7 +224,7 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
     } catch { setMessage(t('escrow.gen2.checkUnavailable')) } finally { setCheckingPay(false) }
   }
   const skip = () => { localStorage.setItem(skipKey, '1'); setSkipped(true) }
-  const depositText = depositLine(view.deposit, steps.depositObserved)
+  const depositText = depositLine(view.deposit, steps.depositObserved, view.depositUnknown)
   return (
     <>
     {returnedLive}
@@ -238,6 +245,7 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
           <div className="flex items-center gap-2"><code className="min-w-0 break-all font-mono text-sm text-brand-text">{view.depositTo.address}</code><CopyButton value={view.depositTo.address} ariaLabel={t('escrow.funding.copyAddress')} /></div>
         </div>
       )}
+      {view.depositNotChecked && <Alert tone="warning" live>{t(`escrow.gen2.deposit.notChecked.${view.depositNotChecked}`)}</Alert>}
       {view.doNotResend && <Alert tone="info">{t('escrow.gen2.deposit.doNotResend')}</Alert>}
       {depositMismatchLine(steps.depositMismatch, getLocale()) && <Alert tone="warning" live>{depositMismatchLine(steps.depositMismatch, getLocale())}</Alert>}
       {next && bindOpen(next, role) && !steps.depositMismatch && (
