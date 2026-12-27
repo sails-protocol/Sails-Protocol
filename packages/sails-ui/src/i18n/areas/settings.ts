@@ -71,7 +71,7 @@ export default defineArea(
     'settings.wallet.publicKey': 'Chave pública',
     'settings.wallet.disconnect': 'Desconectar',
     'settings.wallet.none': 'Nenhuma wallet conectada',
-    'settings.wallet.connect': 'Conectar wallet',
+    'settings.wallet.connect': 'Entrar',
 
     'settings.appearance.theme': 'Tema',
     'settings.appearance.themeHelp': 'Padrão do sistema segue o tema claro ou escuro do seu aparelho.',
@@ -188,7 +188,7 @@ export default defineArea(
       'settings.wallet.publicKey': 'Public key',
       'settings.wallet.disconnect': 'Disconnect',
       'settings.wallet.none': 'No wallet connected',
-      'settings.wallet.connect': 'Connect wallet',
+      'settings.wallet.connect': 'Sign in',
 
       'settings.appearance.theme': 'Theme',
       'settings.appearance.themeHelp': 'System default follows your device’s light or dark theme.',
@@ -304,7 +304,7 @@ export default defineArea(
       'settings.wallet.publicKey': 'Clave pública',
       'settings.wallet.disconnect': 'Desconectar',
       'settings.wallet.none': 'Ninguna wallet conectada',
-      'settings.wallet.connect': 'Conectar wallet',
+      'settings.wallet.connect': 'Entrar',
 
       'settings.appearance.theme': 'Tema',
       'settings.appearance.themeHelp': 'Predeterminado del sistema sigue el tema claro u oscuro de tu dispositivo.',
@@ -420,7 +420,7 @@ export default defineArea(
       'settings.wallet.publicKey': 'Clé publique',
       'settings.wallet.disconnect': 'Se déconnecter',
       'settings.wallet.none': 'Aucun portefeuille connecté',
-      'settings.wallet.connect': 'Connecter un wallet',
+      'settings.wallet.connect': 'Se connecter',
 
       'settings.appearance.theme': 'Thème',
       'settings.appearance.themeHelp': 'Par défaut du système suit le thème clair ou sombre de votre appareil.',
@@ -536,7 +536,7 @@ export default defineArea(
       'settings.wallet.publicKey': 'Öffentlicher Schlüssel',
       'settings.wallet.disconnect': 'Trennen',
       'settings.wallet.none': 'Keine Wallet verbunden',
-      'settings.wallet.connect': 'Wallet verbinden',
+      'settings.wallet.connect': 'Anmelden',
 
       'settings.appearance.theme': 'Design',
       'settings.appearance.themeHelp': 'Systemstandard folgt dem hellen oder dunklen Design deines Geräts.',

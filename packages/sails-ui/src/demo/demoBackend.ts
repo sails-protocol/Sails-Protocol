@@ -331,7 +331,7 @@ function shadowLocalStorage() {
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
 const notFound = (what: string, feminine = false) => new SailsNotFoundError(`${what} não ${feminine ? 'encontrada' : 'encontrado'} (modo demonstração)`)
 function needMe(): string {
-  if (!currentId) throw new Error('Conecte sua wallet primeiro (modo demonstração)')
+  if (!currentId) throw new Error('Entre no Sails primeiro (modo demonstração)')
   return currentId
 }
 function findParticipant(id: string) {
@@ -890,6 +890,8 @@ export function installDemoBackend() {
           frameListeners.get(tradeId)!.add(h)
           eventHandlers.push(h)
         },
+        // Nothing connects in demo mode: the chat is open from the start.
+        onConnectionStateChange: (h: (state: 'open') => void) => { h('open') },
         leave: () => {},
         close: () => { eventHandlers.forEach((h) => frameListeners.get(tradeId)?.delete(h)) },
         send: ({ content, msgType = 'TEXT' }: { content: string; msgType?: string }) => {

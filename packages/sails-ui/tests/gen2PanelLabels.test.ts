@@ -43,7 +43,7 @@ describe("the unlock dialog says unlock, not log in", () => {
     expect(t('auth.local.unlock')).toBe('Desbloquear')
     expect(t('auth.local.unlock')).not.toBe(t('auth.local.connect'))
     const login = readFileSync(join(__dirname, '../src/pages/Login.tsx'), 'utf8')
-    expect(login).toContain("t(unlocking ? 'auth.local.unlock' : 'auth.local.connect')")
+    expect(login).toContain("t(unlocking ? 'auth.local.unlock' : isReturning ? 'auth.local.connect' : 'auth.local.connectNew')")
   })
 })
 

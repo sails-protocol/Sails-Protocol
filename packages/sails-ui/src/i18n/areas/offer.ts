@@ -10,7 +10,7 @@ export default defineArea(
     'offer.notFound.description': 'Ela não existe ou não está mais disponível.',
     'offer.backToMarket': 'Voltar ao Market',
 
-    'offer.toast.connectWallet': 'Conecte sua wallet primeiro',
+    'offer.toast.connectWallet': 'Entre no Sails primeiro',
     'offer.toast.ownOffer': 'Você não pode negociar com sua própria oferta',
     'offer.signed.checking': 'Verificando a versão assinada da oferta…',
     'offer.signed.blocked': 'Esta oferta não tem uma versão assinada válida. Não é possível aceitar agora.',
@@ -70,7 +70,7 @@ export default defineArea(
       'offer.notFound.description': 'It does not exist or is no longer available.',
       'offer.backToMarket': 'Back to Market',
 
-      'offer.toast.connectWallet': 'Connect your wallet first',
+      'offer.toast.connectWallet': 'Sign in to Sails first',
       'offer.toast.ownOffer': 'You cannot trade on your own offer',
       'offer.signed.checking': 'Checking the signed version of the offer…',
       'offer.signed.blocked': 'This offer has no valid signed version. It cannot be accepted right now.',
@@ -129,7 +129,7 @@ export default defineArea(
       'offer.notFound.description': 'No existe o ya no está disponible.',
       'offer.backToMarket': 'Volver al Market',
 
-      'offer.toast.connectWallet': 'Conecta tu wallet primero',
+      'offer.toast.connectWallet': 'Entra en Sails primero',
       'offer.toast.ownOffer': 'No puedes negociar con tu propia oferta',
       'offer.signed.checking': 'Verificando la versión firmada de la oferta…',
       'offer.signed.blocked': 'Esta oferta no tiene una versión firmada válida. No se puede aceptar ahora.',
@@ -188,7 +188,7 @@ export default defineArea(
       'offer.notFound.description': 'Elle n’existe pas ou n’est plus disponible.',
       'offer.backToMarket': 'Retour au Market',
 
-      'offer.toast.connectWallet': 'Connectez d’abord votre portefeuille',
+      'offer.toast.connectWallet': 'Connectez-vous d’abord à Sails',
       'offer.toast.ownOffer': 'Vous ne pouvez pas échanger sur votre propre offre',
       'offer.signed.checking': 'Vérification de la version signée de l’offre…',
       'offer.signed.blocked': 'Cette offre n’a pas de version signée valide. Elle ne peut pas être acceptée pour l’instant.',
@@ -247,7 +247,7 @@ export default defineArea(
       'offer.notFound.description': 'Es existiert nicht oder ist nicht mehr verfügbar.',
       'offer.backToMarket': 'Zurück zum Market',
 
-      'offer.toast.connectWallet': 'Verbinde zuerst deine Wallet',
+      'offer.toast.connectWallet': 'Melde dich zuerst bei Sails an',
       'offer.toast.ownOffer': 'Du kannst nicht mit deinem eigenen Angebot handeln',
       'offer.signed.checking': 'Die signierte Version des Angebots wird geprüft…',
       'offer.signed.blocked': 'Dieses Angebot hat keine gültige signierte Version. Es kann derzeit nicht angenommen werden.',

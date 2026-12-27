@@ -58,16 +58,16 @@ async function signInDemo(page) {
   await page.goto(`${BASE}/?demo=1`)
   await page.waitForLoadState('networkidle').catch(() => {})
   await go(page, '/login')
-  const local = page.getByRole('button', { name: /Chave local|Local key|Clave local|Clé locale|Lokaler Schlüssel/i })
-  if (await local.count()) {
-    await local.first().click()
-    const pw = page.locator('input[type=password]')
-    // Fixed demo passphrase: demo mode runs only in development and sends nothing to a Sails node.
-    for (let i = 0; i < await pw.count(); i++) await pw.nth(i).fill('demo-audit-pass')
-    // Enter submits the form in every language, whatever the button copy says.
-    await pw.last().press('Enter')
-    await sleep(1500)
-  }
+  const pw = page.locator('input[type=password]')
+  await pw.first().waitFor()
+  // Fixed demo passphrase: demo mode runs only in development and sends nothing to a Sails node.
+  for (let i = 0; i < await pw.count(); i++) await pw.nth(i).fill('demo-audit-pass')
+  // Enter submits the form in every language, whatever the button copy says.
+  await pw.last().press('Enter')
+  // Without a session the "signed in" run would measure the visitor's screens: stop instead.
+  await pw.first().waitFor({ state: 'detached', timeout: 15000 })
+    .catch(() => { throw new Error('Layout audit: the demo sign-in did not complete, so no signed-in screen was measured') })
+  await sleep(1500)
   for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await sleep(120) }
 }
 
@@ -117,7 +117,7 @@ try {
         try {
           for (const [st, pre] of [[localStorage, ''], [sessionStorage, 'sails_demo_shadow:']]) {
             st.setItem(pre + 'sails_ui_nav_position', m); st.setItem(pre + 'sails_ui_theme', t)
-            st.setItem(pre + 'sails_ui_locale', l); st.setItem(pre + 'sails_ui_onboarding_seen', 'true')
+            st.setItem(pre + 'sails_ui_locale', l)
           }
         } catch { /* storage blocked: defaults apply */ }
       }, [menu, theme, locale])

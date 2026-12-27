@@ -7,11 +7,8 @@
  * opt-in end-to-end encryption were all verified live earlier this
  * pass — see docs/BACKLOG.md's OpenP2P/OpenSettlement rows.
  *
- * Shown automatically once per browser after a first successful login
- * (Layout.tsx owns that trigger + the localStorage flag, lib/onboarding.ts).
- * Replayable anytime via the "?" button in Topbar (desktop) and Layout's
- * own mobile header — this component itself is a plain controlled Dialog,
- * it doesn't know or care why it's open.
+ * Opens only when the person asks, from Configurações' "Rever tour"
+ * (Layout.tsx owns that state): this component is a plain controlled Dialog.
  */
 import { useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog'

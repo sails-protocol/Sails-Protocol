@@ -133,7 +133,7 @@ export function CreateMarketWizard({ copy, initial, simple = false, createLabel,
   participantsAvailable: boolean
   participantsUnavailableNote?: ReactNode
   onCreate?: (draft: MarketDraft) => void
-  /** False without a session: the topbar "Conectar wallet" is then the screen's only solid orange (DECISIONS.md). */
+  /** False without a session: the topbar "Entrar" is then the screen's only solid orange (DECISIONS.md). */
   primarySolid?: boolean
 }) {
   const id = useId()

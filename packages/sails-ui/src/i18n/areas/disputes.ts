@@ -3,7 +3,7 @@ import { defineArea } from '../define'
 /** Trades → Disputas tab and the arbiter's case file. Keys: `disputes.*`. Every key is dispute copy (native review). */
 const pt = {
   'disputes.meta': { one: '{count} trade seu em disputa', other: '{count} trades seus em disputa' },
-  'disputes.signedOutDescription': 'Conecte sua wallet para ver seus trades em disputa.',
+  'disputes.signedOutDescription': 'Entre para ver seus trades em disputa.',
   'disputes.errorTitle': 'Não foi possível carregar seus trades em disputa',
   'disputes.loading': 'Carregando trades em disputa',
   'disputes.emptyTitle': 'Nenhum trade seu em disputa',
@@ -27,7 +27,7 @@ const pt = {
   'disputes.personWithRole': '{name} ({role})',
 
   'disputes.toast.escrowNotLoaded': 'Não foi possível carregar o escrow desta disputa. Tente novamente.',
-  'disputes.toast.noSigningKey': 'Nenhuma chave de assinatura disponível nesta sessão. Conecte sua wallet novamente.',
+  'disputes.toast.noSigningKey': 'Nenhuma chave de assinatura disponível nesta sessão. Entre novamente.',
   'disputes.ruled.release': 'Decisão registrada: liberar os fundos ao comprador',
   'disputes.ruled.refund': 'Decisão registrada: devolver os fundos ao vendedor',
   'disputes.ruled.split': 'Decisão registrada: dividir entre as partes',
@@ -102,7 +102,7 @@ export default defineArea(
   {
     en: {
       'disputes.meta': { one: '{count} of your trades in dispute', other: '{count} of your trades in dispute' },
-      'disputes.signedOutDescription': 'Connect your wallet to see your trades in dispute.',
+      'disputes.signedOutDescription': 'Sign in to see your trades in dispute.',
       'disputes.errorTitle': 'Could not load your trades in dispute',
       'disputes.loading': 'Loading trades in dispute',
       'disputes.emptyTitle': 'None of your trades is in dispute',
@@ -126,7 +126,7 @@ export default defineArea(
       'disputes.personWithRole': '{name} ({role})',
 
       'disputes.toast.escrowNotLoaded': 'Could not load the escrow for this dispute. Try again.',
-      'disputes.toast.noSigningKey': 'No signing key available in this session. Connect your wallet again.',
+      'disputes.toast.noSigningKey': 'No signing key available in this session. Sign in again.',
       'disputes.ruled.release': 'Ruling recorded: release the funds to the buyer',
       'disputes.ruled.refund': 'Ruling recorded: return the funds to the seller',
       'disputes.ruled.split': 'Ruling recorded: split between the parties',
@@ -195,7 +195,7 @@ export default defineArea(
     },
     es: {
       'disputes.meta': { one: '{count} trade tuyo en disputa', other: '{count} trades tuyos en disputa' },
-      'disputes.signedOutDescription': 'Conecta tu wallet para ver tus trades en disputa.',
+      'disputes.signedOutDescription': 'Entra para ver tus trades en disputa.',
       'disputes.errorTitle': 'No se pudieron cargar tus trades en disputa',
       'disputes.loading': 'Cargando trades en disputa',
       'disputes.emptyTitle': 'Ningún trade tuyo en disputa',
@@ -219,7 +219,7 @@ export default defineArea(
       'disputes.personWithRole': '{name} ({role})',
 
       'disputes.toast.escrowNotLoaded': 'No se pudo cargar el escrow de esta disputa. Inténtalo de nuevo.',
-      'disputes.toast.noSigningKey': 'No hay ninguna clave de firma disponible en esta sesión. Conecta tu wallet de nuevo.',
+      'disputes.toast.noSigningKey': 'No hay ninguna clave de firma disponible en esta sesión. Entra de nuevo.',
       'disputes.ruled.release': 'Decisión registrada: liberar los fondos al comprador',
       'disputes.ruled.refund': 'Decisión registrada: devolver los fondos al vendedor',
       'disputes.ruled.split': 'Decisión registrada: dividir entre las partes',
@@ -288,7 +288,7 @@ export default defineArea(
     },
     fr: {
       'disputes.meta': { one: '{count} de vos trades en litige', other: '{count} de vos trades en litige' },
-      'disputes.signedOutDescription': 'Connectez votre portefeuille pour voir vos trades en litige.',
+      'disputes.signedOutDescription': 'Connectez-vous pour voir vos trades en litige.',
       'disputes.errorTitle': 'Impossible de charger vos trades en litige',
       'disputes.loading': 'Chargement des trades en litige',
       'disputes.emptyTitle': 'Aucun de vos trades n’est en litige',
@@ -312,7 +312,7 @@ export default defineArea(
       'disputes.personWithRole': '{name} ({role})',
 
       'disputes.toast.escrowNotLoaded': 'Impossible de charger l’escrow de ce litige. Réessayez.',
-      'disputes.toast.noSigningKey': 'Aucune clé de signature disponible dans cette session. Reconnectez votre portefeuille.',
+      'disputes.toast.noSigningKey': 'Aucune clé de signature disponible dans cette session. Reconnectez-vous.',
       'disputes.ruled.release': 'Décision enregistrée : libérer les fonds à l’acheteur',
       'disputes.ruled.refund': 'Décision enregistrée : restituer les fonds au vendeur',
       'disputes.ruled.split': 'Décision enregistrée : partage entre les parties',
@@ -381,7 +381,7 @@ export default defineArea(
     },
     de: {
       'disputes.meta': { one: '{count} deiner Trades im Streitfall', other: '{count} deiner Trades im Streitfall' },
-      'disputes.signedOutDescription': 'Verbinde deine Wallet, um deine Trades im Streitfall zu sehen.',
+      'disputes.signedOutDescription': 'Melde dich an, um deine Trades im Streitfall zu sehen.',
       'disputes.errorTitle': 'Deine Trades im Streitfall konnten nicht geladen werden',
       'disputes.loading': 'Trades im Streitfall werden geladen',
       'disputes.emptyTitle': 'Keiner deiner Trades ist im Streitfall',
@@ -405,7 +405,7 @@ export default defineArea(
       'disputes.personWithRole': '{name} ({role})',
 
       'disputes.toast.escrowNotLoaded': 'Das Escrow dieses Streitfalls konnte nicht geladen werden. Versuch es noch einmal.',
-      'disputes.toast.noSigningKey': 'In dieser Sitzung ist kein Signaturschlüssel verfügbar. Verbinde deine Wallet erneut.',
+      'disputes.toast.noSigningKey': 'In dieser Sitzung ist kein Signaturschlüssel verfügbar. Melde dich erneut an.',
       'disputes.ruled.release': 'Entscheidung erfasst: die Mittel an den Käufer freigeben',
       'disputes.ruled.refund': 'Entscheidung erfasst: die Mittel an den Verkäufer zurückgeben',
       'disputes.ruled.split': 'Entscheidung erfasst: Aufteilung zwischen den Parteien',
