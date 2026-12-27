@@ -222,22 +222,33 @@ start_evidence_store() {
   fi
 }
 
+# The names on contract-migrations.list. A list that is missing, unreadable or has no name fails: every caller refuses.
+contract_names() { grep -v '^[[:space:]]*#' "$HERE/contract-migrations.list" 2>/dev/null | grep -v '^[[:space:]]*$'; }
+# The lines of $1 that $2 does not have. A step that fails is a failure, never "none": inside <( ) the failure of a sort would be lost.
+lines_missing_from() {
+  local a b
+  a="$(printf '%s\n' "$1" | sort)" || return 1
+  b="$(printf '%s\n' "$2" | sort)" || return 1
+  comm -23 <(printf '%s\n' "$a") <(printf '%s\n' "$b")
+}
+# The lines of $1 that are in $2. It fails when grep could not compare: only its status 1 means "none".
+lines_on_list() { local rc=0; printf '%s\n' "$1" | grep -Fx -f <(printf '%s\n' "$2") || rc=$?; [ "$rc" -le 1 ]; }
 # May the quiesced previous server be started again once the migration job has run? Every migration STARTED since the transition snapshot
 # counts, finished or not. Anything on contract-migrations.list refuses; for a version that ran as the administrator any new migration does.
 # An unreadable state or list is a refusal.
 resume_is_safe() { # legacy|new
-  local has now before delta listed
+  local has now before delta listed hit
   has="$(db_exec psql -h 127.0.0.1 -U sails -d sails -Atc "select to_regclass('public._prisma_migrations')" 2>/dev/null)" || return 1
   [ -n "$has" ] || return 0
   now="$(db_exec psql -h 127.0.0.1 -U sails -d sails -Atc "select migration_name from public._prisma_migrations where rolled_back_at is null order by 1" 2>/dev/null)" || return 1
-  [ -r "$APPLIED_BEFORE_FILE.next" ] && [ -r "$HERE/contract-migrations.list" ] || return 1
-  listed="$(grep -v '^[[:space:]]*#' "$HERE/contract-migrations.list" | grep -v '^[[:space:]]*$' || true)"
-  [ -n "$listed" ] || return 1
+  [ -r "$APPLIED_BEFORE_FILE.next" ] || return 1
+  listed="$(contract_names)" || return 1
   before="$(grep -v '^[[:space:]]*#' "$APPLIED_BEFORE_FILE.next" || true)"
-  delta="$(comm -23 <(printf '%s\n' "$now" | sort) <(printf '%s\n' "$before" | sort) | grep -v '^$' || true)"
+  delta="$(lines_missing_from "$now" "$before")" || return 1
   [ -n "$delta" ] || return 0
   [ "$1" != legacy ] || return 1
-  ! printf '%s\n' "$delta" | grep -qFx -f <(printf '%s\n' "$listed")
+  hit="$(lines_on_list "$delta" "$listed")" || return 1
+  [ -z "$hit" ]
 }
 
 # EXIT trap of `update` while the server is quiesced: start the previous image again (never the new one).
@@ -284,6 +295,10 @@ cmd_update() {  need_init
     legacy_roles_stage "$creds" || die "could not stage the new credentials: nothing was changed"
   fi
 
+  # A version that does not ship every applied migration is a step back: judged by the same list as `rollback`, before anything is stopped.
+  # The current version is asked too: an update that failed may have moved the database past it.
+  older_version_check "$tag" || die "the server was NOT updated${previous:+ (still $previous)}"
+
   # K2 quiescence, ALWAYS: the running server is stopped before the backup, the role bootstrap and the migrations, so no writer
   # touches the database while it is dumped and while its roles and schema change. From the stop until "migration confirmed" an EXIT
   # trap starts the PREVIOUS image again on ANY exit (a failed step, a die inside cmd_backup, an unexpected error): the steps below
@@ -298,6 +313,7 @@ cmd_update() {  need_init
 
   local migrated
   migrated="$(db_exec psql -h 127.0.0.1 -U sails -d sails -Atc "select to_regclass('public._prisma_migrations')")" || die "could not ask the database whether it holds data: no backup was taken and the server was NOT updated"
+  [ -z "$VERSION_UNCHECKED" ] || die "the database could not be asked which migrations it has before the server was stopped: no backup was taken and the server was NOT updated; run update again"
   if [ -n "$migrated" ]; then
     cmd_backup
   else
@@ -312,15 +328,18 @@ cmd_update() {  need_init
   say "creating the database roles"
   run_bootstrap_job || die "the role bootstrap FAILED: the server was NOT updated${previous:+ (still $previous)}."
   say "running the migration job for $tag"
+  hold_rollback || die "could not set the rollback snapshot aside: the server was NOT updated${previous:+ (still $previous)}"
   MIGRATION_STARTED="$cred_state"
   if ! run_migration_job; then
-    die "MIGRATION FAILED or unknown: the server was NOT updated${previous:+ (still $previous)}. Fix the cause (docs/DEPLOYMENT.md 6.1), then run update again."
+    release_rollback
+    die "MIGRATION FAILED or unknown: the server was NOT updated${previous:+ (still $previous)}. Fix the cause (docs/DEPLOYMENT.md 6.1), then run update again from this same checkout, or restore the pre-update backup; do not use an older checkout."
   fi
   # Same rule as the rollback target below: re-running update for the version already deployed must NOT replace the snapshot of the update that
   # actually installed it (its delta is what a rollback to the previous version is judged by); the new one is discarded.
   if [ "$previous" != "$tag" ]; then
-    cp -p "$APPLIED_BEFORE_FILE.next" "$APPLIED_BEFORE_FILE.tmp" && mv -f "$APPLIED_BEFORE_FILE.tmp" "$APPLIED_BEFORE_FILE" || die "could not record the applied-before snapshot of $tag: the server was NOT started"
-  fi
+    record_rollback_state || die "could not record the applied-before snapshot of $tag: the server was NOT started"
+  else release_rollback; fi
+  rm -f "$APPLIED_BEFORE_FILE.held"
   if [ "$cred_state" = legacy ]; then
     legacy_roles_commit "$creds" || die "the roles exist and the migrations are confirmed, but db.env could not be replaced: the server was NOT started (the staged credential is $creds/db.env.next)"
     say "db.env now names sails_runtime (the previous file is kept as db.env.pre-roles)"
@@ -373,18 +392,57 @@ write_applied_snapshot() {
   mv -f "$dest.tmp" "$dest"
 }
 effective_contract_check() {
-  local list="$HERE/contract-migrations.list" listed now before delta hit
-  [ -r "$list" ] || return 2
-  listed="$(grep -v '^[[:space:]]*#' "$list" | grep -v '^[[:space:]]*$' || true)"
-  [ -n "$listed" ] || return 2
-  [ -r "$APPLIED_BEFORE_FILE" ] || return 2
+  if [ -s "$ROLLBACK_REFUSED_FILE" ]; then cat "$ROLLBACK_REFUSED_FILE"; return 1; fi
+  listed_since "$APPLIED_BEFORE_FILE"
+}
+listed_since() { # SNAPSHOT
+  local listed now before delta hit
+  listed="$(contract_names)" || return 2
+  [ -r "$1" ] || return 2
   now="$(applied_now)" || return 2
   [ -n "$now" ] || return 2
-  before="$(grep -v '^[[:space:]]*#' "$APPLIED_BEFORE_FILE" || true)"
-  delta="$(comm -23 <(printf '%s\n' "$now" | sort) <(printf '%s\n' "$before" | sort))"
-  hit="$(printf '%s\n' "$delta" | grep -Fx -f <(printf '%s\n' "$listed") || true)"
+  before="$(grep -v '^[[:space:]]*#' "$1" || true)"
+  delta="$(lines_missing_from "$now" "$before")" || return 2
+  hit="$(lines_on_list "$delta" "$listed")" || return 2
   if [ -z "$hit" ]; then return 0; fi
   printf '%s\n' "$hit"; return 1
+}
+
+# The refusal is kept with the installation, not with the checkout: names in rollback-refused, and no snapshot, so every checkout judges it the same way.
+# `update` sets the snapshot aside BEFORE the migration job, so there is no moment in which a listed migration is applied and a rollback still allowed.
+ROLLBACK_REFUSED_FILE="$SAILS_NODE_HOME/rollback-refused"
+hold_rollback() { [ ! -e "$APPLIED_BEFORE_FILE" ] || mv -f "$APPLIED_BEFORE_FILE" "$APPLIED_BEFORE_FILE.held"; }
+# Gives the snapshot back only when no listed migration was started since the update began; an unreadable database keeps the refusal.
+release_rollback() { [ ! -e "$APPLIED_BEFORE_FILE.held" ] || ! resume_is_safe new || mv -f "$APPLIED_BEFORE_FILE.held" "$APPLIED_BEFORE_FILE"; }
+# After a confirmed migration job, for the version just installed: its snapshot when nothing listed was applied, else the names. Applied migrations that
+# cannot be read leave no snapshot: the update goes on and a `rollback` is refused.
+record_rollback_state() {
+  local names rc=0
+  names="$(listed_since "$APPLIED_BEFORE_FILE.next")" || rc=$?
+  if [ "$rc" = 1 ]; then printf '%s\n' "$names" >"$ROLLBACK_REFUSED_FILE.tmp" && mv -f "$ROLLBACK_REFUSED_FILE.tmp" "$ROLLBACK_REFUSED_FILE" || return 1
+  else rm -f "$ROLLBACK_REFUSED_FILE" || return 1; fi
+  [ "$rc" != 0 ] || { cp -p "$APPLIED_BEFORE_FILE.next" "$APPLIED_BEFORE_FILE.tmp" && mv -f "$APPLIED_BEFORE_FILE.tmp" "$APPLIED_BEFORE_FILE"; }
+}
+# older_version_check TAG: refuses a version that lacks an applied migration which is on the list, or which this checkout does not have either
+# (it cannot be judged from here). A database that cannot be asked here is refused after the server is stopped, even if it answers by then.
+VERSION_UNCHECKED=""
+older_version_check() {
+  local has applied shipped listed missing name hit=""
+  has="$(db_exec psql -h 127.0.0.1 -U sails -d sails -Atc "select to_regclass('public._prisma_migrations')" 2>/dev/null)" || { VERSION_UNCHECKED=1; return 0; }
+  [ -n "$has" ] || return 0
+  applied="$(applied_now)" || { say "the applied migrations could not be read from the database"; return 1; }
+  [ -n "$applied" ] || return 0
+  shipped="$(docker run --rm --entrypoint "$NODE_BIN" "sails-server:$1" -e 'console.log(require("fs").readdirSync("prisma/migrations").join("\n"))' | tr -d '\r')" && [ -n "$shipped" ] \
+    || { say "the migrations of $1 could not be read from its image"; return 1; }
+  listed="$(contract_names)" || { say "deploy/self-host/contract-migrations.list is missing, unreadable or has no names: restore it from this version"; return 1; }
+  missing="$(lines_missing_from "$applied" "$shipped")" || { say "the applied migrations could not be compared with those of $1"; return 1; }
+  [ -n "$missing" ] || return 0
+  listed="$(lines_on_list "$missing" "$listed")" || { say "the applied migrations could not be compared with contract-migrations.list"; return 1; }
+  for name in $missing; do
+    case " ${listed//$'\n'/ } " in *" $name "*) hit="$hit $name"; continue ;; esac
+    [ -d "$REPO/prisma/migrations/$name" ] || hit="$hit $name"
+  done
+  [ -z "$hit" ] || { say "$1 cannot work with migrations already applied to this database:$hit"; say "update to a version that has them, or restore the pre-update backup (docs/SELF_HOSTING.md, Roll back)"; return 1; }
 }
 
 # Restarts a previous version that ran as sails_runtime, on the CURRENT db.env, unless a contract migration is applied.
@@ -625,7 +683,7 @@ cmd_restore() {
   [ "$tables" = "0" ] || die "the target database is not empty ($tables tables): restore only into a fresh database (docs/SELF_HOSTING.md)"
   say "creating the database roles the backup grants to"
   run_bootstrap_job || die "the role bootstrap FAILED: nothing was restored"
-  rm -f "$APPLIED_BEFORE_FILE.next"
+  rm -f "$APPLIED_BEFORE_FILE.next" "$APPLIED_BEFORE_FILE.held"
   say "restoring $file (one transaction)"
   # The target's own sails_meta is dropped first and again after the restore: the dump carries a sails_meta of its own (pg_restore --exclude-schema does NOT skip the CREATE SCHEMA entry: measured,
   # "schema sails_meta already exists"). The grant step (scripts/db/runtime-grants.sql: CREATE SCHEMA/TABLE IF NOT EXISTS, then DELETE and re-insert) rebuilds it, owned by the migration role,

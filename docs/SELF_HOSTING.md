@@ -123,12 +123,17 @@ universal guarantee:
   use; contract - drop/rename/tighten - only in a later release). The kit refuses the obvious cases:
   `update` records which migrations were applied *before* it ran (`applied-before`), and a rollback (the
   command and the automatic one inside `update`) refuses to restart the previous version if this update
-  added any migration on `deploy/self-host/contract-migrations.list` (exactly the migrations the lint
-  extension reviewed as destructive or potentially destructive). It then names them and tells you to
+  added any migration on `deploy/self-host/contract-migrations.list` (the migrations
+  reviewed as destructive or potentially destructive, and those declared as unusable by the previous server,
+  `docs/MIGRATIONS.md`). It then names them and tells you to
   restore the backup. A missing list, a missing snapshot or an unreadable migration table is a refusal too.
   The same rule decides whether the previous server is started again after a failed or unfinished migration job, and
   a retried update is judged against the snapshot of its first attempt.
-  Everything else (a migration that is not on the list) is still your review; the tests prove it for an
+  While the migration job runs no rollback is possible; if it fails, one is possible again only when nothing on the list was
+  applied (an interrupted update: run `update` again). After a failed update, run `update` again
+  from the same checkout or restore the pre-update backup; do not use an older checkout.
+  `update` to an older version follows it too, before anything is stopped; there a migration this checkout does not
+  have is also a refusal. Everything else (a migration that is not on the list) is still your review; the tests prove it for an
   additive migration only.
 - A version that ran as the database administrator (an installation created before the separate database
   roles and upgraded by `update`) is **never** restarted on the upgraded database. Inside the `update` that

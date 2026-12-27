@@ -14,6 +14,11 @@
 // branch does not contain main's migrations yet): a present file with another hash is an EDITED migration. The one historical duplicate timestamp is tolerated
 // only for the identified pair, bound to both names AND both hashes; any other collision, including against a historical timestamp, is a violation.
 //
+// PREVIOUS SERVER: every migration outside the baseline and the extension says whether the server version before it can work on the new schema, whatever
+// its class: `-- previous-server: refuse: <reason>` or `-- previous-server: ok: <reason>` (>= 20 chars), one line in the SQL. "refuse" must also be on
+// deploy/self-host/contract-migrations.list and create a table in "public" that stays; a migration that drops, renames or moves a table, or drops
+// a schema, must itself be "refuse" and create another. The 21 published before this rule are answered in a closed record, bound to their SHA-256.
+//
 //   node scripts/migration-lint.js [--dir prisma/migrations] [--baseline scripts/migration-lint.baseline.json]
 //                                  [--extension scripts/migration-lint.extension-20261129.json]
 //                                  [--write-baseline] [--verify-extension] [--json]
@@ -27,13 +32,15 @@ const POTENTIAL = 'potentially-destructive'
 const DESTRUCTIVE = 'destructive'
 const RANK = { [ADDITIVE]: 0, [POTENTIAL]: 1, [DESTRUCTIVE]: 2 }
 const DEFAULT_EXTENSION = 'scripts/migration-lint.extension-20261129.json'
+const DEFAULT_PUBLISHED = 'scripts/migration-previous-server.published.json'
 
 // One pass over the SQL text. Comments, string literals and quoted identifiers are tokenized INDEPENDENTLY of each other, so an apostrophe inside a `--`
 // comment (trade's) can never open a "string" that swallows real SQL, and `--` inside a string is not a comment. Dollar-quoted bodies hold text, not DDL,
 // EXCEPT the body of a `DO $x$ ... $x$` block, which RUNS at migration time: its body is kept (and scanned) and the block is counted.
-function scan(sql) {
+function scan(sql, keepDo = true) { // keepDo false: a DO body is text too
   let out = ''
   let doBlocks = 0
+  const comments = [] // `--` comments of the file itself, not of a string or a function body
   let i = 0
   const n = sql.length
   while (i < n) {
@@ -42,6 +49,7 @@ function scan(sql) {
     if (c === '-' && d === '-') { // line comment: to the end of the line
       const j = sql.indexOf('\n', i)
       out += ' '
+      comments.push(sql.slice(i, j < 0 ? n : j).trimEnd())
       i = j < 0 ? n : j
       continue
     }
@@ -81,7 +89,7 @@ function scan(sql) {
         const end = sql.indexOf(tag, i + tag.length)
         if (end < 0) { out += sql.slice(i); i = n; break }
         const body = sql.slice(i + tag.length, end)
-        if (/\bDO\s+(?:LANGUAGE\s+\w+\s+)?$/i.test(out)) {
+        if (keepDo && /\bDO\s+(?:LANGUAGE\s+\w+\s+)?$/i.test(out)) {
           const inner = scan(body)
           doBlocks += 1 + inner.doBlocks
           out += ' ' + inner.text + ' '
@@ -93,7 +101,7 @@ function scan(sql) {
     out += c
     i++
   }
-  return { text: out, doBlocks }
+  return { text: out, doBlocks, comments }
 }
 function stripNoise(sql) { return scan(sql).text }
 function dropParens(statement) {
@@ -151,9 +159,18 @@ function classify(sql) {
 
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex')
 const ANNOTATION = /^--\s*migration-class:\s*contract:\s*(.{20,})$/m
+const PREVIOUS_SERVER = /^--\s*previous-server:/
+const PREVIOUS_SERVER_LINE = /^-- previous-server: (refuse|ok): \S.{19,}$/
+// Tables a migration certainly leaves in "public": plain CREATE TABLE statements of the file itself (not in a string, function or DO; not TEMP, not IF NOT EXISTS).
+const CREATE_TABLE = /^\s*CREATE\s+TABLE\s+(?!IF\s+NOT\b)(?:"?public"?\s*\.\s*)?"?(\w+)"?\s*\(/i
+const removals = (sql) => stripNoise(sql).split(';').filter(s => /\bDROP\s+(?:TABLE|SCHEMA)\b|\bALTER\s+TABLE\b[\s\S]*\b(?:SET\s+SCHEMA|RENAME\s+TO)\b/i.test(s))
+function tablesLeft(sql) {
+  const gone = removals(sql)
+  return scan(sql, false).text.split(';').map(s => (s.match(CREATE_TABLE) || [])[1]).filter(t => t && !gone.some(s => new RegExp(`\\b${t}\\b|\\bDROP\\s+SCHEMA\\b.*\\bpublic\\b`, 'is').test(s)))
+}
 const EMPTY_EXTENSION = { migrations: {}, allowedDuplicateTimestamps: [] }
 
-function lint({ dir, baseline, extension = EMPTY_EXTENSION }) {
+function lint({ dir, baseline, extension = EMPTY_EXTENSION, published = {} }) {
   const violations = []
   if (Object.keys(extension.migrations || {}).length) checkExtensionRecord({ baseline, extension }).forEach(p => violations.push(`extension: ${p}`))
   const rows = []
@@ -187,6 +204,7 @@ function lint({ dir, baseline, extension = EMPTY_EXTENSION }) {
     const frozen = baseline.migrations[name] || extension.migrations[name]
     const row = { name, klass, reasons, sha256: hash, baseline: Boolean(frozen), extension: fromExtension, annotated: false }
     if (frozen) {
+      if (frozen.previousServer) row.previousServer = frozen.previousServer
       if (frozen.sha256 !== hash) violations.push(`${name}: applied migration was EDITED (sha256 ${hash.slice(0, 12)} != baseline ${frozen.sha256.slice(0, 12)}); write a new migration instead`)
       else if (fromExtension && frozen.class !== klass) violations.push(`${name}: the extension records class ${frozen.class} but this script computes ${klass}; a changed rule needs a new individual review`)
     } else if (klass !== ADDITIVE) {
@@ -194,6 +212,19 @@ function lint({ dir, baseline, extension = EMPTY_EXTENSION }) {
       if (!row.annotated) {
         violations.push(`${name}: ${klass} (${reasons.join(', ')}) without "-- migration-class: contract: <reason>"; follow the expand/contract steps in docs/MIGRATIONS.md`)
       }
+    }
+    if (!frozen) {
+      const known = published[name]
+      const lines = scan(sql).comments.filter(c => PREVIOUS_SERVER.test(c))
+      if (known) {
+        row.previousServer = known.previousServer
+        if (known.sha256 !== hash) violations.push(`${name}: applied migration was EDITED (sha256 ${hash.slice(0, 12)} != published ${known.sha256.slice(0, 12)}); write a new migration instead`)
+      } else if (lines.length === 1 && PREVIOUS_SERVER_LINE.test(lines[0])) {
+        row.previousServer = lines[0].match(PREVIOUS_SERVER_LINE)[1]
+        const leaves = tablesLeft(sql).length > 0
+        if (row.previousServer === 'refuse' && !leaves) violations.push(`${name}: "previous-server: refuse" also needs a plain CREATE TABLE in "public" that this migration keeps (docs/MIGRATIONS.md)`)
+        if (row.previousServer === 'ok' && removals(sql).length) violations.push(`${name}: removes, renames or moves a table, so it must be "previous-server: refuse" and create another (docs/MIGRATIONS.md)`)
+      } else violations.push(`${name}: needs exactly one line "-- previous-server: refuse: <reason>" or "-- previous-server: ok: <reason>" (20+ characters): can the server version before it work on the new schema? (docs/MIGRATIONS.md)`)
     }
     rows.push(row)
   }
@@ -244,13 +275,16 @@ function main(argv, out = console) {
   const dir = arg('--dir', 'prisma/migrations')
   const baselineFile = arg('--baseline', 'scripts/migration-lint.baseline.json')
   const extensionFile = arg('--extension', DEFAULT_EXTENSION)
+  const publishedFile = arg('--published', DEFAULT_PUBLISHED)
   try {
+    const published = JSON.parse(fs.readFileSync(publishedFile, 'utf8'))
+    if (published.schema !== 1 || typeof published.migrations !== 'object') throw new Error(`${publishedFile}: unexpected schema`)
     if (argv.includes('--write-baseline')) {
-      const { rows, violations } = lint({ dir, baseline: { migrations: {} } })
-      const structural = violations.filter(v => !/without "-- migration-class/.test(v))
+      const { rows, violations } = lint({ dir, baseline: { migrations: {} }, published: published.migrations })
+      const structural = violations.filter(v => !/without "-- migration-class|exactly one line "-- previous-server/.test(v))
       if (structural.length) { structural.forEach(v => out.error(v)); return 1 }
       const migrations = {}
-      for (const r of rows) migrations[r.name] = { class: r.klass, sha256: r.sha256 }
+      for (const r of rows) migrations[r.name] = { class: r.klass, sha256: r.sha256, previousServer: r.previousServer } // no answer: the key is not written
       fs.writeFileSync(baselineFile, JSON.stringify({ schema: 1, migrations }, null, 2) + '\n')
       out.log(`baseline written: ${rows.length} migrations -> ${baselineFile}`)
       return 0
@@ -268,7 +302,7 @@ function main(argv, out = console) {
       if (!problems.length) out.log(`extension verified: ${Object.keys(extension.migrations).length} migrations match the reviewed record`)
       return problems.length ? 1 : 0
     }
-    const { rows, violations } = lint({ dir, baseline, extension })
+    const { rows, violations } = lint({ dir, baseline, extension, published: published.migrations })
     if (argv.includes('--json')) out.log(JSON.stringify({ rows, violations }, null, 2))
     else {
       const counts = rows.reduce((a, r) => ({ ...a, [r.klass]: (a[r.klass] || 0) + 1 }), {})

@@ -40,13 +40,27 @@ migration written in a function body is not. Reviewers decide; the lint makes su
 
    Without it CI fails. The annotation is the author's statement that the expand/contract steps below were followed; it is
    a prompt for the reviewer, not a replacement for review.
-3. **Old-version compatibility probe** (`scripts/migration-compat-probe.js`). On a throwaway database it applies the
+3. **Can the previous server work on the new schema?** Every new migration, `additive` too, answers in one line of its SQL:
+
+   ```
+   -- previous-server: refuse: <reason, 20+ characters>
+   -- previous-server: ok: <reason, 20+ characters>
+   ```
+
+   Answer `refuse` when the previous server would write wrongly, or would not see something it needs (a new escrow type, a
+   new kind of record), and add the migration to `deploy/self-host/contract-migrations.list`: a test compares the two. A
+   `refuse` migration also creates a table in `public` with a plain `CREATE TABLE`: the one the change needs or, when it
+   needs none, an empty marker with class `read` in `scripts/db/runtime-grants.sql`. A migration that drops, renames or moves a
+   table, or drops a schema, is itself `refuse` and creates another. The
+   21 migrations published before this rule are answered in `scripts/migration-previous-server.published.json`, a closed
+   record bound to their exact bytes; their SQL is not edited.
+4. **Old-version compatibility probe** (`scripts/migration-compat-probe.js`). On a throwaway database it applies the
    frozen migrations (what the previous release shipped), snapshots `information_schema`, applies the new migrations, and
    snapshots again. It fails on a removed table or column, a changed column type, a column that became `NOT NULL`, a new
    `NOT NULL` column without `DEFAULT` on an existing table, or a removed enum value. New tables, new nullable/defaulted
    columns and new enum values pass. It creates and drops its own database; it never touches an existing one.
-4. **Freezing at release.** When a release is cut, `node scripts/migration-lint.js --write-baseline` records the
-   migrations it shipped. That is a reviewed commit: it is what turns "new" into "shipped" for the two controls above.
+5. **Freezing at release.** When a release is cut, `node scripts/migration-lint.js --write-baseline` records the
+   migrations it shipped, each with its answer about the previous server. That is a reviewed commit: it is what turns "new" into "shipped" for the two controls above.
 
 What the probe does **not** prove: that the previous server's *queries* still work (it compares the schema shape, not the
 code); behaviour of data migrations on production-sized data; lock durations. These need staged tests, which have not
@@ -66,11 +80,10 @@ been out long enough that nobody is expected to roll back past it.
 | New `UNIQUE`/`FOREIGN KEY` over existing rows | Ship code that already respects it; check existing data for violations. | Add the constraint, annotated. |
 | Remove an enum value | Stop writing it; migrate existing rows. | Recreate the type without it, annotated. |
 
-Rollback rule that follows: **a release whose migrations are all `additive` can be rolled back by restarting the previous
-image.** A release with a contract migration cannot. `sails-node rollback` does **not** check this: it starts the previous
-image and prints a warning that the kit cannot verify the previous version still works on the newer schema. The pre-update
-backup (`sails-node backup`) is the recovery path. Making rollback refuse automatically when the release notes list a
-contract migration is a gap, recorded in `docs/BACKLOG.md`.
+Rollback rule that follows: **a release can be rolled back by restarting the previous image only if none of its migrations
+is on `deploy/self-host/contract-migrations.list`.** Being `additive` is not enough: a new table may hold records the
+previous server needs and does not read. `sails-node rollback`, the automatic rollback of a failed update and an `update` to
+an older version refuse on that list; the pre-update backup is then the recovery path (docs/SELF_HOSTING.md, Roll back).
 
 ## Hard rules
 

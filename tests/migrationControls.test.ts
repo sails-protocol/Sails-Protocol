@@ -36,6 +36,9 @@ describe('migration lint: classification', () => {
   })
 })
 
+const REFUSE = '-- previous-server: refuse: the previous server does not read the new shape'
+const OK = '-- previous-server: ok: the previous server never touches the new column'
+
 describe('migration lint: directory checks', () => {
   let dir: string
   let baselineFile: string
@@ -63,10 +66,67 @@ describe('migration lint: directory checks', () => {
     run(['--write-baseline'])
     migration('20260102000000_drop_x', 'ALTER TABLE "a" DROP COLUMN "x";')
     expect(run().code).toBe(1)
-    migration('20260102000000_drop_x', '-- migration-class: contract: x unused since release 1.4, expand step shipped in 1.3\nALTER TABLE "a" DROP COLUMN "x";')
+    migration('20260102000000_drop_x', `${REFUSE}\n-- migration-class: contract: x unused since release 1.4, expand step shipped in 1.3\nALTER TABLE "a" DROP COLUMN "x";\nCREATE TABLE "m" ("id" TEXT);`)
     expect(run().code).toBe(0)
-    migration('20260102000000_drop_x', '-- migration-class: contract: ok\nALTER TABLE "a" DROP COLUMN "x";')
+    migration('20260102000000_drop_x', `${REFUSE}\n-- migration-class: contract: ok\nALTER TABLE "a" DROP COLUMN "x";\nCREATE TABLE "m" ("id" TEXT);`)
     expect(run().code).toBe(1)
+  })
+  it("a new migration, additive too, says once and with a reason whether the previous server can work on it", () => {
+    migration('20260101000000_init', 'CREATE TABLE "a" ("id" TEXT NOT NULL);')
+    run(['--write-baseline'])
+    const answer = (sql: string) => {
+      migration('20260102000000_more', sql)
+      const r = run(['--json'])
+      return r.code === 0 ? JSON.parse(r.log.join('')).rows[1].previousServer : r.error.concat(JSON.parse(r.log.join('')).violations).join('\n')
+    }
+    const add = 'ALTER TABLE "a" ADD COLUMN "y" TEXT;'
+    const missing = /needs exactly one line "-- previous-server/
+    expect(answer(`${REFUSE}\nCREATE TABLE "m" ("id" TEXT);`)).toBe('refuse')
+    expect(answer(`${add}\n${OK}`)).toBe('ok')
+    for (const sql of [
+      add, `${REFUSE}\n${OK}\n${add}`, `-- previous-server: ok: short\n${add}`, `-- previous-server: maybe: the previous server may work on it\n${add}`,
+      `/* ${OK} */\n${add}`, `${add}\nSELECT '\n${OK}\n';`, `CREATE FUNCTION f() RETURNS int AS $$\n${OK}\nSELECT 1 $$ LANGUAGE sql;`, `DO $$\n${OK}\nBEGIN END $$;`,
+    ]) expect(answer(sql)).toMatch(missing)
+  })
+  it("a refuse migration leaves a table in public, and one that removes a table is refuse", () => {
+    migration('20260101000000_init', 'CREATE TABLE "a" ("id" TEXT NOT NULL);')
+    run(['--write-baseline'])
+    const errors = (sql: string) => { migration('20260102000000_more', `-- migration-class: contract: reviewed for this test, nothing uses it\n${sql}`); return run().error.join('\n') }
+    const T = 'CREATE TABLE "m" ("id" TEXT NOT NULL);'
+    for (const sql of [T, 'CREATE TABLE public.m (id text);', 'create table "public"."m"("id" text);', `DROP TABLE "a";\n${T}`]) expect(errors(`${REFUSE}\n${sql}`)).toBe('')
+    for (const sql of [
+      'ALTER TABLE "a" ADD COLUMN "y" TEXT;', 'CREATE TEMP TABLE m (id text);', 'CREATE TABLE IF NOT EXISTS m (id text);', 'CREATE TABLE sails_meta.m (id text);',
+      `SELECT '${T}';`, `-- ${T}`, `CREATE FUNCTION f() RETURNS void AS $$ ${T} $$ LANGUAGE sql;`, `DO $$ BEGIN ${T} END $$;`, `DO $$ BEGIN PERFORM 1; ${T} END $$;`,
+      `${T}\nDROP TABLE "m";`, `${T}\nALTER TABLE m SET SCHEMA other;`, `${T}\nALTER TABLE "m" RENAME TO "n";`, `${T}\nDROP SCHEMA public CASCADE;`, `${T}\nDO $$ BEGIN DROP TABLE m; END $$;`, 'DROP TABLE "a";',
+    ]) expect(errors(`${REFUSE}\n${sql}`)).toMatch(/also needs a plain CREATE TABLE/)
+    for (const sql of ['DROP TABLE "a";', `DROP TABLE "a";\n${T}`, 'ALTER TABLE "a" SET SCHEMA other;', 'ALTER TABLE "a" RENAME TO "b";', 'DROP SCHEMA other CASCADE;', 'DO $$ BEGIN DROP TABLE a; END $$;']) expect(errors(`${OK}\n${sql}`)).toMatch(/removes, renames or moves a table/)
+    expect(errors(`${OK}\n${T}`)).toBe('')
+    expect(errors(`${OK}\nALTER TABLE "a" RENAME COLUMN "id" TO "key";`)).toBe('')
+  })
+  it("a migration in the published record needs no line, only its exact bytes", () => {
+    migration('20260101000000_init', 'CREATE TABLE "a" ("id" TEXT NOT NULL);')
+    run(['--write-baseline'])
+    const sql = 'CREATE TABLE "b" ("id" TEXT NOT NULL);'
+    const published = join(dir, 'published.json')
+    writeFileSync(published, JSON.stringify({ schema: 1, migrations: { '20260102000000_b': { sha256: sha(sql), previousServer: 'refuse', reason: 'x' } } }))
+    migration('20260102000000_b', sql)
+    expect(run(['--published', published]).code).toBe(0)
+    migration('20260102000000_b', `${sql}\n`)
+    expect(run(['--published', published]).error.join('\n')).toMatch(/was EDITED/)
+    expect(run(['--published', join(dir, 'none.json')]).code).toBe(2)
+  })
+  it("freezing keeps the answer about the previous server, from the SQL and from the published record", () => {
+    const sql = 'CREATE TABLE "c" ("id" TEXT NOT NULL);'
+    const published = join(dir, 'published.json')
+    writeFileSync(published, JSON.stringify({ schema: 1, migrations: { '20260103000000_c': { sha256: sha(sql), previousServer: 'refuse', reason: 'x' } } }))
+    migration('20260101000000_a', `${OK}\nCREATE TABLE "a" ("id" TEXT NOT NULL);`)
+    migration('20260102000000_b', `${REFUSE}\nCREATE TABLE "b" ("id" TEXT NOT NULL);`)
+    migration('20260103000000_c', sql)
+    const rows = () => JSON.parse(run(['--json', '--published', published]).log.join('')).rows.map((r: { baseline: boolean; previousServer?: string }) => [r.baseline, r.previousServer])
+    for (let freeze = 0; freeze < 2; freeze++) {
+      expect(run(['--write-baseline', '--published', published]).code).toBe(0)
+      expect(rows()).toEqual([[true, 'ok'], [true, 'refuse'], [true, 'refuse']])
+    }
   })
   it('refuses a removed baseline migration, a bad directory name and a missing migration.sql', () => {
     migration('20260101000000_init', 'CREATE TABLE "a" ("id" TEXT NOT NULL);')

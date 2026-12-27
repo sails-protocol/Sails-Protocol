@@ -1,0 +1,111 @@
+{
+  "schema": 1,
+  "note": "The 21 migrations published before every new migration had to carry a previous-server line (docs/MIGRATIONS.md). Their SQL is not edited: the answer is recorded here, bound to the exact bytes. This list is closed.",
+  "migrations": {
+    "20261129120000_migration_state_reader": {
+      "sha256": "f090447058f961f339830d45a6fb4cf7900b8fb05f0b3f1695505b3377a8f0c4",
+      "previousServer": "ok",
+      "reason": "Adds one read-only function that the previous server never calls."
+    },
+    "20261206100000_console_access": {
+      "sha256": "df9b14e91fcbc5659095d358574e436ad8fed1b2c629001252005d8e75e6c581",
+      "previousServer": "ok",
+      "reason": "New tables used by the console only; nothing the previous server uses changes."
+    },
+    "20261206120000_payout_destination_records": {
+      "sha256": "304b1b9092f1df8c3cd193c0a2a1de14d8dc71c78e9f1cc13d6c56e24f4f84fc",
+      "previousServer": "refuse",
+      "reason": "New escrows require signed payout destination records; the previous server neither reads nor writes them."
+    },
+    "20261206121000_console_passkeys": {
+      "sha256": "e51c5a229f340d78f2731f814ea9ceaa3cdd6aff6891fa8d254c2daaf8b47302",
+      "previousServer": "ok",
+      "reason": "New tables used by the console only; nothing the previous server uses changes."
+    },
+    "20261206140000_console_wallet_bindings": {
+      "sha256": "1aa138a8190c56d88544f0eb3d036ec973370643e66b5f5670358bc3b9df14fe",
+      "previousServer": "ok",
+      "reason": "New tables used by the console only; nothing the previous server uses changes."
+    },
+    "20261206150000_payout_batches": {
+      "sha256": "fb749eee48cd5f1bfec661c23077bdb1f739a7202aab482bbd49bc9814cf0a0e",
+      "previousServer": "ok",
+      "reason": "New planning tables; nothing is sent from them. The migration that starts sending must be declared refuse."
+    },
+    "20261208120000_evidence_signature_version": {
+      "sha256": "c1a07a4f2069c8fc0c95ed3f2bbeae4e5ae5cc72d0b4f1db071b6b12bfa08928",
+      "previousServer": "ok",
+      "reason": "New column with default 1, the signature version the previous server writes."
+    },
+    "20261211120000_escrow_type_multisig_taproot": {
+      "sha256": "52df898b949a6d9885d204dcf1f61336318139099c675989aea3374942d6f042",
+      "previousServer": "refuse",
+      "reason": "Adds the MULTISIG_TAPROOT escrow type; the previous server does not know it and cannot read those escrows."
+    },
+    "20261212120000_gen2_escrow_policy_records": {
+      "sha256": "0804738d04e444f967648c13f7e3ddb1d07ce89504e6b7fc2bbeab71f0309a02",
+      "previousServer": "refuse",
+      "reason": "The policy, keys and address of a policy escrow live in these tables; the previous server does not read them."
+    },
+    "20261212130000_gen2_operator_sets": {
+      "sha256": "7ee0dd95ddbeeab94c4d50b51d6b754c23bf321515ce194b597e831455006922",
+      "previousServer": "refuse",
+      "reason": "The operators a signed pair names are recorded here; the previous server cannot find them."
+    },
+    "20261212140000_gen2_destination_authorizations": {
+      "sha256": "24676ee5466da6f80e76099b299c020e597cc5c4d363768f56d324a150a36212",
+      "previousServer": "refuse",
+      "reason": "The payout destinations signed for a policy escrow are recorded here; the previous server does not see them."
+    },
+    "20261212150000_gen2_spend_records": {
+      "sha256": "4818405239e159d2c1af569f7cc8be6588f98a10fc16832a59c6d29a4ac6b628",
+      "previousServer": "refuse",
+      "reason": "Signatures and the one broadcast of a policy escrow are recorded here; the previous server does not know a spend was signed or sent."
+    },
+    "20261212160000_dispute_resolution": {
+      "sha256": "922d52717143de93968f7979cb9228e7c521ae0ff24d760c9c359a09a7983e9a",
+      "previousServer": "ok",
+      "reason": "New nullable column; null already means unknown, so rows the previous server writes stay readable."
+    },
+    "20261213090000_gen2_leaf_key_registration": {
+      "sha256": "1d096bf4a0931582c5705037540e544a5ea8c2582a0fd9918526fa6f64744afa",
+      "previousServer": "refuse",
+      "reason": "Version 2 policies and their leaf keys live in these tables; the previous server cannot find the policy of those escrows."
+    },
+    "20261213150000_gen2_recovery_file_records": {
+      "sha256": "86bcabfc6bbb586024c2e6c7a26b0dcc575c39f0960ff718283efd15c017ba14",
+      "previousServer": "ok",
+      "reason": "New informative table; no operation is blocked by a missing record."
+    },
+    "20261221120000_gen2_public_policy_signet": {
+      "sha256": "a9cb17e9d1a1f6afe46b80b496a284b3899f4a23fd3d0c1a3144b7022524d402",
+      "previousServer": "refuse",
+      "reason": "Policies may be recorded for signet; the previous server does not operate that network."
+    },
+    "20261221130000_gen2_spend_signature_path_unique": {
+      "sha256": "30daf02f0548501c69b4bee3e860e4aa87a3c9051750b546e9733e7789d34b29",
+      "previousServer": "refuse",
+      "reason": "A role may sign two spend paths of the same transaction; the previous server reads signatures by transaction only and mixes the paths."
+    },
+    "20261222120000_commitment_pairs_v3_tag": {
+      "sha256": "3d9d4ec0176e270a7cad9d1f217067bb69b54ac916271a61ad59b8183c724f52",
+      "previousServer": "refuse",
+      "reason": "Commitment pairs may carry version 3 terms; the previous server does not read them (docs/TRADE_COMMITMENT_V3.md)."
+    },
+    "20261222130000_offer_capacity_outcome_rule": {
+      "sha256": "221a6f579db0bc9c91b7cb7ed187a918278e6a7a39703dbea3a141f6e47e15c1",
+      "previousServer": "ok",
+      "reason": "The two replaced triggers accept everything they accepted before, plus new kinds; the previous server calls none of the replaced functions."
+    },
+    "20261223200000_offer_capacity_unblock_freshness": {
+      "sha256": "ea56081de08d9094c298d2875ad4d2a5167899a36390c845c156fe5b73a8fa81",
+      "previousServer": "ok",
+      "reason": "The previous server only inserts into escrow_release_evidence; the database fills the new column."
+    },
+    "20261224120000_function_search_path": {
+      "sha256": "b603139d2a1f8454c9a3de349ad7e629aa115459f63fdf4e5bce66d94c4543a0",
+      "previousServer": "ok",
+      "reason": "Only the search_path setting of functions changes; no body, permission or row does."
+    }
+  }
+}

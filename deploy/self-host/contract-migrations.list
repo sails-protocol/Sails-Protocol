@@ -4,8 +4,9 @@
 # before it: the applied-before snapshot) and refuse to restart the previous server if any is on it: restore the pre-update backup instead.
 # A list that is missing or has no name is a refusal too, never "nothing to worry about".
 # One exact migration directory name per line; blank lines and lines starting with # are ignored.
-# Selection rule (Emenda 05, B-C1), pinned by tests/selfHostContractMigrations.test.ts: EXACTLY the migrations that scripts/migration-lint.extension-20261129.json
-# reviewed as destructive or potentially-destructive. Reclassifying one in the extension without updating this file fails that test.
+# Selection rule, pinned by tests/selfHostContractMigrations.test.ts: EXACTLY the migrations scripts/migration-lint.extension-20261129.json reviewed as
+# destructive or potentially-destructive, plus those declared `refuse` in scripts/migration-previous-server.published.json or in their own SQL
+# (`-- previous-server: refuse: <reason>`, docs/MIGRATIONS.md). Changing one of these without updating this file fails that test.
 20260921120000_settlement_result_write_once
 20260921122000_settlement_status_frozen_after_result
 20261031110000_projection_claims_source_transition
@@ -21,3 +22,13 @@
 20261128160000_fee_policy_signed_document
 20261205120000_escrow_client_key_addr_unique
 20261207120000_commitment_pairs_v2_tag
+20261206120000_payout_destination_records
+20261211120000_escrow_type_multisig_taproot
+20261212120000_gen2_escrow_policy_records
+20261212130000_gen2_operator_sets
+20261212140000_gen2_destination_authorizations
+20261212150000_gen2_spend_records
+20261213090000_gen2_leaf_key_registration
+20261221120000_gen2_public_policy_signet
+20261221130000_gen2_spend_signature_path_unique
+20261222120000_commitment_pairs_v3_tag
