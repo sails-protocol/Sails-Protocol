@@ -1835,22 +1835,39 @@
       ]
     },
     "Economic values :: create offer: priceUsd=\"0x10\"": {
-      "status": 500,
-      "error": "INTERNAL_ERROR",
+      "status": 400,
+      "error": "VALIDATION_ERROR",
       "envelopeKeys": [
+        "details",
         "docsUrl",
         "error",
         "message",
         "requestId",
         "success"
       ],
-      "detailsIsArray": false,
-      "detailsLength": null,
+      "detailsIsArray": true,
+      "detailsLength": 1,
       "messages": {
-        "top": "Internal server error",
-        "issues": []
+        "top": "Invalid request data",
+        "issues": [
+          "priceUsd must be a positive decimal string"
+        ]
       },
-      "issues": []
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "priceUsd"
+            ]
+          }
+        }
+      ]
     },
     "Economic values :: create offer: priceUsd=\"1.5\"": {
       "status": 500,
@@ -2136,22 +2153,39 @@
       ]
     },
     "Economic values :: create escrow: lockedAmount=\"0x10\"": {
-      "status": 500,
-      "error": "INTERNAL_ERROR",
+      "status": 400,
+      "error": "VALIDATION_ERROR",
       "envelopeKeys": [
+        "details",
         "docsUrl",
         "error",
         "message",
         "requestId",
         "success"
       ],
-      "detailsIsArray": false,
-      "detailsLength": null,
+      "detailsIsArray": true,
+      "detailsLength": 1,
       "messages": {
-        "top": "Internal server error",
-        "issues": []
+        "top": "Invalid request data",
+        "issues": [
+          "lockedAmount must be a positive decimal string"
+        ]
       },
-      "issues": []
+      "issues": [
+        {
+          "structure": [
+            "code",
+            "message",
+            "path"
+          ],
+          "meaning": {
+            "code": "custom",
+            "path": [
+              "lockedAmount"
+            ]
+          }
+        }
+      ]
     },
     "Economic values :: create escrow: lockedAmount=\"1.5\"": {
       "status": 500,

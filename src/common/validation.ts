@@ -1,5 +1,8 @@
 import { z } from 'zod'
 
+// What a Decimal(24, 8) column stores without rounding. ".5" is accepted: a browser number field sends it as typed.
+const PLAIN_DECIMAL_24_8 = /^(\d{1,16}(\.\d{1,8})?|\.\d{1,8})$/
+
 /**
  * Shared Zod refinement for a peer-submitted decimal-string field that
  * feeds fund-related math (RFC-009's decimal-string convention).
@@ -18,10 +21,7 @@ import { z } from 'zod'
  */
 export function positiveDecimalString(fieldLabel: string) {
   return z.string().min(1).refine(
-    (value: string) => {
-      const n = Number(value)
-      return Number.isFinite(n) && n > 0
-    },
+    (value: string) => PLAIN_DECIMAL_24_8.test(value) && Number(value) > 0,
     { message: `${fieldLabel} must be a positive decimal string` }
   )
 }

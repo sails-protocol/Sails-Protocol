@@ -79,7 +79,7 @@ const updateStatusSchema = z.object({
 const matchSchema = z.object({
   asset: z.string().min(1),
   side: z.enum(['BUY', 'SELL']),
-  amount: z.string().min(1),
+  amount: positiveDecimalString('amount'),
 })
 
 export async function liquidityRoutes(app: FastifyInstance): Promise<void> {

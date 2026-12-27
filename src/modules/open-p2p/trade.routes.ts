@@ -28,11 +28,12 @@ import { requireAuth } from '../../common/middleware/auth'
 import type { AuthenticatedRequest } from '../../common/middleware/auth'
 import { ForbiddenError } from '../../common/errors'
 import { docsOnlySchema } from '../../common/openapi'
+import { positiveDecimalString } from '../../common/validation'
 import { pearNodeRegistry } from '../../infrastructure/p2p/pear.service'
 
 const createTradeSchema = z.object({
   offerId: z.string().min(1),
-  amount: z.string().min(1),
+  amount: positiveDecimalString('amount'),
   // CROSS-LAYER-SEMANTIC-CORRECTIVE-1 (item 37) — optional; a caller
   // that omits it gets exactly today's behavior. See
   // src/common/idempotency.ts's own header for the full contract.

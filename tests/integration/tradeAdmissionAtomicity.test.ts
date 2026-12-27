@@ -783,4 +783,26 @@ describe('E21 slice 1 — transactional, idempotent trade admission (real Postgr
     }, { timeout: 30_000 })).rejects.toThrow('ROLLBACK_REVERSAL')
     expect(await columnCount(prisma)).toBe(1)
   })
+
+  it('an amount is stored exactly or refused, and the amount the server answers can be sent back', async () => {
+    pg.requirePostgres('exact trade amounts')
+    const { positiveDecimalString } = require('../../src/common/validation')
+    const [seller, buyer] = [await user(), await user()]
+    const offer = await liquidityRouter.createOffer({ userId: seller.id, asset: 'BTC', side: 'SELL', priceUsd: '60000', minAmount: '0.00000001', maxAmount: '1', paymentMethod: 'OTHER' })
+    // What the column does with the values the route refuses: it rounds them, the first one to zero.
+    const rounded = await prisma.$queryRaw<Array<{ a: string; b: string }>>`SELECT ('1e-9'::numeric(24, 8))::text AS a, ('0.123456789'::numeric(24, 8))::text AS b`
+    expect(rounded).toEqual([{ a: '0.00000000', b: '0.12345679' }])
+    for (const amount of ['1e-9', '0.123456789']) {
+      expect((await http('POST', '/v1/openp2p/trades', buyer.id, { offerId: offer.id, amount })).status).toBe(400)
+    }
+    expect(await prisma.trade.count({ where: { offerId: offer.id } })).toBe(0)
+
+    for (const amount of ['0.0000001', '0.00000001', '0.12345678']) {
+      const created = await http('POST', '/v1/openp2p/trades', buyer.id, { offerId: offer.id, amount })
+      expect([amount, created.status, created.body.data?.amount]).toEqual([amount, 201, amount])
+      const read = (await http('GET', `/v1/openp2p/trades/${created.body.data.id}`, buyer.id)).body.data.amount
+      expect(read).toBe(amount)
+      expect(positiveDecimalString('lockedAmount').safeParse(read).success).toBe(true)
+    }
+  })
 })
