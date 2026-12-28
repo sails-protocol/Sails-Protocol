@@ -52,7 +52,7 @@ deploy/self-host/sails-node status
   evidence storage, and so on. With the example's `MULTISIG_NETWORK=regtest` it also
   refuses to boot until you set `ARBITER_RULING_PUBLIC_KEY` (your arbiter's Ed25519 public key, lowercase hex).
   With `MULTISIG_TAPROOT`, an account must be registered on this node with that key in lowercase, exactly as configured, and it cannot be one of the three
-  `TRUSTED_ARBITRATORS`: otherwise every agreement is refused (`409 ROLE_CONFLICT`). Real-custody secrets (for example `MULTISIG_SEED`) are yours to supply
+  `TRUSTED_ARBITRATORS`: otherwise every agreement is refused (`409 ROLE_CONFLICT`). Those three accounts must also hold three different keys. Real-custody secrets (for example `MULTISIG_SEED`) are yours to supply
   and protect; see `docs/DEPLOYMENT.md` sections 7 and 8.3.
 
 ### TLS

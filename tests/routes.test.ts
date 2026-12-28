@@ -177,6 +177,7 @@ jest.mock('../src/common/database', () => ({
     },
     user: {
       findUnique: (...args: unknown[]) => mockUserFindUnique(...args),
+      findFirst: async () => null,
       findMany: (...args: unknown[]) => mockUserFindMany(...args),
       count: (...args: unknown[]) => mockUserCount(...args),
       create: (...args: unknown[]) => mockUserCreate(...args),

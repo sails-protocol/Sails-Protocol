@@ -35,7 +35,8 @@ export async function findEscrowsWithRoleFindings(): Promise<EscrowRoleReport[]>
         for (const c of await roleConflictsOf(roles)) found.add(c)
         const ref = roles.arbiterRef?.toLowerCase()
         if (!ref || !(await prisma.user.findUnique({ where: { publicKey: ref }, select: { id: true } }))) found.add('DECIDER_WITHOUT_ACCOUNT')
-        if (roles.operators && roles.operators.operatorIds.filter((id) => !parties.includes(id)).length < 2) found.add('QUORUM_SHORT')
+        const operators = roles.operators
+        if (operators && new Set(operators.operatorPublicKeys.filter((_, i) => !parties.includes(operators.operatorIds[i])).map((k) => k.toLowerCase())).size < 2) found.add('QUORUM_SHORT')
       } catch {
         found.add('UNREADABLE')
       }

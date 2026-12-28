@@ -111,6 +111,13 @@ describe("trade roles: different participants", () => {
     mockRuling = key('2')
     await expect(currentGen2OperatorSet()).rejects.toMatchObject({ statusCode: 409, code: 'ROLE_CONFLICT' })
   })
+
+  it("the three configured operators have three different identity keys", async () => {
+    setKey('op-1', key('a'))
+    await expect(currentGen2OperatorSet()).resolves.toMatchObject({ operatorIds: OPS.operatorIds })
+    setKey('op-2', key('A'))
+    await expect(currentGen2OperatorSet()).rejects.toThrow(/three different identity keys/)
+  })
 })
 
 describe("the roles a signed pair fixes", () => {
@@ -166,6 +173,13 @@ describe("open escrows that need attention (read-only)", () => {
     expect(await findings()).toEqual({ e: ['DECIDER_WITHOUT_ACCOUNT'] })
     setKey('judge', REF)
     expect(await findings()).toEqual({})
+  })
+
+  it("lists an escrow with too few operators left to sign", async () => {
+    pairs.p = gen2Pair({}, setOf(OPS.operatorIds, [key('a'), key('A'), key('a')]))
+    pairs.two = gen2Pair({}, setOf(OPS.operatorIds, [key('a'), key('A'), key('3')]))
+    escrows = [escrow('one', { commitmentPairId: 'p' }), escrow('two', { commitmentPairId: 'two' })]
+    expect(await findings()).toEqual({ one: ['QUORUM_SHORT'] })
   })
 
   it("lists each finding, on every rail, and an escrow it cannot read is never silent", async () => {

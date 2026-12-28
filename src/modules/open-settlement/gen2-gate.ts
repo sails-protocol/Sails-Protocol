@@ -107,6 +107,9 @@ export async function currentGen2OperatorSet(): Promise<Gen2OperatorSet> {
     if (!key) throw new EscrowError(`Gen-2 operator ${id} has no identity key.`, 'DISABLED')
     return key
   })
+  if (new Set(operatorPublicKeys.map((k) => k.toLowerCase())).size !== 3) {
+    throw new EscrowError('Gen-2 needs three operators with three different identity keys (TRUSTED_ARBITRATORS).', 'DISABLED')
+  }
   // Whoever decides a dispute is never one of the three who sign its spend.
   if (operatorPublicKeys.some((k) => k.toLowerCase() === config.settlement?.arbiterRulingPublicKey?.toLowerCase())) throw new RoleConflictError()
   return { digest: gen2OperatorSetDigest(operatorIds, operatorPublicKeys), operatorIds, operatorPublicKeys }

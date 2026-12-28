@@ -219,4 +219,22 @@ describe('Issue #302 — registration proof-of-possession, real Redis + real Pos
     expect(rows).toHaveLength(1)
     expect(rows[0].displayName).toBe('Concurrent Holder')
   })
+
+  it('an account stored before keys were kept in lowercase still logs in and is counted', async () => {
+    requirePostgres('account key form')
+    if (skipIfRedisUnavailable('account key form')) return
+    const { issueChallenge, verifySignedChallenge } = require('../../src/common/middleware/auth')
+    const { countAccountKeys } = require('../../scripts/count-account-keys')
+    const keys = nacl.sign.keyPair()
+    const lower = Buffer.from(keys.publicKey).toString('hex')
+    const sign = (m: Uint8Array) => Buffer.from(nacl.sign.detached(m, keys.secretKey)).toString('hex')
+    const before = await countAccountKeys()
+    const earlier = await prisma.user.create({ data: { publicKey: lower.toUpperCase() } })
+
+    const { challenge } = await issueChallenge(lower)
+    expect(await verifySignedChallenge(lower, sign(Buffer.from(challenge)))).toMatchObject({ verified: true, participantId: earlier.id })
+    const registration = await issueRegistrationChallenge(lower)
+    await expect(identityService.register({ publicKey: lower, signature: sign(registrationProofMessage(registration.challenge)) })).rejects.toThrow(/already registered/)
+    expect(await countAccountKeys()).toEqual({ ...before, accounts: before.accounts + 1, notLowercase: before.notLowercase + 1 })
+  })
 })
