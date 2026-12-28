@@ -23,6 +23,7 @@ import { docsOnlySchema } from '../common/openapi'
 import type { IntentType, IntentStatus, TradeIntentPayload } from '../common/types/intent'
 import type { AssetType } from '../common/types'
 import { assertRailOpen } from '../common/day0-closed-rails'
+import { positiveDecimalString } from '../common/validation'
 
 // Fase 1 Red Team finding: asset/currency/fiatMethod were open
 // z.string(), letting adversarial free text ride all the way into
@@ -72,7 +73,7 @@ const createIntentSchema = z.object({
 // signature takes it the same way), not a fixed point value the Intent's
 // own minValue/maxValue *range* could supply on its own.
 const proposeIntentSchema = z.object({
-  amount: z.string(), // decimal string — RFC-009
+  amount: positiveDecimalString('amount'), // RFC-009
 })
 
 export async function intentRoutes(app: FastifyInstance): Promise<void> {

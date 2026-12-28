@@ -308,7 +308,7 @@ export function OfferDetail() {
       // DISCOVERING -> MATCHED -> NEGOTIATING (RFC-018) — not a client-
       // side mock Trade built from whatever was picked here.
       if (pickMethod) demoHooks().stageTradePaymentMethod?.(chosenMethod)
-      const trade = await sailsClient.openp2p.trade(offer.id, String(amountNum), tradeIdempotencyKeyRef.current, signed?.ok ? signed.envelopeId : undefined)
+      const trade = await sailsClient.openp2p.trade(offer.id, toDecimal8(String(amountNum)), tradeIdempotencyKeyRef.current, signed?.ok ? signed.envelopeId : undefined)
       // A NEW key for whatever this user does next — this one is now
       // either COMPLETED or (if the whole request somehow still fails
       // downstream of trade creation) irrelevant, since navigation below

@@ -4,13 +4,16 @@
  * common/events/handlers.ts. Nothing that touches Trade/Escrow/Offer/User
  * works without this existing.
  */
-import { PrismaClient } from '@prisma/client'
+import { Prisma, PrismaClient } from '@prisma/client'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { config } from '../../config'
 import { childLogger } from '../logger'
 import { assertMigrationsApplied, MigrationRow } from './migration-gate'
 
 const log = childLogger('database')
+
+// Decimal(24, 8) values leave the server as plain digits ("0.0000001", not "1e-7"), so a client can send back what it read.
+Prisma.Decimal.set({ toExpNeg: -9 })
 
 declare global {
   // eslint-disable-next-line no-var
