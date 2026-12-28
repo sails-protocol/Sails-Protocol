@@ -87,7 +87,7 @@ If a visual diagram conflicts with a governing architecture document, the docume
 
 Use these sources when the question is what is actually real now, what remains open, and what work is operationally active.
 
-- [`GITHUB_PROJECT.md`](GITHUB_PROJECT.md) — documented Project configuration/governance model and operational structure. Use the live GitHub Project for current operational state.
+- [`GITHUB_PROJECT.md`](GITHUB_PROJECT.md) — public rules for Issues, labels, branches and merges, with dated evidence records. Not the current operational state.
 - GitHub Project **Sails Protocol — Development** — live operational state.
 - GitHub Issues — executable work units, decisions and validation gates.
 - [`BACKLOG.md`](BACKLOG.md) — institutional unresolved inventory, dependencies and context ledger.

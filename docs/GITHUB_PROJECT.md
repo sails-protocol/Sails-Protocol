@@ -1,279 +1,98 @@
 # GITHUB_PROJECT.md
 
-> **Status / authority:** this document owns the GitHub Project governance and
-> configuration model and preserves dated historical snapshots of Project and
-> program state. It is **not** the current operational state. Current
-> operational truth lives in the live GitHub Project. References below to
-> “current” missions, fields, views, cards, or program state describe the dated
-> snapshot in which they were recorded unless independently re-verified live.
+> **Status / authority:** this document keeps the public rules for Issues,
+> labels, branches and merges, and dated records of evidence and residuals.
+> It is **not** the current operational state and it is not a plan. GitHub is
+> the public source of protocol contracts, code, PRs, review and evidence;
+> internal planning is maintained separately. A merged PR is not, by itself,
+> validated.
+>
+> Section numbers are stable because other documents cite them. §0, §1 and
+> §2 A, B and E keep only their technical rules and facts. "Current" in the
+> dated sections below means current on the date given there.
 
 > **Sails Protocol — Engineering Operating System, Document 2 of 2**
 > (companion: `docs/ENGINEERING_GOVERNANCE.md`). Written during Mission
-> 9.9, 2026-08-31; **the GitHub Project itself was created and
-> configured during the M9.9 Completion Delta, 2026-09-01**, once the
-> repository owner explicitly authorized and completed the required
-> OAuth scope grant (§0). This document is now two things, both real:
->
-> 1. **The live GitHub Project's actual configuration** — created,
->    verified field-by-field and view-by-view against the real Project
->    via independent `gh api graphql` reads, not assumed from the plan
->    that preceded it. §0/§1 below describe what happened when the
->    original plan met real GitHub Projects v2 API behavior — several
->    details differ from the original assumption, disclosed explicitly.
-> 2. **The current program-state snapshot** — Master Backlog
->    classification, residuals, Issue taxonomy, labels — real and
->    current as of the frozen commit below.
+> 9.9, 2026-08-31, and extended in the M9.9 Completion Delta, 2026-09-01.
 
 ---
 
-## 0. GitHub access/capabilities — resolved during the M9.9 Completion Delta
+## 0. Repository state found in the M9.9 Completion Delta
 
-**Originally blocked, now resolved with explicit authorization.** At the
-end of Mission 9.9 proper, the token had no `project` scope:
+Two technical findings from that date remain relevant, both detailed in §8:
 
-```
-$ gh project list --owner alan-schramm
-error: your authentication token is missing required scopes [read:project]
-```
-
-The repository owner explicitly authorized requesting this scope. The
-grant requires an interactive device-code approval — this was not
-silently escalated; the exact code and URL were surfaced to the user in
-chat, twice (the first device code expired unapproved after ~15 minutes,
-a real, disclosed retry, not hidden), before the second was approved:
-
-```
-$ gh auth refresh -h github.com -s project,read:project
-! First copy your one-time code: 145B-A584
-Open this URL to continue in your web browser: https://github.com/login/device
-[... user approved in browser ...]
-
-$ gh auth status
-Token scopes: 'gist', 'project', 'read:org', 'repo', 'workflow'
-```
-
-**Repository-level GitHub state, confirmed directly** (as of the M9.9
-Completion Delta; branch protection state changed since, see §8):
-
-| Item | State (M9.9 proper) | State (after Completion Delta) |
-|---|---|---|
-| Branch protection on `main` | None (`404`) | **Applied** — §8 |
-| GitHub Project | Did not exist, inaccessible | **Created — `Sails Protocol — Development`, https://github.com/users/alan-schramm/projects/3** |
-| Collaborators | `alan-schramm` (admin), `renipinto` (write) — personal account, no GitHub Team | unchanged |
-| Labels | 9 GitHub defaults + 3 tooling-generated | + 6 Sails-specific (unchanged this delta) |
-| `.github/workflows/` | `ci.yml`, `ci-tests.yml`, `codeql.yml` | unchanged — **but `CI`/`CI Tests` found structurally broken during this delta's branch-protection investigation, §8** |
+- branch protection on `main` did not exist before and was applied then;
+- the `CI` and `CI Tests` workflows were found structurally broken while
+  branch protection was investigated. Their closure is recorded in §5, item 7.
 
 ---
 
-## 1. Project configuration — APPLIED, verified live
+## 1. Work tracking rules
 
-**Name:** `Sails Protocol — Development`.
-**URL:** https://github.com/users/alan-schramm/projects/3 (project number 3).
+The configuration of the internal tracker is not documented here. These are
+the rules that contributors and reviewers rely on.
 
-```bash
-gh project create --owner alan-schramm --title "Sails Protocol — Development"
-```
+### 1.1 Status
 
-**A real API-shape difference from the original plan, found immediately
-and worked around, not silently ignored:** a brand-new Project already
-comes with 13 default fields (Title, Assignees, a native `Status` field
-pre-seeded `Todo/In Progress/Done`, Labels, Linked PRs, Milestone,
-Repository, Reviewers, Parent issue, Sub-issues progress, Created,
-Updated, Closed) and one default view (`View 1`). The plan below was
-applied **on top of** that reality — the native `Status` field's options
-were replaced via `updateProjectV2Field` rather than creating a second,
-competing status field, and the redundant default view was deleted once
-the 8 planned views existed, rather than left as a 9th, meaningless one.
+Status values: Backlog, Ready, In Progress, Validation, Blocked, Done.
 
-### 1.1 Status field (native, values challenged and trimmed)
+A protocol-level proposal is tracked by its RFC (`docs/GOVERNANCE.md` §5,
+Draft → Discussion → Decision), a file in `rfcs/` with its own `Status:`
+header. No second tracker of the same fact is kept.
 
-Values: **Backlog, Ready, In Progress, Validation, Blocked, Done.**
+"Frozen" describes the evidence level of a closed mission
+(`ENGINEERING_GOVERNANCE.md` §11), not a work status.
 
-Two candidates from this mission's own brief were considered and
-**rejected**:
+### 1.4 Evidence Status
 
-- **"Proposed"** — rejected. A protocol-level proposal already has a
-  real, adequate lifecycle: the RFC itself (`docs/GOVERNANCE.md` §5,
-  Draft → Discussion → Decision), tracked as a file in `rfcs/` with its
-  own `Status:` header. Mirroring that in a Project status would be a
-  second, competing tracker for the same fact. A Project Issue is only
-  created once there is trackable *work* — for an RFC-requiring change,
-  that work item is "draft the RFC," which fits Backlog/Ready/In
-  Progress like any other task.
-- **"Frozen"** — rejected as a Status value. A frozen mission (e.g. M9)
-  is `Done` at the Status level; "frozen" additionally describes its
-  *evidence* level (§1.3's Evidence Status field, value `Validated`, or
-  the doc-only `FROZEN` vocabulary in `ENGINEERING_GOVERNANCE.md` §11
-  for a fully closed mission). Adding a 7th Status value that means
-  roughly "extra done" duplicates a distinction the Evidence Status
-  field already makes better.
+Four values are used at a glance: `Hypothesis`, `Designed/Implemented`,
+`Demonstrated`, `Validated`. `ENGINEERING_GOVERNANCE.md` §11 defines the
+richer seven-value vocabulary for docs and PR text, where the difference
+between "implemented" and "supported by analogy", or between "validated" and
+"frozen", has room to be explained.
 
-### 1.2 Workstream field (single-select)
+**Evidence Status is never automated.** Only a human sets or advances it,
+because judging Demonstrated against Validated requires reading the actual
+evidence.
 
-`Core, SDK, OpenP2P, OpenSettlement, OpenIdentity, OpenReputation,
-OpenProof, OpenLiquidity, Transport, Agents, Security, Documentation,
-Research, Repository/CI`
+### 1.5 Risk / Consequence
 
-Every value maps to a real module folder or a real, already-established
-concern in this codebase (`modules/open-*`, `packages/sails-sdk`,
-`packages/sails-core`, `.github/workflows/`). **Rejected as separate
-values:** `Privacy`, `Protocol UX`, `Productization` — none has any real
-code today (this mission's own §24/§29 explicitly forbid designing
-Privacy or UX architecture now), so a standing Workstream value with zero
-possible items until a future mission begins is premature. Work on these
-fronts, when it starts, is tracked under `Research` until it has a real
-module to attach to — consistent with §3's bucket-D treatment of named
-but undocumented fronts.
+`Reversible`, `Shared Semantics`, `Protocol Sensitive`,
+`Economic/Security Critical`. They map directly to the consequence table in
+`ENGINEERING_GOVERNANCE.md` §4 and decide which Definition of Ready/Done tier
+and which PR template sections apply.
 
-### 1.3 Priority field (single-select)
+### 1.8 Views
 
-`P0, P1, P2, P3` — standard, unchallenged.
+GitHub API limitation found on 2026-09-01: the public GraphQL API exposed a
+view `filter`, and no field for grouping or sorting.
 
-### 1.4 Evidence Status field (single-select, trimmed from the mission's
-own 7-value suggestion)
+### 1.9 After a merge
 
-`Hypothesis, Designed/Implemented, Demonstrated, Validated`
+Every merged PR goes to **Validation**, not Done, and a person moves it to
+Done after confirming the evidence (decision D4, 2026-12-07,
+`docs/governance/LINEAR_ADOPTION_PROPOSAL.md`). The original 2026-09-01 plan
+sent `Reversible` and `Shared Semantics` work straight to Done; it was never
+applied through the API.
 
-`ENGINEERING_GOVERNANCE.md` §11 defines a richer 7-value vocabulary
-(adding `Designed`, `Implemented`, `Supported`, `Frozen` as distinct
-states) for use in **docs and PR text**, where the distinction between
-"implemented" and "supported-by-analogy" or between "validated" and
-"frozen" genuinely matters and has room to be explained. A Project field
-is a glance-level filter, not a proof — collapsing to 4 values keeps it
-usable without pretending a quick-glance field can carry the same
-precision as a written Sacrifice Check. **This field is never
-automated** (§1.6) — only a human sets or advances it, because judging
-Demonstrated vs. Validated requires reading the actual evidence.
+**`PR merged ≠ property validated`.** A rule that set Evidence Status to
+Validated on merge would state something false, so none may exist.
 
-### 1.5 Risk / Consequence field (single-select)
-
-`Reversible, Shared Semantics, Protocol Sensitive,
-Economic/Security Critical` — maps directly to
-`ENGINEERING_GOVERNANCE.md` §4's consequence table. Unchallenged, kept
-exactly as proposed, since it is the field that actually drives which
-Definition-of-Ready/Done tier and which PR-template sections apply.
-
-### 1.6 Mission / Milestone field (single-select, grown as needed)
-
-Current real values: `M9.9 (current)`, `M10 (unblocked, not started)`.
-Historical values for completed work are not backfilled into the Project
-(§2 below explains why) but the field exists so future missions have
-somewhere to attach.
-
-### 1.7 Fields deliberately rejected entirely
-
-- **Dependency** — GitHub Projects v2 already has native issue-linking
-  ("blocked by" / task lists) that expresses this better than a free-text
-  field could; adding a duplicate field would just drift out of sync
-  with the real links.
-- **Owner** — GitHub's native Assignees field already covers this; a
-  second "Owner" field would be a second, driftable source of the same
-  fact.
-
-### 1.8 Views — created and filtered, verified live
-
-Eight, matching the original candidate list — none dropped, none added.
-Created via `createProjectV2View` (`layout: TABLE_LAYOUT` for all 8 —
-the API offers `BOARD_LAYOUT`/`ROADMAP_LAYOUT` too, but a table is the
-right default for a project this size) and filtered via
-`updateProjectV2View`. **A real, disclosed API limitation found while
-applying this:** the public GraphQL API exposes view `filter` (a search-
-syntax string) but has **no public field for `groupBy`/sort** —
-`ProjectV2ViewConfigurationInput` only accepts `visibleFieldIds`.
-Grouping (e.g. "Master Backlog grouped by Workstream") is therefore a
-**one-time manual step** in the UI for whoever opens the Project next —
-the filters themselves are already live and correct:
-
-1. **Current Mission** — `filter: mission:"M9.9 (current)"`.
-2. **Master Backlog** — `filter: ""` (everything). *Group by Workstream
-   manually, once, in the UI — not settable via API.*
-3. **Architecture Roadmap** — `filter: risk:"Protocol Sensitive"`.
-   *Simplified from the original plan's compound "OR Economic/Security
-   Critical" — the filter-string grammar didn't parse a clean OR across
-   two quoted option values in testing; a single-value filter that's
-   actually live beats a compound one that silently fails. Widen
-   manually in the UI if both risk tiers are wanted in one view.*
-4. **Security & Technical Debt** — `filter: label:technical-debt`.
-5. **Research / Hypotheses** — `filter: workstream:Research`.
-6. **SDK & Integrations** — `filter: workstream:SDK`.
-7. **Validation / Evidence** — `filter: status:Validation`.
-8. **Completed / Frozen** — `filter: status:Done`.
-
-The auto-created default `View 1` (empty filter, functionally identical
-to "Master Backlog") was deleted via `deleteProjectV2View` once the 8
-above existed — confirmed deletable (not a protected default), leaving
-exactly 8 views, verified via a fresh `views(first: 20)` query.
-
-### 1.9 Automations — NOT applied; a second, real API limitation
-
-**The original plan's automations were not applied — not by choice, by
-API limitation, found and confirmed, not assumed.** GitHub Projects v2's
-built-in workflow automations ("when an item enters Status X, do Y") are
-a real GraphQL type (`ProjectV2Workflow`), but the public schema exposes
-only `deleteProjectV2Workflow` — **no `create`/`update` mutation for
-workflows exists in the public API** (confirmed by introspecting
-`__schema.mutationType.fields` directly). This is not documented
-prominently by GitHub and was not knowable without checking.
-
-**What this means:** the automation rules below remain the *intended*
-behavior, same reasoning as originally designed, but must be configured
-**once, manually, in the Project UI's own "Workflows" panel**
-(the ⚙ icon on the Project page) — there is no remaining engineering
-work, only a UI click-through the API cannot perform on anyone's behalf:
-
-```
-new Issue                          → Status: Backlog
-PR opened, linked to an Issue      → Status: In Progress
-PR merged, Risk = Reversible
-  or Shared Semantics              → Status: Done
-PR merged, Risk = Protocol
-  Sensitive or Economic/Security
-  Critical                        → Status: Validation (NOT Done —
-                                      a human moves it to Done only
-                                      after confirming the evidence)
-```
-
-**Deliberately never automated, whether by API or by the UI's own
-Workflows panel:** Evidence Status. `PR merged ≠ property validated` —
-the lie an "auto-set Evidence Status = Validated on merge" rule would
-tell — is avoidable by simply never configuring that specific
-automation, which is what's recommended here.
+GitHub API limitation found on 2026-09-01, by schema introspection: the
+public API had no mutation to create or update a Project workflow, only to
+delete one, so these rules could only be set by hand in the Project UI.
 
 ---
 
-## 2. Master Backlog — classification, not conversion to Issues
+## 2. Master Backlog: registered fronts, not Issues
 
-**Still no real GitHub Issues were bulk-created from the backlog** —
-that discipline is unchanged. What changed in the M9.9 Completion Delta:
-7 **draft items** (Project-only cards, not repository Issues — lighter-
-weight, no Issue-template ceremony, no notification noise) were added
-to the now-live Project for exactly the items that were already scoped
-and bounded enough to be real work, not speculation: M10, and the 6
-registered residuals (§5). Every Bucket-D/E item below remains **text
-only**, deliberately not a Project item at all — converting a named-but-
-undocumented hypothesis into a card would misrepresent it as scoped
-work. Opening the first real repository Issue (as opposed to a draft
-card) is still left as the next, natural action for whoever actually
-starts M10 or a residual, not manufactured here.
+A named but undocumented hypothesis (bucket D) is text only. Turning it into
+a work item would misrepresent it as scoped work.
 
-### A. Executable now
-Nothing in the existing `docs/BACKLOG.md` P0/P1 table is actually
-"executable now" — it's ~95% already ✅ Done (verified against real code
-throughout this session and prior ones). The one live executable-now
-front is **M10 — SDK Adapter** (§4 below) — now a real draft item in the
-Project, `Status: Ready`, `Workstream: SDK`, `Priority: P0`,
-`Mission: M10 (unblocked)`.
+### A and B. Scoped gaps
 
-### B. Near-term
-- `docs/TECHNICAL_DEBT_AUDIT.md` items 40–43 (registered this freeze,
-  §5 below) — each is a bounded, scoped, well-understood gap. Each is
-  now a draft item in the Project, `Status: Backlog`.
-- CI reliability: the swagger-ui parallel-load flake (§6 below) and the
-  newly-found structurally-broken `CI`/`CI Tests` workflows (§8) — both
-  now draft items, `Workstream: Repository/CI`.
-- SDK/repository hygiene items already named in `docs/TECHNICAL_DEBT_AUDIT.md`
-  (items 25–30: SDK interface, input validation, error types, `/v1/`
-  hardcoding, `disconnect()`, `@tanstack/react-query` peer dependency).
+The bounded, understood gaps are in `docs/TECHNICAL_DEBT_AUDIT.md` (items
+25–30 and 40–43; item 44 is closed) and summarized in §5 and §6.
 
 ### C. Architectural fronts
 *(Wayfinding, `docs/ENGINEERING_GOVERNANCE.md` §16.3: a bucket-C front is
@@ -588,10 +407,9 @@ No partnership, endorsement, integration, dependency, or demonstrated
 interoperability with WDK is claimed anywhere in this registration —
 none exists as of this writing.
 
-### E. Future / Parked
-Everything in `docs/ECOSYSTEM_INTEGRATIONS.md` and `docs/SDK_usecases.md`
-— both already self-labeled "vision/roadmap, not a spec," unchanged by
-this mission.
+### E. Vision documents
+`docs/ECOSYSTEM_INTEGRATIONS.md` and `docs/SDK_usecases.md` label themselves
+"vision/roadmap, not a spec": neither is a commitment.
 
 ### F. Completed / Frozen
 - Constitution / `docs/PROTOCOL_INVARIANTS.md`
@@ -603,7 +421,7 @@ this mission.
 
 ---
 
-## 3. Current program state
+## 3. Program state — dated snapshot (2026-09)
 
 ```
 COMPLETED / FROZEN
@@ -622,20 +440,7 @@ COMPLETED / FROZEN
       Historical Arbiter Read Access Policy (both now durable
       Project items, not conversation-only)
 
-CURRENT
-  Project Backlog Reconciliation (2026-09-02) — reconciling the
-  GitHub Project against the Master Backlog / Norte Fixo (the exact
-  38-macrofront strategic map, now durably recorded at
-  `docs/NORTE_FIXO.md` — 2026-09-04, Independent Master Backlog Audit).
-  Not a protocol implementation mission; capture/classify only.
-
-UNBLOCKED, NOT STARTED
-  (none currently designated as the next mission — see the Project's
-  own draft items for the candidate frontier)
-
-REGISTERED RESIDUALS  (see §5 — not equal priority; the Project itself
-is the durable, up-to-date list — this is a snapshot, not the source
-of truth)
+REGISTERED RESIDUALS  (see §5 — a snapshot, not the source of truth)
   1. Multi-Attempt Execution Identity (T1/T2)
   2. Settlement Consistency Read Surface
   3. Volume Semantics after settlement invalidation
@@ -680,16 +485,16 @@ table above and `PR #52`.
 
 ---
 
-## 5. Registered residuals (not equal priority)
+## 5. Registered residuals
 
-| # | Residual | Source | Priority signal |
+| # | Residual | Source | Technical note |
 |---|---|---|---|
-| 1 | Multi-Attempt Execution Identity (T1/T2) | `docs/TECHNICAL_DEBT_AUDIT.md` #40, M9-TC | Architectural front (Bucket C) — needed only before any future automatic World-C claim, not before M10 |
-| 2 | Settlement Consistency Read Surface | `docs/TECHNICAL_DEBT_AUDIT.md` #41, M9-TC | Near-term (Bucket B) — small, additive, no schema change |
-| 3 | Volume Semantics after invalidation | `docs/TECHNICAL_DEBT_AUDIT.md` #42, M9-TC | Needs a product decision before any code — Product Direction owns the next step, not Engineering |
+| 1 | Multi-Attempt Execution Identity (T1/T2) | `docs/TECHNICAL_DEBT_AUDIT.md` #40, M9-TC | Architectural front (Bucket C) — required before any future automatic World-C claim |
+| 2 | Settlement Consistency Read Surface | `docs/TECHNICAL_DEBT_AUDIT.md` #41, M9-TC | Small, additive, no schema change |
+| 3 | Volume Semantics after invalidation | `docs/TECHNICAL_DEBT_AUDIT.md` #42, M9-TC | Semantics undecided: needs a product decision before any code |
 | 4 | Independent Correspondence Re-verifiability | `docs/TECHNICAL_DEBT_AUDIT.md` #43, M9-EI/M9-TC | Non-blocking, related to future Credible Exit/Conformance work |
 | 5 | CI Reliability — parallel-load flake | M9 Final Freeze report §29/§35 | See §6 — real, understood, not an M9 defect |
-| 6 | SDK / repository hygiene | `docs/TECHNICAL_DEBT_AUDIT.md` #25–30 | Deliberately not solved broadly now (mission §30's own instruction) — belongs to a future SDK/DX/hygiene mission |
+| 6 | SDK / repository hygiene | `docs/TECHNICAL_DEBT_AUDIT.md` #25–30 | Not solved broadly |
 | 7 | `CI`/`CI Tests` workflows structurally broken (not flaky — always fail) | `docs/TECHNICAL_DEBT_AUDIT.md` #44 — **CLOSED** M9.10/M9.10-R (3 layered real root causes found and fixed: missing `prisma generate`, missing workspace-package build, missing `TRUSTED_ARBITRATORS`; see #44/#49/#50) | Both workflows now confirmed green twice consecutively on real GitHub Actions, same commit (`a92f812`) — whether to make them required branch-protection checks is a pending M9.10-R Phase 6 decision, not yet applied |
 
 ---
@@ -957,7 +762,7 @@ admin-bypass fallback if unavailable.
 - Branch protection, repository visibility, collaborator permissions —
   untouched (§8).
 - No real repository Issues bulk-created — 7 lightweight draft items
-  were added instead, only for already-scoped work (§2, Completion Delta).
+  were added instead, only for already-scoped work.
 - Branch protection's `CI`/`CI Tests` non-inclusion is a finding, not an
   oversight — see §8.
 - The two remaining manual, UI-only steps (View grouping/sort, Project
