@@ -54,7 +54,7 @@ export function MarketList({ markets, copy, action, compact = false, className }
               </p>
               {!compact && <p className="text-caption text-brand-text-muted">{copy.infrastructureLabel} {copy.infrastructure[m.infrastructure]}</p>}
             </div>
-            {trailing && <div className={compact ? 'max-w-[55%] self-center' : 'shrink-0 self-center'}>{trailing}</div>}
+            {trailing && <div className={compact ? 'self-center sm:max-w-[55%] max-sm:has-[a+button]:basis-full max-sm:has-[a+button]:pl-12 max-w-full max-[17em]:pl-0! wrap-anywhere' : 'shrink-0 self-center'}>{trailing}</div>}
           </li>
         )
       })}

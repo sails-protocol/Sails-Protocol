@@ -466,8 +466,8 @@ export function PortableIdentityRows() {
       )}
       {demo && (
         <li className="flex items-start gap-3 px-4 py-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-elevated">
-            <FileLock2 aria-hidden="true" className="h-4 w-4 text-brand-text-secondary" />
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+            <FileLock2 aria-hidden="true" className="h-5 w-5 text-brand-text-secondary" />
           </span>
           <div className="min-w-0 flex-1 space-y-0.5">
             <h3 className="text-sm font-medium text-brand-text">{t('identity.social.title')}</h3>
@@ -480,8 +480,8 @@ export function PortableIdentityRows() {
       )}
       {demo ? (
         <li className="flex items-start gap-3 px-4 py-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-elevated">
-            <LOOSE_WIRES.savedContacts.icon aria-hidden="true" className="h-4 w-4 text-brand-text-secondary" />
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+            <LOOSE_WIRES.savedContacts.icon aria-hidden="true" className="h-5 w-5 text-brand-text-secondary" />
           </span>
           <div className="min-w-0 flex-1 space-y-2">
             <div>

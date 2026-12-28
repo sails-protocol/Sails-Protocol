@@ -100,7 +100,7 @@ export default defineArea(
     'settings.markets.invitesEmptyHelp': 'Os convites Sails que você receber aparecem aqui, quando o protocolo tiver convites.',
     'settings.markets.inviteFrom': 'Convite de {from}',
     'settings.markets.openInvite': 'Abrir convite',
-    'settings.markets.privacyDescription': 'Quem pode ver de quais mercados você participa, quando o protocolo definir.',
+    'settings.markets.privacyDescription': 'Quem pode ver de quais mercados você participa. Ainda sem efeito.',
 
     'settings.help.tour': 'Rever apresentação',
     'settings.help.tourDescription': 'Apresentação inicial do Sails Market',
@@ -217,7 +217,7 @@ export default defineArea(
       'settings.markets.invitesEmptyHelp': 'The Sails invites you receive show up here, once the protocol has invites.',
       'settings.markets.inviteFrom': 'Invite from {from}',
       'settings.markets.openInvite': 'Open invite',
-      'settings.markets.privacyDescription': 'Who can see which markets you take part in, once the protocol defines it.',
+      'settings.markets.privacyDescription': 'Who can see which markets you take part in. No effect yet.',
 
       'settings.help.tour': 'Replay introduction',
       'settings.help.tourDescription': 'Sails Market introduction',
@@ -333,7 +333,7 @@ export default defineArea(
       'settings.markets.invitesEmptyHelp': 'Las invitaciones Sails que recibas aparecerán aquí, cuando el protocolo tenga invitaciones.',
       'settings.markets.inviteFrom': 'Invitación de {from}',
       'settings.markets.openInvite': 'Abrir invitación',
-      'settings.markets.privacyDescription': 'Quién puede ver en qué mercados participas, cuando el protocolo lo defina.',
+      'settings.markets.privacyDescription': 'Quién puede ver en qué mercados participas. Todavía sin efecto.',
 
       'settings.help.tour': 'Ver de nuevo la presentación',
       'settings.help.tourDescription': 'Presentación inicial de Sails Market',
@@ -449,7 +449,7 @@ export default defineArea(
       'settings.markets.invitesEmptyHelp': 'Les invitations Sails que vous recevez apparaîtront ici, quand le protocole aura des invitations.',
       'settings.markets.inviteFrom': 'Invitation de {from}',
       'settings.markets.openInvite': 'Ouvrir l’invitation',
-      'settings.markets.privacyDescription': 'Qui peut voir à quels marchés vous participez, quand le protocole l’aura défini.',
+      'settings.markets.privacyDescription': 'Qui peut voir à quels marchés vous participez. Sans effet pour l’instant.',
 
       'settings.help.tour': 'Revoir la présentation',
       'settings.help.tourDescription': 'Présentation d’accueil de Sails Market',
@@ -565,7 +565,7 @@ export default defineArea(
       'settings.markets.invitesEmptyHelp': 'Die Sails-Einladungen, die du bekommst, erscheinen hier, sobald das Protokoll Einladungen hat.',
       'settings.markets.inviteFrom': 'Einladung von {from}',
       'settings.markets.openInvite': 'Einladung öffnen',
-      'settings.markets.privacyDescription': 'Wer sehen kann, an welchen Märkten du teilnimmst, sobald das Protokoll es festlegt.',
+      'settings.markets.privacyDescription': 'Wer sehen kann, an welchen Märkten du teilnimmst. Noch ohne Wirkung.',
 
       'settings.help.tour': 'Einführung wiederholen',
       'settings.help.tourDescription': 'Einführung in Sails Market',

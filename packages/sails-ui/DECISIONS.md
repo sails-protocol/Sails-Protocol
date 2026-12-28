@@ -537,6 +537,16 @@ Metas, ainda não cumpridas em todas as telas:
 - **A apresentação não abre sozinha.** Quem quiser abre em Configurações, "Rever tour". O Market continua com "Primeira vez aqui? Como funciona".
 - A criação, a cifra e a guarda da chave, e a sessão, não mudaram.
 
+## Telas sem repetição nem enfeite (PO, 2026-12-27)
+
+Valem sobre as regras de 22 e 23/11 no que divergem; o resto delas continua.
+- **Cartão de mercado:** sem a faixa colorida igual em todos; o banner aparece quando o dono põe um. Categoria, tipo e forma de entrada ficam numa linha de texto. "Criar mercado" vem depois da lista.
+- **Criar mercado:** o pagamento único e a hospedagem são ditos uma vez, abaixo dos três tipos, e não em cada cartão.
+- **Página do mercado:** descrição inteira no celular, e a logo da moeda nos botões de filtro.
+- **Programa Merchant:** o aviso fixo diz "Nenhum benefício está ativo. As metas e os benefícios ainda precisam ser aprovados."
+- **Painel do mercado:** a frase sobre a cotação aparece uma vez, no gráfico.
+- **Trades e disputas:** o valor em dólar não repete "USD" depois de "US$".
+
 ## Pendente de decisão (não tratar como fechado)
 
 - Itens do `DESIGN_SYSTEM.md` ainda marcados como provisórios e que não entraram no pacote de 21/11 seguem provisórios.

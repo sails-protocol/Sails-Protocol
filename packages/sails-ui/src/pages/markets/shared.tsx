@@ -148,7 +148,7 @@ export function DemoVerifiedSeal({ explain = false, calculatedAt }: { explain?: 
   if (!isDemoMode()) return null
   const c = DEMO_VERIFIED_CRITERIA
   return (
-    <span className="relative z-10 inline-flex items-center gap-1">
+    <span className="relative z-10 inline-flex flex-wrap items-center gap-1">
       <Badge variant="outline" className="gap-1 border-transparent bg-brand-info-bg font-medium text-brand-info-fg">
         <Activity aria-hidden="true" className="size-icon-xs" />{t('spaces.verified')}
       </Badge>

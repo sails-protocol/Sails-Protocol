@@ -23,7 +23,7 @@ import { TABLE_HEAD_ROW, TABLE_ROW, TABLE_ROW_INTERACTIVE } from '../components/
 import type { EscrowStatus } from '../types'
 import { t } from '../i18n'
 import { ExportTrades } from '../components/trade/ExportTrades'
-import { TradeRowMeta } from '../components/trade/TradeRowMeta'
+import { TradeListFeeNote, TradeRowMeta } from '../components/trade/TradeRowMeta'
 
 // Trades still awaiting resolution from this trader's own point of view —
 // COMPLETED/CANCELLED already have a home in TradeHistory.tsx. DISPUTED
@@ -152,7 +152,7 @@ export function ActiveTrades() {
                   <span className="flex items-center justify-between gap-3 lg:block">
                     <span className="min-w-0">
                       <span className="money block text-brand-text">{formatAmount(Number(tr.amount))} {ASSET_SHORT_LABELS[tr.asset]}</span>
-                      <span className="hidden lg:block text-xs text-brand-text-muted tabular-nums">{formatUsd(Number(tr.totalUsd))} USD</span>
+                      <span className="hidden lg:block text-xs text-brand-text-muted tabular-nums">{formatUsd(Number(tr.totalUsd))}</span>
                     </span>
                     <span className="lg:hidden"><TradeStatusBadge status={tr.status} /></span>
                   </span>
@@ -162,7 +162,7 @@ export function ActiveTrades() {
                     {next ? next.text : t('trades.active.noNext')}
                   </span>
                   <span className="text-xs text-brand-text-muted tabular-nums lg:text-right">
-                    <span className="lg:hidden"><SideBadge side={isBuyer ? 'BUY' : 'SELL'} label={t(isBuyer ? 'trades.role.buyer' : 'trades.role.seller')} /> · {formatUsd(Number(tr.totalUsd))} USD · </span>
+                    <span className="lg:hidden"><SideBadge side={isBuyer ? 'BUY' : 'SELL'} label={t(isBuyer ? 'trades.role.buyer' : 'trades.role.seller')} /> · {formatUsd(Number(tr.totalUsd))} · </span>
                     {formatDateTime(tr.updatedAt)}
                   </span>
                   <ChevronRight className="hidden lg:block h-4 w-4 text-brand-text-muted" aria-hidden="true" />
@@ -172,6 +172,7 @@ export function ActiveTrades() {
             ))}
           </ul>
         </Card>
+        <TradeListFeeNote />
         </>
       )}
     </Page>
