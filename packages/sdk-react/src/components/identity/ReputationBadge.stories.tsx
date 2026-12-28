@@ -18,11 +18,21 @@ type Story = StoryObj<typeof ReputationBadge>
 export const Default: Story = {}
 
 export const NoDisputes: Story = {
-  args: { score: mockReputationScore({ disputeRate: 0 }) },
+  args: { score: mockReputationScore({ disputeRate: 0, disputedTrades: 0, disputeBase: 18, disputeRateByTrade: 0 }) },
 }
 
 export const HighDisputeRate: Story = {
-  args: { score: mockReputationScore({ totalTrades: 10, disputeRate: 0.4 }) },
+  args: { score: mockReputationScore({ totalTrades: 10, disputeRate: 0.4, disputedTrades: 4, disputeBase: 12, disputeRateByTrade: 4 / 12 }) },
+}
+
+/** Only a disputed trade, none completed: numbers, no percentage. */
+export const OnlyDisputed: Story = {
+  args: { score: mockReputationScore({ totalTrades: 0, disputeRate: 0, disputedTrades: 1, disputeBase: 1, disputeRateByTrade: 1 }) },
+}
+
+/** A node older than the per-trade fields: no percentage. */
+export const OlderNode: Story = {
+  args: { score: mockReputationScore({ totalTrades: 3, disputeRate: 5 / 3 }) },
 }
 
 export const NewTrader: Story = {

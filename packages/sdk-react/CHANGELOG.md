@@ -4,6 +4,9 @@ All notable changes to `@satsails/sdk-react` will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- `ReputationBadge` (visual): the dispute segment now comes from the optional per-trade fields and carries its numbers, "83% disputed (5 of 6)": disputed trades out of trades completed or disputed. It is shown only when the node sends `disputedTrades`, `disputeBase` (above 0) and `disputeRateByTrade`, each within its limits; the percentage is computed from the two numbers shown and reads "<1%" or ">99%" instead of rounding to none or all. With no completed trade it shows only the numbers, "0 completed trades · 1 of 1 disputed". From a node without these fields it shows nothing about disputes. It no longer shows the older `disputeRate`, a ratio of two counters that could read above 100%; `disputeRate` itself is unchanged in the SDK contract.
+
 ### Fixed
 - `useSailsCapabilities(participantId).registerFromWallet` now passes the `participantId` to `capabilities.registerFromWallet(wallet, participantId)`, which refuses (and registers nothing) when it is missing or when an existing canonical grant has an invalid expiry.
 
