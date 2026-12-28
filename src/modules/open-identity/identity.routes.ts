@@ -27,8 +27,9 @@ const authRateLimit = createSharedRateLimit({
   keyPrefix: 'auth',
 })
 
+const sentPublicKeySchema = z.string().regex(/^[0-9a-fA-F]{64}$/, 'Must be a 64-character hex-encoded Ed25519 public key')
 // Accepted in either case, read and stored in lowercase, the only form signed terms carry.
-const publicKeySchema = z.string().regex(/^[0-9a-fA-F]{64}$/, 'Must be a 64-character hex-encoded Ed25519 public key').toLowerCase()
+const publicKeySchema = sentPublicKeySchema.toLowerCase()
 
 // Issue #302 — signature now required: proof of possession of the
 // submitted public key before canonical registration. See
@@ -55,7 +56,7 @@ const registerChallengeSchema = z.object({
 })
 
 const authenticateSchema = z.object({
-  publicKey: publicKeySchema,
+  publicKey: sentPublicKeySchema, // as sent: the login looks for that exact text first
   signature: z.string().min(1),
 })
 

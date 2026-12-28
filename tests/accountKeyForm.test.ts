@@ -109,8 +109,28 @@ describe('account public keys', () => {
     const keys = nacl.sign.keyPair()
     const upper = hex(keys.publicKey).toUpperCase()
     mockUsers = [{ id: 'earlier', publicKey: upper }]
-    expect(await login(keys, upper, upper)).toMatchObject({ status: 200, data: { participantId: 'earlier' } })
+    for (const sent of [upper, upper.toLowerCase()]) {
+      expect(await login(keys, sent, sent)).toMatchObject({ status: 200, data: { participantId: 'earlier' } })
+    }
     expect((await register(keys, upper, upper)).status).toBe(400)
     expect(mockUsers).toEqual([{ id: 'earlier', publicKey: upper }])
+  })
+
+  it('each stored account logs in with its key as stored', async () => {
+    const keys = nacl.sign.keyPair()
+    const [lower, upper] = [hex(keys.publicKey), hex(keys.publicKey).toUpperCase()]
+    const mixed = lower.replace(/[a-f]/, (c) => c.toUpperCase())
+    const stored = [{ id: 'first', publicKey: upper }, { id: 'second', publicKey: mixed }, { id: 'third', publicKey: lower }]
+    mockUsers = [...stored]
+    for (const { id, publicKey } of stored) {
+      for (const asked of [upper, mixed, lower]) {
+        expect(await login(keys, asked, publicKey)).toMatchObject({ status: 200, data: { participantId: id } })
+      }
+      expect((await register(keys, publicKey, publicKey)).status).toBe(400)
+    }
+    expect(mockUsers).toEqual(stored)
+    // Sent in a form no account has: the lowercase one.
+    mockUsers = [stored[0], stored[2]]
+    expect(await login(keys, mixed, mixed)).toMatchObject({ status: 200, data: { participantId: 'third' } })
   })
 })
