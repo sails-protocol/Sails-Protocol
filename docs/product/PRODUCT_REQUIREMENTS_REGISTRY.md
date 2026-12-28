@@ -99,7 +99,7 @@ Origem: `ui-backend-gaps-2026-11-20.md`, o Despacho 039, o Despacho 051 com o Co
   - Origem: A4 e auditoria do catálogo (B1/B2), Despacho 039.
   - Módulo: OpenSettlement e SDK.
   - Contrato:
-    - só 4 dos 14 pares existem no `AssetType`, e só BTC on-chain tem rail de produção;
+    - só 4 dos 14 pares existem no `AssetType`, e só BTC on-chain tem rail de produção; (27/12/2026: USDT na Liquid entrou como a 15ª combinação planejada; ver ADR-002, seção 5C.)
     - a publicação valida só o enum (`liquidity.routes.ts:44`).
   - Proposta:
     - modelo `Asset + SettlementRail` do ADR-002 (§12, itens 2 e 3);
@@ -324,7 +324,7 @@ Origem: `ui-backend-gaps-2026-11-20.md`, o Despacho 039, o Despacho 051 com o Co
     - nenhuma carteira específica é obrigatória (nem a Satsails Wallet), e nunca se pede para importar a frase de recuperação;
     - o Market nunca pede nem guarda frase de recuperação ou chave privada financeira;
     - prova no candidato, em regtest e com carteira real: conexão, abertura, liberação, reembolso, recuperação, cancelamento e reconexão. QR Code funcionando não fecha o requisito;
-    - a matriz das 14 combinações de ativo e rede por carteira mostra só o que foi provado. BTC é a primeira prova, não o limite.
+    - a matriz das 14 combinações de ativo e rede por carteira mostra só o que foi provado. BTC é a primeira prova, não o limite. (27/12/2026: USDT na Liquid entrou como a 15ª combinação planejada; ver ADR-002, seção 5C.)
   - Prioridade: P1, no candidato.
   - Estado: requisito aprovado (CTO, 2026-12-07). A jornada de tela depende do desenho do contrato no SDK.
   - Fios soltos: `satsailsWallet`, `walletConnect`.
