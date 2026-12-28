@@ -49,6 +49,7 @@ jest.mock('../src/common/database', () => ({
       findUnique: (...args: unknown[]) => mockOfferFindUnique(...args),
       findMany: (...args: unknown[]) => mockOfferFindMany(...args),
     },
+    $queryRaw: () => Promise.resolve([]), // disputeStatsFor(): no trades
   },
 }))
 

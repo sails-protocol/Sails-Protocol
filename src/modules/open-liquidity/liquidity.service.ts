@@ -14,6 +14,7 @@ import { withIdempotency, isUniqueConstraintError } from '../../common/idempoten
 import { assertRailOpen } from '../../common/day0-closed-rails'
 import { signedOfferRequired } from './signed-offer-policy'
 import { assertOfferAmounts } from './offer-amounts'
+import { disputeStatsFor, type DisputeStats } from '../open-reputation/dispute-stats'
 
 const log = childLogger('liquidity')
 
@@ -174,10 +175,12 @@ function mapOfferToLiquidityOffer(offer: OfferRow): LiquidityOffer {
 // definition beyond — this protocol's two existing canonical public
 // views: identity.service.ts's getPublicView() (id/publicKey/
 // displayName/peerId/verified) and reputation.service.ts's getScore()
-// (reputationScore/totalTrades/disputeRate). Any future field beyond
-// this union requires an explicit product/protocol decision, not a
+// (reputationScore/totalTrades/disputeRate, and since 2026-12-20 the
+// per-trade dispute stats disputedTrades/disputeBase/disputeRateByTrade,
+// added to getScore() by explicit decision - counts only). Any future field
+// beyond this union requires an explicit product/protocol decision, not a
 // silent addition here.
-export interface PublicOfferSeller {
+export interface PublicOfferSeller extends DisputeStats {
   id: string
   publicKey: string
   displayName: string | null
@@ -234,7 +237,7 @@ type PublicOfferDetailRow = {
 // Same disputeRate formula reputation.service.ts's getScore() already
 // uses — one derived stat, not the raw count, matching this repo's own
 // established canonical public reputation semantics exactly.
-function mapOfferToPublicDetail(offer: PublicOfferDetailRow): PublicOfferDetail {
+function mapOfferToPublicDetail(offer: PublicOfferDetailRow, stats: DisputeStats): PublicOfferDetail {
   return {
     id: offer.id,
     asset: offer.asset as AssetType,
@@ -258,6 +261,9 @@ function mapOfferToPublicDetail(offer: PublicOfferDetailRow): PublicOfferDetail 
       reputationScore: offer.user.reputationScore,
       totalTrades: offer.user.totalTrades,
       disputeRate: offer.user.totalTrades > 0 ? offer.user.disputeCount / offer.user.totalTrades : 0,
+      disputedTrades: stats.disputedTrades,
+      disputeBase: stats.disputeBase,
+      disputeRateByTrade: stats.disputeRateByTrade,
     },
   }
 }
@@ -647,7 +653,8 @@ export class LiquidityRouter {
   // identity.service.ts's getPublicView() (id/publicKey/displayName/
   // peerId/verified, GET /v1/identity/participants/:id) and
   // reputation.service.ts's getScore() (reputationScore/totalTrades/
-  // disputeRate, GET /v1/reputation/:participantId). `disputeCount` is
+  // disputeRate, GET /v1/reputation/:participantId, plus the same
+  // per-trade dispute stats, from the same disputeStatsFor()). `disputeCount` is
   // fetched (needed to derive `disputeRate` the same way getScore()
   // does) but never included in the returned shape; `totalVolumeBtc`
   // and `User.createdAt` are dropped entirely — neither canonical view
@@ -672,7 +679,7 @@ export class LiquidityRouter {
       },
     })
     if (!offer) throw new NotFoundError('Offer', offerId)
-    return mapOfferToPublicDetail(offer)
+    return mapOfferToPublicDetail(offer, (await disputeStatsFor([offer.user.id])).get(offer.user.id)!)
   }
 
   // Real gap found auditing packages/sails-ui's Profile screen

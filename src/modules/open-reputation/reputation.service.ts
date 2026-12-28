@@ -37,6 +37,7 @@ import { prisma } from '../../common/database'
 import { NotFoundError, ValidationError, ForbiddenError } from '../../common/errors'
 import { eventBus } from '../../common/events/event-bus'
 import { applyEventProjectionOnce } from '../../common/events/event-projection'
+import { disputeStatsFor } from './dispute-stats'
 
 export type ReputationOutcome = 'POSITIVE' | 'NEGATIVE' | 'NEUTRAL'
 
@@ -164,6 +165,7 @@ export class ReputationService {
   async getScore(participantId: string) {
     const user = await prisma.user.findUnique({ where: { id: participantId } })
     if (!user) throw new NotFoundError('Participant', participantId)
+    const stats = (await disputeStatsFor([user.id])).get(user.id)!
 
     return {
       participantId: user.id,
@@ -171,8 +173,13 @@ export class ReputationService {
       tradeScore: 0,       // not yet tracked separately — see class doc comment
       volumeScore: 0,      // not yet tracked separately — see class doc comment
       settlementScore: 0,  // not yet tracked separately — see class doc comment
+      // Frozen public contract: a ratio of two counters (a disputed and refunded trade adds to the disputes and not to
+      // the completions), so it can exceed 1. Unchanged on purpose; the three fields below count each trade once (dispute-stats.ts).
       disputeRate: user.totalTrades > 0 ? user.disputeCount / user.totalTrades : 0,
       totalTrades: user.totalTrades,
+      disputedTrades: stats.disputedTrades,
+      disputeBase: stats.disputeBase,
+      disputeRateByTrade: stats.disputeRateByTrade,
       // RFC-021 D4 — real, not fabricated (unlike the three above): the
       // cost-to-fabricate-reputation floor. common/events/handlers.ts's
       // settlement.escrow.released handler is the only writer. Stays

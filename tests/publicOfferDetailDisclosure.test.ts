@@ -62,6 +62,8 @@ jest.mock('../src/common/database', () => ({
       findUnique: (...args: unknown[]) => mockTradeFindUnique(...args),
       findMany: (...args: unknown[]) => mockTradeFindMany(...args),
     },
+    // disputeStatsFor()'s one read: seller-1 has 1 disputed trade over a base of 4 (counts only, no ids).
+    $queryRaw: () => Promise.resolve([{ pid: 'seller-1', disputed: 1, base: 4 }]),
   },
 }))
 
@@ -171,6 +173,7 @@ describe('Public OfferDetail disclosure boundary (Technical Debt #61)', () => {
         id: 'seller-1', publicKey: 'a'.repeat(64), displayName: 'Alice', peerId: 'b'.repeat(64),
         verified: true, reputationScore: 4.5, totalTrades: 10,
         disputeRate: 0.2, // disputeCount(2) / totalTrades(10), same formula as reputation.service.ts's getScore()
+        disputedTrades: 1, disputeBase: 4, disputeRateByTrade: 0.25, // per trade, from the same disputeStatsFor() as getScore()
       })
     })
 
@@ -203,7 +206,7 @@ describe('Public OfferDetail disclosure boundary (Technical Debt #61)', () => {
         ['asset', 'createdAt', 'description', 'id', 'maxAmount', 'minAmount', 'network', 'paymentMethod', 'priceBrl', 'priceUsd', 'seller', 'side', 'status', 'updatedAt'].sort()
       )
       expect(Object.keys(data.seller).sort()).toEqual(
-        ['disputeRate', 'displayName', 'id', 'peerId', 'publicKey', 'reputationScore', 'totalTrades', 'verified'].sort()
+        ['disputeBase', 'disputeRate', 'disputeRateByTrade', 'disputedTrades', 'displayName', 'id', 'peerId', 'publicKey', 'reputationScore', 'totalTrades', 'verified'].sort()
       )
     })
   })

@@ -106,7 +106,12 @@ export interface PublicOfferSeller {
   verified: boolean
   reputationScore: number
   totalTrades: number
+  /** Same frozen counter ratio as ReputationScore.disputeRate (can exceed 1). */
   disputeRate: number
+  /** Same per-trade fields, same meaning, as ReputationScore (optional: absent from an older node). */
+  disputedTrades?: number
+  disputeBase?: number
+  disputeRateByTrade?: number
 }
 
 export interface PublicOfferDetail {

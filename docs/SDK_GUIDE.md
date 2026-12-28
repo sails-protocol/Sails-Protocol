@@ -422,11 +422,17 @@ interface WalletAdapter {
 
 interface ReputationScore {
   participantId: string
-  total: number        // 0-100
-  tradeScore: number
-  volumeScore: number
-  settlementScore: number
-  disputeRate: number
+  total: number              // the participant's score (unbounded: +2 / -5 steps)
+  tradeScore: number         // 0, not tracked
+  volumeScore: number        // 0, not tracked
+  settlementScore: number    // 0, not tracked
+  disputeRate: number        // disputeCount / totalTrades: a ratio of counters, can exceed 1
+  totalTrades: number
+  cumulativeFeesObserved: string
+  // Per trade: a dispute over a deposit recorded after the trade was cancelled is not counted.
+  disputedTrades?: number    // trades that had a dispute (each trade once)
+  disputeBase?: number       // trades completed or disputed (each trade once); 0 = no history
+  disputeRateByTrade?: number // disputedTrades / disputeBase, between 0 and 1: the number to show
 }
 ```
 

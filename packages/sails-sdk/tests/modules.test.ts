@@ -11,7 +11,8 @@ import { SailsSettlementModule, recommendedEscrowType, parseSafeGuardBundle, has
 import { SailsArbitrationModule } from '../src/modules/arbitration'
 import { SailsPeersModule } from '../src/modules/peers'
 import { SailsOpenP2PModule, WebSocketChannel } from '../src/modules/openp2p'
-import type { Message, ReconciliationResult } from '../src/types'
+import type { Message, ReconciliationResult, ReputationScore } from '../src/types'
+import type { PublicOfferSeller } from '../src/modules/liquidity'
 import { SailsReputationModule } from '../src/modules/reputation'
 import { SailsProofModule } from '../src/modules/proof'
 import { SailsAgentsModule } from '../src/modules/agents'
@@ -1230,6 +1231,21 @@ describe('SailsReputationModule — getScoreByPeerId()', () => {
     expect(result.participantId).toBe('rep-1')
     const [url] = fetchImpl.mock.calls[0]
     expect(url).toBe('http://localhost:3000/v1/reputation/peer/peer-abc123')
+  })
+
+  // 2026-12-20 - additive dispute stats: the frozen disputeRate (a counter ratio, here 2/1 = 2: two trades disputed and refunded, one completed) passes
+  // through unchanged next to the three optional per-trade fields; a response from an older node, without them, still types.
+  it('get() returns the frozen disputeRate unchanged and the optional per-trade dispute fields; an older response without them still types', async () => {
+    const data = { participantId: 'rep-2', total: 1, tradeScore: 0, volumeScore: 0, settlementScore: 0, disputeRate: 2, totalTrades: 1, cumulativeFeesObserved: '0', disputedTrades: 2, disputeBase: 3, disputeRateByTrade: 2 / 3 }
+    const reputation = new SailsReputationModule(new SailsTransport({ baseUrl: 'http://localhost:3000', fetchImpl: fakeFetch(200, { success: true, data }) as unknown as typeof fetch }))
+    const result: ReputationScore = await reputation.get('rep-2')
+    expect(result).toEqual(data)
+    expect({ disputeRate: result.disputeRate, disputedTrades: result.disputedTrades, disputeBase: result.disputeBase, disputeRateByTrade: result.disputeRateByTrade })
+      .toEqual({ disputeRate: 2, disputedTrades: 2, disputeBase: 3, disputeRateByTrade: 2 / 3 })
+    const older: ReputationScore = { participantId: 'p', total: 0, tradeScore: 0, volumeScore: 0, settlementScore: 0, disputeRate: 0, totalTrades: 0, cumulativeFeesObserved: '0' }
+    expect(older.disputeRateByTrade).toBeUndefined()
+    const seller: PublicOfferSeller = { id: 's', publicKey: 'k', displayName: null, peerId: null, verified: false, reputationScore: 0, totalTrades: 0, disputeRate: 0, disputedTrades: 0, disputeBase: 0, disputeRateByTrade: 0 }
+    expect(seller.disputeBase).toBe(0)
   })
 })
 
