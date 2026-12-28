@@ -23,7 +23,7 @@ import { StatStrip } from '../components/ui/StatStrip'
 import { SegmentedControl } from '../components/ui/SegmentedControl'
 import type { TradeStatus } from '../types'
 import { t } from '../i18n'
-import { TradeRowMeta } from '../components/trade/TradeRowMeta'
+import { TradeListFeeNote, TradeRowMeta } from '../components/trade/TradeRowMeta'
 import { ExportTrades } from '../components/trade/ExportTrades'
 
 // A function, not a constant: the labels follow the interface language.
@@ -170,7 +170,7 @@ export function TradeHistory() {
                         <span className="hidden lg:block"><TradeStatusBadge status={tr.status} /></span>
                         <span className="hidden lg:block text-sm text-right text-brand-text tabular-nums">{formatUsd(Number(tr.totalUsd))}</span>
                         <span className="text-xs text-brand-text-muted tabular-nums lg:text-right">
-                          <span className="lg:hidden"><SideBadge side={tr.buyerId === user?.id ? 'BUY' : 'SELL'} label={t(tr.buyerId === user?.id ? 'trades.role.buyer' : 'trades.role.seller')} /> · {formatUsd(Number(tr.totalUsd))} USD · </span>
+                          <span className="lg:hidden"><SideBadge side={tr.buyerId === user?.id ? 'BUY' : 'SELL'} label={t(tr.buyerId === user?.id ? 'trades.role.buyer' : 'trades.role.seller')} /> · {formatUsd(Number(tr.totalUsd))} · </span>
                           {formatDateTime(tr.createdAt)}
                         </span>
                         <ChevronRight className="hidden lg:block h-4 w-4 text-brand-text-muted" aria-hidden="true" />
@@ -182,6 +182,7 @@ export function TradeHistory() {
               )}
             </Card>
           )}
+          {filtered.length > 0 && <TradeListFeeNote />}
         </>
       )}
     </Page>

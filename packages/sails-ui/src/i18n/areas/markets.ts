@@ -4,7 +4,7 @@ import { defineArea } from '../define'
 export default defineArea(
   {
     'markets.title': 'Mercados',
-    'markets.meta': 'Explore, participe ou crie mercados. O Mercado Sails continua sendo o padrão do Market.',
+    'markets.meta': 'Mercados de outras pessoas e empresas. O Mercado Sails continua sendo o padrão.',
     'markets.action.explore': 'Explorar mercados',
     'markets.action.mine': 'Meus mercados',
     'markets.action.create': 'Criar mercado',
@@ -21,7 +21,7 @@ export default defineArea(
     'markets.portal.triggerPrefix': 'Mercado:',
     'markets.portal.actionsTitle': 'Mais mercados',
     'markets.portal.current': 'Selecionado',
-    'markets.portal.unavailableReason': 'Não disponível: as ofertas por mercado dependem de uma evolução do protocolo.',
+    'markets.portal.unavailableReason': 'As ofertas separadas por mercado ainda estão em preparação.',
     'markets.discovery.title': 'Mercados públicos e privados',
 
     'markets.list.visibility.public': 'Mercado público',
@@ -46,7 +46,7 @@ export default defineArea(
     'markets.explore.discoveryPlanned': 'Mercados públicos criados por pessoas, traders e empresas aparecem aqui, com marca, descrição e participantes, para você seguir.',
 
     'markets.mine.membershipPlanned': 'Os mercados públicos que você segue ou administra e os mercados privados de que você participa aparecem aqui.',
-    'markets.mine.portabilityPlanned': 'Reconhecer seus mercados depois de trocar de aplicativo ou de nó, quando houver suporte verificável. Não é recuperação automática.',
+    'markets.mine.portabilityPlanned': 'Quando isto estiver pronto, seus mercados vão aparecer aqui mesmo depois de trocar de aplicativo ou de nó. Isso não recupera a sua conta.',
 
     'markets.create.brandingPlanned': 'Logo e cores do mercado.',
     'markets.create.invitesLabel': 'Gerenciar participantes e convites',
@@ -83,7 +83,7 @@ export default defineArea(
     'markets.create.next': 'Continuar',
     'markets.create.pickHint': 'Escolha um tipo de mercado para continuar.',
     'markets.create.examplesTitle': 'Exemplos',
-    'markets.create.examplesLead': 'Visibilidade e infraestrutura são escolhas separadas.',
+    'markets.create.examplesLead': 'Você escolhe quem entra e onde o mercado roda.',
     'markets.create.example.publicNetwork': 'Empresa com vitrine e marca própria, sem manter infraestrutura',
     'markets.create.example.publicOwn': 'Operador com um mercado público independente',
     'markets.create.example.privateNetwork': 'Grupo de amigos ou comunidade fechada',
@@ -186,7 +186,7 @@ export default defineArea(
   {
     en: {
       'markets.title': 'Markets',
-      'markets.meta': 'Explore, join or create markets. The Sails Public Market is still the default in the Market.',
+      'markets.meta': 'Markets run by other people and companies. The Sails Public Market is still the default.',
       'markets.action.explore': 'Explore markets',
       'markets.action.mine': 'My markets',
       'markets.action.create': 'Create market',
@@ -203,7 +203,7 @@ export default defineArea(
       'markets.portal.triggerPrefix': 'Market:',
       'markets.portal.actionsTitle': 'More markets',
       'markets.portal.current': 'Selected',
-      'markets.portal.unavailableReason': 'Not available: offers per market depend on a protocol update.',
+      'markets.portal.unavailableReason': 'Separate offers for each market are still in preparation.',
       'markets.discovery.title': 'Public and private markets',
 
       'markets.list.visibility.public': 'Public market',
@@ -228,7 +228,7 @@ export default defineArea(
       'markets.explore.discoveryPlanned': 'Public markets created by people, traders and companies appear here, with their branding, description and participants, for you to follow.',
 
       'markets.mine.membershipPlanned': 'The public markets you follow or manage and the private markets you belong to appear here.',
-      'markets.mine.portabilityPlanned': 'Recognize your markets after switching app or node, once there is verifiable support. This is not automatic recovery.',
+      'markets.mine.portabilityPlanned': 'Once this is ready, your markets will appear here even after you switch app or node. This does not recover your account.',
 
       'markets.create.brandingPlanned': 'Market logo and colors.',
       'markets.create.invitesLabel': 'Manage participants and invites',
@@ -265,7 +265,7 @@ export default defineArea(
       'markets.create.next': 'Continue',
       'markets.create.pickHint': 'Choose a market type to continue.',
       'markets.create.examplesTitle': 'Examples',
-      'markets.create.examplesLead': 'Visibility and infrastructure are separate choices.',
+      'markets.create.examplesLead': 'You choose who gets in and where the market runs.',
       'markets.create.example.publicNetwork': 'Company with a storefront and its own brand, without running infrastructure',
       'markets.create.example.publicOwn': 'Operator with an independent public market',
       'markets.create.example.privateNetwork': 'Group of friends or closed community',
@@ -367,7 +367,7 @@ export default defineArea(
     },
     es: {
       'markets.title': 'Mercados',
-      'markets.meta': 'Explora, participa o crea mercados. El Mercado Sails sigue siendo la opción predeterminada del Market.',
+      'markets.meta': 'Mercados de otras personas y empresas. El Mercado Sails sigue siendo el predeterminado.',
       'markets.action.explore': 'Explorar mercados',
       'markets.action.mine': 'Mis mercados',
       'markets.action.create': 'Crear mercado',
@@ -384,7 +384,7 @@ export default defineArea(
       'markets.portal.triggerPrefix': 'Mercado:',
       'markets.portal.actionsTitle': 'Más mercados',
       'markets.portal.current': 'Seleccionado',
-      'markets.portal.unavailableReason': 'No disponible: las ofertas por mercado dependen de una evolución del protocolo.',
+      'markets.portal.unavailableReason': 'Las ofertas separadas por mercado todavía están en preparación.',
       'markets.discovery.title': 'Mercados públicos y privados',
 
       'markets.list.visibility.public': 'Mercado público',
@@ -409,7 +409,7 @@ export default defineArea(
       'markets.explore.discoveryPlanned': 'Aquí aparecen mercados públicos creados por personas, traders y empresas, con marca, descripción y participantes, para que los sigas.',
 
       'markets.mine.membershipPlanned': 'Aquí aparecen los mercados públicos que sigues o administras y los mercados privados en los que participas.',
-      'markets.mine.portabilityPlanned': 'Reconocer tus mercados después de cambiar de app o de nodo, cuando haya soporte verificable. No es recuperación automática.',
+      'markets.mine.portabilityPlanned': 'Cuando esto esté listo, tus mercados aparecerán aquí aunque cambies de app o de nodo. Esto no recupera tu cuenta.',
 
       'markets.create.brandingPlanned': 'Logo y colores del mercado.',
       'markets.create.invitesLabel': 'Gestionar participantes e invitaciones',
@@ -446,7 +446,7 @@ export default defineArea(
       'markets.create.next': 'Continuar',
       'markets.create.pickHint': 'Elige un tipo de mercado para continuar.',
       'markets.create.examplesTitle': 'Ejemplos',
-      'markets.create.examplesLead': 'Visibilidad e infraestructura son elecciones separadas.',
+      'markets.create.examplesLead': 'Tú eliges quién entra y dónde funciona el mercado.',
       'markets.create.example.publicNetwork': 'Empresa con vitrina y marca propia, sin mantener infraestructura',
       'markets.create.example.publicOwn': 'Operador con un mercado público independiente',
       'markets.create.example.privateNetwork': 'Grupo de amigos o comunidad cerrada',
@@ -548,7 +548,7 @@ export default defineArea(
     },
     fr: {
       'markets.title': 'Marchés',
-      'markets.meta': 'Explorez, rejoignez ou créez des marchés. Le Marché Sails reste le marché par défaut du Market.',
+      'markets.meta': 'Les marchés d’autres personnes et entreprises. Le Marché Sails reste celui par défaut.',
       'markets.action.explore': 'Explorer les marchés',
       'markets.action.mine': 'Mes marchés',
       'markets.action.create': 'Créer un marché',
@@ -565,7 +565,7 @@ export default defineArea(
       'markets.portal.triggerPrefix': 'Marché :',
       'markets.portal.actionsTitle': 'Plus de marchés',
       'markets.portal.current': 'Sélectionné',
-      'markets.portal.unavailableReason': 'Non disponible : les offres par marché dépendent d’une évolution du protocole.',
+      'markets.portal.unavailableReason': 'Les offres propres à chaque marché sont encore en préparation.',
       'markets.discovery.title': 'Marchés publics et privés',
 
       'markets.list.visibility.public': 'Marché public',
@@ -590,7 +590,7 @@ export default defineArea(
       'markets.explore.discoveryPlanned': 'Les marchés publics créés par des personnes, des traders et des entreprises apparaissent ici, avec marque, description et participants, pour que vous les suiviez.',
 
       'markets.mine.membershipPlanned': 'Les marchés publics que vous suivez ou administrez et les marchés privés auxquels vous participez apparaissent ici.',
-      'markets.mine.portabilityPlanned': 'Reconnaître vos marchés après un changement d’application ou de nœud, lorsqu’une prise en charge vérifiable existera. Ce n’est pas une récupération automatique.',
+      'markets.mine.portabilityPlanned': 'Quand ce sera prêt, vos marchés apparaîtront ici même si vous changez d’application ou de nœud. Cela ne récupère pas votre compte.',
 
       'markets.create.brandingPlanned': 'Logo et couleurs du marché.',
       'markets.create.invitesLabel': 'Gérer les participants et les invitations',
@@ -627,7 +627,7 @@ export default defineArea(
       'markets.create.next': 'Continuer',
       'markets.create.pickHint': 'Choisissez le type de marché pour continuer.',
       'markets.create.examplesTitle': 'Exemples',
-      'markets.create.examplesLead': 'Visibilité et infrastructure sont des choix distincts.',
+      'markets.create.examplesLead': 'Vous choisissez qui entre et où le marché est hébergé.',
       'markets.create.example.publicNetwork': 'Entreprise avec une vitrine à sa marque, sans entretenir d’infrastructure',
       'markets.create.example.publicOwn': 'Opérateur avec un marché public indépendant',
       'markets.create.example.privateNetwork': 'Groupe d’amis ou communauté fermée',
@@ -729,7 +729,7 @@ export default defineArea(
     },
     de: {
       'markets.title': 'Märkte',
-      'markets.meta': 'Entdecke Märkte, tritt ihnen bei oder erstelle eigene. Der Sails-Markt bleibt der Standard im Market.',
+      'markets.meta': 'Märkte anderer Personen und Unternehmen. Der Sails-Markt bleibt der Standard.',
       'markets.action.explore': 'Märkte entdecken',
       'markets.action.mine': 'Meine Märkte',
       'markets.action.create': 'Markt erstellen',
@@ -746,7 +746,7 @@ export default defineArea(
       'markets.portal.triggerPrefix': 'Markt:',
       'markets.portal.actionsTitle': 'Weitere Märkte',
       'markets.portal.current': 'Ausgewählt',
-      'markets.portal.unavailableReason': 'Nicht verfügbar: Angebote pro Markt hängen von einer Weiterentwicklung des Protokolls ab.',
+      'markets.portal.unavailableReason': 'Eigene Angebote für jeden Markt sind noch in Vorbereitung.',
       'markets.discovery.title': 'Öffentliche und private Märkte',
 
       'markets.list.visibility.public': 'Öffentlicher Markt',
@@ -771,7 +771,7 @@ export default defineArea(
       'markets.explore.discoveryPlanned': 'Hier erscheinen öffentliche Märkte von Menschen, Tradern und Unternehmen, mit Marke, Beschreibung und Teilnehmenden, denen du folgen kannst.',
 
       'markets.mine.membershipPlanned': 'Hier erscheinen die öffentlichen Märkte, denen du folgst oder die du verwaltest, und die privaten Märkte, an denen du teilnimmst.',
-      'markets.mine.portabilityPlanned': 'Deine Märkte nach einem Wechsel der App oder des Knotens wiedererkennen, sobald es überprüfbare Unterstützung gibt. Das ist keine automatische Wiederherstellung.',
+      'markets.mine.portabilityPlanned': 'Sobald das fertig ist, erscheinen deine Märkte hier auch nach einem Wechsel der App oder des Knotens. Dein Konto wird dadurch nicht wiederhergestellt.',
 
       'markets.create.brandingPlanned': 'Logo und Farben des Markts.',
       'markets.create.invitesLabel': 'Teilnehmende und Einladungen verwalten',
@@ -808,7 +808,7 @@ export default defineArea(
       'markets.create.next': 'Weiter',
       'markets.create.pickHint': 'Wähle die Art des Markts, um fortzufahren.',
       'markets.create.examplesTitle': 'Beispiele',
-      'markets.create.examplesLead': 'Sichtbarkeit und Infrastruktur sind getrennte Entscheidungen.',
+      'markets.create.examplesLead': 'Du entscheidest, wer hineinkommt und wo der Markt läuft.',
       'markets.create.example.publicNetwork': 'Unternehmen mit Schaufenster und eigener Marke, ohne eigene Infrastruktur',
       'markets.create.example.publicOwn': 'Betreiber mit einem unabhängigen öffentlichen Markt',
       'markets.create.example.privateNetwork': 'Freundeskreis oder geschlossene Community',

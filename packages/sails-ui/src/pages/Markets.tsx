@@ -218,15 +218,6 @@ function ExploreView() {
   const cardCopy = marketCardCopy()
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-brand-surface p-4">
-        <p className="min-w-0 flex-1 basis-60 text-body-sm text-brand-text">{marketsValueLine()}</p>
-        <div className="flex min-w-0 max-w-full flex-wrap gap-2">
-          {/* The label wraps (fr/de at 200% text) instead of pushing the page wider; the height grows with it. */}
-          <Link to={MARKETS_ROUTES.create} className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left touch:min-h-11')}>
-            <MARKET_ACTION_ICON.create aria-hidden="true" />{t('markets.action.create')}
-          </Link>
-        </div>
-      </div>
       {open && (
         <div className="flex flex-wrap items-center gap-3 rounded-lg bg-brand-surface p-4">
           <MarketIcon market={open} size="lg" />
@@ -267,6 +258,15 @@ function ExploreView() {
           </>
         )}
       </section>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-brand-surface p-4">
+        <p className="min-w-0 flex-1 basis-60 text-body-sm text-brand-text">{marketsValueLine()}</p>
+        <div className="flex min-w-0 max-w-full flex-wrap gap-2">
+          {/* The label wraps (fr/de at 200% text) instead of pushing the page wider; the height grows with it. */}
+          <Link to={MARKETS_ROUTES.create} className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left touch:min-h-11')}>
+            <MARKET_ACTION_ICON.create aria-hidden="true" />{t('markets.action.create')}
+          </Link>
+        </div>
+      </div>
     </div>
   )
 }
@@ -534,11 +534,11 @@ function CreateView() {
       <section aria-labelledby="markets-examples">
         <h2 id="markets-examples" className="text-section-title">{t('markets.create.examplesTitle')}</h2>
         <p className="mt-1 text-body-sm text-brand-text-secondary">{t('markets.create.examplesLead')}</p>
-        <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+        <ul className="mt-3 divide-y divide-brand-border-subtle border-y border-brand-border-subtle">
           {examples().map((e) => (
-            <li key={e.key} className="rounded-lg bg-brand-surface p-3">
+            <li key={e.key} className="py-3 sm:grid sm:grid-cols-[1fr_auto] sm:gap-4">
+              <p className="text-body-sm text-brand-text">{e.example}</p>
               <p className="text-caption text-brand-text-secondary">{e.visibility} · {e.infrastructure}</p>
-              <p className="mt-0.5 text-body-sm text-brand-text">{e.example}</p>
             </li>
           ))}
         </ul>
@@ -576,7 +576,7 @@ export function Markets() {
       <PageHeader
         // Each sub-page has its own title (the tab strip is the way between them).
         title={view === MARKETS_ROUTES.mine ? t('markets.action.mine') : view === MARKETS_ROUTES.create ? t('markets.action.create') : view === MARKETS_ROUTES.join ? t('markets.action.join') : t('markets.action.explore')}
-        meta={t('markets.meta')}
+        meta={view === MARKETS_ROUTES.explore ? t('markets.meta') : undefined}
         back={
           <Link to="/" className="inline-flex touch:min-h-11 items-center gap-1 text-body-sm text-brand-text-secondary hover:text-brand-text">
             <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Market

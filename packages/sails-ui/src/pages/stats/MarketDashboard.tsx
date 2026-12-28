@@ -98,7 +98,6 @@ export function MarketDashboard({ marketId, activity30d, participants, activeOff
             <h3 className="text-subheading text-brand-text">{t('stats.space.topAssets')}</h3>
             <p className="mt-0.5 mb-3 text-caption text-brand-text-muted">{t('stats.space.topAssetsNote')}</p>
             {top.length === 0 ? <EmptyPeriod /> : <BarList label={t('stats.space.topAssets')} items={top.map((i) => ({ ...i, meta: t('stats.kpi.tradesCount', { count: tradesByUnit.get(i.key) ?? 0 }) }))} />}
-            {top.length > 0 && <p className="mt-2 text-caption text-brand-text-muted">{t('stats.chart.usdSource')}</p>}
           </div>
         </>
       )}

@@ -62,8 +62,8 @@ export function SettingsRow({ icon: Icon, label, description, value, control, on
   const planned = !!plannedLabel
   const body = (
     <>
-      <span className={cn('w-9 h-9 rounded-lg flex items-center justify-center shrink-0', planned ? 'bg-brand-elevated/50' : 'bg-brand-elevated')}>
-        <Icon className={cn('h-4 w-4', planned ? 'text-brand-text-muted' : 'text-brand-text-secondary')} aria-hidden="true" />
+      <span className={cn('flex h-6 w-6 shrink-0 items-center justify-center', description && 'self-start')}>
+        <Icon className={cn('h-5 w-5', planned ? 'text-brand-text-muted' : 'text-brand-text-secondary')} aria-hidden="true" />
       </span>
       {/* min-w-20 (5rem): the label never shrinks to nothing; at large text the trailing badge/control wraps to its own line. */}
       <span className="flex-1 min-w-20">
@@ -72,11 +72,11 @@ export function SettingsRow({ icon: Icon, label, description, value, control, on
       </span>
       {planned ? (
         // Below sm the badge goes under the text: beside it, a long description was left with a third of the width.
-        <span className="shrink-0 max-sm:basis-full max-sm:pl-12 max-[17em]:pl-0!"><Badge variant="outline" className="border-transparent bg-brand-tonal font-medium text-brand-text-secondary">{plannedLabel}</Badge></span>
+        <span className="shrink-0 max-sm:basis-full max-sm:pl-9 max-[17em]:pl-0!"><Badge variant="outline" className="border-transparent bg-brand-tonal font-medium text-brand-text-secondary">{plannedLabel}</Badge></span>
       ) : (
         <>
           {/* Below sm, beside a description, the value goes under the text (same reason as the badge above); the chevron stays on the first line. */}
-          {value !== undefined && <span className={cn('text-sm text-brand-text-secondary text-right shrink-0 max-w-[50%] break-words', description && 'max-sm:order-last max-sm:-mt-2 max-sm:basis-full max-sm:max-w-full max-sm:pl-12 max-sm:text-left')}>{value}</span>}
+          {value !== undefined && <span className={cn('text-sm text-brand-text-secondary text-right shrink-0 max-w-[50%] break-words', description && 'max-sm:order-last max-sm:-mt-2 max-sm:basis-full max-sm:max-w-full max-sm:pl-9 max-sm:text-left')}>{value}</span>}
           {control}
           {href && <ExternalLink className="h-4 w-4 text-brand-text-muted shrink-0" aria-hidden="true" />}
           {(onClick || to) && !control && <ChevronRight className="h-4 w-4 text-brand-text-muted shrink-0" aria-hidden="true" />}

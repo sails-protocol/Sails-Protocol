@@ -162,6 +162,8 @@ export function Disputes() {
       ) : trades.length === 0 ? (
         <StateBlock kind="empty" title={t('disputes.emptyTitle')} description={t('disputes.emptyDescription')} />
       ) : (
+        <>
+        <p className="mb-3 text-body-sm text-brand-text-secondary lg:hidden">{t('disputes.followOnTrade')}</p>
         <Card className="overflow-hidden">
           <div aria-hidden="true" className={cn(TABLE_HEAD_ROW, 'hidden', MY_COLS)}>
             <span>{t('trades.col.amount')}</span>
@@ -180,15 +182,15 @@ export function Disputes() {
                     <span className="flex items-center justify-between gap-3 lg:block">
                       <span className="min-w-0">
                         <span className="money block text-brand-text">{formatAmount(Number(tr.amount))} {ASSET_SHORT_LABELS[tr.asset]}</span>
-                        <span className="hidden lg:block text-xs text-brand-text-muted tabular-nums">{formatUsdExact(tr.totalUsd)} USD</span>
+                        <span className="hidden lg:block text-xs text-brand-text-muted tabular-nums">{formatUsdExact(tr.totalUsd)}</span>
                       </span>
                       <span className="lg:hidden"><TradeStatusBadge status={tr.status} /></span>
                     </span>
                     <span className="hidden lg:block text-sm text-brand-text-secondary">{role}</span>
                     <span className="hidden lg:block"><TradeStatusBadge status={tr.status} /></span>
-                    <span className="text-sm text-brand-text-secondary">{t('disputes.followOnTrade')}</span>
+                    <span className="hidden text-sm text-brand-text-secondary lg:block">{t('disputes.followOnTrade')}</span>
                     <span className="text-xs text-brand-text-muted tabular-nums lg:text-right">
-                      <span className="lg:hidden">{role} · {formatUsdExact(tr.totalUsd)} USD · </span>
+                      <span className="lg:hidden">{role} · {formatUsdExact(tr.totalUsd)} · </span>
                       {formatDateTime(tr.updatedAt)}
                     </span>
                     <ChevronRight className="hidden lg:block h-4 w-4 text-brand-text-muted" aria-hidden="true" />
@@ -198,6 +200,7 @@ export function Disputes() {
             })}
           </ul>
         </Card>
+        </>
       )}
 
       {user && <ArbiterCases />}

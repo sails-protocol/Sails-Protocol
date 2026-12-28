@@ -103,12 +103,12 @@ function ConnectionStatus({ status }: { status: NodeConnectionStatus }) {
 
 const SOON_TAG = 'border-transparent bg-brand-tonal font-medium text-brand-text'
 
-/** A preference row with its own content (radio list, list) under the same icon tile as SettingsRow. */
+/** A preference row with its own content (radio list, list) under the same icon as SettingsRow. */
 function PreferenceItem({ icon: Icon, children }: { icon: LucideIcon; children: React.ReactNode }) {
   return (
     <li className="flex items-start gap-3 px-4 py-3">
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-elevated">
-        <Icon className="h-4 w-4 text-brand-text-secondary" aria-hidden="true" />
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+        <Icon className="h-5 w-5 text-brand-text-secondary" aria-hidden="true" />
       </span>
       <div className="min-w-0 flex-1">{children}</div>
     </li>

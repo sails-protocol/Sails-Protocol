@@ -17,6 +17,7 @@ import { StateBlock } from '../components/ui/StateBlock'
 import { IdentityAvatar } from '../components/ui/IdentityAvatar'
 import { Input } from '../components/ui/input'
 import { MarketBanner } from '../components/markets/MarketBanner'
+import { isLocalPreviewUrl } from '../lib/localImage'
 import { MarketIcon } from '../components/markets/MarketIcon'
 import { AdminImage } from '../components/markets/AdminImage'
 import { IconButton } from '../components/ui/icon-button'
@@ -24,6 +25,7 @@ import { MarketChats, type OpenPrivateRequest } from './markets/MarketChats'
 import { Tabs, tabPanelProps } from '../components/ui/tabs'
 import { MarketDashboard } from './stats/MarketDashboard'
 import { SegmentedControl } from '../components/ui/SegmentedControl'
+import { AssetPairIcon } from '../components/ui/AssetIcon'
 import { FilterChip } from '../components/ui/filter-chip'
 import { Button } from '../components/ui/button'
 import { demoAcceptInvite, demoAddInvite, demoDecideRequest, demoInvites, demoJoin, demoJoinRequests, demoMarketPage, demoMarkets, demoOfferMarket, demoRemoveMember, isDemoMode, subscribeDemoMarkets } from '../lib/demoMarkers'
@@ -223,20 +225,19 @@ function MarketPageView({ id }: { id: string }) {
 
   return (
     <Page width="detail">
-      <PageHeader className="max-sm:mb-4" title={m.name} titleAside={join && <div className="flex flex-wrap items-center gap-2 sm:hidden">{join}</div>} meta={m.visibility === 'private' ? list.visibility.private : list.visibility.public} back={back} />
+      <PageHeader className="max-sm:mb-4" title={m.name} titleAside={join && <div className="flex flex-wrap items-center gap-2 sm:hidden">{join}</div>} meta={[m.visibility === 'private' ? list.visibility.private : list.visibility.public, profile].filter(Boolean).join(' · ')} back={back} />
       <div className="space-y-3 sm:space-y-4">
         <section aria-label={m.name} className={SECTION}>
           {/* Phones (< 640 px): a compact hero without the banner, so the first offers fit above the fold. */}
-          <div className="hidden sm:block">{m.remoteBanner ? <AdminImage url={m.remoteBanner} placeholder={banner} copy={adminImageCopy()} alt="" /> : banner}</div>
-          <div className="flex items-start gap-3 sm:mt-3">
+          {(m.remoteBanner || isLocalPreviewUrl(m.bannerImage)) && <div className="hidden sm:mb-3 sm:block">{m.remoteBanner ? <AdminImage url={m.remoteBanner} placeholder={banner} copy={adminImageCopy()} alt="" /> : banner}</div>}
+          <div className="flex items-start gap-3">
             <MarketIcon market={m} size="lg" />
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] sm:flex-wrap [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-                {profile && <Badge variant="outline" className="border-transparent bg-brand-tonal font-medium text-brand-text">{profile}</Badge>}
+              <div className="flex flex-wrap items-center gap-1.5">
                 {page.verified && <DemoVerifiedSeal explain calculatedAt={page.verifiedAt} />}
                 {m.ownedByYou ? <Badge variant="outline" className={TAG}>{t('spaces.ownedByYou')}</Badge> : m.illustrative && <Badge variant="outline" className={TAG}>{list.illustrative}</Badge>}
               </div>
-              {m.description && <p className="mt-1 line-clamp-1 break-words text-body-sm text-brand-text-secondary sm:line-clamp-none">{m.description}</p>}
+              {m.description && <p className="mt-1 break-words text-body-sm text-brand-text-secondary">{m.description}</p>}
               <p className="mt-1 tabular-nums text-caption text-brand-text-muted">{m.participants !== undefined ? t('spaces.participants', { count: m.participants }) : ''}{m.relation !== 'none' ? ` · ${list.relation[m.relation]}` : ''}</p>
               {join && <div className="mt-2 hidden flex-wrap items-center gap-2 sm:flex">{join}</div>}
             </div>
@@ -275,7 +276,7 @@ function MarketPageView({ id }: { id: string }) {
                 <SegmentedControl label={t('spaces.offers.sideLabel')} value={side} onChange={setSide} options={[{ value: 'all', label: t('spaces.offers.all') }, { value: 'BUY', label: t('labels.side.buy') }, { value: 'SELL', label: t('labels.side.sell') }]} />
                 {assets.length > 1 && (
                   <div role="group" aria-label={t('spaces.offers.assetLabel')} className="flex flex-wrap gap-2">
-                    {assets.map((a) => <FilterChip key={a} label={pairForAssetType(a)?.label ?? a} selected={asset === a} onToggle={() => setAsset(asset === a ? null : a)} />)}
+                    {assets.map((a) => { const pair = pairForAssetType(a); return <FilterChip key={a} label={pair?.label ?? a} leading={pair && <AssetPairIcon pair={pair} size="sm" />} selected={asset === a} onToggle={() => setAsset(asset === a ? null : a)} /> })}
                   </div>
                 )}
               </div>
