@@ -135,11 +135,11 @@ with a single generic `message` event that the owning domain module (not
 the transport layer) decides how to handle.
 
 If you genuinely need a placeholder for a future capability, write a
-one-line TODO comment referencing the roadmap phase (`ROADMAP.md`) instead
+one-line TODO comment referencing the GitHub Issue that tracks it instead
 of a dead branch with fake logic:
 
 ```typescript
-// TODO(Months 1-3): real HodlHodl API integration — see ROADMAP.md
+// TODO(#<issue>): real HodlHodl API integration
 async isAvailable() { return false }
 ```
 

@@ -37,7 +37,7 @@ In particular:
 - architectural decisions → [adr/](adr/)
 - accepted design decisions / detailed mechanisms → [rfcs/](rfcs/)
 - current engineering obligations → [BACKLOG.md](BACKLOG.md)
-- release / future sequencing → [ROADMAP.md](ROADMAP.md)
+- public maturity, eligibility and release gates → [ROADMAP.md](ROADMAP.md)
 
 ---
 
@@ -920,7 +920,7 @@ For a new engineer:
 7. [PROTOCOL_SPECIFICATION.md](PROTOCOL_SPECIFICATION.md) — primitives and conformance
 8. [adr/](adr/) and [../rfcs/](rfcs/) — decisions and detailed mechanisms
 9. [API_STABLE.md](API_STABLE.md), [SDK_GUIDE.md](SDK_GUIDE.md), [API_REFERENCE.md](API_REFERENCE.md) — integration surface
-10. [BACKLOG.md](BACKLOG.md) and [ROADMAP.md](ROADMAP.md) — current obligations and sequencing
+10. [BACKLOG.md](BACKLOG.md) and [ROADMAP.md](ROADMAP.md) — current obligations, maturity and release gates
 
 ---
 

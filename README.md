@@ -230,7 +230,7 @@ These papers explain Institutional Truth; they do not replace normative specific
 
 Several repository surfaces intentionally coexist because they own different responsibilities:
 
-- **`ROADMAP.md`** — high-level direction and sequencing.
+- **`ROADMAP.md`** — public maturity, eligibility and release gates.
 - **GitHub Project** — live operational state.
 - **GitHub Issues** — executable units, decisions, and durable validation gates/registries where appropriate.
 - **`BACKLOG.md`** — institutional unresolved inventory plus dependency/context ledger.

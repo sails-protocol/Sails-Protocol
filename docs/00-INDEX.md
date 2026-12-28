@@ -171,7 +171,7 @@ The router above is the preferred entry surface. Use this map when you already k
 | SDK / developer journey | [`GETTING_STARTED.md`](GETTING_STARTED.md), [`SDK_GUIDE.md`](SDK_GUIDE.md), [`DEVELOPER_JOURNEY.md`](DEVELOPER_JOURNEY.md), [`TRANSACTION_WALKTHROUGH.md`](TRANSACTION_WALKTHROUGH.md), [`SDK_usecases.md`](SDK_usecases.md), [`SDK_FAMILY_RELEASE_GOVERNANCE.md`](SDK_FAMILY_RELEASE_GOVERNANCE.md), [`SDK_RELEASE.md`](SDK_RELEASE.md), [`SCHEMAS_RELEASE.md`](SCHEMAS_RELEASE.md) |
 | Security / trust / crypto | [`THREAT_MODEL.md`](THREAT_MODEL.md), [`SECURITY_MODEL.md`](SECURITY_MODEL.md), [`TRUST_BOUNDARY.md`](TRUST_BOUNDARY.md), [`CRYPTOGRAPHIC_MODEL.md`](CRYPTOGRAPHIC_MODEL.md), [`security/`](security/) |
 | Governance / engineering method | [`GOVERNANCE.md`](GOVERNANCE.md), [`ENGINEERING_GOVERNANCE.md`](ENGINEERING_GOVERNANCE.md), [`SDK_FAMILY_RELEASE_GOVERNANCE.md`](SDK_FAMILY_RELEASE_GOVERNANCE.md), [`PRINCIPLES.md`](PRINCIPLES.md), [`../CONTRIBUTING.md`](../CONTRIBUTING.md), [`CODE_STYLE.md`](CODE_STYLE.md) |
-| Planning / current work | [`ROADMAP.md`](ROADMAP.md), [`GITHUB_PROJECT.md`](GITHUB_PROJECT.md), [`BACKLOG.md`](BACKLOG.md), [`TODO.md`](TODO.md), [`HANDOFF.md`](HANDOFF.md) *(historical handoff)* |
+| Maturity, gates and current work | [`ROADMAP.md`](ROADMAP.md), [`GITHUB_PROJECT.md`](GITHUB_PROJECT.md), [`BACKLOG.md`](BACKLOG.md), [`TODO.md`](TODO.md), [`HANDOFF.md`](HANDOFF.md) *(historical handoff)* |
 | Economics | [`PROTOCOL_ECONOMY.md`](PROTOCOL_ECONOMY.md) |
 | Public explanatory papers | [`whitepapers/README.md`](whitepapers/README.md) |
 
