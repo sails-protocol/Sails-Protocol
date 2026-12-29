@@ -47,6 +47,24 @@ components:
 
 # Design System: Sails P2P Trading SDK — Reference UI
 
+## Scope and source of truth
+
+This file preserves the reference UI's recorded visual baseline, including
+its existing token examples below; it is not a claim that every current
+Market surface uses these exact values or is homologated. For the reusable
+cross-product contract see [Sails Design Language](../../docs/SAILS_DESIGN_LANGUAGE.md);
+for the first-party Market experience see
+[Market Design Direction](../../docs/SAILS_MARKET_DESIGN_DIRECTION.md)
+and [Product](PRODUCT.md). Reconcile exact tokens with the implementation
+before changing them. Do not invent a second design system.
+
+Sails Market is the first-party reference product; an integrator may
+use its own experience or opt into the reusable white-label UI. Theme,
+brand, layout and device may vary. The trade's identity, asset, network,
+currency, amount, fee, destination, next action, signing boundary and
+status must keep the same meaning. Desktop web layouts do not establish
+native mobile or desktop app readiness.
+
 ## Overview
 
 **Creative North Star: "The Familiar Ledger"**
@@ -63,9 +81,10 @@ The system explicitly rejects two things already ruled out in this
 project's own build history: the generic, overly-rounded "AI-generated
 app" look (corners were deliberately sharpened from `rounded-xl` to
 `rounded-lg` for exactly this reason), and decoration that competes
-with the data it sits next to. Every screen is built as real UI wired
-to a real backend, never a static mockup — the visual system should
-never read as more finished than the product actually is.
+with the data it sits next to. Real actions must be wired to the real
+contract; development previews or demonstration data must be explicitly
+identified, and unavailable actions must not imply success. The visual
+system should never read as more finished than the product actually is.
 
 **Key Characteristics:**
 - Restrained and confident, not tactile/playful — the trading-floor
@@ -75,7 +94,7 @@ never read as more finished than the product actually is.
 - Flat by default — depth comes from a three-step neutral surface
   ladder and hairline borders, never shadows.
 - Sharper corners than the "generic AI app" default; a deliberate,
-  already-made brand decision, not an open question.
+  recorded reference design decision; verify current product tokens separately.
 - Fully symmetric light/dark themes — orange shifts intensity between
   them, every neutral inverts, nothing is "dark mode only."
 
@@ -258,6 +277,26 @@ system was built to avoid.
 - Bottom nav on mobile, top nav on desktop — standard wallet-app
   convention, not a custom pattern. Active state uses the orange
   accent on the icon/label, inactive uses the Muted text step.
+
+## Critical-action and cross-platform acceptance
+
+- A single safe primary next action, with the consequence and applicable
+  role made clear before commitment. A pending, expired, canceled or
+  unavailable state must not be styled as successful.
+- Exact economic details and relevant warnings remain visible on narrow
+  screens and in white-label themes. Authentication, wallet connection
+  and economic signing are visually distinguishable.
+- Provide accessible labels, keyboard focus, reduced-motion behavior,
+  touch targets, layout reflow, localized values and status messaging.
+  Verify actual browsers, devices and assistive technology; contrast
+  measurements and a responsive preview alone do not certify them.
+- Distinguish the Market, external wallet and separate signer at the
+  handoff; the UI may make the experience coherent without combining
+  trust boundaries. Do not make approval or recovery depend on a
+  decorative or ambiguous state.
+- Keep the existing tests, tokens and semantic warning hierarchy.
+  These acceptance principles do not authorize a redesign or a
+  change in any settlement rule.
 
 ## Do's and Don'ts
 

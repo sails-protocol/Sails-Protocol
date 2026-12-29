@@ -86,10 +86,10 @@ Funds are locked in a smart contract or multisig *before* fiat is sent.
 
 | Rail | Demonstrated property | Limits |
 | --- | --- | --- |
-| Bitcoin Gen-1 (`MULTISIG`, P2WSH 2-of-3) | Any spend needs 2 of 3 signatures; buyer and seller keys are client-held. | The arbiter key may be node-held (`MULTISIG_SEED`) or held by an external signer (`MULTISIG_ARBITER_XPUB` and `MULTISIG_ARBITER_SIGNER_URL`). In external mode the node derives public keys from the xpub and requests signatures without receiving the arbiter private key. The arbiter key plus either participant's key satisfies the script. A single micro-value Bitcoin mainnet rehearsal is recorded in `docs/MAINNET_MULTISIG_PROOF.md`; it is a historical record, not a production authorization. The independent Signing Federation is not implemented (proposal only). |
+| Bitcoin Gen-1 (`MULTISIG`, P2WSH 2-of-3) | Any spend needs 2 of 3 signatures; buyer and seller keys are client-held. | The arbiter key may be node-held (`MULTISIG_SEED`) or held by an external signer (`MULTISIG_ARBITER_XPUB` and `MULTISIG_ARBITER_SIGNER_URL`). In external mode the node derives public keys from the xpub and requests signatures without receiving the arbiter private key. The arbiter key plus either participant's key satisfies the script. A single micro-value Bitcoin mainnet rehearsal is recorded in `docs/MAINNET_MULTISIG_PROOF.md`; it is a historical record, not a production authorization. This Gen-1 policy does not establish independent execution operators. |
 | `WDK_USDT_EVM` (server-seed reference) | None: a single server-held seed can unilaterally move escrowed funds. | Production-ineligible (RFC-019). The node refuses to boot when `NODE_ENV=production`, `MOCK_ESCROW=false`, and `WDK_SEED_PHRASE` is non-empty. Production deployment eligibility is enforced separately. |
 | `LIGHTNING_HODL`, `SAFE_GUARD_EVM` | Testnet implementations of the 2-of-3 model. | Not production-eligible. `LIGHTNING_HODL` is also closed to new admissions for Day 0 (`RAIL_CLOSED`) and derives its arbiter key on the node; `SAFE_GUARD_EVM` is a candidate that is not production-activated and is not homologated infrastructure (RFC-020). |
-| Bitcoin Gen-2 (Taproot / MuSig2) | None yet. | Candidate only: no settlement rail implements it and it is not homologated; only a MuSig2 primitive exists in the SDK custody module. |
+| Bitcoin Gen-2 (policy escrow, `MULTISIG_TAPROOT`) | Integrated source with scoped regtest evidence, including the separate signer and Market rehearsal paths ([#1013](https://github.com/sails-protocol/Sails-Protocol/pull/1013), [#1016](https://github.com/sails-protocol/Sails-Protocol/pull/1016)). | Not production-authorized. The Market rehearsal build is distinct from its release build; no universal wallet, operator independence, or real-funds claim follows. The historical proposed Signing Federation and RFC-024 must not be treated as the implemented policy or as evidence of MuSig2. |
 
 See Principles 1 and 2 in Section 2 and `docs/architecture/SAILS_SIGNING_FEDERATION/README.md`. (Corrected/Implemented 2026-11-27: this subsection previously stated the requirement without the per-rail status.)
 
@@ -186,14 +186,14 @@ flowchart TD
     C --> D["Two valid signatures required"]
     E["WDK server-held seed"] --> F["Unilateral movement capability"]
     F --> G["Production-ineligible reference"]
-    H["Independent Signing Federation"] -.-> I["Proposed direction, not implemented"]
+    H["Gen-2 policy escrow"] -.-> I["Integrated source; scoped regtest evidence; no production authorization"]
 ```
 
 The threshold does not establish independent arbiter custody, production homologation or equivalent protection on every rail.
 
 ## 2. Six Security Principles
 
-1. **Non-Custodial by Design (normative)** — the protocol must not custody user funds. This is a design requirement, **not a blanket claim about every implementation**: the server-seed `WDK_USDT_EVM` reference provider has a treasury and can unilaterally move escrow funds; it is production-ineligible (RFC-019). Bitcoin Gen-1 uses P2WSH 2-of-3, but its arbiter key may be node-held or externally held; independent Signing Federation is not implemented. See principle 2 below and `docs/architecture/SAILS_SIGNING_FEDERATION/README.md`.
+1. **Non-Custodial by Design (normative)** — the protocol must not custody user funds. This is a design requirement, **not a blanket claim about every implementation**: the server-seed `WDK_USDT_EVM` reference provider has a treasury and can unilaterally move escrow funds; it is production-ineligible (RFC-019). Bitcoin Gen-1 uses P2WSH 2-of-3, but its arbiter key may be node-held or externally held; the Gen-1 configuration does not demonstrate independent operator custody. Gen-2 has a separate rail-specific boundary in §1.1; see principle 2 and the [Gen-2 integration guide](SDK_GEN2_INTEGRATION.md).
 2. **Participant Authorization (normative)** — fund-moving actions must follow the selected rail's participant-signature and spending policy; a server must not possess unilateral escrow authority. This is **not** an implementation guarantee: the server-seed EVM reference violates it (RFC-019), and Bitcoin Gen-1 requires separate analysis of its 2-of-3 signer roles. See the gap and rail-specific boundaries below.
 
    **Real-implementation gap found 2026-07-19** (a CTO-directed fidelity
@@ -241,17 +241,27 @@ The threshold does not establish independent arbiter custody, production homolog
 ## 3. Dispute Resolution Layer
 
 Even without custody, disputes are inevitable in any real market. The
-protocol has a planned resolution layer — not custodial arbitration, but
-verifiable, evidence-based mechanisms. The separation of the Resolution Layer from a Signing Federation is planned/proposed, not implemented: in Gen-1 the arbiter key may be node-held or held by an external arbiter signer (see the Signing Federation README in `docs/architecture/SAILS_SIGNING_FEDERATION/`).
+protocol defines a resolution layer — not custodial arbitration, but
+verifiable, evidence-based mechanisms. In Gen-1 the arbiter key may be
+node-held or held by an external arbiter signer. Gen-2 policy escrow
+separates a designated ruling from rail-specific execution signatures;
+an execution signer does not vote on the merits. The integrated
+reference flow has scoped regtest evidence, not a production activation
+or demonstration of an independent operator network. See
+[Gen-2 integration guide](SDK_GEN2_INTEGRATION.md) and §1.1.
+The scenarios below retain the historical Gen-1/reference context unless
+a rail is explicitly identified; they do not set current dispute deadlines.
 
 Residual risks (arbiter unavailability, recovery, key compromise): see #237 and the Delivery A residuals in `docs/architecture/SAILS_SIGNING_FEDERATION/`; no guarantee is claimed.
 
 ### Scenario A: Payment sent, asset not released
 
-Buyer provides fiat receipt via Secretstream chat. QVAC (future) analyzes
-the payment proof. A 24-hour timeout auto-escalates. Multisig requires the
-arbiter to co-sign the release if the seller is unresponsive or acting in
-bad faith.
+Buyer may submit payment evidence through the applicable trade channel.
+Any configured QVAC assessment is advisory and does not verify receipt of
+fiat or authorize settlement. Deadlines and escalation must be read from
+the applicable signed terms and rail policy; this historical scenario
+does not set a current fixed deadline. Gen-1 multisig requires the
+applicable signatures for arbitrated release.
 
 ### Scenario B: Asset locked, payment not received
 
@@ -278,8 +288,9 @@ cooperative buyer+seller signature pair — an expired timelock with no
 cooperative resolution can *only* be recovered via a dispute (arbiter
 co-signature), never unilaterally by the server. Retrofitting a real
 on-chain CLTV/CSV timelock into Gen-1 is explicitly out of scope for this
-phase (see RFC-024, a candidate design space and not approved, for the Gen-2 target architecture where
-that changes); this note exists so no reader mistakes "timelock" here for
+phase. RFC-024 is historical candidate design material, not proof of the
+implemented Gen-2 policy; this note exists so no reader mistakes
+"timelock" here for
 cryptographic, on-chain enforcement.
 
 **Corrected/Implemented 2026-08-24 — the paragraph below was stale.**

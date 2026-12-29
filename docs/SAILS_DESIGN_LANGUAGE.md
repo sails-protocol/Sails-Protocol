@@ -26,6 +26,17 @@ protocol/architecture truth (`docs/PROJECT_CONTEXT.md`, ADR-002). This
 is a visual-and-interaction contract layered *on top of* those, never a
 redefinition of them.
 
+## Application-layer boundary
+
+The reusable language is shared by the first-party Market and opted-in
+white-label surfaces, not an obligation for third-party applications to
+adopt the Market shell. The Market-specific product direction and the
+[reference UI baseline](../packages/sails-ui/DESIGN.md) are complementary,
+not competing token specifications. A web viewport is not evidence of a
+native client. Preserve meaning, accessibility, authority and recovery
+across each supported client and prove the actual implementation before
+claiming compatibility. See [Product](../packages/sails-ui/PRODUCT.md).
+
 ## 0. North star
 
 Applies the same discipline this repo's architecture already uses, one
