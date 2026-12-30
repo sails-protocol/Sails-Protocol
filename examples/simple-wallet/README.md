@@ -1,9 +1,11 @@
 # @sails/example-simple-wallet
 
+> **Historical laboratory reference — not a current Gen-2 execution guide.** These examples preserve earlier SDK/provider experiments. Do not use them against production, pilot infrastructure, real funds or real wallet keys. No current end-to-end Gen-2 execution is proved here. Any separately approved reproduction uses disposable test identities and isolated infrastructure. See the [Gen-2 integration guide](../../docs/SDK_GEN2_INTEGRATION.md).
+
 The dogfooding test for `@satsails/p2p-trading-sdk` (docs/TODO.md §25): the
 canonical SDK golden-path integration, written using **only its public
 API** — no reaching into this monorepo's internal services, no mocks.
-It runs the real golden path against a real local Sails node:
+It recorded an earlier golden-path exercise against a local Sails node; that path is not demonstrated on current main:
 
 ```
 register (seller) → register (buyer) → publish offer → discover offer
@@ -16,7 +18,7 @@ The question this answers: **can a developer integrate the SDK in under
 including comments, uses 12 SDK methods, and needs nothing beyond what
 `@satsails/p2p-trading-sdk`'s own types export.
 
-This example proves the **SDK path**. It does not implement a real
+This example records historical evidence about the **SDK path**. It does not implement a real
 `WalletAdapter` or prove a wallet-owned signing/custody boundary. For
 that separate proof, continue to
 [`../wallet-integration`](../wallet-integration).
@@ -33,16 +35,12 @@ that separate proof, continue to
    npm run start -w @sails/example-simple-wallet
    ```
 
-You should see all 9 steps print and finish with:
+The original successful rehearsal was expected to print all 9 steps and finish with:
 ```
 Done — full golden path completed using only @satsails/p2p-trading-sdk's public API.
 ```
 
-To point this at a different node (e.g. a staging deployment), set
-`SAILS_BASE_URL`:
-```
-SAILS_BASE_URL=https://staging.example.com npm run start -w @sails/example-simple-wallet
-```
+Only in a separately approved isolated, disposable laboratory, set `SAILS_BASE_URL` for that test node. Do not use a live service or real-value wallet. The historical output does not prove current eligibility.
 
 ## What this is *not*
 
@@ -56,9 +54,7 @@ full screen-by-screen integration) need those responsibilities in
 addition to the SDK flow demonstrated here.
 
 This example exists to show that the SDK's public surface alone is enough to
-drive this one golden-path flow, without shortcuts. It uses the `MOCK` provider,
-so it is not evidence about real settlement rails, custody, or any other part of
-the protocol, and it does not authorize production use.
+drive this historical golden-path flow. The script does not explicitly select MOCK; do not assume the current SDK or node selects it. Earlier MOCK evidence is not proof of real settlement or custody and does not authorize production use.
 
 ## A real finding from writing this
 
