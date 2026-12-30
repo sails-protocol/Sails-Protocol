@@ -1,12 +1,6 @@
 # Load tests (k6)
 
-Real k6 scripts against the real server — every flow here goes through
-the actual routes (`src/core/intent.routes.ts`, `src/modules/open-p2p/`,
-`src/modules/open-settlement/`, `src/modules/open-reputation/`) with
-real Ed25519 challenge-response auth (`common/middleware/auth.ts`), the
-same "mock only the database boundary a unit test needs to, never the
-thing actually being proven" discipline this repo's e2e (Playwright) and
-load-tests/artillery/ (Artillery) suites already established.
+These k6 scripts exercise actual HTTP routes and Ed25519 challenge-response authentication against a test server. The trade and escrow lifecycle scenarios use the MOCK settlement provider, so they measure API and database workload, not real funds movement or Gen-2 settlement. The reconciliation test repeats an HTTP request against one trade; it does not prove reconnecting independent Pear nodes, restoring missed chat messages, or convergence. Run on an isolated, disposable instance with synthetic identities and data. This suite is not production or pilot acceptance evidence.
 
 This is a **second, separate load-testing tool alongside
 `load-tests/artillery/`** (Artillery, moved from the former top-level
@@ -37,7 +31,7 @@ Artillery's phase config can't express as directly.
    ```
    (or `docker-compose up -d` — either path, see `docs/DEVELOPER_JOURNEY.md`).
 
-3. **The real server, with rate limits raised.** At shipped defaults
+3. **A dedicated development-mode test server, with rate limits raised only for this benchmark.** Never change production rate limits for these tests or point them at a live service. At shipped defaults
    (`RATE_LIMIT_AUTH_MAX=10`/min, `RATE_LIMIT_MAX=100`/min —
    `src/config/index.ts`, RT-002) any of these scripts will mostly
    measure the rate limiter within the first few seconds — a real,
@@ -82,14 +76,14 @@ Each file in `tests/` is runnable on its own, with its own sensible
 default load shape:
 
 ```bash
-k6 run load-tests/tests/intent-creation.js      # 100 req/s create+cancel, 30s
+k6 run load-tests/tests/intent-creation.js      # 100 iterations/s create+cancel, 30s
 k6 run load-tests/tests/trade-lifecycle.js      # 10 VUs, full trade cycle, 30s
 k6 run load-tests/tests/escrow-operations.js    # 15 VUs, create->lock->payment-sent->release, 30s
-k6 run load-tests/tests/reconciliation.js       # 50 req/s against one real ongoing trade, 30s
-k6 run load-tests/tests/reputation-lookup.js    # 200 req/s, leaderboard + single lookups, 30s
+k6 run load-tests/tests/reconciliation.js       # 50 target iterations/s against one synthetic ongoing trade, 30s
+k6 run load-tests/tests/reputation-lookup.js    # 200 target iterations/s, leaderboard + single lookups, 30s
 ```
 
-Override the target if not running locally on the default port:
+Override the target only for an explicitly authorized, isolated, disposable test deployment with no real funds or user data:
 
 ```bash
 k6 run -e BASE_URL=http://staging.example.com:3000 load-tests/tests/intent-creation.js
@@ -100,8 +94,8 @@ k6 run -e BASE_URL=http://staging.example.com:3000 load-tests/tests/intent-creat
 ```bash
 k6 run load-tests/scenarios/smoke-test.js       # 5 VUs, 1 minute — run this first, always
 k6 run load-tests/scenarios/average-load.js     # ramps to 100 VUs, holds, ramps down
-k6 run load-tests/scenarios/stress-test.js      # ramps to 1000 req/s — finds where it breaks
-k6 run load-tests/scenarios/spike-test.js       # 50 -> 500 -> 50 req/s — tests recovery, not just peak
+k6 run load-tests/scenarios/stress-test.js      # ramps to 1000 iterations/s — measures mixed workload under stress
+k6 run load-tests/scenarios/spike-test.js       # 50 -> 500 -> 50 iterations/s — compare recovery by time window
 k6 run load-tests/scenarios/soak-test.js        # 50 VUs, 4 hours — do NOT run this by accident
 ```
 
@@ -145,16 +139,7 @@ with headroom. `strict` is meant as a real CI regression gate — tighter
 than today's numbers, so it catches a real slowdown before it ships, not
 just confirms the status quo.
 
-Swap a scenario's preset without editing the file:
-
-```bash
-k6 run -e THRESHOLD_PROFILE=strict load-tests/scenarios/smoke-test.js
-```
-
-(only wires up if a file calls `selectThresholds(__ENV.THRESHOLD_PROFILE)`
-in its own `options.thresholds` — the shipped scenario files import a
-fixed preset directly instead, matching the table above; use
-`selectThresholds` in your own copy if you want the env-var switch.)
+The shipped scenario files import fixed threshold presets. Setting `THRESHOLD_PROFILE` alone does not change their thresholds. The `selectThresholds` helper is available for a separate scenario that explicitly calls it. Record the actual preset used in every result.
 
 ## Interpreting results
 
@@ -178,6 +163,8 @@ order:
    nonzero count with limits already raised is a real finding worth
    investigating, not routine.
 
+**`dropped_iterations`, completed iterations and `http_reqs`** — quantify scheduled work missed by the load generator separately from requests actually delivered. Arrival-rate targets are iterations per time unit, not HTTP requests per second. Mixed flows perform different numbers of HTTP requests per iteration. Record observed request throughput, failed and dropped work, and resource usage. For spike recovery, compare time-windowed latency and throughput before, during and after the spike; the whole-run relaxed threshold alone does not prove recovery. The current presets do not explicitly gate dropped iterations or per-stage recovery.
+
 A threshold failure at the end of a run exits k6 with a non-zero status
 code — that's what a CI job should gate on, not manual reading of the
 summary (see below).
@@ -185,14 +172,12 @@ summary (see below).
 ## CI/CD
 
 ```bash
-# Smoke test as a merge gate — fast, catches "something is fundamentally broken"
+# Candidate smoke check in a dedicated disposable test environment.
+# The CI step must preserve the k6 exit status.
 k6 run --quiet load-tests/scenarios/smoke-test.js
-
-# Non-zero exit code on any threshold breach — CI can just check $?
-echo "k6 exited with status $?"
 ```
 
-The command above is a recommended gate, not a statement that a k6 job is configured as a required check: which checks are required on the main branch is set in branch protection, not by this file. **Current status (2026-12-25):** branch protection on `main` requires `Analyze (javascript-typescript)`, `build` and `test`; no workflow in `.github/workflows` runs the k6 suite, so the k6 smoke test is a recommendation and not a configured or required check. A real CI environment needs the same three prerequisites listed above
+The command above is a recommended gate, not a statement that a k6 job is configured as a required check: which checks are required on the main branch is set in branch protection, not by this file. At the time of this documentation review, no workflow in `.github/workflows` runs the k6 suite; verify active branch protection and rulesets separately before treating any check as required. A real CI environment needs the same three prerequisites listed above
 (Postgres+Redis up, server running with rate limits raised) — this
 suite doesn't spin those up itself, matching `load-tests/artillery/`'s own existing
 convention of treating that as the runner's job, not the test's.
