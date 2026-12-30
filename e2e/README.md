@@ -1,8 +1,6 @@
 # End-to-end tests (Playwright)
 
-Real browser tests against the real server + real Postgres/Redis — not
-mocked. DX audit, 2026-08-10: this suite existed and was wired into
-`npm run test:e2e` but had no doc of its own explaining how to run it.
+Browser tests against the local Node server and Postgres/Redis. The settlement scenarios may use a simulated provider; a green browser run is not proof of on-chain settlement. Run explicitly against a disposable test stack.
 
 ## Run it
 
@@ -11,26 +9,19 @@ npm run db:local:start && npm run redis:local:start   # once, if not already run
 npm run test:e2e
 ```
 
-`playwright.config.ts`'s own `webServer` entries start the app server
-for you and wait for `/health`. `global-setup.ts` additionally checks
-Postgres/Redis are actually reachable before any spec runs (`/health`
-alone can't tell you that — see its own header comment) and fails
-fast with a clear message if not, instead of every spec failing on a
-confusing mid-test connection error.
-
-No destructive reset runs between specs (no `TRUNCATE`/`DROP`) — every
-spec here is written to be safe to run repeatedly against a shared
-local database with leftover state from a previous run.
+Playwright waits for `/health` and global setup checks database connectivity; those checks alone do not attest a particular build or confirm a full user journey. Use only an explicitly isolated, disposable test stack and synthetic identities. The current local configuration can reuse existing servers; verify the candidate, test mode and settlement provider on ports 3000 and 5173 before running.
 
 ## What's covered
 
 | Folder | What |
 |---|---|
-| `flows/` | Full user journeys: P2P trade happy path, dispute flow, concurrency, network reconnection, timeout handling |
+| `flows/` | P2P trade happy path, dispute opening, concurrency, network reconnection, timeout handling |
 | `pages/` | Page Object Model — one file per screen (`home`, `create-trade`, `trade`, `wallet`) |
 | `fixtures/` | Shared Playwright fixtures (Sails client, settlement, wallet) |
 | `accessibility/` | `@axe-core/playwright` WCAG checks |
 | `visual/` | Visual regression |
+
+The Chromium flows project selects the complete flows directory. The Firefox, WebKit and mobile-configured projects select only `p2p-trade-happy-path.spec.ts`. Selection is not a recorded test result or proof of physical-device support. Record the candidate, scenario and settlement provider used; on-chain and recovery claims require separate evidence for the exact scenario.
 
 For the SDK's own (non-browser) integration testing —
 `examples/simple-wallet/` is the equivalent dogfooding test at the
