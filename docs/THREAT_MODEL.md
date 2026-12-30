@@ -9,6 +9,29 @@
 
 ---
 
+## Reading the model after Gen-2 integration (2026-12-29)
+
+Threat classifications and historical evidence are preserved. A control
+belongs to the exact rail, implementation, configuration and evidence
+that support it. Gen-2 policy escrow source and reference UI/signer are
+integrated with scoped regtest evidence ([#1013](https://github.com/sails-protocol/Sails-Protocol/pull/1013),
+[#1016](https://github.com/sails-protocol/Sails-Protocol/pull/1016));
+see [Security Model §1.1](SECURITY_MODEL.md#11-non-custodial-escrow).
+This does not make the release build, independent operators, external
+wallets, or real-value use homologated. The historical federation design
+is not a substitute for the implemented policy.
+
+Evaluate end-to-end trust boundaries: authentication is not economic
+authorization; an interface, wallet adapter, signer, third-party
+service or agent cannot inherit authority from an adjacent component.
+Assess integrity of the build/distribution and the actual presented
+asset, network, destination and amount, recovery, uncertain outcomes,
+scope isolation, privacy and incident response in each supported
+configuration. Do not infer financial finality from interface state,
+a reputation score or a green workflow. Use [SECURITY.md](../SECURITY.md)
+for private disclosure of suspected vulnerabilities; do not publish
+exploitable reproduction or user data in the catalog.
+
 ## 1. Threat Catalog
 
 | Threat | Severity | Mitigation |

@@ -15,6 +15,7 @@ This security policy applies to:
 - **Backend API** (`@sails/api`) — Fastify server, authentication, escrow logic
 - **SDK** (`@satsails/p2p-trading-sdk`) — Client library for interacting with the API
 - **React SDK** (`@satsails/sdk-react`) — React hooks and components
+- **First-party reference applications and operator tooling** — Market, Console, reference signing tools and self-host installation/maintenance tooling in this repository. This reporting scope does not imply production readiness or deployment approval.
 
 ## Out of Scope
 
@@ -42,7 +43,7 @@ A future response-time commitment should be documented only after an actively mo
 
 ### For Users
 
-1. **Never share your private key** — Not even with support; it's the only credential that exists, there's no password to fall back on
+1. **Never share private keys, recovery material, passwords or session credentials** — Not even with support. A local app password is not a replacement for protocol signing authority or recovery material.
 2. **Verify distribution sources** — Use repository/package/release information that can be independently verified.
 3. **Report suspicious activity carefully** — Do not publish sensitive security details in a public issue; follow the reporting guidance above.
 
@@ -52,16 +53,21 @@ A future response-time commitment should be documented only after an actively mo
      tokens, which never existed in this codebase; found stale while
      verifying claims against the real implementation before adding
      automated CI scanning below. -->
-- Ed25519 challenge-response — the client signs a server-issued nonce with
-  their own keypair; no password ever exists to authenticate with
-- Session token (a random 32-byte value, not a JWT) issued on successful
-  verification, stored server-side in Redis, default 1-hour TTL. It is a
-  bearer credential: whoever holds it acts as that participant until it
-  expires. The challenge-response proof is made once per session; later
-  requests are not individually signed, so the challenge gives no
-  per-operation replay protection
-- No logout/session-revocation endpoint exists yet — a session ends only
-  by expiring; tracked as a real gap, not implemented
+- Participant authentication uses Ed25519 challenge-response: the
+  client signs a server-issued nonce with its keypair. The reference
+  Market may use a local password to unlock its identity material;
+  this is distinct from the server's proof of key possession.
+- A session token (a random 32-byte value, not a JWT) is issued on
+  successful verification and stored server-side in Redis, with a
+  default one-hour TTL. The SDK may use bearer authentication; the
+  reference Market also supports a configured host-only Secure,
+  HttpOnly, SameSite=Strict session cookie. The challenge-response proof
+  occurs once per session; it does not by itself provide per-operation
+  replay protection or authorize every economic operation.
+- Authenticated logout revokes the presented current session on the
+  server and clears the Market cookie when used. This is not account-wide
+  session revocation; verify session and derived-credential behavior in
+  the actual deployed configuration.
 
 ### Long-lived credentials inventory
 
@@ -82,7 +88,7 @@ A future response-time commitment should be documented only after an actively mo
 ## Data Protection
 
 - Do **not** assume that a Sails deployment processes no personal data merely because the protocol centers on public-key identities. Applications, operators, evidence flows, payment integrations, logs, metadata and external providers may introduce personal or regulated data depending on the deployment.
-- Sensitive transport/authentication material such as headers, cookies and tokens is redacted by the reference server's pino configuration; operators must independently validate their own logging, tracing and external observability pipelines.
+- The reference server configures redaction for selected authentication fields and error data. Operators must independently validate their logging, tracing and observability pipelines, minimize diagnostic data, control access and define retention. Do not treat a redaction configuration as proof that every payload, error or downstream sink is safe.
 - Encryption at rest for the database is a deployment-time choice (for example, managed-database storage encryption), not something this repository can prove for an operator's infrastructure.
 - Evidence/object-storage encryption is provider/deployment specific and must be validated against the configured production provider.
 - TLS is a production deployment requirement; this repository does not by itself prove that every downstream deployment terminates TLS correctly.

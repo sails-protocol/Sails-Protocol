@@ -4,106 +4,141 @@
 
 ## Platform
 
-web
+The current reference application in this package is web
+(Vite/React, Tailwind and shadcn/ui). Desktop-sized web layouts are not
+proof of an installable desktop or native mobile application.
 
 ## Users
 
-Primary: developers and companies integrating `@satsails/p2p-trading-sdk`
-who want a working, production-realistic P2P trading interface to ship
-against, instead of building a wallet-grade UI from zero. Their job is
-"plug the SDK, get the interface too" — sails-ui exists to shorten that
-path.
-
-Secondary (downstream, not directly served by this package): the
-end-trader who uses whatever product an integrator ships on top of the
-SDK+UI — buying/selling crypto and stablecoins peer-to-peer against fiat
-rails (PIX, bank transfer, cash) or crypto-direct/Lightning.
+- Individuals using Sails Market itself to discover and trade supported
+  assets with counterparties, across supported networks and fiat/payment
+  methods. A working reference product must not assume the person is an
+  integration engineer or already uses a partner wallet.
+- Developers, wallet teams, fintechs and other integrators using the
+  public SDK to build their own product. Optional reusable UI components
+  and white-label presentation should shorten integration without
+  requiring adoption of the Market product or its branding.
+- Operators, arbiters and agents have role-specific tasks and authority.
+  Their tooling is distinct from the end-trader's surface; it must not
+  gain authority or access merely by sharing implementation components.
 
 ## Product Purpose
 
-sails-ui is the reference UI for the Sails P2P Trading SDK. Every screen
-calls the real SDK against real backend endpoints — never mock data
-standing in for a capability that doesn't exist yet — so an integrator
-can see and directly reuse a working interface rather than a scaffold.
-Success means an integrator can plug in the SDK and already have a
-credible, wallet-grade trading UI, not a proof of concept.
+Sails Protocol provides open infrastructure for global peer-to-peer
+financial markets. Sails Market is its first-party reference application,
+while the SDK is the public integration contract. The goal is to prove
+the same contracts in a complete, usable product and then make the
+integration reproducible outside this repository.
+
+The reusable UI and the Market product are distinct deliverables; the
+current package contains reference application and UI code. Shared
+components may be adopted, adapted or rebranded without changing
+protocol semantics, custody or authorization. The package does not
+claim an independently released end-to-end Gen-2 white-label kit.
 
 ## Positioning
 
-Three things together, not any one alone: (1) non-custody is a normative protocol invariant, while actual signing/custody guarantees and production eligibility depend on the selected provider (`WDK_USDT_EVM` is a server-custodial, production-ineligible reference path; `SAFE_GUARD_EVM` is not production-activated — RFC-019/RFC-020); the UI is designed without a platform-operator/admin visibility tier; (2) the SDK and this
-UI are real from day one — no mocked backend calls standing in for
-missing capability; (3) an embedded AI agent (QVAC, RFC-023) can
-discover and negotiate a trade within user-declared price/reputation
-limits and return a concrete proposal for human approval — real
-negotiation authority, deliberately with no settlement authority. The
-combined claim a competing protocol-only offering can't truthfully
-match: plug the SDK, get a working, agent-capable trading interface
-immediately.
+Non-custody is a normative protocol invariant; actual custody,
+authorization and production eligibility depend on the selected rail
+and implementation. The server-seed `WDK_USDT_EVM` reference path is
+production-ineligible, and `SAFE_GUARD_EVM` remains unactivated (see
+[Security Model](../../docs/SECURITY_MODEL.md)). The Market is multi-asset, multi-network and
+multi-fiat by design; the first Bitcoin rehearsal is not the product's
+scope. Neither the visual presence of an asset or payment method nor
+a wallet's ability to send funds proves eligibility to sign an escrow.
+
+A user-facing wallet path and external wallet integration are distinct
+paths. The integrated wallet is a product objective; native and
+external wallet compatibility must be demonstrated for each supported
+operation, asset and network. Agent assistance is optional and
+capability-scoped. Recommendations and negotiation do not confer
+unilateral settlement authority.
 
 ## Operating Context
 
-Web app (Vite/React 19, Tailwind v4, shadcn/ui). Nine screens today:
-Marketplace (offer grid + AI Negotiator panel), Offer Detail, Trade
-(chat + escrow state machine + dispute view), Login, Profile, Publish
-Offer (3-step wizard), Trade History, Disputes (arbiter-scoped, not an
-admin console). Core workflows: discover/filter offers, publish an
-offer, start a trade, walk an escrow through lock/payment/release,
-dispute and arbitration, reputation/vouching.
+The current web application routes include market discovery and offer
+details, login/profile/settings, publishing, active and historical
+trades, trade record and dispute views, and market-space screens.
+The existence of a route is not proof of complete backend wiring.
+Development previews, demonstration data and unavailable capabilities
+must remain explicit. Operator/arbiter and signing tools have their own
+authority boundaries; reads must remain scoped to the authorized
+participant/role, and a generic customer-facing administrative role
+must not bypass those boundaries.
 
 ## Capabilities and Constraints
 
-- Every SDK call in this UI is real (`@satsails/p2p-trading-sdk` against
-  the actual Fastify backend) — this must never regress into mocked
-  data standing in for a missing capability; any real gap is disclosed
-  in code comments, not hidden behind a fake success state.
-- Non-custodial is an architectural invariant, not marketing copy: no
-  platform-operator/admin role exists or should be built: every read
-  stays scoped to the calling participant.
-- Visual language should read as "a normal crypto wallet app" in
-  general — broadly legible against both the consumer-colorful family
-  (MetaMask/Rainbow/Phantom) and the corporate/dashboard family (Trust
-  Wallet, exchange-style wallets) — not chasing one specific brand,
-  so an integrator's own users don't feel like they landed somewhere
-  unfamiliar.
-- Existing WCAG 2.1 AA contrast work (text and non-text/border
-  contrast) is a working baseline established this project — preserve
-  it, don't reopen it as part of general design work.
+- Use the actual public SDK and backend contract for real actions.
+  Demonstration and unavailable modes must be visible and incapable of
+  silently representing success. Do not enable a path until its
+  prerequisites and compatibility are established.
+- Display the exact asset, network, currency, amount, fee and destination
+  required for the selected action. Do not silently switch rails or
+  convert a payment amount; a missing or uncertain state must not be
+  shown as proof that an action is safe.
+- Identify the current participant/role, relevant permissions, and the
+  safe next action. Login, wallet connection, signing and settlement
+  authority are separate; no server or AI gains a unilateral user
+  signing key from a convenient UI.
+- Recovery, resume, cancellation, failure, pending confirmations,
+  unavailable services and disputes are part of a complete journey,
+  not exceptional UI polish for later.
+- Preserve open/public and private-market distinctions: a UI switch
+  or invite screen is not proof of server-enforced access or isolation.
+- The SDK's public contracts and maturity/disclosure rules prevail over
+  the first-party product's convenience. Independent integrators must be
+  able to test from a named, installed release, not only in this source
+  tree.
 
 ## Brand Commitments
 
-Satsails identity: black + orange, orange constant across light and
-dark themes. Space Grotesk for display/headline type (wordmark, page
-titles); system font stack for body text, chosen for density on
-info-heavy trading screens. Full light and dark theme support, user
-switchable.
+Use the shared [Sails design language](../../docs/SAILS_DESIGN_LANGUAGE.md)
+and the [Market-specific direction](../../docs/SAILS_MARKET_DESIGN_DIRECTION.md).
+The [reference UI design](DESIGN.md) documents the existing baseline.
+A theme or white-label brand may alter presentation without changing
+authority, state, risk, warnings, accessibility or economic meaning.
+This document does not change typography, color tokens or navigation.
 
 ## Evidence on Hand
 
-Real backend (Fastify + Prisma) and real SDK
-(`@satsails/p2p-trading-sdk`) already wired through every screen — not
-a hypothesis, verified throughout this project's own build history.
-shadcn/ui migration already complete. No professional design audit has
-been done yet — that gap is what this Impeccable engagement starts
-closing. No user research/testing evidence on hand; do not fabricate
-any.
+- [#1013](https://github.com/sails-protocol/Sails-Protocol/pull/1013):
+  separate reference signer build/origin, Portuguese, scoped Chromium
+  regtest setup, signing and recovery evidence across the PR revisions.
+- [#1016](https://github.com/sails-protocol/Sails-Protocol/pull/1016):
+  policy escrow screens integrated. Chromium journeys ran in an earlier
+  rehearsal build with the policy escrow enabled. Operator and arbiter
+  actions were scripted; this was not an all-role UI proof. The exact
+  final head reports interface tests, not a fresh browser proof of every journey.
+  The release build is not demonstrated as a complete Gen-2 journey.
+- [#1024](https://github.com/sails-protocol/Sails-Protocol/pull/1024):
+  per-trade dispute display in the React SDK, with scoped tests. This
+  is not proof of the Market UI or an external SDK installation.
+
+These records establish integrated source and scoped evidence, not mainnet,
+real funds, a released external SDK integration, native apps, universal
+wallet compatibility or complete production acceptance. See the
+[Gen-2 integration guide](../../docs/SDK_GEN2_INTEGRATION.md) and
+[product requirements registry](../../docs/product/PRODUCT_REQUIREMENTS_REGISTRY.md).
+Do not invent user research, adoption, or audit results.
 
 ## Product Principles
 
-- Real over mocked, always disclosed when it isn't yet real — the UI's
-  own credibility as "this is what plugging the SDK actually gets you"
-  depends on this being true, not just claimed.
-- Non-custodial is never compromised for a shortcut, in design or code:
-  no operator/admin surface, no implied custody in copy or UI pattern.
-- Familiar over novel: this UI should feel like "a wallet app," not
-  like a bespoke design experiment — the whole point is that someone
-  integrating the SDK doesn't have to teach their users a new visual
-  language.
-- Ship the whole surface, not a fragment: a feature's loading, empty,
-  and error states must all feel finished (SLC — Simple, Lovable,
-  Complete — not an MVP bar).
+- Real over mocked; distinguish planned, unavailable, integrated,
+  demonstrated and production-authorized functionality.
+- Protocol first; the reference application, UI kit and independent
+  applications use the same public semantics.
+- Self-custody and explicit, capability-bounded authority over convenience.
+- A familiar, global financial experience with clear next actions, not a
+  UI tied to a single country, currency or settlement implementation.
+- Simple, lovable and complete means a complete safe journey, including
+  failure and recovery, not a polished facade around unavailable behavior.
 
 ## Accessibility & Inclusion
 
-WCAG 2.1 AA is the established standard for this project (both text and
-non-text/UI-component contrast already brought into line this project).
-Preserve as a floor for all new and revised work.
+Use WCAG 2.1 AA as a floor; support keyboard operation, visible focus,
+semantic labels, screen readers, safe color contrast, responsive layouts,
+localized amounts and clear warnings. Do not use color alone to signal
+risk or completion. Verify browser, assistive technology, language,
+device and actual build separately; scoped contrast and browser tests
+are not full accessibility certification. Native clients must also
+demonstrate their own platform accessibility.

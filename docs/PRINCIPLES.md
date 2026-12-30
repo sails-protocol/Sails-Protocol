@@ -137,6 +137,47 @@ primitive — the Core never changes between them.
 
 ---
 
+## Applying the principles to products and integrations
+
+The nine principles above remain the normative design principles. The
+following is an application guide, not a tenth principle or a change to
+the protocol specification.
+
+- **Global and multi-asset:** the first settlement rail selected for validation is not
+  a product boundary. Preserve asset, network, fiat currency, exact
+  amount, and payment-method semantics. Do not imply support for any
+  asset/network combination or wallet merely because an adapter exists.
+- **Protocol and reference product:** Sails Market is the first-party
+  reference application for the same public protocol/SDK contracts
+  available to independent integrators. A first-party convenience must
+  not become a privileged rule or a requirement to use Sails Market.
+  The reusable UI is optional; a wallet may use its own interface,
+  subject to the same capability and settlement requirements.
+- **Simple experience, explicit authority:** make the next action clear
+  without hiding fees, destination, signer, commitment, recovery, or
+  irreversible consequences. Identity authentication, wallet connection,
+  protocol authorization and economic signing are distinct. The SDK and
+  an agent may coordinate an action; they do not gain authority solely
+  because the user connected or authenticated.
+- **Evidence before availability:** design, source integration, scoped
+  rehearsal, a released package, and production authorization are
+  different states. An unavailable operation must not be represented
+  by a successful mock, automatic fallback to another rail, or an
+  unqualified safety claim. Verify the installed SDK, actual signing
+  flow and recovery against the supported configuration.
+- **Neutrality and privacy:** independent applications and node operators
+  have their own trust boundaries. White-label presentation does not
+  change permissions, risk, or the meaning of the economic state.
+  Financial, personal, secret and security-sensitive data must not be
+  acquired or exposed merely to make a screen or operational metric
+  more convenient.
+
+Companion documents: [Product](../packages/sails-ui/PRODUCT.md),
+[reusable design language](SAILS_DESIGN_LANGUAGE.md),
+[reference UI design](../packages/sails-ui/DESIGN.md),
+[security policy](../SECURITY.md), [security model](SECURITY_MODEL.md)
+and [threat model](THREAT_MODEL.md).
+
 ## Where These Principles Must Appear
 
 Per the CTO review's explicit recommendation: these 9 principles should
