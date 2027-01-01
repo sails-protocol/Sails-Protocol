@@ -176,11 +176,14 @@ export async function verifySignedChallenge(
   }
 
   // An account registered before keys were stored in lowercase still logs in: the text sent finds the account it always did.
-  const user = await prisma.user.findUnique({ where: { publicKey: publicKeyHex } })
+  let user = await prisma.user.findUnique({ where: { publicKey: publicKeyHex } })
     ?? await prisma.user.findUnique({ where: { publicKey: lowerHex } })
-    ?? await prisma.user.findFirst({ where: { publicKey: { equals: publicKeyHex, mode: 'insensitive' } }, orderBy: { createdAt: 'asc' } })
   if (!user) {
-    return { verified: false, reason: 'No participant registered for this public key — call /v1/identity/participants first' }
+    const matches = await prisma.user.findMany({ where: { publicKey: { equals: publicKeyHex, mode: 'insensitive' } }, take: 2 })
+    if (matches.length === 1) user = matches[0]
+  }
+  if (!user) {
+    return { verified: false, reason: 'Send the public key exactly as it was registered' }
   }
 
   // Issue a short-lived session token bound to this participantId — every

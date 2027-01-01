@@ -50,18 +50,20 @@ jest.mock('../src/common/redis', () => ({
   },
 }))
 
-// The two reads the identity code makes: by the exact stored text, and ignoring letter case.
+// The reads the identity code makes: by the exact stored text, and ignoring letter case.
 let mockUsers: Array<{ id: string; publicKey: string }> = []
 jest.mock('../src/common/database', () => ({
   prisma: {
     user: {
-      findUnique: async ({ where }: any) => mockUsers.find((u) => u.publicKey === where.publicKey) ?? null,
+      findUnique: async ({ where }: any) => mockUsers.find((u) => (where.id ? u.id === where.id : u.publicKey === where.publicKey)) ?? null,
       findFirst: async ({ where }: any) => mockUsers.find((u) => where.publicKey.mode === 'insensitive' && u.publicKey.toLowerCase() === where.publicKey.equals.toLowerCase()) ?? null,
+      findMany: async ({ where, take }: any) => mockUsers.filter((u) => where.publicKey.mode === 'insensitive' && u.publicKey.toLowerCase() === where.publicKey.equals.toLowerCase()).slice(0, take),
       create: async ({ data }: any) => { const row = { id: `user-${mockUsers.length + 1}`, ...data }; mockUsers.push(row); return row },
     },
   },
 }))
 
+const MARKET = 'http://localhost:5240'
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
 
 describe('account public keys', () => {
@@ -86,6 +88,7 @@ describe('account public keys', () => {
     /* eslint-disable @typescript-eslint/no-var-requires */
     ;({ registrationProofMessage } = require('../src/common/middleware/auth'))
     const { buildApp } = require('../src/app')
+    require('../src/config').config.auth.marketOrigin = MARKET
     /* eslint-enable @typescript-eslint/no-var-requires */
     app = await buildApp({ registerSwaggerUi: false })
     await app.ready()
@@ -132,5 +135,48 @@ describe('account public keys', () => {
     // Sent in a form no account has: the lowercase one.
     mockUsers = [stored[0], stored[2]]
     expect(await login(keys, mixed, mixed)).toMatchObject({ status: 200, data: { participantId: 'third' } })
+  })
+
+  // Bearer, then the Market's cookie: what the login answers, the session it made and who that session is.
+  const signIn = async (keys: nacl.SignKeyPair, asked: string, sent: string, headers: Record<string, string> = {}) => {
+    const { challenge } = (await post('challenge', { publicKey: asked })).data
+    const res = await app.inject({
+      method: 'POST', url: '/v1/identity/authenticate', headers: { 'content-type': 'application/json', ...headers },
+      payload: { publicKey: sent, signature: hex(nacl.sign.detached(Buffer.from(challenge), keys.secretKey)) },
+    })
+    const body = JSON.parse(res.body)
+    const setCookie = res.headers['set-cookie'] as string | undefined
+    const session: Record<string, string> = setCookie ? { cookie: setCookie.split(';')[0] } : { authorization: `Bearer ${body.data?.sessionToken}` }
+    return { status: res.statusCode, body, setCookie, session }
+  }
+  const whoIs = async (session: Record<string, string>) => JSON.parse((await app.inject({ method: 'GET', url: '/v1/identity/me', headers: session })).body).data?.id
+  const sessions = () => [...redisStore.keys()].filter((key) => key.startsWith('auth:session:')).sort()
+
+  it.each([['Bearer', {}], ['cookie', { origin: MARKET, 'x-sails-session': 'cookie' }]])('a key that does not identify the account is refused without a session (%s)', async (_name, headers) => {
+    const keys = nacl.sign.keyPair()
+    const [lower, upper] = [hex(keys.publicKey), hex(keys.publicKey).toUpperCase()]
+    const mixed = lower.replace(/[a-f]/, (c) => c.toUpperCase())
+    const unknown = await signIn(keys, lower, lower, headers)
+    mockUsers = [{ id: 'first', publicKey: upper }, { id: 'second', publicKey: mixed }]
+    let session: Record<string, string> = {}
+    for (const { id, publicKey } of mockUsers) {
+      const entered = await signIn(keys, lower, publicKey, headers)
+      expect([entered.status, entered.body.data.participantId, await whoIs(entered.session)]).toEqual([200, id, id])
+      session = entered.session
+    }
+
+    const before = sessions()
+    const refused = await signIn(keys, lower, lower, { ...headers, ...session })
+    expect([refused.status, refused.body.message, refused.setCookie]).toEqual([401, 'Send the public key exactly as it was registered', undefined])
+    expect(refused.body).toEqual(unknown.body)
+    expect(sessions()).toEqual(before)
+    expect(await whoIs(session)).toBe('second')
+
+    mockUsers = [{ id: 'first', publicKey: upper }]
+    const single = await signIn(keys, lower, lower, headers)
+    expect([single.status, single.body.data.participantId, await whoIs(single.session)]).toEqual([200, 'first', 'first'])
+    mockUsers.push({ id: 'third', publicKey: lower })
+    const stored = await signIn(keys, mixed, mixed, headers)
+    expect([stored.status, stored.body.data.participantId, await whoIs(stored.session)]).toEqual([200, 'third', 'third'])
   })
 })

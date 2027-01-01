@@ -65,7 +65,7 @@ jest.mock('../src/common/redis', () => ({
 
 const mockUserFindUnique = jest.fn()
 jest.mock('../src/common/database', () => ({
-  prisma: { user: { findUnique: (...args: unknown[]) => mockUserFindUnique(...args), findFirst: async () => null } },
+  prisma: { user: { findUnique: (...args: unknown[]) => mockUserFindUnique(...args), findMany: async () => [] } },
 }))
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
