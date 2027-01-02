@@ -199,7 +199,12 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
 
   // Mounted from the first render, so a screen reader hears the text when it is set later (a region that appears with its text is often missed).
   const returnedLive = <p className="sr-only" role="status" aria-live="polite">{returnedNote}</p>
-  if (!steps || returning) return <>{returnedLive}{message ? <div ref={messageRef} tabIndex={-1}><Alert tone="warning" live>{message}</Alert></div> : null}</>
+  // The read failed, so the mark is closed: a buyer who already paid must not pay again. It does not promise the mark: the node may no longer take it.
+  const unread = t('escrow.gen2.checkUnavailable')
+  const paidNote = <Alert tone="warning" live>{unread} {t('escrow.gen2.checkUnavailable.paid')}</Alert>
+  const paidOpen = readFailed && !refundWaiting && role === 'BUYER' && (steps ? markPaymentOpen(myRole?.next as Gen2Next, role, agreement, proceed, refundRecorded) && !markRefused : escrowStatus === 'FUNDS_LOCKED')
+  const shownMessage = paidOpen && message === unread ? null : message // one notice, not the same sentence twice
+  if (!steps || returning) return <>{returnedLive}{shownMessage ? <div ref={messageRef} tabIndex={-1}><Alert tone="warning" live>{shownMessage}</Alert></div> : null}{paidOpen && !returning ? paidNote : null}</>
   const mine = steps.roles.find((r) => r.role === role)
   const shown = steps as unknown as Gen2Steps
   const view = gen2View(readFailed ? afterFailedRead(shown) : shown, role, null, Math.floor(Date.now() / 1000))
@@ -290,7 +295,7 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
       )}
       {next && waitsForPayment(next, role) && !refundRecorded && <p role="status" className="text-sm text-brand-text-secondary">{t('escrow.gen2.markPaid.waiting')}</p>}
       {(() => { const r = refusalFromNode(steps.spendFee, steps.depositRefusal); const keys = r ? refusalKeys(r) : []; return keys.length > 0 ? <Alert tone="warning" live>{keys.map((k) => t(k as MessageKey)).join(' ')}</Alert> : null })()}
-      {(view.chainCheckUnavailable || (readFailed && role === 'BUYER' && steps.status === 'FUNDS_LOCKED' && message !== t('escrow.gen2.checkUnavailable'))) && <p role="status" className="text-sm text-brand-text-secondary">{t('escrow.gen2.checkUnavailable')}</p>}
+      {paidOpen ? paidNote : (view.chainCheckUnavailable || (readFailed && role === 'BUYER' && steps.status === 'FUNDS_LOCKED' && message !== t('escrow.gen2.checkUnavailable'))) && <p role="status" className="text-sm text-brand-text-secondary">{t('escrow.gen2.checkUnavailable')}</p>}
       {view.otherSpend !== 'none' && <p role="status" className="text-sm text-brand-text">{view.otherSpend === 'recorded' ? t(view.buyerRefund ? 'escrow.gen2.spend.recordedBuyerRefund' : recordedKey) : view.otherSpend === 'unavailable' ? t(view.buyerRefund ? 'escrow.gen2.spend.unavailableBuyerRefund' : unavailableKey) : view.otherSpend === 'other' ? t('escrow.gen2.spendSent') : view.otherSpendProgress ? t('escrow.gen2.refundSentProgress', { n: view.otherSpendProgress.confirmations, required: view.otherSpendProgress.required }) : t('escrow.gen2.refundSent')} {(view.otherSpend === 'refund' || view.otherSpend === 'other') && view.txids.release && <span className="font-mono [overflow-wrap:anywhere]">{t('escrow.gen2.txid')}: {view.txids.release}</span>}</p>}
       {view.release !== 'none' && <p role="status" className="text-sm text-brand-text">{view.release === 'confirmed' ? t('escrow.gen2.release.confirmed') : view.release === 'recorded' ? t(recordedKey) : view.release === 'unavailable' ? t(unavailableKey) : view.releaseFinalizing ? t('escrow.gen2.release.finalizing') : view.releaseProgress ? t('escrow.gen2.releasedProgress', { n: view.releaseProgress.confirmations, required: view.releaseProgress.required }) : t('escrow.gen2.released')} {(view.release === 'sent' || view.release === 'confirmed') && view.txids.release && <span className="font-mono [overflow-wrap:anywhere]">{t('escrow.gen2.txid')}: {view.txids.release}</span>}</p>}
       {/* The way to report a case stays in sight in every spend state (sent, recorded, not readable): never only after a refusal. */}
@@ -362,7 +367,7 @@ export function Gen2EscrowPanel({ tradeId, escrowId, role, partiesPaid, payoutAd
       {lostDecision && <p role="status" className="text-sm text-brand-text-secondary">{t('escrow.gen2.decisionOther')}</p>}
       {next === 'wait-for-other-keys' && <p role="status" className="text-sm text-brand-text-secondary">{t('escrow.gen2.waitKeys')}</p>}
       {!kind && !final && !lostDecision && next !== 'wait-for-other-keys' && view.action === 'wait' && !(next && (waitsForPayment(next, role) || waitsForOtherDestination(next))) && <p role="status" className="text-sm text-brand-text-secondary">{t('escrow.gen2.wait')}</p>}
-      {message && <div ref={messageRef} tabIndex={-1}><Alert tone={message === t('escrow.gen2.checkUnavailable') ? 'warning' : 'danger'} live>{message}</Alert></div>}
+      {shownMessage && <div ref={messageRef} tabIndex={-1}><Alert tone={message === t('escrow.gen2.checkUnavailable') ? 'warning' : 'danger'} live>{message}</Alert></div>}
     </section>
     </>
   )

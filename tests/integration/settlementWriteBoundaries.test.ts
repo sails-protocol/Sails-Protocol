@@ -11,7 +11,7 @@ import { cancelledByAnEarlierVersion } from './helpers/priorVersionState'
 import { atTransitionWrite } from './helpers/heldTransition'
 import { legacyEscrowSeed } from './helpers/legacyEscrowSeed'
 import { sweepRound } from './helpers/sweepRound'
-import { newChain, explorer, buildCooperative, type Chain } from './pendingRoundLifecycleHarness'
+import { newChain, explorer, buildCooperative, signRound, type Chain } from './pendingRoundLifecycleHarness'
 
 describe('Settlement write boundaries (real PostgreSQL)', () => {
   jest.setTimeout(120_000)
@@ -227,18 +227,56 @@ describe('Settlement write boundaries (real PostgreSQL)', () => {
     }
   })
 
-  /** The arbiter's signed refund: one round, one output, the recorded value less the network fee. */
-  async function arbiterRefunds(c: any, recordedSats: number) {
+  /** The arbiter's signed decision, and the one round it opens. */
+  async function arbiterDecides(c: any, outcome: 'RELEASE' | 'REFUND') {
     const dispute = await prisma.dispute.findFirstOrThrow({ where: { escrowId: c.escrow.id } })
     const { signAuthorityDecision } = require('../../src/modules/open-settlement/arbitration-authority')
     const issuedAt = new Date().toISOString()
-    const signature = signAuthorityDecision({ disputeId: dispute.id, escrowId: c.escrow.id, appealRound: 0, authorityId: ARBITER_ID, outcome: 'REFUND', buyerBps: null, issuedAt }, arbiterKeypair.secretKey)
-    await disputes.getDisputeService().resolveDispute(dispute.id, ARBITER_ID, 'REFUND', undefined, undefined, undefined, signature, issuedAt)
-    const round = await prisma.escrowPendingTransaction.findFirstOrThrow({ where: { escrowId: c.escrow.id } })
+    const signature = signAuthorityDecision({ disputeId: dispute.id, escrowId: c.escrow.id, appealRound: 0, authorityId: ARBITER_ID, outcome, buyerBps: null, issuedAt }, arbiterKeypair.secretKey)
+    await disputes.getDisputeService().resolveDispute(dispute.id, ARBITER_ID, outcome, undefined, undefined, undefined, signature, issuedAt)
+    return prisma.escrowPendingTransaction.findFirstOrThrow({ where: { escrowId: c.escrow.id } })
+  }
+
+  /** The arbiter's signed refund: one round, one output, the recorded value less the network fee. */
+  async function arbiterRefunds(c: any, recordedSats: number) {
+    const round = await arbiterDecides(c, 'REFUND')
     const psbt = require('bitcoinjs-lib').Psbt.fromBase64(round.unsignedPsbtBase64)
     expect(psbt.txOutputs).toHaveLength(1)
     expect(Number(psbt.txOutputs[0].value)).toBe(recordedSats - round.minerFeeSats!)
   }
+
+  it("a deposit of the exact amount recorded after the cancellation can still be released to a buyer who already paid, by the arbiter's decision", async () => {
+    pg.requirePostgres('exact amount after the cancellation, released')
+    const c = await unlocked('late-exact-release')
+    depositsAre([])
+    await cancel(c)
+    depositsAre([{ txid: c.funding }])
+    await escrowService.lockFunds(c.escrow.id, c.seller.id)
+    const { cancelledAt } = await prisma.trade.findUniqueOrThrow({ where: { id: c.trade.id } })
+    const { lockedAt } = await prisma.escrow.findUniqueOrThrow({ where: { id: c.escrow.id } })
+    expect(cancelledAt!.getTime()).toBeLessThanOrEqual(lockedAt!.getTime())
+    expect(await recorded(c.escrow.id)).toEqual({ status: 'FUNDS_LOCKED', deposit: c.funding, evidence: 1, transitions: 1 })
+    await expect(escrowService.markPaymentSent(c.escrow.id, c.buyer.id)).rejects.toMatchObject({ code: 'TRADE_CANCELLED' })
+
+    await disputes.getDisputeService().raiseDispute(c.trade.id, c.buyer.id, 'paid before the cancellation')
+    const round = await arbiterDecides(c, 'RELEASE')
+    const { Psbt, networks } = require('bitcoinjs-lib')
+    const psbt = Psbt.fromBase64(round.unsignedPsbtBase64, { network: networks.testnet })
+    const payout = await prisma.payoutAddress.findFirstOrThrow({ where: { participantId: c.buyer.id, asset: 'BTC' } })
+    expect(psbt.txInputs.map((i: any) => `${Buffer.from(i.hash).reverse().toString('hex')}:${i.index}`)).toEqual([`${c.funding}:0`])
+    expect(psbt.txOutputs.map((o: any) => [o.address, Number(o.value)])).toEqual([[payout.address, 100_000 - round.minerFeeSats!]])
+    expect(round.requiredSigners).toEqual([c.buyer.id])
+
+    // The seller, who lost, cannot sign; the buyer's signature completes it with the arbiter's.
+    await expect(escrowService.submitTransactionSignature(c.escrow.id, c.seller.id, signRound(round.unsignedPsbtBase64, c.sellerKey))).rejects.toThrow()
+    expect(chain.broadcasts).toEqual([])
+    expect(await escrowService.submitTransactionSignature(c.escrow.id, c.buyer.id, signRound(round.unsignedPsbtBase64, c.buyerKey))).toMatchObject({ complete: true })
+    expect(chain.broadcasts).toHaveLength(1)
+    expect(await prisma.escrow.findUniqueOrThrow({ where: { id: c.escrow.id } })).toMatchObject({ status: 'COMPLETED', txReleaseId: chain.broadcasts[0] })
+    // What the release event does to the trade: the money moved, so it ends completed, not cancelled.
+    await trades.projectEscrowStatus(c.trade.id, c.escrow.id)
+    expect(await tradeStatus(c.trade.id)).toBe('COMPLETED')
+  })
 
   it("a deposit smaller than the agreed amount also goes back whole when the arbiter decides the refund", async () => {
     pg.requirePostgres('smaller amount, arbiter')

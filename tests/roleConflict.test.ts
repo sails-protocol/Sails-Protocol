@@ -104,6 +104,7 @@ describe("trade roles: different participants", () => {
     expect(e).toMatchObject({ statusCode: 409, code: 'ROLE_CONFLICT' })
     expect(e.details).toBeUndefined()
     expect(e.message).not.toMatch(/buyer|seller|arbiter|operator|decid/i)
+    expect(e.message).toContain('distinct identities') // what the node can tell: accounts and keys, never who is behind them
   })
 
   it("the configured operators never include the ruling key", async () => {
