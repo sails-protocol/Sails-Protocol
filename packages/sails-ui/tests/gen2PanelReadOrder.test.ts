@@ -38,6 +38,8 @@ const timer = () => s.act(async () => { s.timers.filter((x) => x.ms === REFRESH_
 const click = (key: string) => s.act(async () => { s.button(t(key))!.click() })
 const MARK = 'escrow.action.markPaid.label'
 const PAY_ACTION = 'escrow.refund.decide.payAction'
+const UNREAD = 'escrow.gen2.checkUnavailable'
+const PAID = 'escrow.gen2.checkUnavailable.paid'
 
 beforeAll(() => {
   s = openScreen({ 'lib/sailsClient.ts': { sailsClient: { settlement: { getSteps, gen2: { submitSpend, authorizeDestination, recordRecoveryFile } } } } })
@@ -173,8 +175,89 @@ describe('the read of the steps failed after the deposit', () => {
   })
 })
 
+describe('a buyer who may have paid already, while the mark is closed', () => {
+  const unreachable = async () => { getSteps.mockRejectedValue(new Error('unreachable')); await timer() }
+  it('reads not to pay again when the read fails, once, and no longer when the node answers', async () => {
+    getSteps.mockResolvedValue(PAY())
+    await mount()
+    expect(s.text()).not.toContain(t(PAID))
+    await unreachable()
+    expect(s.text().split(t(PAID))).toHaveLength(2)
+    expect(s.text().split(t(UNREAD))).toHaveLength(2)
+    await click('escrow.gen2.refresh') // the button says it too: still one notice
+    expect(s.text().split(t(UNREAD))).toHaveLength(2)
+    getSteps.mockResolvedValue(PAY())
+    await timer()
+    expect(s.text()).not.toContain(t(PAID))
+  })
+  it('also when no read worked at all', async () => {
+    getSteps.mockRejectedValue(new Error('unreachable'))
+    await mount()
+    expect(s.text().split(t(PAID))).toHaveLength(2)
+    expect(s.text().split(t(UNREAD))).toHaveLength(2)
+  })
+  it('not where there was no mark to close: the node refuses it, another step, the seller, another status of the page', async () => {
+    for (const [answer, props] of [
+      [steps('mark-payment', { allowed: { canPay: false, canMark: false, canDispute: true } }), {}],
+      [steps('authorize-destination'), {}], [SIGNED(), {}], [PAY(), { role: 'SELLER' }],
+    ] as const) {
+      getSteps.mockResolvedValue(answer)
+      await mount(props)
+      await unreachable()
+      expect(s.text()).not.toContain(t(PAID))
+      await s.unmount()
+    }
+    getSteps.mockRejectedValue(new Error('unreachable'))
+    for (const props of [{ role: 'SELLER' }, { escrowStatus: 'PAYMENT_PENDING' }, { escrowStatus: 'DISPUTED' }]) {
+      await mount(props)
+      expect(s.text()).not.toContain(t(PAID))
+      await s.unmount()
+    }
+  })
+})
+
 describe('back from the signer with the refund signed', () => {
   const back = () => saveRound(s.win.sessionStorage, round('spend', { selection: {} }))
+  const HELD = { allowed: { canPay: false, canMark: true, canDispute: true } }
+  it('the mark is closed too while the signed refund waits, also when only the mark was still open', async () => {
+    getSteps.mockResolvedValue({ ...DECIDE(), ...HELD })
+    await mount()
+    expect(s.button(t(MARK))).toBeDefined() // nothing signed: the node takes the mark
+    await s.unmount()
+    back()
+    submitSpend.mockRejectedValue(Object.assign(new Error('lost'), { code: 'TRANSPORT_ERROR' }))
+    await mount()
+    expect(loadRounds(s.win.sessionStorage)).toHaveLength(1)
+    expect(s.button(t(MARK))).toBeUndefined()
+    expect(gate()).toBe('blocked')
+  })
+  it('a visit to the signer that brought no answer closes nothing', async () => {
+    const asked = { ...round('spend', { selection: {} }), answer: undefined }
+    for (const [answer, expected, button] of [[PAY(), 'open', MARK], [DECIDE(), 'choose', PAY_ACTION], [{ ...DECIDE(), ...HELD }, 'hold', MARK]] as const) {
+      saveRound(s.win.sessionStorage, asked)
+      getSteps.mockResolvedValue(answer)
+      await mount()
+      expect(loadRounds(s.win.sessionStorage)).toHaveLength(1)
+      expect(gate()).toBe(expected)
+      expect(s.button(t(button))).toBeDefined()
+      expect(submitSpend).not.toHaveBeenCalled()
+      await s.unmount()
+    }
+  })
+  it('while the signed refund waits, a failed read does not speak of a mark, with or without an earlier read', async () => {
+    submitSpend.mockRejectedValue(Object.assign(new Error('lost'), { code: 'TRANSPORT_ERROR' }))
+    for (const first of [{ ...DECIDE(), ...HELD }, null]) {
+      back()
+      if (first) getSteps.mockResolvedValue(first)
+      else getSteps.mockRejectedValue(new Error('unreachable'))
+      await mount()
+      getSteps.mockRejectedValue(new Error('unreachable'))
+      await timer()
+      expect(gate()).toBe('blocked')
+      expect(s.text()).not.toContain(t(PAID))
+      await s.unmount()
+    }
+  })
   it('what was read before the answer is not shown when the read after it fails', async () => {
     back()
     const [early, sent] = [late<unknown>(), late<unknown>()]

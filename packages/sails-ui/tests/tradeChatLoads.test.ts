@@ -1,10 +1,10 @@
 /**
- * The REAL trade page when its loads overlap: the key is unlocked while an older load still waits for the node. The chat window is
+ * The REAL trade page when its loads overlap: the key is unlocked, or another trade is opened, while an older load still waits for the node. The chat window is
  * replaced by one that only keeps what the page gives it; each channel says what happened to it.
  */
 import { late, openScreen, type Late, type Screen } from './helpers/screen'
 
-interface Channel { open: boolean; state: (st: string) => void; message: (m: unknown) => void }
+interface Channel { trade: string; open: boolean; state: (st: string) => void; message: (m: unknown) => void }
 interface Chat { messages: Array<{ id: string }>; connection: string; onRetry: () => void }
 
 let s: Screen
@@ -21,8 +21,10 @@ const trade = {
 const history = { items: [{ id: 'h1', senderId: 's', content: 'hello', msgType: 'TEXT', createdAt: '2026-12-27T10:01:00Z' }] }
 const get = jest.fn()
 const getMessages = jest.fn()
-const openChannel = () => {
-  const c: Channel = { open: true, state: () => undefined, message: () => undefined }
+const getTrade = jest.fn()
+let at = 't1' // the trade in the address
+const openChannel = (id: string) => {
+  const c: Channel = { trade: id, open: true, state: () => undefined, message: () => undefined }
   channels.push(c)
   return {
     onMessage: (f: Channel['message']) => { c.message = f }, onEvent: () => undefined, send: () => undefined,
@@ -40,13 +42,13 @@ const opened = () => channels.map((c) => c.open)
 beforeAll(() => {
   const missing = async () => { throw Object.assign(new Error('none'), { statusCode: 404 }) }
   s = openScreen({
-    'react-router': { useParams: () => ({ id: 't1' }), useNavigate: () => () => undefined, useLocation: () => ({ pathname: '/trade/t1', state: null, hash: '', search: '' }), Link: ({ children }: { children: unknown }) => children },
+    'react-router': { useParams: () => ({ id: at }), useNavigate: () => () => undefined, useLocation: () => ({ pathname: '/trade/t1', state: null, hash: '', search: '' }), Link: ({ children }: { children: unknown }) => children },
     'context/AuthContext.tsx': { useAuth: () => ({ ...auth }), WrongPassphraseError: class extends Error {} },
     'components/chat/ChatWindow.tsx': { ChatWindow: (props: Chat) => { chat = props; return null } },
     'lib/sailsClient.ts': {
       GEN2_RAIL: undefined, BASE_URL: '', SESSION_COOKIE: true,
       sailsClient: {
-        openp2p: { getTrade: async () => trade, getMessages, chat: openChannel, getCommitmentPairs: async () => [] },
+        openp2p: { getTrade, getMessages, chat: openChannel, getCommitmentPairs: async () => [] },
         identity: { get: async (id: string) => ({ id, publicKey: '00', displayName: id, peerId: id, verified: false }) },
         reputation: { get: async () => ({ total: 0, totalTrades: 0 }) },
         settlement: { get, getSteps: missing, getPayoutAddress: missing, getDeposits: missing, getPendingTransaction: missing, gen2: {} },
@@ -60,7 +62,7 @@ beforeAll(() => {
   const Page = s.load('pages/Trade.tsx').Trade as React.ComponentType
   Trade = () => createElement(TooltipProvider, null, createElement(Page))
 })
-beforeEach(() => { chat = undefined as never; channels = []; auth.keypair = null; get.mockReset().mockResolvedValue(escrow); getMessages.mockReset().mockResolvedValue(history) })
+beforeEach(() => { chat = undefined as never; channels = []; at = 't1'; auth.keypair = null; getTrade.mockReset().mockResolvedValue(trade); get.mockReset().mockResolvedValue(escrow); getMessages.mockReset().mockResolvedValue(history) })
 afterEach(() => s.unmount())
 afterAll(() => { s.win.close() })
 
@@ -112,4 +114,37 @@ it('a retry while a new load still reads the history ends with one channel open,
   expect(opened().filter(Boolean)).toHaveLength(1)
   await say(channels[channels.length - 1], 'open')
   expect(chat.connection).toBe('open')
+})
+
+describe('another trade is opened', () => {
+  const tradeOf = (id: string) => ({ ...trade, id, escrowId: `e-${id}` })
+  const escrowOf = (id: string) => ({ ...escrow, id: `e-${id}`, tradeId: id })
+  const historyOf = (id: string) => ({ items: [{ ...history.items[0], id: `h-${id}` }] })
+  const open = async (id: string) => { at = id; await render() }
+  const shown = () => [channels.filter((c) => c.open).map((c) => c.trade), chat.connection, chat.messages.map((m) => m.id)]
+  beforeEach(() => {
+    getTrade.mockImplementation(async (id: string) => tradeOf(id))
+    get.mockImplementation(async (id: string) => escrowOf(id.slice(2)))
+    getMessages.mockImplementation(async (id: string) => historyOf(id))
+  })
+  it.each([['trade', getTrade, tradeOf('t1')], ['escrow', get, escrowOf('t1')], ['history', getMessages, historyOf('t1')]] as const)('the %s of the one before arrives late: nothing of it shows', async (_what, read, value) => {
+    const old: Late<unknown> = late()
+    read.mockReturnValueOnce(old.promise)
+    await render()
+    await open('t2')
+    await say(channels.find((c) => c.trade === 't2')!, 'open')
+    await s.act(async () => old.answer(value))
+    await settle()
+    expect(shown()).toEqual([['t2'], 'open', ['h-t2']])
+  })
+  it('a late close and a late message of the chat before do not show', async () => {
+    await render()
+    await say(channels[0], 'open')
+    await open('t2')
+    await say(channels[1], 'open')
+    await say(channels[0], 'closed')
+    await s.act(async () => channels[0].message({ messageId: 'x', tradeId: 't1', senderId: 's', content: 'old', msgType: 'TEXT', timestamp: '2026-12-27T10:02:00Z' }))
+    await settle()
+    expect(shown()).toEqual([['t2'], 'open', ['h-t2']])
+  })
 })

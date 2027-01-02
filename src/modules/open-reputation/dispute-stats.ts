@@ -7,8 +7,9 @@
  *   disputedTrades     trades whose escrow ever reached DISPUTED (escrow_events.toStatus)
  *   disputeBase        trades that ended COMPLETED (release or split) OR are in disputedTrades
  *   disputeRateByTrade disputedTrades / disputeBase, 0 when disputeBase is 0: between 0 and 1 by construction
- * A refund or cancellation without a dispute is in neither. Nor is a dispute over a deposit that followed the cancellation:
- * it only gives the money back, and `users.disputeCount` leaves it out too (depositFollowedCancellation(), same two dates).
+ * A refund or cancellation without a dispute is in neither. Nor is a dispute over a deposit that followed the cancellation,
+ * whatever its ruling: `users.disputeCount` leaves it out too (depositFollowedCancellation(), same two dates). Released by
+ * that ruling, the trade still ends COMPLETED and is in the base.
  * Only counts leave this module, never a trade or escrow id.
  */
 import { prisma } from '../../common/database'
