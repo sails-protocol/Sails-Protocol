@@ -233,12 +233,11 @@ evidence, consequence weighting) lives in `docs/ENGINEERING_GOVERNANCE.md`
 2. `docs/PROJECT_CONTEXT.md` — institutional/product context.
 3. `docs/SYSTEM_DESIGN.md` — current system-level technical map.
 4. This file, §8–§11 — day-to-day contribution workflow.
-5. `docs/GITHUB_PROJECT.md` plus live GitHub Issues/Project for current operational state.
+5. `docs/GITHUB_PROJECT.md` for the Issue, label and merge rules, and the open GitHub Issues and PRs for public work.
 
-**Finding work:** the GitHub Project's "Current Mission" and "Master
-Backlog" views (`docs/GITHUB_PROJECT.md` §1.8), or `docs/GITHUB_PROJECT.md`
-§2's Bucket A/B classification if the Project isn't live yet. Don't pick
-up a Bucket C/D/E item (architectural front, research, or future/parked)
+**Finding work:** open GitHub Issues and PRs. Internal planning is
+maintained separately. Don't pick up a Bucket C/D/E item in
+`docs/GITHUB_PROJECT.md` §2 (architectural front, research, or vision)
 expecting it to be a defined unit of work — it isn't yet.
 
 **Definition of Ready / Done:** `docs/ENGINEERING_GOVERNANCE.md` §5/§9.
