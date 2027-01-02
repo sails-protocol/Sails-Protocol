@@ -144,6 +144,8 @@ code reality without implying the registry exists.)*
 
 ## 5A. Successor Decision — Day-0 Commitment of 14 Native P2P Combinations (2026-11-01)
 
+*(Extended on 2026-12-27 by §5C: `{USDT, LIQUID}` joins as the 15th planned combination. The text below is preserved as written.)*
+
 **Status:** recorded from the Product Owner + CTO decision of 2026-11-01
 (relayed by the EPM). Documentation only: no code, registry, test, schema,
 SDK, PR, gate, acceptance criterion, deploy or homologation status
@@ -269,6 +271,126 @@ criterion is marked concluded, and nothing is homologated.
 - Shared implementation does not mean shared maturity (§2, §7). No cell above is a homologation.
 
 **The 25-row table of §5 stays as the historical catalog.** The 12 rows that left the Day-0 commitment (§5A) are native-P2P roadmap, with no claim of implementation attached to them. One of them has a real implementation that is outside the commitment: `LIGHTNING_HODL` serves `{BTC, ARKADE}` (registered, testnet-evidenced on Mutinynet). The other eleven have no provider. Update (2026-11-27): `LIGHTNING_HODL` and the legacy `LN_BTC` asset are closed to new offers, intents, trades and escrows for Day 0 in every environment (`src/common/day0-closed-rails.ts`, error `RAIL_CLOSED`); the registration and the existing escrows are unchanged.
+
+## 5C. 15th Asset/Rail Combination: `{USDT, LIQUID}` (2026-12-27)
+
+**Status:** recorded from the Product Owner + CTO decision of 2026-12-27. Documentation only: no code, registry, schema, SDK, test, gate, dependency or homologation status changes with this section.
+
+**What changes.** `{USDT, LIQUID}` joins the 14 rows of §5A as **planned** scope. It is a 15th asset/rail **combination**, not a 15th asset: the asset is the same `USDT` already listed on seven rails. §5A stays as written, as the record of the 2026-11-01 decision; read together, the two sections give 15 planned rows:
+
+| Asset | Rails | Count |
+|---|---|---|
+| **BTC** | `BITCOIN_L1`, `LIQUID` | 2 |
+| **USDT** | `ETHEREUM`, `POLYGON`, `BASE`, `ARBITRUM`, `TON`, `TRON`, `SOLANA`, `LIQUID` | 8 |
+| **USDC** | `ETHEREUM`, `POLYGON`, `BASE`, `ARBITRUM`, `SOLANA` | 5 |
+
+**Effect on D4 of §5A.** `{USDT, LIQUID}` leaves the list of twelve roadmap rows; the other eleven are unchanged. Arithmetic: 25 − 11 + 1 = 15, i.e. 14 rows of §5 plus `{USDC, SOLANA}`. D3 applies to this row too: withdrawing it needs a new Product Owner + CTO approval.
+
+**Planned is not homologated.** Two facts, never merged (§7):
+
+- **Planned:** the row is part of the product commitment. It may be shown, disabled and marked as coming soon.
+- **Homologated:** the row passed the evidence required for its own rail, and a governed decision (§6) enabled it. Being planned, cataloged or displayed by a wallet never implies this.
+
+A wallet that can hold or send an asset on a rail is also a separate fact: it does not create non-custodial escrow on that rail.
+
+**Facts for this row, as read on 2026-12-27** (same columns as §5B):
+
+| # | Asset | Rail | Adapter / provider today | Declared capabilities | Implementation | Evidence on record | Registry | Beta / production eligibility |
+|---|---|---|---|---|---|---|---|---|
+| 15 | USDT | `LIQUID` | None (legacy `USDT_LIQUID` exists only as a value; `LIQUID_COVENANT` is an `EscrowType` with no provider) | n/a | Not implemented | None | Cataloged; no provider | None |
+
+**Conditions before this row can be enabled.**
+
+1. The technical direction is LWK for the wallet side and SideSwap for paying the network fee in USDT. Both are directions, subject to compatibility, license and dependency review, fee limits, recovery and a rehearsal. Neither is adopted by this section.
+2. Official evidence about the state of the Liquid network is assessed before activation. This applies to `{BTC, LIQUID}` as well.
+3. The asset is identified by its on-chain identifier, checked against the issuer's own source, never by ticker.
+4. Paying the network fee in the transferred asset is a goal, not a property of every rail. Network fee, service fee and Sails fee are shown separately.
+5. Until then the row stays marked as coming soon in Sails Market and has no registered provider. The provider check at offer publication is tracked separately (UX-005).
+
+**Registry and code.** `{USDT, LIQUID}` is already one of the 25 rows of the registry (`src/common/settlement-scope-registry.ts`), so this section needs no registry entry. The explicit validation of the commitment matrix foreseen in D2 of §5A, when separately authorized, must cover 15 rows.
+
+## 5D. USDT Identity per Rail (2026-12-28)
+
+**Status:** recorded from the Product Owner + CTO decision of 2026-12-28. Documentation only: no code, registry, schema, SDK, test, gate, dependency, provider or homologation status changes with this section. Every row below keeps the maturity it had (§5B); rows marked as coming soon stay so.
+
+**Why.** §5, §5A and §5C name `USDT` and a rail. On several networks more than one contract calls itself USDT, issued by different parties with different risks. The ticker therefore identifies nothing. Each row of a rail that carries USDT is identified by the whole record below, never by the name or symbol a contract returns.
+
+| Field | Meaning |
+|---|---|
+| Chain | Network identifier (EVM `chainId`, or the equivalent) |
+| Token | Exact contract, mint or asset identifier |
+| Variant | Issued by Tether on that network, `USDT0`, or a bridge token |
+| Decimals | Read from the token on chain |
+| Source | The issuer's or operator's own page, with the date it was read |
+| Version | Implementation in force when the row was checked, if the token is upgradeable |
+| Fee policy | Per row; paying in the native coin must always remain possible |
+| Recovery | How each party exits, per row; proof on one row never counts for another |
+
+### Selected variants
+
+| Rail | Chain | Token | Variant | Decimals | State |
+|---|---|---|---|---|---|
+| `ARBITRUM` | 42161 | `0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9` | `USDT0` | 6 | Coming soon |
+| `POLYGON` | 137 | `0xc2132D05D31c914a87C6611C10748AEb04B58e8F` | `USDT0` | 6 | Coming soon |
+| `BASE` | 8453 | `0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2` | Bridged USDT. Not `USDT0`, not issued by Tether | 6 | Coming soon; variant **not** selected for activation |
+
+| Rail | Source, read 2026-12-28 | Implementation read on chain, 2026-12-28 | Fee policy | Recovery |
+|---|---|---|---|---|
+| `ARBITRUM` | [Operator's deployments](https://docs.tenet.network/technical-documentation/deployments) | `0x3263CD783823d04a6B9819517E0E6840d37cA3F4`, block 537354268 | Native ETH. Paying in the token is a goal, not enabled | Not designed or proven |
+| `POLYGON` | [Operator's deployments](https://docs.tenet.network/technical-documentation/deployments) | `0x90040487A6C9F949C4F07CaDCFB0f3B8EEAb4229`, block 99820902 | Native POL. Paying in the token is a goal, not enabled. Its permit uses its own signing domain | Not designed or proven |
+| `BASE` | [Explorer notice](https://basescan.org/token/0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2): not issued by, redeemable by or affiliated with Tether | No implementation address at the two usual places checked | Native ETH | Not designed or proven |
+
+`USDT0` is operated by the TENET Network (formerly the USDT0 network). According to the operator, it is backed by USDT locked on Ethereum. That backing was **not** verified here. [Tether's own list](https://tether.to/en/supported-protocols/) of networks does not include Arbitrum, Polygon, Base or Optimism.
+
+### The other planned and historical rows
+
+| Rail | Listed by Tether for USDT | Token on the source page | Position |
+|---|---|---|---|
+| `ETHEREUM` | Yes | `0xdAC17F958D2ee523a2206206994597C13D831ec7` | In the commitment. The transfer function returns no boolean, as Tether's page warns |
+| `TRON` | Yes | `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t` | In the commitment |
+| `SOLANA` | Yes | `Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB` | In the commitment |
+| `TON` | Yes | `EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs` | In the commitment |
+| `LIQUID` | Yes | `ce091c998b83c78bb71a632313ba3760f1763d9cfcffae02258ffa9865a37bd2` | Planned (§5C) |
+| `OPTIMISM` | No | See below | Outside the commitment (§5A, D4) |
+| `AVALANCHE` | Yes | `0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7` | Outside the commitment (§5A, D4) |
+| `BNB_CHAIN` | Not for USDT; the page lists only XAUT there | Not selected | Outside the commitment (§5A, D4) |
+
+Decimals and versions of these rows were not read here. They are filled in, on chain, before each row is worked on.
+
+**Optimism (chain 10).** Two different contracts answer to the name. The operator's deployments page lists `USDT0` at `0x01bFF41798a0BcF287b996046Ca68b395DbC1071`. A fee provider's [supported tokens page](https://docs.pimlico.io/references/paymaster/erc20-paymaster/supported-tokens) lists "USDT" at `0x94b008aA00579c1307B0EF2c499aD98a8ce58e58`. They are not interchangeable. No variant is selected: `{USDT, OPTIMISM}` stays roadmap with no date (§5A), and this section does not bring it into the commitment.
+
+### Rules
+
+1. **No silent substitution.** One variant is never replaced by, converted to or described as another. Two variants on one rail are two different records. The interface names the variant and the network before the person confirms.
+2. **Check by identifier.** Chain and token must match the record. Name, symbol and decimals reported by a contract are compared, never trusted alone. A mismatch refuses the new operation before any deposit.
+3. **An existing escrow keeps the identity it was created with.** A later change to this table never rewrites it.
+
+### When an issuer, bridge or contract changes
+
+Observed case: the operator is [closing `USDT0` on Unichain](https://docs.tenet.network/unichain-deprecation). Transfers are limited from 2026-12-21, only outgoing transfers to one network are supported from 2027-01-07, and from 2027-01-31 transfers stop and a claim process with a 10% fee applies. Unichain is not a Sails rail; the case shows the notice can be short.
+
+The `USDT0` token has a blocklist and is upgradeable, [according to the operator](https://docs.tenet.network/technical-documentation/token-features/additional-behavior). A blocked address cannot send.
+
+1. **Monitor**, per enabled row: the operator's and Tether's notices, a change of implementation or owner, a pause, and a block affecting an address in use by an escrow.
+2. **Close entries first.** On a deprecation notice, an unreviewed upgrade or an unexplained block, new offers, new escrows and new deposits on that row stop. A deposit that still arrives for an existing escrow is recorded and can be refunded; it is never ignored.
+3. **Never close exits.** Release, refund, dispute outcome and recovery of an existing escrow stay available for as long as the token itself allows them. Closing a row is never a reason to refuse a valid exit.
+4. **A block by the issuer cannot be undone by Sails.** The protocol does not promise otherwise. A blocked escrow is shown as blocked, not as paid, refunded or lost, and no other token is substituted.
+5. **Tell both parties** what changed, the dates given by the source, what still works and what they can do.
+6. **Reconcile.** Before a row is closed for good, every escrow on it is listed with its on-chain balance and its state. A row with an open balance is not closed for exits.
+7. **Reopening** needs the same evidence as a first activation.
+
+### Conditions before any row here is enabled
+
+Per rail, each with its own review and its own authorization:
+
+- backing and bridge checked against primary evidence, not only the operator's statement;
+- the token contract and its published audits read, for the version in force;
+- exact deposit, fee, release, refund and dispute exercised;
+- exit in adverse conditions: provider down, token paused, address blocked, network being retired;
+- what happens when a block by the issuer reaches an escrow balance, resolved before negotiation is allowed;
+- a rehearsed plan to close the row without trapping a balance.
+
+**Registry.** The registry of §5 stores asset and rail only. Carrying the fields above in code is a separate, separately authorized change.
 
 ## 6. Capability, Property, and Eligibility — Four Layers, Never Collapsed
 

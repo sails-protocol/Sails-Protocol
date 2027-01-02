@@ -2053,7 +2053,8 @@ or hidden operational conventions.
     justification and traceability.** The unconditional DePix evidence in
     the "Required evidence" paragraph below and the
     DePix-on-Liquid-and-Spark requirement above are historical for the
-    Day-0 commitment.
+    Day-0 commitment. *(2026-12-27: `{USDT, LIQUID}` was added as the 15th
+    planned combination — see ADR-002 §5C.)*
 
     **Architecture obligation recorded, mechanism NOT frozen:** the
     current flat `AssetType` (10 string values, each conflating asset

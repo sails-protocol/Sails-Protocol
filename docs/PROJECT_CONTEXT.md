@@ -326,6 +326,9 @@ and permissionless; Sails Market's independent commercial layer (swaps,
 direct purchase, routing, partner integrations) is not a native P2P
 settlement provider. Nothing is homologated by the list.
 
+**2026-12-27 note.** `{USDT, LIQUID}` was added as the 15th planned
+combination — see ADR-002 §5C.
+
 ---
 
 ## 2D. Product Decision — Reference Components / White-label / Sails Market Product Layering (2026-09-12)
