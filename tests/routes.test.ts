@@ -495,6 +495,11 @@ describe('Route restoration — HTTP round-trips through the real routes', () =>
   beforeAll(async () => {
     app = await buildApp({ registerSwaggerUi: false })
     await app.ready()
+    // injectWS() of @fastify/websocket 11.3.0 puts the number 13 in this header; ws 8.23.4 takes only the text '13',
+    // which is what a request read from the network always has. Fixed in @fastify/websocket 11.3.8: remove this then.
+    app.server.prependListener('upgrade', (req) => {
+      if ((req.headers['sec-websocket-version'] as unknown) === 13) req.headers['sec-websocket-version'] = '13'
+    })
   })
 
   afterAll(async () => {
