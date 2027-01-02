@@ -34,6 +34,7 @@ jest.mock('../src/common/database', () => ({
   prisma: {
     user: {
       findUnique: (...args: unknown[]) => mockUserFindUnique(...args),
+      findFirst: async () => null,
       create: (...args: unknown[]) => mockUserCreate(...args),
     },
   },

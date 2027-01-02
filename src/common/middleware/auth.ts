@@ -142,7 +142,8 @@ export async function verifySignedChallenge(
   publicKeyHex: string,
   signatureHex: string
 ): Promise<{ verified: boolean; participantId?: string; sessionToken?: string; reason?: string }> {
-  const challengeKey = `${CHALLENGE_PREFIX}${publicKeyHex}`
+  const lowerHex = publicKeyHex.toLowerCase() // the form the challenge route stores
+  const challengeKey = `${CHALLENGE_PREFIX}${lowerHex}`
   const storedChallenge = await redis.get(challengeKey)
   if (!storedChallenge) {
     return { verified: false, reason: 'No challenge issued, or it expired — request a new one' }
@@ -174,9 +175,15 @@ export async function verifySignedChallenge(
     return { verified: false, reason: 'Challenge already consumed or replaced — request a new one' }
   }
 
-  const user = await prisma.user.findUnique({ where: { publicKey: publicKeyHex } })
+  // An account registered before keys were stored in lowercase still logs in: the text sent finds the account it always did.
+  let user = await prisma.user.findUnique({ where: { publicKey: publicKeyHex } })
+    ?? await prisma.user.findUnique({ where: { publicKey: lowerHex } })
   if (!user) {
-    return { verified: false, reason: 'No participant registered for this public key — call /v1/identity/participants first' }
+    const matches = await prisma.user.findMany({ where: { publicKey: { equals: publicKeyHex, mode: 'insensitive' } }, take: 2 })
+    if (matches.length === 1) user = matches[0]
+  }
+  if (!user) {
+    return { verified: false, reason: 'Send the public key exactly as it was registered' }
   }
 
   // Issue a short-lived session token bound to this participantId — every

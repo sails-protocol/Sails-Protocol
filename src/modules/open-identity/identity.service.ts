@@ -96,6 +96,10 @@ export class IdentityService {
     if (!proof.verified) {
       throw new AuthError(proof.reason ?? 'Proof of possession of this public key could not be verified')
     }
+    // Read only after the proof: this lookup has no index of its own.
+    if (await prisma.user.findFirst({ where: { publicKey: { equals: input.publicKey, mode: 'insensitive' } }, select: { id: true } })) {
+      throw new ValidationError(`A participant is already registered for this public key`)
+    }
 
     try {
       return await prisma.user.create({

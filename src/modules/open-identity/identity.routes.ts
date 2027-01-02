@@ -27,12 +27,16 @@ const authRateLimit = createSharedRateLimit({
   keyPrefix: 'auth',
 })
 
+const sentPublicKeySchema = z.string().regex(/^[0-9a-fA-F]{64}$/, 'Must be a 64-character hex-encoded Ed25519 public key')
+// Accepted in either case, read and stored in lowercase, the only form signed terms carry.
+const publicKeySchema = sentPublicKeySchema.toLowerCase()
+
 // Issue #302 — signature now required: proof of possession of the
 // submitted public key before canonical registration. See
 // identity.service.ts's register()/common/middleware/auth.ts's
 // verifyRegistrationProof() for the full property this closes.
 const registerSchema = z.object({
-  publicKey: z.string().regex(/^[0-9a-fA-F]{64}$/, 'Must be a 64-character hex-encoded Ed25519 public key'),
+  publicKey: publicKeySchema,
   signature: z.string().min(1),
   displayName: z.string().optional(),
 })
@@ -40,7 +44,7 @@ const registerSchema = z.object({
 const participantIdParamsSchema = z.object({ id: z.string().min(1) })
 
 const challengeSchema = z.object({
-  publicKey: z.string().regex(/^[0-9a-fA-F]{64}$/, 'Must be a 64-character hex-encoded Ed25519 public key'),
+  publicKey: publicKeySchema,
 })
 
 // Issue #302 — same shape as challengeSchema; kept as its own named
@@ -48,11 +52,11 @@ const challengeSchema = z.object({
 // diverge independently — they already belong to different security
 // domains (see auth.ts's REGISTRATION_PROOF_DOMAIN).
 const registerChallengeSchema = z.object({
-  publicKey: z.string().regex(/^[0-9a-fA-F]{64}$/, 'Must be a 64-character hex-encoded Ed25519 public key'),
+  publicKey: publicKeySchema,
 })
 
 const authenticateSchema = z.object({
-  publicKey: z.string().regex(/^[0-9a-fA-F]{64}$/, 'Must be a 64-character hex-encoded Ed25519 public key'),
+  publicKey: sentPublicKeySchema, // as sent: the login looks for that exact text first
   signature: z.string().min(1),
 })
 

@@ -219,4 +219,74 @@ describe('Issue #302 — registration proof-of-possession, real Redis + real Pos
     expect(rows).toHaveLength(1)
     expect(rows[0].displayName).toBe('Concurrent Holder')
   })
+
+  it('an account stored before keys were kept in lowercase still logs in and is counted', async () => {
+    requirePostgres('account key form')
+    if (skipIfRedisUnavailable('account key form')) return
+    const { issueChallenge, verifySignedChallenge } = require('../../src/common/middleware/auth')
+    const { countAccountKeys } = require('../../scripts/count-account-keys')
+    const keys = nacl.sign.keyPair()
+    const lower = Buffer.from(keys.publicKey).toString('hex')
+    const sign = (m: Uint8Array) => Buffer.from(nacl.sign.detached(m, keys.secretKey)).toString('hex')
+    const before = await countAccountKeys()
+    const earlier = await prisma.user.create({ data: { publicKey: lower.toUpperCase() } })
+
+    const { challenge } = await issueChallenge(lower)
+    expect(await verifySignedChallenge(lower, sign(Buffer.from(challenge)))).toMatchObject({ verified: true, participantId: earlier.id })
+    const registration = await issueRegistrationChallenge(lower)
+    await expect(identityService.register({ publicKey: lower, signature: sign(registrationProofMessage(registration.challenge)) })).rejects.toThrow(/already registered/)
+    expect(await countAccountKeys()).toEqual({ ...before, accounts: before.accounts + 1, notLowercase: before.notLowercase + 1 })
+  })
+
+  it('each stored account logs in with its key as stored', async () => {
+    requirePostgres('login by stored key')
+    if (skipIfRedisUnavailable('login by stored key')) return
+    const { issueChallenge, verifySignedChallenge } = require('../../src/common/middleware/auth')
+    const keys = nacl.sign.keyPair()
+    const lower = Buffer.from(keys.publicKey).toString('hex')
+    const sign = (m: Uint8Array) => Buffer.from(nacl.sign.detached(m, keys.secretKey)).toString('hex')
+    const forms = [lower.toUpperCase(), lower.replace(/[a-f]/, (c) => c.toUpperCase()), lower]
+    const stored: Array<{ id: string; publicKey: string }> = []
+    for (const publicKey of forms) stored.push(await prisma.user.create({ data: { publicKey } }))
+    for (const { id, publicKey } of stored) {
+      const { challenge } = await issueChallenge(lower)
+      expect(await verifySignedChallenge(publicKey, sign(Buffer.from(challenge)))).toMatchObject({ verified: true, participantId: id })
+    }
+    const registration = await issueRegistrationChallenge(lower)
+    await expect(identityService.register({ publicKey: lower, signature: sign(registrationProofMessage(registration.challenge)) })).rejects.toThrow(/already registered/)
+    expect(await prisma.user.count({ where: { publicKey: { equals: lower, mode: 'insensitive' } } })).toBe(3)
+  })
+
+  it('a key that does not identify the account is refused without a session', async () => {
+    requirePostgres('login refusal')
+    if (skipIfRedisUnavailable('login refusal')) return
+    const { issueChallenge, verifySignedChallenge } = require('../../src/common/middleware/auth')
+    const { redis } = require('../../src/common/redis')
+    const keys = nacl.sign.keyPair()
+    const lower = Buffer.from(keys.publicKey).toString('hex')
+    const login = async (publicKey: string) => {
+      const { challenge } = await issueChallenge(lower)
+      return verifySignedChallenge(publicKey, Buffer.from(nacl.sign.detached(Buffer.from(challenge), keys.secretKey)).toString('hex'))
+    }
+    const sessions = async () => (await redis.keys('auth:session:*')).sort()
+    const unknown = await login(lower)
+    const stored: Array<{ id: string; publicKey: string }> = []
+    for (const publicKey of [lower.toUpperCase(), lower.replace(/[a-f]/, (c) => c.toUpperCase())]) stored.push(await prisma.user.create({ data: { publicKey } }))
+
+    const before = await sessions()
+    const refused = await login(lower)
+    expect(refused).toEqual({ verified: false, reason: 'Send the public key exactly as it was registered' })
+    expect(refused).toEqual(unknown)
+    expect(await sessions()).toEqual(before)
+    for (const { id, publicKey } of stored) {
+      const result = await login(publicKey)
+      expect([result.participantId, await redis.get(`auth:session:${result.sessionToken}`)]).toEqual([id, id])
+    }
+    await prisma.user.delete({ where: { id: stored[1].id } })
+    const single = await login(lower)
+    expect([single.participantId, await redis.get(`auth:session:${single.sessionToken}`)]).toEqual([stored[0].id, stored[0].id])
+    const third = await prisma.user.create({ data: { publicKey: lower } })
+    const other = await login(stored[1].publicKey)
+    expect([other.participantId, await redis.get(`auth:session:${other.sessionToken}`)]).toEqual([third.id, third.id])
+  })
 })
