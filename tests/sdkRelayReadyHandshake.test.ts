@@ -22,6 +22,7 @@ describe('SDK connectRelay() READY handshake (real TCP, scripted server)', () =>
   let script: Script = () => undefined
   const serverSockets: WebSocket[] = []
   const clients: WebSocket[] = []
+  let onOpening: () => void = () => undefined
 
   beforeAll(async () => {
     server = http.createServer((req, res) => {
@@ -42,6 +43,7 @@ describe('SDK connectRelay() READY handshake (real TCP, scripted server)', () =>
   })
 
   afterEach(() => {
+    onOpening = () => undefined
     for (const ws of [...clients.splice(0), ...serverSockets.splice(0)]) ws.terminate()
   })
 
@@ -57,6 +59,7 @@ describe('SDK connectRelay() READY handshake (real TCP, scripted server)', () =>
         constructor(url: string) {
           super(url)
           clients.push(this)
+          onOpening()
         }
       } as unknown as typeof globalThis.WebSocket,
     })
@@ -166,13 +169,14 @@ describe('SDK connectRelay() READY handshake (real TCP, scripted server)', () =>
     // listener left, Node throws it as unhandled and can crash the caller.
     script = () => undefined
     const controller = new AbortController()
-    const pending = sdk().peers.connectRelay({ signal: controller.signal })
-    await new Promise<void>(resolve => {
-      const poll = () => (clients[0]?.readyState === WebSocket.CONNECTING ? resolve() : setTimeout(poll, 1))
-      poll()
+    let stateAtAbort: number | undefined
+    // A microtask runs after the SDK attached its listeners and before any network event, so the socket is always still opening.
+    onOpening = () => queueMicrotask(() => {
+      stateAtAbort = clients[0].readyState
+      controller.abort()
     })
-    controller.abort()
-    await expect(pending).rejects.toThrow('Relay connection aborted')
+    await expect(sdk().peers.connectRelay({ signal: controller.signal })).rejects.toThrow('Relay connection aborted')
+    expect(stateAtAbort).toBe(WebSocket.CONNECTING)
     await closed(clients[0])
   })
 
