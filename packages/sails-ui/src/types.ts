@@ -122,6 +122,9 @@ export type PaymentMethod =
   // stature as WISE/PAYONEER above. BINANCE_PAY: crypto-native rail,
   // explicitly listed on HodlHodl itself.
   | 'UPI' | 'INTERAC' | 'ALIPAY' | 'WECHAT_PAY' | 'BIZUM' | 'AIRTM' | 'ASTROPAY' | 'BINANCE_PAY'
+  // 2026-12-11 (PO: foresee what Bisq/Hodl Hodl/Peach/Binance P2P/Airtm/El Dorado already use). Shown, not yet
+  // enabled: the picker marks them "Em breve" (lib/paymentMethods.ts).
+  | 'SEPA' | 'SEPA_INSTANT' | 'FASTER_PAYMENTS' | 'SWIFT' | 'ACH' | 'SPEI' | 'PAYID' | 'SWISH' | 'TWINT' | 'BLIK' | 'IDEAL' | 'GCASH' | 'PROMPTPAY' | 'STRIKE' | 'DAVIPLATA' | 'PAPARA' | 'WERO'
 
 export type OfferStatus = 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'CANCELLED'
 

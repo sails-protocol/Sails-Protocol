@@ -38,3 +38,8 @@ export function splitOverflow<T>(items: readonly T[], max: number): { shown: T[]
 export function acceptsAnyMethod<T>(offerMethods: readonly T[], selected: readonly T[]): boolean {
   return selected.length === 0 || offerMethods.some((m) => selected.includes(m))
 }
+
+/** Methods added to the catalog on 2026-12-11 (seen on Bisq/Hodl Hodl/Peach/Binance P2P): shown as "Em breve", never chosen. */
+export const COMING_SOON_PAYMENT_METHODS: ReadonlySet<string> = new Set(['SEPA', 'SEPA_INSTANT', 'FASTER_PAYMENTS', 'SWIFT', 'ACH', 'SPEI', 'PAYID', 'SWISH', 'TWINT', 'BLIK', 'IDEAL', 'GCASH', 'PROMPTPAY', 'STRIKE', 'DAVIPLATA', 'PAPARA', 'WERO'])
+/** False for the not-yet-enabled methods (new catalog entries and the future modalities); every method that already existed stays available. */
+export const isPaymentMethodAvailable = (m: PaymentMethod): boolean => !COMING_SOON_PAYMENT_METHODS.has(m) && !isFuturePaymentMethod(m)
